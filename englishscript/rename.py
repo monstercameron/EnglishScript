@@ -238,8 +238,11 @@ WHAT = {
     "thing": "a thing", "verb": "a verb", "value": "a worked-out value", "variable": "a variable",
     "role": "a role", "loop": "the name of a loop's thing", "choices": "a set of choices", "choice": "a choice",
     "pattern": "a pattern", "problem": "a kind of problem", "table": "a fact table",
-    "scale": "a scale",
+    "scale": "a scale", "unit": "a unit", "unit plural": "the plural of a unit", "measure": "a measure",
+    "concept": "a taught concept", "calculation": "a verified calculation",
 }
+# Declared by sentence forms that the compiler's table of names leaves out, so always read from the text.
+FROM_TEXT_ONLY = ("loop", "unit", "unit plural", "measure", "concept", "calculation")
 # What the compiler's table of names (englishscript.names) calls each of them.
 FROM_COMPILER = {
     "kind": "kind", "plural of a kind": "plural", "property": "property", "worked-out property": "property",
@@ -334,10 +337,54 @@ class Reading:
         self.names.append(name)
         return name
 
+    def _declaration(self, line):
+        """A unit, a measure, a taught concept or a verified calculation, read by the compiler's own patterns."""
+        from . import _dimensions, _teaching, _verified_syntax
+
+        written = line.raw.translate(_STRAIGHT)
+        indent = len(written) - len(written.lstrip())
+        text = written.strip()
+
+        def add(match, group, what, **more):
+            words = tuple(match[group].lower().split())
+            start, end = indent + match.start(group), indent + match.end(group)
+            name = Name(words, match[group], what, line.number, start, end, **more)
+            if what != "measure" or not (words in (("money",), ("time",)) or self.defined(words)):
+                self.names.append(name)
+            return name
+
+        for pattern, sort in ((_dimensions._AFFINE_BASE_UNIT, "base"), (_dimensions._AFFINE_DERIVED_UNIT, "derived"),
+                              (_dimensions._BASE_UNIT, "base"), (_dimensions._DERIVED_UNIT, "derived"),
+                              (_dimensions._COMPOUND, "measure"), (_dimensions._POWER, "measure"),
+                              (_dimensions._PRODUCT, "measure")):
+            match = pattern.fullmatch(text)
+            if not match:
+                continue
+            if sort == "measure":
+                add(match, 1, "measure")
+                return True
+            unit = add(match, 1, "unit")
+            if match[2]:
+                add(match, 2, "unit plural", owner=" ".join(unit.words))
+            if sort == "base":
+                add(match, 3, "measure")
+            return True
+        match = _teaching._HEADER.match(text)
+        if match:
+            add(match, 2, "concept")
+            return True
+        match = _verified_syntax._HEADER.match(text)
+        if match:
+            add(match, 3, "calculation")
+            return True
+        return False
+
     def _define(self, line):
         code, low = line.code, line.low
         top = line.parent is None
         first = low(0)
+        if top and self._declaration(line):
+            return
         if first in ("a", "an") and top:
             kind = self._run(code, 1)
             if kind is not None and low(kind[4]) == "looks" and low(kind[4] + 1) == "like":
@@ -533,7 +580,8 @@ class Reading:
             if what == "plural" and name.owner:
                 plurals[str(name.owner).lower()] = name.text
             names.append(name)
-        names += [n for n in self.names if n.what == "loop"]
+        known = {(n.line, n.start) for n in names}
+        names += [n for n in self.names if n.what in FROM_TEXT_ONLY and (n.line, n.start) not in known]
         for number, sentence in self.reactions:  # "Whenever everything has settled:" is not in the table
             reactions.setdefault(number, sentence)
         self.names = sorted(names, key=lambda n: (n.line, n.start))
@@ -558,9 +606,14 @@ class Reading:
         for name in self.names:
             if name.what == "kind" and name.words[0] not in self.plurals:
                 found.setdefault((pluralize(name.text).lower(),), name)
+            elif name.what == "unit" and not self._stated_plural(name):
+                found.setdefault(name.words[:-1] + (name.words[-1] + "s",), name)
             elif name.what == "pattern":
                 found.setdefault(name.words[:-1] + (pluralize(name.words[-1]),), name)
         return found
+
+    def _stated_plural(self, unit):
+        return any(n.what == "unit plural" and n.owner == " ".join(unit.words) for n in self.names)
 
     def shared(self):
         """The names another file may say: all of them, or those "This chapter shares only" lists
@@ -922,10 +975,12 @@ def plan(source, old, new, folder=None, name=None, only=None, within=None, read=
         if definition.what in ONE_WORD and len(new_words) > 1 and len(old_words) == 1:
             raise RenameRefused(f'"{old_said}" is {WHAT[definition.what]}, and {WHAT[definition.what]} is named '
                                 f'with one word. "{new_text}" has {len(new_words)}.')
-    kind = next((n for n in definitions if n.what == "kind"), None)
-    with_plural = kind is not None and kind.words[0] not in reading.plurals and "name" in senses
-    old_plural = pluralize(kind.text) if with_plural else None
-    new_plural = pluralize(new_text) if with_plural else None
+    kind = next((n for n in definitions if n.what in ("kind", "unit")), None)
+    with_plural = kind is not None and "name" in senses and (
+        kind.words[0] not in reading.plurals if kind.what == "kind" else not reading._stated_plural(kind))
+    plural_of = (lambda text: text + "s") if kind is not None and kind.what == "unit" else pluralize
+    old_plural = plural_of(kind.text) if with_plural else None
+    new_plural = plural_of(new_text) if with_plural else None
 
     vocabulary = {}  # words -> (the Name, where it is from: None for this text)
     for words, found in reading.vocabulary().items():

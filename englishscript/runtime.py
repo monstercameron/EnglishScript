@@ -20,6 +20,7 @@ from .lexer import EnglishError
 from ._allowance import charged_since, forget_charges, put_back_charges, refund
 from ._intervals import Interval as _Interval
 from ._real import RealValue
+from ._step_changes import _same as _untouched
 
 
 @contextmanager
@@ -225,6 +226,10 @@ def named(world, slot):
         raise GoneName(slot) from None
 
 
+class NumberTooLong(Exception):
+    """A sampled case stored a number too long to go on with."""
+
+
 class Env:
     """A chain of variable tables. The root one holds the globals."""
 
@@ -245,6 +250,9 @@ class Env:
         raise GoneName(name)
 
     def set(self, name, value):
+        bits = self.world.number_bits
+        if bits is not None and isinstance(value, Fraction) and value.numerator.bit_length() + value.denominator.bit_length() > bits:
+            raise NumberTooLong
         env = self
         while env is not None:
             if name in env.vars:
@@ -297,6 +305,7 @@ class _HandlerFrame:
 
 class World:
     pairing = False
+    number_bits = None
 
     def __init__(self, out=print, ask=None, model=None, judge=None, judges=None, web=None, *,
                  err=None, cli_args=(), blocked_env=(), seed=None, testing=False):
@@ -339,6 +348,9 @@ class World:
         self.settlers = []  # [(Line, run(world))]: each "Whenever everything has settled", once reached
         self.keepers = []  # [(Line, keep(world) -> [what changed])]: each "Keep" sentence, once reached
         self.on_step = []
+        self.scripts = {}
+        self.observations = []
+        self.questions_asked = {}
         self.changed = False  # has the turn being carried out changed anything?
         self.settling = False  # is a settled block being carried out?
         self.rules = {}
@@ -409,6 +421,10 @@ class World:
         self.location_committed = {}
         self.location_try_stacks = {}
         self.location_try_seq = 0
+
+    def asked_about(self, channel, what):
+        counts = self.questions_asked.setdefault(channel, {})
+        counts[what] = counts.get(what, 0) + 1
 
     def active_handler(self, ability):
         stack = self.handler_stacks.get(ability)
@@ -1256,6 +1272,12 @@ class World:
         except RecursionError:
             restore()
             raise EnglishError("This program nests more deeply than I can follow.", stage="run", teach="depth") from None
+        except EnglishError as error:
+            restore()
+            from ._undecided import at_event
+            with no_digit_limit(), using_currencies(getattr(self, "currencies", None)):
+                if not at_event(self, error):
+                    raise
         except BaseException:
             restore()
             raise
@@ -1403,7 +1425,7 @@ class HeldChanges:
             try:
                 if new - old == self.adds[key]:
                     return ("add", self.adds[key])
-            except TypeError:
+            except (TypeError, EnglishError):
                 pass
         self.sets.add(key)
         return ("set", new)
@@ -1416,7 +1438,7 @@ class HeldChanges:
             known.add(id(thing))
             for name, value in thing.fields.items():
                 old = fields.get(name)
-                if value is not old and value != old:
+                if not _untouched(value, old):
                     changes.append(("field", thing, name) + self.change((thing, name), old, value))
             if thing.marks != marks:
                 changes.append(("marks", thing, thing.marks - marks, marks - thing.marks))
@@ -1426,7 +1448,7 @@ class HeldChanges:
             changes += [("new", thing) for thing in items if id(thing) not in known]
         for slot, value in world.globals.vars.items():
             old = self.vars.get(slot)
-            if slot not in self.vars or (value is not old and value != old):
+            if slot not in self.vars or not _untouched(value, old):
                 changes.append(("var", slot) + self.change(("var", slot), old, value))
         for name, entries in world.confirmed_caches.items():
             old_entries = self.confirmed_caches.get(name)

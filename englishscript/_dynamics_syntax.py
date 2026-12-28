@@ -359,11 +359,13 @@ def _define_continuous(compiler, s):
         saved_scope = compiler.scope
         effects = Effects(subject_scope)
         compiler.scope = subject_scope
+        saved_reaction, compiler.current_reaction_effects = compiler.current_reaction_effects, effects
         try:
             with compiler.recording(effects):
                 rhs = compiler.expr(cs)
         finally:
-            compiler.scope = saved_scope
+            compiler.scope, compiler.current_reaction_effects = saved_scope, saved_reaction
+        compiler.__dict__.setdefault("dynamics_rates", {}).setdefault(kind.name, []).append(effects)
         compiler.end(cs)
         compiler.need(cs, rhs)
         if (effects.direct_effects or effects.direct_waits is not None
@@ -809,6 +811,8 @@ def _compile_simulate(compiler, s):
     compiler.end(s)
 
     _simulations(compiler).append((kind.name, model, s.line))
+    for rate in compiler.__dict__.get("dynamics_rates", {}).get(model.kind_name, ()):
+        compiler.note_use(rate)
     writer_kinds = tuple(compiler.kinds[name] for name in compiler.ancestors(kind.name) if name in compiler.kinds)
     for fname in model.state_fields:
         if compiler.structured:

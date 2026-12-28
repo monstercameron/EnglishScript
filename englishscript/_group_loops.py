@@ -85,11 +85,26 @@ def _types(source):
                     fields[kind, _name(prop["field"])] = _name(prop["type"])
         list_var = re.fullmatch(
             r"Let (?P<name>[a-z][a-z ]*?) (?:\(list of (?P<typed>[a-z][a-z ]*)\) )?be "
-            r"(?:an? empty list of|a list of) (?P<kind>[a-z][a-z ]*)\.", line.strip(), re.I,
+            r"(?:an? empty list of|a list of|all) (?P<kind>[a-z][a-z ]*)\.", line.strip(), re.I,
         )
         if list_var:
             variables[_name(list_var["name"])] = _name(list_var["typed"] or list_var["kind"])
+        for role in re.finditer(r"\b(?:a|an|the|some) (?P<name>[a-z][a-z ]*?) \(list of (?P<kind>[a-z][a-z ]*)\)",
+                                line, re.I):
+            variables[_name(role["name"])] = _name(role["kind"])
     return kinds, fields, variables
+
+
+def _declares_private(source, kind, field):
+    declared = re.compile(rf"(?:A|An) {re.escape(kind)}(?: \(plural [a-z][a-z ]*\))? (?:also )?(?:has|is a record with) "
+                          r"(?P<properties>.+)\.", re.I)
+    for line in source.splitlines():
+        match = declared.fullmatch(line.strip())
+        for part in _split_fields(match["properties"]) if match else ():
+            if re.fullmatch(rf"(?:(?:a|an|some) )?(?:private|confidential) (?:historical )?{re.escape(field)} "
+                            r"\([^()]+\)", part, re.I):
+                return True
+    return False
 
 
 def _source_kind(expression, kinds, variables):
@@ -174,6 +189,13 @@ def lower(source: str, declarations: str = "", group_witnesses=None, namespace: 
         field = re.sub(r"^(?:the|a|an)\s+", "", match.group("field").strip(), flags=re.IGNORECASE)
         item_kind = _source_kind(source_expr, kinds, variables)
         key_type = fields.get((item_kind, _name(field))) if item_kind else None
+        if item_kind and _declares_private(declarations or source, item_kind, _name(field)):
+            error = EnglishError(
+                f'Grouping by the private property "{field}" would reveal it: which group each {item_kind} is in '
+                f'shows its {field}.', hint="Group by a property that is not private.", teach="privacy",
+            )
+            error.sentence = source_text.strip()
+            raise error
         if key_type and (key_type.endswith(", if any") or not is_hashable_type(key_type)):
             raise EnglishError(
                 f'The grouping property "{field}" has type "{key_type}", which cannot be used as a group key.'
@@ -242,6 +264,13 @@ def lower(source: str, declarations: str = "", group_witnesses=None, namespace: 
             return _map_english(text, transform)
 
         lowered_body = [replace_group_refs(line) for line in body]
+        if item_kind is None:
+            error = EnglishError(
+                f'I can\'t tell what kind of thing "{source_expr}" holds, so I can\'t group it by {field}.',
+                hint='Group a list whose kind is written, such as "all patients".', teach="types",
+            )
+            error.sentence = source_text.strip()
+            raise error
         source_loop_header = f"{base}For each {record} in {values}:"
         group_loop_header = f"{base}For each {key} in the keys of {keys}:"
         source_prelude = [

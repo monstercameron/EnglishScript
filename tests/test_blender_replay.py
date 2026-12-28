@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from englishscript.__main__ import main
+from englishscript._replay import Reports
 from englishscript.compiler import compile_source
 from englishscript.lexer import EnglishError
 
@@ -222,7 +223,7 @@ Install double only when, replaying the last 10 calls:
   Let given be the total of the answers.
   Given is at least the old given.
 '''
-        with self.assertRaisesRegex(EnglishError, "a replay report that shows the answers"):
+        with self.assertRaisesRegex(EnglishError, "a replay report that shows each call"):
             compile_source(source)
 
 
@@ -329,6 +330,153 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("Refused; the version in use stays.", out)
         status, out, _ = self.report('Say "hello".\n')
         self.assertEqual((status, out), (1, 'No "Install ... only when, replaying ..." sentence was reached.\n'))
+
+
+FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures", "compare_schedulers.english")
+
+
+def schedulers(**bodies):
+    with open(FIXTURE, encoding="utf-8") as handle:
+        text = handle.read()
+    head, rest = text.split("A revision called light riders", 1)
+    tail = "Send Book from North.\n" + rest.split("Send Book from North.\n", 1)[1]
+    if bodies:
+        revisions = "".join(f"A revision called {name} for send:\n{body}\n" for name, body in bodies.items())
+        tail = tail.replace("heavy riders", next(iter(bodies)))
+    else:
+        revisions = "A revision called light riders" + rest.split("Send Book from North.\n", 1)[0]
+    return head + revisions + tail
+
+
+VAN = '''  Add 3 to the depot's van hour.
+  Set the parcel's wait to the depot's van hour.
+  Set the parcel's cost to $10.
+  If the parcel's wait is at most the parcel's deadline:
+    Set the parcel's status to "on time".
+  Otherwise:
+    Set the parcel's status to "late".
+'''
+BIKE = VAN.replace("van hour", "bike hour").replace("Add 3", "Add 2").replace("$10", "$3")
+
+
+def compared(source):
+    reports = Reports(compare=True)
+    world = compile_source(source).run(out=lambda text: None, reports=reports, testing=True)
+    return world, reports[0]
+
+
+def candidates(report):
+    return {entry["revision"]: entry for entry in report["candidates"]}
+
+
+class CompareTests(unittest.TestCase):
+    def command(self, *options):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = main([FIXTURE, *options])
+        return status, out.getvalue()
+
+    def test_a_better_average_cannot_hide_the_delivery_that_is_now_late(self):
+        status, out = self.command("--compare-revisions", "--json")
+        self.assertEqual(status, 0)
+        payload = json.loads(out)
+        self.assertEqual((payload["format"], payload["mode"], payload["evidence"]), (1, "compare", "empirical"))
+        self.assertEqual(len(payload["source_sha256"]), 64)
+        found = candidates(payload["replays"][0])
+        heavy = found["heavy riders"]
+        self.assertEqual(measured(heavy)["late count"], ("1", "1"))
+        self.assertEqual(measured(heavy)["average wait"], ("7.5", "6"))
+        self.assertIn("Sofa's status is late instead of on time", heavy["things"])
+        sofa = next(case for case in heavy["cases"] if case["given"]["parcel"] == "Sofa")
+        self.assertIn("Sofa's status becomes on time", sofa["current"]["changes"])
+        self.assertIn("Sofa's status becomes late", sofa["revision"]["changes"])
+        self.assertFalse(heavy["accepted"])
+        self.assertTrue(found["light riders"]["accepted"])
+        self.assertEqual((heavy["cases_changed"], heavy["calls_completed"]), (3, 4))
+
+    def test_comparing_installs_nothing(self):
+        source = schedulers() + '''Let current be the active revision of send.
+Say "{current} {Cake's status} {North's van hour} {North's bike hour}".
+'''
+        said = []
+        compile_source(source).run(out=said.append, reports=Reports(compare=True), testing=True)
+        self.assertEqual(said, ["1 late 12 0"])
+        status, out = self.command("--compare-revisions")
+        self.assertEqual(status, 0)
+        self.assertIn("Nothing was installed.", out)
+        self.assertNotIn("Accepted and installed.", out)
+
+    def test_replay_of_one_revision_also_names_each_call_that_differs(self):
+        status, out = self.command("--replay")
+        self.assertEqual(status, 1)
+        self.assertIn('fails: Every item in the late ones is in the old late ones.', out)
+        self.assertIn("call 3 (parcel Sofa, depot North):", out)
+
+    def test_the_order_of_the_versions_changes_nothing(self):
+        _, forward = compared(schedulers(one=BIKE, two=VAN))
+        _, backward = compared(schedulers(two=VAN, one=BIKE))
+        self.assertTrue(forward["same_in_either_order"])
+        self.assertTrue(forward["live_state_unchanged"])
+        for name in ("one", "two"):
+            first, second = dict(candidates(forward)[name]), dict(candidates(backward)[name])
+            del first["declared_line"], second["declared_line"]
+            self.assertEqual(first, second)
+
+    def test_a_change_taken_back_leaves_the_next_run_as_it_was(self):
+        wobble = "  Add 7 to the depot's van hour.\n  Subtract 7 from the depot's van hour.\n" + VAN
+        _, report = compared(schedulers(wobble=wobble, plain=VAN))
+        for name in ("wobble", "plain"):
+            self.assertEqual((candidates(report)[name]["cases_changed"], candidates(report)[name]["things"]), (0, []))
+
+    def test_a_version_that_cannot_finish_stays_in_the_results(self):
+        source = schedulers(riders=BIKE, plain=VAN).replace(
+            "Send Lamp from North.\n", "Subtract 3 from North's van hour.\nSend Lamp from North.\n")
+        _, report = compared(source)
+        riders = candidates(report)["riders"]
+        self.assertFalse(report["completed"])
+        self.assertFalse(riders["completed"])
+        self.assertFalse(riders["accepted"])
+        self.assertEqual(riders["calls_completed"], 1)
+        self.assertIn("before call 2 of 4", riders["problems"][0])
+        self.assertTrue(candidates(report)["plain"]["completed"])
+
+    def test_a_version_that_reaches_outside_stops_the_whole_experiment(self):
+        for sentence in ('Write "x" to the file "leak.txt".', 'Ask the model "How long?" and let n (number) be the reply.',
+                         'Say "sent".'):
+            with self.assertRaisesRegex(EnglishError, "no external effects"):
+                compile_source(schedulers(reaching=f"  {sentence}\n" + VAN))
+
+    def test_no_recorded_call_is_reported_not_passed(self):
+        source = schedulers()
+        for name in ("Book", "Lamp", "Sofa", "Cake"):
+            source = source.replace(f"Send {name} from North.\n", "")
+        _, report = compared(source)
+        self.assertFalse(report["completed"])
+        self.assertEqual(report["problems"], ["there is no recorded call to replay"])
+
+    def test_a_report_cannot_be_handed_forgettable_data(self):
+        source = '''Use structured English.
+A patient has a forgettable history (text, if any).
+There is a patient called Ann whose history is "asthma".
+To echo a word (text), giving (text):
+  This verb may be rewritten.
+  This verb produces no external effects.
+  This verb never fails.
+  The answer is the word.
+
+A revision called twice for echo:
+  The answer is "{the word}{the word}".
+
+Echo (Ann's history or else "none") and let first be the result.
+Install twice only when, replaying the last 10 calls:
+  The number of items in the answers is at least 1.
+'''
+        with self.assertRaisesRegex(EnglishError, "replay report that shows each call"):
+            compile_source(source)
+
+    def test_compare_takes_no_other_mode(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            main([FIXTURE, "--compare-revisions", "--test"])
 
 
 if __name__ == "__main__":

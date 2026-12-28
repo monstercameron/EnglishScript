@@ -28,6 +28,7 @@ from .compiler import (
     prove_source,
 )
 from ._contracts import actor_may_call, authority_rule_metadata, authority_rules_for
+from . import _choices, _undecided
 from . import _dynamics_syntax
 from ._role_views import confidential_shown
 from ._semantic_types import certificate_entries
@@ -49,7 +50,7 @@ from ._questions import (
 )
 from ._intent import goal_questions, review_notes
 from ._memory import (compare_pinned_examples, incident_changes, original_behavior, replay, replay_incident,
-                      replay_safety_reason, separate_rule_metadata)
+                      read_with_reasons, reasons_in, replay_safety_reason, separate_rule_metadata)
 from .imports import import_parts
 from .lexer import EnglishError, chapter_of, read_source
 from ._walk import walk as walk_nodes, walk_statements
@@ -106,6 +107,7 @@ from .prover import (
 from .runtime import (
     ESSet,
     Env,
+    NumberTooLong,
     RecordValue,
     TaggedValue,
     Thing,
@@ -129,6 +131,8 @@ class GuaranteeCertificate:
     panels: list[dict]
     concepts: list[dict] = field(default_factory=list)
     guided_finds: list[dict] = field(default_factory=list)
+    choices: list[dict] = field(default_factory=list)
+    open_questions: list[dict] = field(default_factory=list)
 
 
 def _parse_guided_call_cap(line):
@@ -218,7 +222,7 @@ def _guided_find_records(compiler, parsed_lines, display_file):
                 ch_text = compiler.chapter_text(Path(ch_key))
             except OSError:
                 continue
-        _collect_guided_finds_in_lines(read_source(ch_text, unit=unit), display_file, records, seen)
+        _collect_guided_finds_in_lines(read_with_reasons(ch_text, unit)[0], display_file, records, seen)
     return records
 
 
@@ -496,8 +500,8 @@ def _discover_chapter_sources(lines, base_folder, main_folder, visited, collecte
                                 if main_folder is not None
                                 else path.name
                             )
-                            ch_lines = read_source(text)
-                            collected.append((rel, ch_lines))
+                            ch_lines, _ = read_with_reasons(text)
+                            collected.append((rel, text))
                             _discover_chapter_sources(ch_lines, path.parent, main_folder, visited, collected)
         if line.children:
             _discover_chapter_sources(line.children, base_folder, main_folder, visited, collected)
@@ -514,17 +518,19 @@ def _pin_project(source, folder, name, compiler):
             for file, data in sorted(files.items())]
 
 
-def _pin_lines(lines, chunks):
+def _pin_text(text, chunks):
     from ._sections import spellings
 
+    lines, said = read_with_reasons(text)
     _serialize_lines(lines, chunks)
     chunks += [f"SPELLED:{word}" for line in lines for word in spellings(line)]
+    chunks += reasons_in(lines, said)
+    return lines
 
 
 def compute_ast_sha256(source, *, folder=None, name=None, program=None) -> str:
-    main_lines = read_source(source)
     chunks = ["FILE:<main>"]
-    _pin_lines(main_lines, chunks)
+    main_lines = _pin_text(source, chunks)
     compiler = getattr(program, "compiler", program) if program is not None else None
     if compiler is not None and hasattr(compiler, "chapters"):
         seen_paths = set()
@@ -555,9 +561,8 @@ def compute_ast_sha256(source, *, folder=None, name=None, program=None) -> str:
                     ch_text = compiler.chapter_text(Path(key))
                 except OSError:
                     continue
-            ch_lines = read_source(ch_text)
             chunks.append(f"FILE:{label}")
-            _pin_lines(ch_lines, chunks)
+            _pin_text(ch_text, chunks)
     else:
         base_folder = Path(folder) if folder is not None else None
         visited = set()
@@ -565,9 +570,9 @@ def compute_ast_sha256(source, *, folder=None, name=None, program=None) -> str:
             visited.add(os.path.normcase(os.path.abspath(base_folder / Path(name).name)))
         collected = []
         _discover_chapter_sources(main_lines, base_folder, base_folder, visited, collected)
-        for label, ch_lines in collected:
+        for label, ch_text in collected:
             chunks.append(f"FILE:{label}")
-            _pin_lines(ch_lines, chunks)
+            _pin_text(ch_text, chunks)
     chunks += _pin_project(source, folder, name, compiler if hasattr(compiler, "chapters") else None)
     payload = "\n".join(chunks).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
@@ -934,7 +939,7 @@ def build_certificate(
     for sym_body, _ in getattr(compiler, "settled_sym", ()):
         walk_statements(sym_body, record_step)
 
-    parsed_lines = read_source(source, unit=compiler.main)
+    parsed_lines, _ = read_with_reasons(source, compiler.main)
     _scan_lines_for_empirical(parsed_lines, display_file, empirical, seen_emp, compiler.procs)
     for _, note, line in review_notes(compiler):
         empirical.append({
@@ -1107,6 +1112,8 @@ def build_certificate(
         panels=panels,
         concepts=cert_concepts,
         guided_finds=cert_guided_finds,
+        choices=_choices.made(compiler),
+        open_questions=_undecided.still_open(compiler),
     )
 
 
@@ -1123,6 +1130,10 @@ def render_certificate(cert: GuaranteeCertificate, *, fmt: str = "markdown") -> 
             "concepts": cert.concepts,
             "guided_finds": cert.guided_finds,
         }
+        if cert.choices:
+            payload["choices"] = cert.choices
+        if cert.open_questions:
+            payload["open_questions"] = cert.open_questions
         return json.dumps(payload, indent=2, ensure_ascii=False)
     if fmt != "markdown":
         raise EnglishError("Choose one of: markdown, json.", teach="sentence_form")
@@ -1208,6 +1219,16 @@ def render_certificate(cert: GuaranteeCertificate, *, fmt: str = "markdown") -> 
         for item in cert.empirical:
             loc = f"line {item['line']}" if item.get("line") is not None else "program"
             out.append(f"- [{item.get('category', 'empirical')}] ({loc}) {item.get('claim', '')} — {item.get('detail', '')}")
+
+    if cert.choices:
+        out.extend(["", "## Choices Made On Purpose", "", "These are decisions, not guarantees.", ""])
+        for item in cert.choices:
+            out.append(f"- ({item['file']}, line {item['line']}) {item['sentence']}")
+
+    if cert.open_questions:
+        out.extend(["", "## Open Questions", ""])
+        for item in cert.open_questions:
+            out.append(f"- ({item['file']}, line {item['line']}) It is undecided whether {item['question']}.")
 
     out.extend(["", "## Declassification Ledger", ""])
     if not cert.declassifications:
@@ -1474,9 +1495,9 @@ def _private_name_tokens(compiler):
         for pname, prop in K.props.every():
             if getattr(prop, "protected", False):
                 names.add(pname.lower())
-    for bname, binding in compiler.globals.names.items():
+    for binding in compiler.globals.names.values():
         if getattr(binding, "protected", False):
-            names.add(bname.lower())
+            names.add(binding.name.lower())
     return names
 
 
@@ -2299,7 +2320,7 @@ def _describe_model(source, folder=None, name=None, actor=None, eval_summary=Non
             "guarantee_tier": tier,
         })
 
-    main_lines = read_source(source, unit=compiler.main)
+    main_lines, _ = read_with_reasons(source, compiler.main)
     all_spending_scopes.extend(_collect_spending_scopes(
         main_lines,
         compiler,
@@ -2324,7 +2345,7 @@ def _describe_model(source, folder=None, name=None, actor=None, eval_summary=Non
             except OSError:
                 continue
         all_spending_scopes.extend(_collect_spending_scopes(
-            read_source(ch_text, unit=unit),
+            read_with_reasons(ch_text, unit)[0],
             compiler,
             owner_kind="program",
             owner=getattr(unit, "file", None) or getattr(unit, "name", None),
@@ -3063,6 +3084,18 @@ def _accepts_more(old_v, new_v, old_w, new_w):
 
 
 def _symbolic_compare_workouts(old_compiler, new_compiler, old_w, new_w):
+    """Follow both versions' steps. A difference counts only where each version is seen to agree with itself."""
+    found = _follow_both(old_compiler, new_compiler, old_w, new_w)
+    if found is None or found["status"] != "changed":
+        return found
+    for compiler, workout in ((old_compiler, old_w), (new_compiler, new_w)):
+        itself = _follow_both(compiler, compiler, workout, workout)
+        if itself is None or itself["status"] == "changed":
+            return None
+    return found
+
+
+def _follow_both(old_compiler, new_compiler, old_w, new_w):
     if old_w.asks or new_w.asks:
         return None
     if not old_w.sym_body or not new_w.sym_body:
@@ -3307,6 +3340,7 @@ def _sample_value(compiler, type_, rng, depth=0):
 
 SAMPLE_STEPS = 10_000
 SAMPLE_STOPS = 100
+SAMPLE_BITS = 10_000
 
 
 class _Stopped(str):
@@ -3320,6 +3354,7 @@ def _eval_workout_concrete(world, workout, arg_map):
     strand = world.strands.current if world.strands is not None else None
     meter = world if strand is None else strand
     before, meter.revision_fuel = meter.revision_fuel, SAMPLE_STEPS
+    bits, world.number_bits = world.number_bits, SAMPLE_BITS
     try:
         for predicate, _text in getattr(workout, "pre_fns", ()):
             if not predicate(frame):
@@ -3335,8 +3370,11 @@ def _eval_workout_concrete(world, workout, arg_map):
         return False, err.message
     except RecursionError:
         return False, _Stopped("stopped: its calls nest too deeply")
+    except NumberTooLong:
+        return False, _Stopped(f"stopped when a number passed {SAMPLE_BITS:,} bits")
     finally:
         meter.revision_fuel = before
+        world.number_bits = bits
     return False, "finished without an answer"
 
 
@@ -3407,6 +3445,7 @@ def _empirical_compare_workouts(old_compiler, new_compiler, old_w, new_w, sample
                  if valid_runs else
                  f"No sampled case produced a result in either version across {attempt_index} tests; no comparison was possible.")
                 + (f" {stopped} {'case was' if stopped == 1 else 'cases were'} not compared ({first_stop})." if stopped else "")
+                + (f" Sampling ended early, after {stopped} of those." if stopped >= SAMPLE_STOPS else "")
                 + (f" In {other_messages} of them both versions stopped, with different messages." if other_messages else ""),
     }
 
@@ -4180,6 +4219,9 @@ def analyze_questions(source, *, folder=None, name=None, critic_model=None) -> l
     questions.extend(web_mutation_questions(compiler, parsed_lines, display_file))
     questions.extend(time_limit_questions(compiler, parsed_lines, display_file))
     add_source_evidence(questions, parsed_lines, display_file)
+    if getattr(compiler, "undecided", None) is not None:
+        from ._question_cases import open_question_reports
+        questions.extend(open_question_reports(source, folder, name, compiler))
 
     if critic_model is not None:
         if not callable(critic_model):

@@ -138,9 +138,11 @@ class PassedVerbs:
             self._add_edge(version, self.version(callee, line, given), tags, line)
         version.called_workouts = list(proc.called_workouts)
         unknown = None
+        version.all_performs_known = True
         for perform in proc.unknown_performs:
             verbs = self._verbs_of(perform.given, given)
             if verbs is None:
+                version.all_performs_known = False
                 if not perform.bounded:
                     unknown = unknown or perform
                 continue

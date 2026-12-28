@@ -61,7 +61,7 @@ REFERENCE = "https://monstercameron.github.io/EnglishScript/reference.html"
 
 # JSON-RPC and LSP error codes.
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INTERNAL_ERROR = -32700, -32600, -32601, -32603
-NOT_INITIALIZED, REQUEST_FAILED = -32002, -32803
+NOT_INITIALIZED, REQUEST_FAILED, CONTENT_MODIFIED = -32002, -32803, -32801
 
 
 class Refused(Exception):
@@ -193,6 +193,7 @@ class Document:
         self.text = Text(text)
         self.path = path_of(uri)
         self.problems = None  # the linter's problems, as dicts, once asked for
+        self.later = {}  # id of a problem in `problems` -> the later errors it may cause
         self.notes = None  # {line number: [how it was read]}; None until asked for, False if they can't be had
         self.program = None  # (rename.Reading of the text, the chapters and libraries it uses), once asked for
 
@@ -291,13 +292,15 @@ _PLACEHOLDER = re.compile(r"\$\{\d+:((?:[^}\\]|\\.)*)\}|\$\{\d+\}|\$\d+")
 
 # Completion item kinds and symbol kinds of the protocol, for each sort of name.
 ITEM_KIND = {"kind": 7, "plural": 7, "property": 10, "adjective": 20, "thing": 21, "verb": 2, "value": 3,
-             "variable": 6, "role": 6, "loop": 6, "choices": 13, "choice": 20, "table": 6, "scale": 13}
+             "variable": 6, "role": 6, "loop": 6, "choices": 13, "choice": 20, "table": 6, "scale": 13,
+             "unit": 11, "unit plural": 11, "measure": 11, "concept": 14, "calculation": 3}
 SNIPPET = 15
 EDITOR_SECONDS = 3.0
 WHAT_KIND = {"plural of a kind": "plural", "worked-out property": "value", "worked-out value": "value",
              "set of choices": "choices"}
 SYMBOL_KIND = {"kind": 5, "property": 7, "adjective": 17, "thing": 19, "verb": 6, "value": 12, "variable": 13,
-               "reaction": 24, "choices": 10, "choice": 22, "table": 23, "scale": 10}
+               "reaction": 24, "choices": 10, "choice": 22, "table": 23, "scale": 10,
+               "unit": 14, "measure": 26, "concept": 14, "calculation": 12}
 
 
 def heading(category):
@@ -375,6 +378,7 @@ class Server:
         self.documents = {}
         self.client = {}  # the editor's capabilities
         self.checked_completion = False
+        self.workspace = None
         self.initialized = False
         self.shut_down = False
         self.exit_code = None  # set by "exit": the loop then stops
@@ -390,6 +394,10 @@ class Server:
             "textDocument/prepareRename": self.prepare_rename,
             "textDocument/rename": self.rename,
             "textDocument/formatting": self.formatting,
+            "englishscript/doctor": self.doctor,
+            "englishscript/help": self.task_help,
+            "englishscript/newProject": self.new_project,
+            "englishscript/groupedProblems": self.grouped_problems,
         }
         self.notifications = {
             "initialized": lambda params: None,
@@ -470,6 +478,9 @@ class Server:
         self.client = params.get("capabilities") or {}
         options = params.get("initializationOptions")
         self.checked_completion = isinstance(options, dict) and options.get("checkedCompletion") is True
+        folders = params.get("workspaceFolders") or []
+        root = folders[0].get("uri") if folders and isinstance(folders[0], dict) else params.get("rootUri")
+        self.workspace = path_of(root) if root else None
         self.initialized = True
         info = {"name": "englishscript"}
         version = getattr(sys.modules.get("englishscript"), "__version__", None)
@@ -486,6 +497,8 @@ class Server:
                 "definitionProvider": True,
                 "renameProvider": {"prepareProvider": True},
                 "documentFormattingProvider": True,
+                "experimental": {"englishscriptDoctor": True, "englishscriptHelp": True,
+                                 "englishscriptNewProject": True},
             },
             "serverInfo": info,
         }
@@ -496,6 +509,56 @@ class Server:
 
     def exit(self, params):
         self.exit_code = 0 if self.shut_down else 1
+
+    def doctor(self, params):
+        """What `python -m englishscript doctor` reports, seen from the editor, and how an imported report differs."""
+        from . import _doctor
+        doc = self.document(params)
+        named = params.get("path") if isinstance(params, dict) else None
+        other = params.get("report") if isinstance(params, dict) else None
+        target = Path(named) if isinstance(named, str) else doc.path if doc is not None else None
+        root = _doctor.root_of(other)
+        if target is None and root is not None and self.workspace is not None:
+            inside = Path(os.path.realpath(root)).is_relative_to(os.path.realpath(self.workspace))
+            target = Path(root) if inside else None
+        target = target or self.workspace
+        if target is None:
+            raise Refused(REQUEST_FAILED, "Open a folder or a file first, or name a path.")
+        report = _doctor.diagnose(target, self.open_text)
+        report["workspace_root"] = _doctor.shareable(str(self.workspace)) if self.workspace is not None else None
+        if other is not None:
+            try:
+                report["mismatches"] = _doctor.shareable(_doctor.mismatches(report, other))
+            except ValueError as error:
+                raise Refused(REQUEST_FAILED, str(error)) from None
+        return report
+
+    def task_help(self, params):
+        """What `python -m englishscript help` finds for a task, for the file or project in view."""
+        from . import _task_help
+        doc = self.document(params)
+        path = params.get("path") if isinstance(params.get("path"), str) else doc.path if doc is not None else None
+        try:
+            return _task_help.search(str(params.get("query", "")), path, self.open_text)
+        except (_task_help.HelpError, OSError) as error:
+            raise Refused(REQUEST_FAILED, str(error)) from None
+
+    def new_project(self, params):
+        """Create, or only preview, a starter project inside the open folder, and say where to edit first."""
+        from . import _starter
+        if self.workspace is None:
+            raise Refused(REQUEST_FAILED, "Open a folder first.")
+        try:
+            made = _starter.create(str(params.get("folder", "")), str(params.get("example", "minimal")),
+                                   params.get("preview") is not False, self.workspace)
+        except (_starter.StarterError, OSError) as error:
+            raise Refused(REQUEST_FAILED, str(error)) from None
+        for key in ("first_edit", "test"):
+            place = made[key]
+            spot = {"line": place["line"] - 1, "character": 0}
+            made[key] = {**place, "location": {"uri": (Path(made["folder"]) / place["path"]).as_uri(),
+                                               "range": {"start": spot, "end": spot}}}
+        return made
 
     # Documents --------------------------------------------------------------
 
@@ -594,6 +657,8 @@ class Server:
                 for entry in notes or []:
                     doc.notes.setdefault(entry[0], []).append(str(entry[1]))
             doc.problems = [as_dict(problem) for problem in found]
+            doc.later = {id(kept): problem.later for kept, problem in zip(doc.problems, found)
+                         if getattr(problem, "later", None)}
         except Exception as error:  # noqa: BLE001 - the compiler may be half-written; say so and carry on
             self.log("englishscript server: the linter failed:\n" + traceback.format_exc())
             doc.notes = False
@@ -697,7 +762,34 @@ class Server:
             found["code"] = f"section {problem['see']}"
         if link:
             found["codeDescription"] = {"href": link}
+        later = doc.later.get(id(problem), ())
+        if later and self.supports("textDocument", "publishDiagnostics", "relatedInformation") is True:
+            found["relatedInformation"] = [
+                {"location": {"uri": doc.uri, "range": text.range(line - 1, col or 0, (col or 0) + width)},
+                 "message": f"This may come from line {number + 1}: {message}"}
+                for line, col, width, message in later]
         return found
+
+    def current(self, params):
+        """The open document a request names. One about an earlier version of it is refused."""
+        doc = self.document(params)
+        if doc is None:
+            raise Refused(REQUEST_FAILED, "That file is not open.")
+        version = params["textDocument"].get("version")
+        if version is not None and version != doc.version:
+            raise Refused(CONTENT_MODIFIED, "The file has changed since this was asked.")
+        return doc
+
+    def grouped_problems(self, params):
+        """The problems under the sentences they may come from, each certain correction with its preview."""
+        from ._diagnosis import PREVIEW_SECONDS, add_previews, group
+        doc = self.current(params)
+        source = doc.text.text
+        report = group(source, doc.folder, doc.name, self.open_text)
+        if params.get("previews", True):
+            add_previews(report, source, doc.folder, doc.name, self.open_text,
+                         min(PREVIEW_SECONDS, float(params.get("seconds", EDITOR_SECONDS))))
+        return {**report, "documentVersion": doc.version}
 
     # Quick fixes ------------------------------------------------------------
 

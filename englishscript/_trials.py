@@ -8,17 +8,18 @@ import signal
 import threading
 import time
 
-from . import _layer_forms, _structured, lexer
+from . import _layer_forms, _structured
 from ._defer import lower_lines
+from ._listening import PROBE, Heard, listen, plant
 from .compiler import Compiler, no_digit_limit
 from .lexer import EnglishError
 from .linter import _table
 
-PROBE = "qzxprobe"
 STAND_IN = 'Say "".'
 WAIT = 30.0
-_READ_AHEAD = {"a", "an", "to", "use", "from", "whenever", "keep", "this", "at", "inside", "when",
-               "englishscript", "provably", "no"}
+_ORDINARY = {"say", "set", "add", "subtract", "multiply", "divide", "let", "if", "for", "repeat", "while", "try",
+             "stop", "skip", "end", "now", "remove", "ask", "write", "fail", "the", "there", "wait", "send", "perform"}
+_JOINS_THE_ONE_BEFORE = ("if that fails", "if none ")
 
 
 def _indent(text):
@@ -49,65 +50,6 @@ def with_sentence(source, line, lines, skipped=()):
         if children and _indent(children[0]) > _indent(body[0]):
             body = body[:1]
     return "\n".join(old[:at] + body + old[at + 1:])
-
-
-class Heard:
-    def __init__(self):
-        self.words = {}
-        self.marks = {}
-        self.named = set()
-        self.clock = 0
-
-    def add(self, table, value):
-        self.clock += 1
-        table[value] = self.clock
-
-
-class _Asked(str):
-    heard = None
-
-    def __eq__(self, other):
-        if isinstance(other, str) and other.isalpha() and other != PROBE:
-            self.heard.add(self.heard.words, other.lower())
-        return str.__eq__(self, other)
-
-    def __ne__(self, other):
-        return not self.__eq__(other)
-
-    __hash__ = str.__hash__
-
-    def lower(self):
-        return self
-
-
-class _ProbeToken(lexer.Token):
-    heard = None
-
-    @property
-    def low(self):
-        asked = _Asked(PROBE)
-        asked.heard = self.heard
-        return asked
-
-    def is_word(self, *words):
-        for word in words:
-            self.heard.add(self.heard.words, word)
-        return False
-
-    def is_punct(self, *marks):
-        for mark in marks:
-            self.heard.add(self.heard.marks, mark)
-        return False
-
-
-def _plant(rows, heard):
-    for row in rows:
-        for index, token in enumerate(row.tokens):
-            if token.kind == "WORD" and token.text == PROBE:
-                planted = _ProbeToken("WORD", PROBE, token.col)
-                planted.heard = heard
-                row.tokens[index] = planted
-        _plant(row.children, heard)
 
 
 def _names(compiler):
@@ -147,27 +89,23 @@ class Recompile:
 
     def trial(self, lines, probe=False):
         self.trials += 1
-        heard = Heard() if probe else None
+        source = with_sentence(self.source, self.line, lines, self.skipped)
+        if probe:
+            heard, error, compiler = listen(source, self.folder, self.name, self.read)
+            return _with_heard(_outcome(error), heard, _names(compiler) if compiler is not None else [])
         compiler = None
-        outcome = _outcome()
         try:
             with no_digit_limit():
                 compiler = Compiler(self.folder, self.name, self.read)
-                rows = compiler.read_main(with_sentence(self.source, self.line, lines, self.skipped))
-                if probe:
-                    _plant(rows, heard)
-                steps = compiler.program(rows)
-            if not probe:
-                _finish(compiler, steps)
+                steps = compiler.program(compiler.read_main(source))
+            _finish(compiler, steps)
         except EnglishError as error:
-            outcome = _outcome(error)
+            return _outcome(error)
         except RecursionError:
-            outcome = _outcome(EnglishError("This program nests more deeply than I can follow."))
+            return _outcome(EnglishError("This program nests more deeply than I can follow."))
         except Exception as error:
-            outcome = _outcome(EnglishError(str(error) or type(error).__name__))
-        if probe:
-            return _with_heard(outcome, heard, _names(compiler) if compiler is not None else [])
-        return outcome
+            return _outcome(EnglishError(str(error) or type(error).__name__))
+        return _outcome()
 
     def session(self, search):
         return search(self)
@@ -227,6 +165,7 @@ class Checkpoint(Recompile):
                         return original(rows, index)
                     self.reached = True
                     self.names = _names(compiler)
+                    self.verbs = {entry["name"].split()[0].lower() for entry in self.names if entry["what"] == "verb"}
                     self.math = row.math_symbols
                     gc.freeze()
                     try:
@@ -290,20 +229,21 @@ class Checkpoint(Recompile):
         return found[::-1]
 
     def unseen(self, lines):
-        """Would the passes that run before the saved state have treated this sentence as the stand-in?"""
+        """Would the passes that run before the saved state have treated this sentence as the stand-in?
+
+        Only an ordinary sentence qualifies: one of the usual statements, or one of the program's verbs.
+        Definitions, promises, "Otherwise" and the rest are read earlier, so they are compiled in full."""
         text = lines[0].strip()
-        words = re.findall(r"[^\W\d_]+", text.lower())
+        low = text.lower()
+        words = re.findall(r"[^\W\d_]+", low)
         first = words[0] if words else ""
-        if not _indent(lines[0]) and first in _READ_AHEAD:
+        if first not in _ORDINARY and first not in self.verbs or low.startswith(_JOINS_THE_ONE_BEFORE):
             return False
-        if not _indent(lines[0]) and len(lines) > 1 and "judge" in text.lower():
+        if not _indent(lines[0]) and (len(lines) > 1 and "judge" in low or "because" in low):
             return False
-        if first == "show" and any(row.lstrip().lower().startswith("at ") for row in self.ancestors()):
+        if "only one of the" in low or "single-use" in low or "consuming" in low or "depend" in low:
             return False
-        if (first in ("expect", "require", "defer") or "only one of the" in text or "single-use" in text
-                or "consuming" in text or "because" in text.lower() and not _indent(lines[0])):
-            return False
-        if text.endswith(("these lines:", "with their positions:", "must never:", "requires:")):
+        if low.endswith(("these lines:", "with their positions:", "must never:", "requires:")):
             return False
         if _layer_forms._QUEUE.search(text) or first == "if" and _structured.SHORT_EXIT.fullmatch(text):
             return False
@@ -333,7 +273,7 @@ class Checkpoint(Recompile):
         if new is None:
             self.report(child, None)
         if child.probe:
-            _plant([new], heard)
+            plant([new], heard)
 
         def adopt(line):
             line.unit = row.unit

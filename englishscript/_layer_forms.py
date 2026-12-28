@@ -7,7 +7,7 @@ verb or name the program declares keeps its own sentences.
 import re
 
 from . import (
-    _effect_bounds, _expect_forms, _finish_with, _outline, _position_forms, _queue_forms,
+    _effect_bounds, _expect_forms, _finish_with, _giving_forms, _outline, _position_forms, _queue_forms,
     _return_checks, _structured, _tally_forms,
 )
 from .lexer import EnglishError, read_source
@@ -151,6 +151,8 @@ class Expansion:
                 continue
             if self.tallies and "tally of " in line.text:
                 line = _tally_forms.with_map_types(line)
+            if ", giving the " in line.text:
+                line = _giving_forms.call(line)
             texts = None
             if top:
                 texts = self.declaration_forms(line)
@@ -176,4 +178,6 @@ class Expansion:
             if line.children:
                 line.children = self.expand(line.children, False)
             result.append(line)
+        if top:
+            return [_giving_forms.block(line) if ", giving a " in line.text else line for line in result]
         return result

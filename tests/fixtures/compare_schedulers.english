@@ -1,0 +1,68 @@
+A depot has a van hour (number) and a bike hour (number).
+A depot's van hour is never less than 0.
+A depot's bike hour is never less than 0.
+A parcel has a weight (number), a deadline (number), a wait (number), a cost (money) and a status (text).
+A parcel's cost is never less than $0.
+There is a depot called North whose van hour is 0 and whose bike hour is 0.
+There is a parcel called Book whose weight is 1, whose deadline is 5, whose wait is 0, whose cost is $0 and whose status is "waiting".
+There is a parcel called Lamp whose weight is 3, whose deadline is 8, whose wait is 0, whose cost is $0 and whose status is "waiting".
+There is a parcel called Sofa whose weight is 40, whose deadline is 9, whose wait is 0, whose cost is $0 and whose status is "waiting".
+There is a parcel called Cake whose weight is 2, whose deadline is 8, whose wait is 0, whose cost is $0 and whose status is "waiting".
+
+To send a parcel (parcel) from a depot (depot):
+  This verb may be rewritten.
+  This verb changes only the parcel's wait, the parcel's cost, the parcel's status, the depot's van hour and the depot's bike hour.
+  This verb produces no external effects.
+  This verb never fails.
+  By the end, the parcel's cost is at least $0.
+  Add 3 to the depot's van hour.
+  Set the parcel's wait to the depot's van hour.
+  Set the parcel's cost to $10.
+  If the parcel's wait is at most the parcel's deadline:
+    Set the parcel's status to "on time".
+  Otherwise:
+    Set the parcel's status to "late".
+
+A revision called light riders for send:
+  If the parcel's weight is at most 2:
+    Add 2 to the depot's bike hour.
+    Set the parcel's wait to the depot's bike hour.
+    Set the parcel's cost to $3.
+  Otherwise:
+    Add 3 to the depot's van hour.
+    Set the parcel's wait to the depot's van hour.
+    Set the parcel's cost to $10.
+  If the parcel's wait is at most the parcel's deadline:
+    Set the parcel's status to "on time".
+  Otherwise:
+    Set the parcel's status to "late".
+
+A revision called heavy riders for send:
+  If the parcel's weight is at least 3:
+    Add 5 to the depot's bike hour.
+    Set the parcel's wait to the depot's bike hour.
+    Set the parcel's cost to $3.
+  Otherwise:
+    Add 3 to the depot's van hour.
+    Set the parcel's wait to the depot's van hour.
+    Set the parcel's cost to $10.
+  If the parcel's wait is at most the parcel's deadline:
+    Set the parcel's status to "on time".
+  Otherwise:
+    Set the parcel's status to "late".
+
+Send Book from North.
+Send Lamp from North.
+Send Sofa from North.
+Send Cake from North.
+
+Install heavy riders only when, replaying the last 1,000 calls:
+  Let the late count be the number of parcels whose status is "late".
+  Let the cost be the total cost of all parcels.
+  Let the average wait be the average of the list of parcel's wait for each parcel in all parcels or else 0.
+  Let the late ones be the list of parcel's name for each parcel in all parcels where parcel's status is "late".
+  No promise is broken.
+  Every item in the late ones is in the old late ones.
+  The late count is at most the old late count.
+  The cost is at most the old cost.
+  The average wait is less than the old average wait.

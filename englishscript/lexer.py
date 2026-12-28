@@ -69,6 +69,8 @@ RULES = {
     "otherwise": ("layout", '"Otherwise" comes straight after an "If" block, at the same indent as the "If".', "8.1"),
     "try": ("layout", 'A "Try:" block is followed straight away by an "If that fails:" block, at the same indent.', "8.5"),
     "shares_first": ("layout", '"This chapter shares ..." is the first sentence of its file.', "9.6"),
+    "chosen": ("layout", "A sentence that settles a choice on purpose may not contradict a rule.", "8.7"),
+    "undecided": ("layout", 'An undecided question is asked by its own words, as the whole condition of an "If".', "8.7"),
     # Vocabulary
     "unknown": ("vocabulary", "A name is introduced by an earlier sentence before it is used.", "3"),
     "unknown_kind": ("vocabulary", 'A kind is described with "A ... has ..." before it is used.', "4.1"),
@@ -172,6 +174,8 @@ RULES = {
     "nothing_checks": ("meaning", "Only a value that may be nothing needs checking for nothing.", "2"),
     "one_loop": ("meaning", '"Stop repeating" and "Skip" need exactly one loop around them to leave.', "8.4"),
     "place": ("meaning", "Some sentences belong inside a particular block, and mean nothing anywhere else.", "8.4"),
+    "undo_step": ("meaning", 'A step holds only what "Undo" can put back, or what a "To compensate for" sentence '
+                             'answers.', "8.6"),
     "answer_place": ("meaning", '"The answer is ..." is said only inside a "To work out ...:" block.', "9.3"),
     "answer_paths": ("meaning", 'Every way through a "To work out" block ends with "The answer is ...".', "9.3"),
     "working_out": ("meaning", "Working something out only works it out: it does not say, make, change or "
@@ -222,7 +226,7 @@ RULES = {
     # While running
     "rule_broken": ("running", 'A change that would break a "never" or "always" rule is refused, and the program '
                                'stops unless a "Try" catches it.', "4.5"),
-    "example": ("running", 'A "For example" sentence has to hold when it is reached.', "7.4"),
+    "example": ("running", 'A "For example" or "Expect" sentence has to hold when it is reached.', "7.4"),
     "zero": ("running", "Nothing can be divided by zero.", "5.3"),
     "choices_form": ("grammar", 'A set of choices is written "A mood is one of sleepy, grumpy or content.": the '
                                 'choices separated by commas, with "or" before the last.', "4.6"),
@@ -396,7 +400,7 @@ PROBLEM_NAMES = ("broken rule", "division by zero", "missing file", "refused rem
                  "unauthorized action", "ungrounded extraction", "exhausted allowance", "missing solution",
                  "search limit", "broken assumption", "forbidden policy action", "unmet quality goal",
                  "ambiguous obligation", "missing obligation", "scan limit", "model budget",
-                 "unbounded optimization", "patch conflict")
+                 "unbounded optimization", "patch conflict", "open question")
 PROBLEMS_SET_ASIDE = ()
 
 

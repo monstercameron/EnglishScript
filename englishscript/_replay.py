@@ -1,12 +1,22 @@
 """Replaying recorded calls of a rewritable verb before a revision is installed."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
+import hashlib
 import json
 import sys
 import textwrap
 
 from .lexer import EnglishError
+
+
+SHOWN_CASES = 20
+
+
+class Reports(list):
+    def __init__(self, compare=False):
+        super().__init__()
+        self.compare = compare
 
 
 @dataclass(frozen=True)
@@ -20,6 +30,10 @@ class Acceptance:
     answers: str | None
     changeable: frozenset
     line: object
+    given_types: dict = field(default_factory=dict)
+    field_types: dict = field(default_factory=dict)
+    candidates: list = field(default_factory=list)
+    gives_type: str | None = None
 
 
 def _state(thing, keys, excluded):
@@ -37,6 +51,10 @@ def _membership(world):
 
 def _same(old, new):
     return old is new or (type(old) is type(new) and old == new)
+
+
+def _present(world, excluded):
+    return {thing: _state(thing, tuple(keys), excluded) for thing, keys in _membership(world).items()}
 
 
 def _difference(world, prior, adds, excluded):
@@ -92,9 +110,14 @@ class ReplayLog:
         self.excluded = excluded
         self.paused = 0
         self.inside = 0
+        self.collecting = None
 
     def added(self, key, amount):
-        if self.paused or isinstance(key[0], str):
+        if isinstance(key[0], str):
+            return
+        if self.collecting is not None:
+            self.collecting[key] = self.collecting.get(key, 0) + amount
+        if self.paused:
             return
         for calls in self.calls.values():
             if calls.base is not None:
@@ -124,7 +147,7 @@ class ReplayLog:
             finally:
                 self.inside -= 1
         if calls.base is None:
-            state = {thing: _state(thing, tuple(keys), self.excluded) for thing, keys in _membership(world).items()}
+            state = _present(world, self.excluded)
             base = ({key: tuple(items) for key, items in world.things.items()}, state)
             outside = ()
         else:
@@ -204,7 +227,7 @@ class _Broken(Exception):
     pass
 
 
-def _replay(world, env, spec, calls, start, invoke, finish):
+def _replay(world, env, spec, calls, start, invoke, finish, trace=None):
     from ._counterfactual_syntax import dry_run
     from ._revision import REVISION_STEP_FUEL, _RevisionRuntimeFailure, _sanitize_rule_reason
     from .runtime import Env
@@ -232,8 +255,14 @@ def _replay(world, env, spec, calls, start, invoke, finish):
             for number, (outside, arguments, _) in enumerate(records, 1):
                 keep_rules(outside, table, f"before call {number} of {total}")
                 world.revision_fuel = REVISION_STEP_FUEL
+                if trace is not None:
+                    before = _present(world, log.excluded)
+                    log.collecting = {}
                 try:
                     answers.append(invoke(world, arguments))
+                    if trace is not None:
+                        ops, _ = _difference(world, before, log.collecting, log.excluded)
+                        trace.append((arguments, ops, answers[-1]))
                 except _RevisionRuntimeFailure as failure:
                     raise _Broken(f"call {number} of {total} {failure.detail}") from None
                 except EnglishError as error:
@@ -246,6 +275,7 @@ def _replay(world, env, spec, calls, start, invoke, finish):
                 scope.vars[spec.answers] = tuple(answers)
             return finish(scope, tuple(answers))
     finally:
+        log.collecting = None
         world.revision_fuel = fuel
         world.replaying -= 1
         log.paused -= 1
@@ -275,10 +305,163 @@ def _measure(spec, scope):
     return values
 
 
-def decide(world, env, spec):
-    """Replay the calls with the version in use and with the revision. Nothing is changed."""
+@dataclass
+class _Run:
+    values: list = field(default_factory=list)
+    answers: tuple = ()
+    held: list = field(default_factory=list)
+    final: dict | None = None
+    cases: list | None = None
+    problem: str | None = None
+
+
+def _plain(value):
+    from .runtime import Thing
+
+    if isinstance(value, Thing):
+        return ("thing", value.serial)
+    if isinstance(value, (tuple, list)):
+        return tuple(_plain(item) for item in value)
+    return value
+
+
+def _said(value, type_):
+    from .runtime import Thing, said
+
+    if isinstance(value, Thing):
+        return value.name
+    return said(value, type_ or "")
+
+
+def _final(world, excluded):
+    return {thing.serial: (thing.kind, thing.name, dict(thing.fields), frozenset(thing.marks))
+            for thing in _membership(world)}
+
+
+def _attempt(world, env, spec, calls, start, invoke, old, detailed):
+    trace = [] if detailed else None
+
+    def finish(scope, answers):
+        values = _measure(spec, scope)
+        held = []
+        if old is not None:
+            for (name, _, _), value in zip(spec.measures, old.values):
+                scope.vars["old " + name] = value
+            if spec.answers is not None:
+                scope.vars["old " + spec.answers] = old.answers
+            held = [bool(holds(scope)) for _, holds in spec.conditions]
+        final = _final(world, world.replay_log.excluded) if detailed else None
+        return values, answers, held, final
+
+    try:
+        values, answers, held, final = _replay(world, env, spec, calls, start, invoke, finish, trace)
+    except _Broken as broken:
+        return _Run(cases=trace, problem=str(broken))
+    return _Run(values, answers, held, final, trace)
+
+
+def _change_key(op):
+    kind, thing = op[0], op[1]
+    if kind == "new":
+        fields, marks, *_ = op[2]
+        return (thing.serial, kind, thing.kind, thing.name,
+                tuple((name, _plain(value)) for name, value in fields.items()), tuple(sorted(marks)))
+    if kind == "field":
+        return (thing.serial, kind, op[2], op[3], _plain(op[4]))
+    if kind == "marks":
+        return (thing.serial, kind, tuple(sorted(op[2])), tuple(sorted(op[3])))
+    return (thing.serial, kind)
+
+
+def _change_text(spec, op):
+    kind, thing = op[0], op[1]
+    if kind == "new":
+        return f"a new {thing.kind} called {thing.name} is made"
+    if kind == "gone":
+        return f"{thing.name} is removed"
+    if kind == "marks":
+        parts = [f"{thing.name} becomes {mark}" for mark in sorted(op[2])]
+        parts += [f"{thing.name} stops being {mark}" for mark in sorted(op[3])]
+        return " and ".join(parts)
+    name, how, value = op[2], op[3], op[4]
+    type_ = spec.field_types.get((thing.kind, name))
+    if how == "add":
+        way = "goes down" if value < 0 else "goes up"
+        return f"{thing.name}'s {name} {way} by {_said(abs(value), type_)}"
+    return f"{thing.name}'s {name} becomes {_said(value, type_)}"
+
+
+def _case_key(spec, case):
+    _, ops, answer = case
+    gives = None if spec.answers is None else _plain(answer)
+    return (tuple(sorted((_change_key(op) for op in ops), key=repr)), gives)
+
+
+def _case_side(spec, case):
+    _, ops, answer = case
+    side = {"changes": [_change_text(spec, op) for op in ops]}
+    if spec.answers is not None:
+        side["gives"] = _said(answer, spec.gives_type)
+    return side
+
+
+def _changed_cases(spec, current, other):
+    found = []
+    for number, (before, after) in enumerate(zip(current.cases, other.cases), 1):
+        if _case_key(spec, before) == _case_key(spec, after):
+            continue
+        given = {name: _said(value, spec.given_types.get(name)) for name, value in after[0].items()}
+        found.append({"call": number, "given": given, "current": _case_side(spec, before),
+                      "revision": _case_side(spec, after)})
+    return found
+
+
+def _changed_things(spec, current, other):
+    found = []
+    for serial in sorted({*current.final, *other.final}):
+        before, after = current.final.get(serial), other.final.get(serial)
+        if before is None:
+            found.append(f"{after[1]} is made only with the revision")
+            continue
+        if after is None:
+            found.append(f"{before[1]} is there only with the version in use")
+            continue
+        kind, name, fields, marks = before
+        if (kind, name) != after[:2]:
+            found.append(f"{name} with the version in use is {after[1]} with the revision")
+            continue
+        for field_name, value in fields.items():
+            theirs = after[2].get(field_name)
+            if _plain(theirs) == _plain(value):
+                continue
+            type_ = spec.field_types.get((kind, field_name))
+            found.append(f"{name}'s {field_name} is {_said(theirs, type_)} instead of {_said(value, type_)}")
+        found += [f"{name} is {mark} only with the revision" for mark in sorted(after[3] - marks)]
+        found += [f"{name} is {mark} only with the version in use" for mark in sorted(marks - after[3])]
+    return found
+
+
+def _weigh(spec, current, other):
+    report = {"completed": other.problem is None, "accepted": False, "measures": [], "conditions": [],
+              "problems": [] if other.problem is None else [f"with the revision, {other.problem}"]}
+    if other.cases is not None:
+        report["calls_completed"] = len(other.cases)
+        report["cases"] = _changed_cases(spec, current, other)
+        report["cases_changed"] = len(report["cases"])
+    if other.problem is not None:
+        return report
+    report["measures"] = [{"name": name, "old": _said(before, type_), "new": _said(after, type_)}
+                          for (name, _, type_), before, after in zip(spec.measures, current.values, other.values)]
+    report["conditions"] = [{"sentence": text, "holds": holds}
+                            for (text, _), holds in zip(spec.conditions, other.held)]
+    report["accepted"] = all(other.held)
+    if other.final is not None:
+        report["things"] = _changed_things(spec, current, other)
+    return report
+
+
+def _opened(world, spec):
     from ._revision import revision_slots_are_intact
-    from .runtime import fmt
 
     refuse = None
     if world.hold is not None:
@@ -298,43 +481,87 @@ def decide(world, env, spec):
     calls = world.replay_log.calls[spec.verb]
     total = len(calls.records) if calls.base is not None else 0
     start = max(0, total - spec.count)
-    report = {
-        "revision": spec.revision, "verb": spec.verb, "line": spec.line.number, "accepted": False,
-        "calls_asked": spec.count, "calls_replayed": total - start, "measures": [], "conditions": [], "problems": [],
-    }
+    header = {"verb": spec.verb, "line": spec.line.number, "calls_asked": spec.count,
+              "calls_replayed": total - start}
+    slot = world.revisions[spec.verb]
+    return calls, start, header, slot.revisions[slot.active_rev]["invoke"], total
+
+
+def decide(world, env, spec):
+    """Replay the calls with the version in use and with the revision. Nothing is changed."""
+    calls, start, header, current, total = _opened(world, spec)
+    report = {"revision": spec.revision, **header, "accepted": False, "measures": [], "conditions": [],
+              "problems": []}
     if not total:
         report["problems"].append("there is no recorded call to replay")
         return report
 
     candidate = _candidate_invoke(world, spec)
-    slot = world.revisions[spec.verb]
-    current = slot.revisions[slot.active_rev]["invoke"]
+    detailed = isinstance(world.replay_reports, Reports)
+    base = _attempt(world, env, spec, calls, start, current, None, detailed)
+    if base.problem is not None:
+        report["problems"].append(f"with the version in use, {base.problem}")
+        return report
+    report.update(_weigh(spec, base, _attempt(world, env, spec, calls, start, candidate, base, detailed)))
+    return report
 
-    try:
-        old, old_answers = _replay(world, env, spec, calls, start, current,
-                                   lambda scope, answers: (_measure(spec, scope), answers))
-    except _Broken as broken:
-        report["problems"].append(f"with the version in use, {broken}")
+
+def _signature(spec, run):
+    final = None if run.final is None else {
+        serial: (kind, name, {key: _plain(value) for key, value in fields.items()}, marks)
+        for serial, (kind, name, fields, marks) in run.final.items()}
+    return (run.problem, _plain(run.values), _plain(run.answers), [_case_key(spec, case) for case in run.cases],
+            final)
+
+
+def compare(world, env, spec):
+    """Replay the same calls with every declared revision. Nothing is installed."""
+    calls, start, header, current, total = _opened(world, spec)
+    report = {**header, "named": spec.revision, "completed": False, "current": [], "candidates": [],
+              "problems": []}
+    if not total:
+        report["problems"].append("there is no recorded call to replay")
         return report
 
-    def judge(scope, answers):
-        new = _measure(spec, scope)
-        for (name, _, _), value in zip(spec.measures, old):
-            scope.vars["old " + name] = value
-        if spec.answers is not None:
-            scope.vars["old " + spec.answers] = old_answers
-        return new, [bool(holds(scope)) for _, holds in spec.conditions]
+    live = _present(world, world.replay_log.excluded)
+    versions = [(None, None, current)]
+    for name, source, line in spec.candidates:
+        entry = {"revision": name, "declared_line": line}
+        try:
+            invoke = _candidate_invoke(world, replace(spec, revision=name, source=source))
+        except EnglishError as error:
+            entry.update(completed=False, accepted=False, measures=[], conditions=[], calls_completed=0,
+                         problems=[f"the revision could not be checked: {error.message}"])
+            invoke = None
+        versions.append((entry, name, invoke))
 
-    try:
-        new, held = _replay(world, env, spec, calls, start, candidate, judge)
-    except _Broken as broken:
-        report["problems"].append(f"with the revision, {broken}")
+    base = _attempt(world, env, spec, calls, start, current, None, True)
+    if base.problem is not None:
+        report["problems"].append(f"with the version in use, {base.problem}")
         return report
+    report["current"] = [{"name": name, "value": _said(value, type_)}
+                         for (name, _, type_), value in zip(spec.measures, base.values)]
+    runs = {}
+    for entry, name, invoke in versions[1:]:
+        if invoke is not None:
+            runs[name] = _attempt(world, env, spec, calls, start, invoke, base, True)
 
-    report["measures"] = [{"name": name, "old": fmt(before, type_), "new": fmt(after, type_)}
-                          for (name, _, type_), before, after in zip(spec.measures, old, new)]
-    report["conditions"] = [{"sentence": text, "holds": holds} for (text, _), holds in zip(spec.conditions, held)]
-    report["accepted"] = all(held)
+    stable = True
+    for entry, name, invoke in reversed(versions):
+        if invoke is None:
+            continue
+        first = base if entry is None else runs[name]
+        again = _attempt(world, env, spec, calls, start, invoke, None if entry is None else base, True)
+        stable = stable and _signature(spec, first) == _signature(spec, again)
+
+    for entry, name, invoke in versions[1:]:
+        if invoke is not None:
+            entry.update(_weigh(spec, base, runs[name]))
+        report["candidates"].append(entry)
+    report["same_in_either_order"] = stable
+    report["live_state_unchanged"] = not _difference(world, live, {}, world.replay_log.excluded)[0]
+    report["completed"] = (stable and report["live_state_unchanged"]
+                           and all(entry["completed"] for entry in report["candidates"]))
     return report
 
 
@@ -345,42 +572,92 @@ def rejection(report):
     return text if text.endswith((".", '."')) else text + "."
 
 
+def _difference_lines(found, indent):
+    lines = []
+    if found.get("cases_changed") is not None:
+        lines.append(f'{indent}{found["cases_changed"]} of {found["calls_completed"]} calls came out differently.')
+    for case in found.get("cases", ())[:SHOWN_CASES]:
+        given = ", ".join(f"{name} {value}" for name, value in case["given"].items())
+        lines.append(f'{indent}  call {case["call"]} ({given}):')
+        for label, side in (("in use", case["current"]), ("revision", case["revision"])):
+            said = "; ".join(side["changes"]) or "nothing changes"
+            if "gives" in side:
+                said = f'gives {side["gives"]}' + (f'; {said}' if side["changes"] else "")
+            lines.append(f"{indent}    {label}: {said}")
+    if len(found.get("cases", ())) > SHOWN_CASES:
+        lines.append(f'{indent}  and {len(found["cases"]) - SHOWN_CASES} more, listed by --json')
+    lines += [f"{indent}at the end: {text}" for text in found.get("things", ())]
+    return lines
+
+
+def _outcome_lines(found, indent):
+    lines = [f'{indent}{item["name"]}: {item["old"]} -> {item["new"]}' for item in found["measures"]]
+    lines += [f'{indent}{"holds" if item["holds"] else "fails"}: {item["sentence"]}' for item in found["conditions"]]
+    lines += [f"{indent}problem: {problem}" for problem in found["problems"]]
+    return lines + _difference_lines(found, indent)
+
+
 def format_reports(reports):
     lines = []
     for report in reports:
-        lines.append(f'Line {report["line"]}: revision "{report["revision"]}" for "{report["verb"]}"')
+        if "candidates" not in report:
+            lines.append(f'Line {report["line"]}: revision "{report["revision"]}" for "{report["verb"]}"')
+            lines.append(f'  Replayed {report["calls_replayed"]} of the last {report["calls_asked"]} calls.')
+            lines += _outcome_lines(report, "  ")
+            lines.append("  Accepted and installed." if report["accepted"]
+                         else "  Refused; the version in use stays.")
+            continue
+        lines.append(f'Line {report["line"]}: the versions of "{report["verb"]}" compared')
         lines.append(f'  Replayed {report["calls_replayed"]} of the last {report["calls_asked"]} calls.')
-        for item in report["measures"]:
-            lines.append(f'  {item["name"]}: {item["old"]} -> {item["new"]}')
-        for item in report["conditions"]:
-            lines.append(f'  {"holds" if item["holds"] else "fails"}: {item["sentence"]}')
-        for problem in report["problems"]:
-            lines.append(f"  problem: {problem}")
-        lines.append("  Accepted and installed." if report["accepted"] else "  Refused; the version in use stays.")
+        lines += [f'  version in use, {item["name"]}: {item["value"]}' for item in report["current"]]
+        lines += [f"  problem: {problem}" for problem in report["problems"]]
+        for entry in report["candidates"]:
+            lines.append(f'  revision "{entry["revision"]}" (line {entry["declared_line"]})')
+            lines += _outcome_lines(entry, "    ")
+            lines.append("    Would be accepted." if entry["accepted"] else "    Would be refused.")
+        if report.get("same_in_either_order") is False:
+            lines.append("  problem: the results changed with the order of the runs")
+        if report.get("live_state_unchanged") is False:
+            lines.append("  problem: a replay changed the program's own state")
+        lines.append("  Nothing was installed.")
     return "\n".join(lines)
 
 
-def report_program(program, filename, *, as_json=False, seed=None, cli_args=()):
-    """--replay: run with nothing shown, asked or written, and report each replay. 1 if any was refused or none ran."""
-    seen, problem = [], None
+def _digest(filename):
+    try:
+        with open(filename, "rb") as handle:
+            return hashlib.sha256(handle.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def report_program(program, filename, *, as_json=False, compare=False, seed=None, cli_args=()):
+    """--replay and --compare-revisions: run with nothing shown, asked or written, and report each replay."""
+    from ._revision import REVISION_STEP_FUEL
+
+    seen, problem = Reports(compare), None
     try:
         program.run(out=lambda text: None, err=lambda text: None, ask=lambda question: None, testing=True,
                     simulated=True, seed=seed, cli_args=cli_args, reports=seen)
     except EnglishError as error:
         problem = error
     if as_json:
-        payload = {"replays": seen}
+        payload = {"format": 1, "mode": "compare" if compare else "replay", "program": filename,
+                   "source_sha256": _digest(filename), "seed": 0 if seed is None else seed,
+                   "evidence": "empirical", "limits": {"steps_per_call": REVISION_STEP_FUEL}, "replays": list(seen)}
         if problem is not None:
             payload["stopped"] = problem.message
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         if seen:
             print(format_reports(seen))
+            print("Observed on the recorded calls only; nothing here is proved about other calls.")
         elif problem is None:
             print('No "Install ... only when, replaying ..." sentence was reached.')
         if problem is not None:
             print(problem.render(filename), file=sys.stderr)
-    return 0 if seen and problem is None and all(report["accepted"] for report in seen) else 1
+    passed = "completed" if compare else "accepted"
+    return 0 if seen and problem is None and all(report[passed] for report in seen) else 1
 
 
 def _excluded_fields(compiler):
@@ -515,13 +792,10 @@ def compile_block(c, s, name, verb, source):
                 _check_private(c, row, condition)
                 conditions.append((text, condition.fn))
     finally:
-        c_names = c.scope.names
         c.scope, c.line = saved_scope, saved_line
-    read_old = answers is not None and "old " + answers in c_names and c_names["old " + answers].reads
-    if answers is not None and (binding.reads or read_old):
-        for param in shape.params:
-            shape.disclosed_roles.add(param.name)
-            shape.disclosed_role_info.setdefault(param.name, ("a replay report that shows the answers", line))
+    for param in shape.params:
+        shape.disclosed_roles.add(param.name)
+        shape.disclosed_role_info.setdefault(param.name, ("a replay report that shows each call", line))
     _reject_external_effects(block.effects, line)
     if asks_a_model(block):
         s.fail("A replay cannot ask a model or a judge.", teach="counterfactual")
@@ -529,10 +803,26 @@ def compile_block(c, s, name, verb, source):
         s.fail('Say what must be true, such as "No promise is broken." or '
                '"The late count is less than the old late count."', teach="sentence_form")
     if not hasattr(c, "_replay_targets"):
-        c._replay_targets = {}
+        c._replay_targets, c._replay_specs = {}, []
     c._replay_targets.setdefault(verb, line)
-    return Acceptance(name, verb, source, count, tuple(measures), tuple(conditions), answers,
-                      frozenset(target[1] for target in changes), line)
+    spec = Acceptance(name, verb, source, count, tuple(measures), tuple(conditions), answers,
+                      frozenset(target[1] for target in changes), line,
+                      given_types={param.name: param.type for param in shape.params}, gives_type=shape.return_type)
+    c._replay_specs.append(spec)
+    return spec
+
+
+def _fill(compiler):
+    from ._live_upgrades import normalize_candidate_source, slot_id_for_target
+
+    for spec in compiler._replay_specs:
+        for kind_name, kind in compiler.kinds.items():
+            spec.field_types.update({(kind_name, name): type_ for name, type_ in kind.fields.items()})
+        for name, candidate in getattr(compiler, "_authored_revisions", {}).items():
+            if candidate.source and candidate.target in compiler.procs and \
+                    slot_id_for_target(compiler, candidate.target) == spec.verb:
+                source = normalize_candidate_source(compiler, candidate.target, candidate.source)
+                spec.candidates.append((name, source, candidate.line.number))
 
 
 def check_compiled(compiler):
@@ -557,3 +847,4 @@ def check_compiled(compiler):
                         f'"{shape.verb}" uses "{target}", so its calls cannot be replayed apart. '
                         f'Replay "{shape.verb}" instead.', targets[target],
                         stage="compile", teach="promise_broken")
+    _fill(compiler)

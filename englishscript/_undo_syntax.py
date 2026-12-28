@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from fractions import Fraction
 import inspect
 
 from . import _policy_syntax, _retention, _snapshot_syntax, _step_changes
@@ -32,6 +33,7 @@ class _StepEffectTracker:
     step_sym: object = None
     direct_effects: dict = field(default_factory=dict)
     direct_waits: object = None
+    may_wait: bool = False
     direct_ends: object = None
     called_procs: list = field(default_factory=list)
     called_workouts: list = field(default_factory=list)
@@ -237,6 +239,33 @@ def exit_verb(world, token):
     active.compensated_depth = 0
 
 
+def cannot_be_taken_back(c, line, what):
+    for effects in (*c.open_tries, *c.recorders):
+        effects.cannot_take_back = (line, what)
+
+
+def _refuse_what_stays(c, step_line, effects_in_step, written_targets):
+    from ._history import resolved_slots
+
+    found = next((effects.cannot_take_back for effects in effects_in_step
+                  if getattr(effects, "cannot_take_back", None)), None)
+    history = resolved_slots(c)
+    if found is None and any(target[0] == "var" and target[1] in history for target in written_targets):
+        found = (None, "changes a historical value")
+    if found is None:
+        return
+    line, what = found
+    where = f" (line {line.number})" if line is not None else ""
+    raise EnglishError(f"This step {what}{where}, and that can't be undone.", step_line,
+                       hint="Write that sentence after the step.", teach="undo_step")
+
+
+def _step_waits(line):
+    return EnglishError(
+        "A reversible step cannot wait or pause while running, because concurrent strands could change the world in between.",
+        line, teach="strands")
+
+
 def compile_step(c, s):
     from .compiler import Effects, may_wait
     from .prover import SConst, SSeq
@@ -274,12 +303,9 @@ def compile_step(c, s):
         c.atomic_stack.pop()
     tracker.step_sym = SSeq(tuple(getattr(st, "sym", None) for st in body))
 
-    if tracker.direct_waits is not None or may_wait(body):
-        raise EnglishError(
-            "A reversible step cannot wait or pause while running, because concurrent strands could change the world in between.",
-            tracker.direct_waits or line,
-            teach="strands",
-        )
+    tracker.may_wait = may_wait(body)
+    if tracker.direct_waits is not None or tracker.may_wait and not tracker.called_procs:
+        raise _step_waits(tracker.direct_waits or line)
     if tracker.direct_ends is not None:
         raise EnglishError(
             "A reversible step cannot end the program.",
@@ -343,7 +369,8 @@ def compile_step(c, s):
             if _step_changes.ledger_change(world, changes) is not None:
                 restore()
                 raise EnglishError("This step records an event or makes an obligation, and that can't be undone.", line,
-                                   stage="run", recoverable=True, hint="Write that sentence after the step.")
+                                   stage="run", recoverable=True, hint="Write that sentence after the step.",
+                                   teach="undo_step")
             if granted != [grant["revoked"] for grant in world.authorizations]:
                 restore()
                 raise EnglishError("This step gives or takes back an authorization, and that can't be undone.", line,
@@ -745,6 +772,12 @@ def check_steps(c):
                     if _collect_effect_mutations(c, getattr(proc, "effects", None), kinds, written_targets):
                         touches_global = True
 
+        reached = _reachable_procs([callee for callee, _ in tracker.called_procs], call_graph)
+        for eff in triggered_rx:
+            reached = [*reached, *_reachable_procs(c.passed_verbs.called_by(eff), call_graph)]
+        _refuse_what_stays(c, step_line, [step_effects, *triggered_rx,
+                                          *(proc.effects for proc in reached if getattr(proc, "effects", None))],
+                           written_targets)
         c.undo_written |= _restorable_targets(c, written_targets, call_graph)
 
         for eff in triggered_rx:
@@ -853,7 +886,7 @@ def check_steps(c):
                 raise EnglishError(unbounded, call_line or step_line, teach="capability")
             if getattr(callee, "actual_waits", None) is not None:
                 raise EnglishError(
-                    f'Verb "{callee.verb}" waits while running and cannot be used inside a reversible step.',
+                    f'Verb "{callee.verb}" waits while running, and a reversible step cannot wait.',
                     call_line or step_line,
                     teach="strands",
                 )
@@ -866,6 +899,8 @@ def check_steps(c):
             outside = dict(getattr(callee, "actual_effects", {}))
             if getattr(callee, "actual_asks_user", None) is not None:
                 outside.setdefault("user", callee.actual_asks_user)
+            if outside and tracker.may_wait:
+                raise _step_waits(call_line or step_line)
             if outside and id(getattr(callee, "version_of", callee)) not in compensators:
                 cat = next(iter(outside))
                 raise EnglishError(
@@ -1090,6 +1125,10 @@ def compile_undo(c, s):
     def compensated(world, record):
         _give_back(world, record, stays=True)
         record.spent = {entry: amount for entry, amount in record.spent.items() if not entry[2]}
+        if world.strands is not None:
+            from ._obligations import mark_due
+            now = world.strands.now()
+            mark_due(world, Fraction.from_float(now) if isinstance(now, float) else now)
 
     async def waiting(env):
         world, record = reverse_if_needed(env)

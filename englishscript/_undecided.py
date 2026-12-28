@@ -1,0 +1,747 @@
+"""Undecided questions: a yes-or-no a program may ask before its author has settled it."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from .lexer import EnglishError, Token
+
+HEADER = "It is undecided whether:"
+UNTIL = "Until decided:"
+DECIDED = ("it", "is", "decided", "that")
+KIND = "open question"
+OUTWARD = {"web": "contacts the web", "files": "reads or writes files"}
+LOOPS = ("repeat", "while", "as")
+
+
+@dataclass(eq=False)
+class Question:
+    words: tuple
+    said: str
+    line: object
+    unit: object
+    decided: bool = False
+    slot: object = None
+    until: object = None
+
+
+@dataclass(eq=False)
+class Until:
+    steps: list
+    kinds: list
+    line: object
+
+
+@dataclass(eq=False)
+class Turn:
+    line: object
+    names: frozenset = frozenset()
+    sym: object = None
+    until: bool = False
+    round_of: bool = False
+
+
+@dataclass
+class State:
+    questions: list = field(default_factory=list)
+    owners: dict = field(default_factory=dict)
+    asks: dict = field(default_factory=dict)
+    calls: dict = field(default_factory=dict)
+    effects: dict = field(default_factory=dict)
+    units: list = field(default_factory=list)
+    top: object = None
+    startup: set = field(default_factory=set)
+    tried: set = field(default_factory=set)
+    asked_lines: set = field(default_factory=set)
+
+
+def words_of(tokens):
+    return tuple(token.low if token.kind == "WORD" else token.text for token in tokens if token.kind != "END")
+
+
+def written(line):
+    return line.text.strip()[:-1]
+
+
+def bases(word):
+    found = {word}
+    if word == "has":
+        found = {"have"}
+    elif word.endswith("ies"):
+        found |= {word[:-3] + "y", word[:-1]}
+    elif word.endswith("es"):
+        found |= {word[:-2], word[:-1]}
+    elif word.endswith("s"):
+        found.add(word[:-1])
+    return found
+
+
+def negations(words):
+    found = set()
+    for at, word in enumerate(words):
+        head, tail = words[:at], words[at + 1:]
+        if word in ("is", "are", "may", "will", "must", "should", "would", "could", "was", "were"):
+            found.add(head + (word, "not") + tail)
+        if word == "can":
+            found.add(head + ("cannot",) + tail)
+        found.add(head + ("do", "not", word) + tail)
+        for base in bases(word):
+            found.add(head + ("does", "not", base) + tail)
+            found.add(head + ("do", "not", base) + tail)
+    return found
+
+
+def opposite(one, other):
+    return other in negations(one) or one in negations(other)
+
+
+def clashes(one, other):
+    return one == other or opposite(one, other)
+
+
+def state_of(c):
+    found = getattr(c, "undecided", None)
+    if found is None:
+        found = c.undecided = State()
+    return found
+
+
+def prepare(c, lines):
+    if any(line.text.strip() == HEADER or words_of(line.tokens)[:4] == DECIDED for line in lines):
+        state_of(c)
+
+
+def visible(c, question):
+    return question.unit is c.unit or question.unit in c.unit.uses
+
+
+def starting(c, lines):
+    state = getattr(c, "undecided", None)
+    if state is not None:
+        state.startup.update(id(line) for line in lines)
+
+
+def still_open(c):
+    state = getattr(c, "undecided", None)
+    return [{"file": question.unit.file, "line": question.line.number, "question": question.said}
+            for question in (state.questions if state is not None else ()) if not question.decided]
+
+
+def declaration_ahead(line):
+    if not line.tokens or not line.tokens[0].is_word("it", "until"):
+        return False
+    text = line.text.strip()
+    return text == HEADER or text == UNTIL or words_of(line.tokens)[:4] == DECIDED
+
+
+def past(lines, i):
+    if lines[i].text.strip() == HEADER and i + 1 < len(lines) and lines[i + 1].text.strip() == UNTIL:
+        return i + 2
+    return None
+
+
+def refuse(c, line, message, hint=None):
+    raise EnglishError(message, line, line.indent, max(1, len(line.text.strip())), hint=hint, teach="undecided")
+
+
+def declaration(c, lines, i):
+    line = lines[i]
+    c.line = line
+    text = line.text.strip()
+    if text == UNTIL:
+        refuse(c, line, '"Until decided:" has to come straight after an "It is undecided whether:" block.')
+    if c.scope is not c.globals:
+        refuse(c, line, "A question is declared or decided at the top level.")
+    state = state_of(c)
+    if text != HEADER:
+        decide(c, state, line)
+        return i + 1
+    if not line.children:
+        refuse(c, line, '"It is undecided whether:" needs the questions indented under it, one to a line.')
+    if i + 1 >= len(lines) or lines[i + 1].text.strip() != UNTIL:
+        refuse(c, line, 'An undecided question needs to say what happens meanwhile: write "Until decided:" '
+                        "straight after this block.")
+    until_line = lines[i + 1]
+    if not until_line.children:
+        refuse(c, until_line, '"Until decided:" needs the steps indented under it.')
+    opened = []
+    for child in line.children:
+        if words_of(child.tokens)[:4] == DECIDED:
+            decide(c, state, child)
+        else:
+            opened.append(add(c, state, child, words_of(child.tokens), written(child), False))
+    until = compile_until(c, state, until_line)
+    for question in opened:
+        question.until = until
+    return i + 2
+
+
+def decide(c, state, line):
+    words = words_of(line.tokens)[4:]
+    if line.terminator != "." or line.children or not words:
+        refuse(c, line, 'Write "It is decided that <the question>." on one line.')
+    start = line.tokens[4].col
+    add(c, state, line, words, line.text.rstrip()[start:-1], True)
+
+
+def add(c, state, line, words, said, decided):
+    if line.terminator != "." or line.children:
+        refuse(c, line, "Each question is one sentence on its own line, ending with a period.")
+    if len(words) < 2:
+        refuse(c, line, "A question needs at least two words, such as \"weekends count\".")
+    if any(word in ("and", "or") for word in words):
+        refuse(c, line, 'A question asks one thing, so it cannot contain "and" or "or".', "Write two questions.")
+    for other in state.questions:
+        if not clashes(other.words, words) or not visible(c, other):
+            continue
+        where = f"line {other.line.number}" if other.unit is c.unit else f"line {other.line.number} of {other.unit.file}"
+        here = f"line {line.number}"
+        if other.decided and decided:
+            refuse(c, line, f'This question is decided twice: on {where} and on {here}.', "Keep one of the two.")
+        if other.decided or decided:
+            first, second = (where, here) if decided else (here, where)
+            refuse(c, line, f'This question is undecided on {first} and decided on {second}.',
+                   "Take the undecided line out, or the deciding one.")
+        refuse(c, line, f'This question is asked twice: on {where} and on {here}.', "Keep one of the two.")
+    if words[0] not in c.names:
+        said = said[0].lower() + said[1:]
+    question = Question(words, said, line, c.unit, decided, slot=f"\0undecided {len(state.questions)}")
+    state.questions.append(question)
+    c.note(f'"{said}" is decided' if decided else f'"{said}" is an undecided question')
+    return question
+
+
+def kinds_spoken_of(c, lines):
+    phrases = {phrase: kind for phrase, (kind, plural, *_) in c.nouns.items() if not plural and kind in c.kinds}
+    if not phrases:
+        return []
+    spoken = re.compile(r"\b(the|each|let) (" + "|".join(
+        re.escape(phrase) for phrase in sorted(phrases, key=len, reverse=True)) + r")(?![\w-])", re.IGNORECASE)
+    found, taken = {}, set()
+
+    def walk(line):
+        for word, phrase in spoken.findall(line.text):
+            if word.lower() == "the":
+                found.setdefault(phrase.lower(), phrases.get(phrase.lower()))
+            else:
+                taken.add(phrase.lower())
+        for child in line.children:
+            walk(child)
+
+    for line in lines:
+        walk(line)
+    return [(phrase, kind) for phrase, kind in found.items()
+            if kind and phrase not in taken and c.globals.find(phrase) is None]
+
+
+def compile_until(c, state, line):
+    from .compiler import Binding, Scope
+
+    scope = Scope(c.globals)
+    kinds = kinds_spoken_of(c, line.children)
+    for phrase, kind in kinds:
+        scope.names[phrase] = Binding(phrase, kind, focus=True)
+    unit = Turn(line, until=True)
+    state.owners[id(unit)] = unit
+    state.units.append(unit)
+    saved, state.top = state.top, unit
+    present = c.present
+    try:
+        steps = c.block(line.children, scope)
+    finally:
+        state.top = saved
+        c.present = present
+    return Until(steps, kinds, line)
+
+
+def looks_bare(c, line):
+    state = getattr(c, "undecided", None)
+    if state is None or line.terminator != "." or line.children or not line.tokens:
+        return
+    words = words_of(line.tokens)
+    for question in state.questions:
+        if not clashes(question.words, words) or not visible(c, question):
+            continue
+        said = line.text.strip()[:-1]
+        said = said[0].lower() + said[1:]
+        if question.decided:
+            refuse(c, line, f"These words are the question already decided on line {question.line.number}.",
+                   "Take this sentence out.")
+        refuse(c, line, f"These words are the question declared on line {question.line.number}. To decide it, "
+                        f'write "It is decided that {said}." in place of that line.')
+
+
+def asking(c, s):
+    state = getattr(c, "undecided", None)
+    if state is None:
+        return None
+    words = words_of(s.toks[s.i:])
+    seen = [q for q in state.questions if visible(c, q)]
+    found = None
+    for question in seen:
+        if question.words == words:
+            found = (question, True)
+        elif opposite(question.words, words):
+            if not question.decided:
+                s.fail(f'Ask an open question in its own words: "If {question.said}:", and write what happens '
+                       'if not under "Otherwise:".', s.peek(), teach="undecided")
+            found = found or (question, False)
+    if found is None:
+        for question in seen:
+            size = len(question.words)
+            whole = (words[:1] == ("not",) and words[1:] == question.words
+                     or words[size:size + 1] in (("and",), ("or",)) and words[:size] == question.words
+                     or words[-size - 1:-size] in (("and",), ("or",)) and words[-size:] == question.words)
+            if whole:
+                s.fail('A question is the whole condition: it is not joined with "and", "or" or "not".', s.peek(),
+                       hint='Put one "If" inside another, or use "Otherwise:".', teach="undecided")
+        return None
+    question, answer = found
+    ordinary(c, s, question)
+    while not s.at_end():
+        s.next()
+    assumed = getattr(c, "assumed_answers", None) or {}
+    if not question.decided and question.words in assumed:
+        return constant(question.said, assumed[question.words])
+    if question.decided:
+        return constant(question.said, answer)
+    met = open_question(c, state, s.line, question)
+    may_fail_here(c, s)
+    return met
+
+
+def may_fail_here(c, s):
+    from . import _policy_syntax as policy
+
+    policy.check_pc_sink(c, s, "the steps for an open question")
+    c.record_oracle_dep()
+    private, source, at = policy.current_pc_protected(c)
+    if private:
+        policy.mark_try_protected(c, source, at)
+    deps = policy.current_pc_integrity_deps(c)
+    if any(deps):
+        c.e5_failure_deps.append((c.workout or c.verb, deps, s.line))
+    level, source, at = policy.current_pc_integrity(c)
+    if level == "opinion":
+        policy.mark_try_opinion(c, source, at)
+        if c.verb is not None:
+            c.verb.may_fail_from_opinion = True
+
+
+def ordinary(c, s, question):
+    from .compiler import Sentence
+
+    trial = Sentence(s.line, s.toks)
+    trial.i = s.i
+    notes, present = len(c.notes), c.present
+    try:
+        c.condition(trial)
+        read = trial.at_end()
+    except EnglishError:
+        read = False
+    finally:
+        del c.notes[notes:]
+        c.present = present
+    if read:
+        s.fail(f'"{question.said}" reads two ways here: as the question on line {question.line.number} and as an '
+               "ordinary condition.", s.peek(), hint="Give the question other words.", teach="undecided")
+
+
+def constant(said, answer):
+    from .compiler import Expr
+    from .prover import SConst
+
+    expr = Expr("truth", lambda env: answer)
+    expr.text = said
+    expr.sym = SConst(answer, "yes or no")
+    return expr
+
+
+def in_view(c, state, line, question):
+    from .compiler import Sentence
+
+    view = []
+    for phrase, kind in question.until.kinds:
+        tokens = [Token("WORD", word, line.indent) for word in ("the", *phrase.split())]
+        sentence = Sentence(line, tokens + [Token("END", "", line.indent)])
+        notes = len(c.notes)
+        try:
+            found = c.expr(sentence)
+            fits = found.type == kind or c.is_subkind(found.type, kind)
+        except EnglishError:
+            fits = False
+        finally:
+            del c.notes[notes:]
+        if not fits:
+            refuse(c, line, f'The steps under "Until decided:" (line {question.until.line.number}) speak of the '
+                            f"{phrase}, but no one {phrase} is in view where this asks whether {question.said}.",
+                   f"Ask it inside an action that is about a {phrase}.")
+        view.append((phrase, found.fn))
+    return view
+
+
+def unsettled(slot, said):
+    from .prover import SCmp, SConst, SVar
+
+    return SCmp("==", SVar(slot, said, "yes or no"), SConst(True, "yes or no"))
+
+
+def open_question(c, state, line, question):
+    from .compiler import Expr
+
+    where = state.top
+    if c.verb is None and c.workout is None and where is not None and where.until:
+        refuse(c, line, 'The steps under "Until decided:" may not ask an open question.')
+    if question.until is None:
+        refuse(c, line, 'The steps under "Until decided:" may not ask an open question.')
+    view = in_view(c, state, line, question)
+    until, said = question.until, question.said
+    record(c, state, state.asks, (line.number, 0, said, line))
+    state.asked_lines.add(id(line))
+
+    def met(env):
+        error = EnglishError(f"It is undecided whether {said}.", line, stage="run", recoverable=True,
+                             teach="undecided", problem=KIND)
+        error.undecided = (question, until, {phrase: fn(env) for phrase, fn in view})
+        raise error
+
+    expr = Expr("truth", met)
+    expr.text = said
+    expr.sym = unsettled(question.slot, f"answer to whether {said}")
+    return expr
+
+
+def owner(c, state):
+    return c.verb or c.workout or c.current_reaction_effects or state.top
+
+
+def note_tried(state, line, looking=False, inside=False):
+    if inside:
+        state.tried.add(id(line))
+    first = words_of(line.tokens)[:2]
+    looking = looking or first[:1] == ("look",)
+    inside = inside or looking and (first[:1] == ("option",) or first == ("each", "step"))
+    for child in line.children:
+        note_tried(state, child, looking, inside)
+
+
+def record(c, state, table, item):
+    found = owner(c, state)
+    if found is None or table is not state.effects and id(item[-1]) in state.tried:
+        return
+    state.owners[id(found)] = found
+    table.setdefault(id(found), []).append(item)
+
+
+def called(c, target, line):
+    state = getattr(c, "undecided", None)
+    if state is not None:
+        record(c, state, state.calls, (line.number, target, line))
+
+
+def effect(c, category, line):
+    state = getattr(c, "undecided", None)
+    if state is not None and category in OUTWARD:
+        record(c, state, state.effects, (line.number, 0, category, line))
+
+
+def after_if(c, lines, step):
+    state = getattr(c, "undecided", None)
+    if state is None or step is None or not any(id(line) in state.asked_lines for line in lines):
+        return
+    from .prover import SMayFail, SSeq
+
+    step.sym = SSeq((SMayFail("an open question", lines[0]), step.sym))
+
+
+def begin(c, line):
+    state = getattr(c, "undecided", None)
+    if state is not None and line.indent == 0:
+        note_tried(state, line)
+    if state is None or not (line.indent == 0 and c.scope is c.globals or id(line) in state.startup):
+        return None
+    unit = Turn(line, frozenset(c.scope.names))
+    state.owners[id(unit)] = unit
+    saved, state.top = state.top, unit
+    return saved, unit
+
+
+def end(c, token, step):
+    if token is None:
+        return step
+    saved, unit = token
+    state = c.undecided
+    state.top = saved
+    if step is None or not state.questions:
+        return step
+    unit.names = frozenset(c.scope.names) - unit.names
+    state.units.append(unit)
+    return boundary(c, state, unit, step, turn=True)
+
+
+class Rounds:
+    def __init__(self, c, line):
+        self.c, self.line = c, line
+        self.state = getattr(c, "undecided", None)
+        self.unit = None
+
+    def __enter__(self):
+        c, state = self.c, self.state
+        if (state is not None and state.questions and state.top is not None and state.top.line is self.line
+                and c.verb is None and c.workout is None and c.current_reaction_effects is None):
+            self.unit = Turn(self.line, round_of=True)
+            state.owners[id(self.unit)] = self.unit
+            self.saved, state.top = state.top, self.unit
+        return self
+
+    def __exit__(self, *problem):
+        if self.unit is not None:
+            self.state.top = self.saved
+
+    def wrap(self, body):
+        if self.unit is None:
+            return body
+        run = self.c.run_block
+
+        def one_round(env):
+            run(body, env)
+        one_round.sym = sequence(body)
+        one_round.leaves = self.c.leaves(body)
+        one_round.answers = self.c.answers(body)
+        one_round.line = self.line
+        if any(getattr(step, "waits", None) is not None for step in body):
+            from .compiler import carry_out
+
+            async def waiting(env):
+                await carry_out(body, env)
+            one_round.waits = waiting
+        self.state.units.append(self.unit)
+        return (boundary(self.c, self.state, self.unit, one_round, turn=False),)
+
+
+def sequence(steps):
+    from .prover import SSeq
+
+    return SSeq(tuple(getattr(step, "sym", None) for step in steps))
+
+
+def put_back(world, env, restore, error):
+    met = getattr(error, "undecided", None)
+    if met is None:
+        raise error
+    restore()
+    world.changed = False
+    question, until, view = met
+    from .runtime import Env, Thing
+
+    inner = Env(env.world.globals)
+    for phrase, value in view.items():
+        if isinstance(value, Thing) and not any(value is other for other in world.things.get(value.kind, ())):
+            raise EnglishError(
+                f"It is undecided whether {question.said}, and the {phrase} it was asked about was made by the "
+                "sentence that was put back, so there is none left to act on.", error.line, stage="run",
+                hint=f"Make the {phrase} in an earlier sentence.", teach="undecided")
+        inner.vars[phrase] = value
+    return until, inner
+
+
+def boundary(c, state, unit, step, *, turn):
+    unit.sym = sequence((step,))
+    run = c.run_block
+
+    def settle(world):
+        if turn and (world.settlers or world.keepers or world.pending_swaps):
+            world.settle(unit.line)
+
+    def carried(env):
+        world = env.world
+        restore = world.snapshot(env)
+        try:
+            step(env)
+            settle(world)
+        except EnglishError as error:
+            until, inner = put_back(world, env, restore, error)
+            run(until.steps, inner)
+
+    carried.__dict__.update(step.__dict__)
+    carried.sym = unit.sym
+    meanwhile = [s for q in state.questions if q.until is not None for s in q.until.steps]
+    inside = getattr(step, "waits", None)
+    if inside is not None or any(getattr(s, "waits", None) is not None for s in meanwhile):
+        from .compiler import carry_out
+
+        async def waiting(env):
+            world = env.world
+            restore = world.snapshot(env)
+            try:
+                if inside is None:
+                    step(env)
+                else:
+                    await inside(env)
+                settle(world)
+            except EnglishError as error:
+                until, inner = put_back(world, env, restore, error)
+                await carry_out(until.steps, inner)
+        carried.waits = waiting
+    return carried
+
+
+def targets(found):
+    return (found, getattr(found, "version_of", found))
+
+
+def who_asks(c, state, said=None):
+    asking_ids = {key for key, items in state.asks.items() if said is None or any(item[2] == said for item in items)}
+    edges = [(caller, callee) for caller, callee, _, _ in c.passed_verbs.settle(c)]
+    edges += [(state.owners[key], callee) for key, items in state.calls.items() for _, callee, _ in items]
+    changed = True
+    while changed:
+        changed = False
+        for caller, callee in edges:
+            if any(id(one) in asking_ids for one in targets(callee)):
+                if id(caller) not in asking_ids:
+                    asking_ids.add(id(caller))
+                    changed = True
+    return asking_ids
+
+
+def outward(found):
+    effects = getattr(found, "actual_effects", None) or getattr(found, "direct_effects", None) or {}
+    return [category for category in OUTWARD if category in effects]
+
+
+def loops_within(line, skip):
+    spans = []
+
+    def last(at):
+        return max([at.number, *(last(child) for child in at.children)])
+
+    def walk(at, top):
+        first = words_of(at.tokens)[:2]
+        if at.children and not (top and skip) and first and (first[0] in LOOPS or first == ("for", "each")):
+            spans.append((at.number, last(at)))
+        for child in at.children:
+            walk(child, False)
+
+    if line is not None and hasattr(line, "children"):
+        walk(line, True)
+    return spans
+
+
+def check_order(c, state, key, asking_ids):
+    found = state.owners[key]
+    asked = list(state.asks.get(key, ()))
+    done = list(state.effects.get(key, ()))
+    for number, callee, line in state.calls.get(key, ()):
+        if any(id(one) in asking_ids for one in targets(callee)):
+            asked.append((number, 0, None, line))
+        done.extend((number, 1, category, line) for category in outward(callee))
+    if not asked or not done:
+        return
+    spans = loops_within(getattr(found, "line", None), getattr(found, "round_of", False))
+    for number, order, category, line in done:
+        for at, at_order, _, asked_line in asked:
+            again = any(start <= number <= stop and start <= at <= stop for start, stop in spans)
+            if (number, order) < (at, at_order) or again:
+                refuse(c, line, f"This {OUTWARD[category]} before an open question is met (line "
+                                f"{asked_line.number}), and that could not be put back.",
+                       "Ask the question first, and do this after it.")
+
+
+def finish(c):
+    state = getattr(c, "undecided", None)
+    if state is None or all(q.decided for q in state.questions):
+        return
+    asking_ids = who_asks(c, state)
+    reactions = [effects for _, effects in c.reaction_effects] + list(c.keeper_effects) + list(c.settled_effects)
+    reacting = any(id(effects) in asking_ids for effects in reactions)
+    for unit in state.units:
+        if unit.until and id(unit) in asking_ids:
+            refuse(c, unit.line, 'The steps under "Until decided:" may not ask an open question.')
+    for key in list(state.owners):
+        if key in asking_ids:
+            check_order(c, state, key, asking_ids)
+    if asking_ids:
+        for effects in reactions:
+            found = set(outward_direct(effects))
+            for proc, _ in getattr(effects, "called_procs", ()):
+                found.update(outward(proc))
+            for workout, _ in getattr(effects, "called_workouts", ()):
+                found.update(outward(workout))
+            if found:
+                line = getattr(effects, "line", None) or next(iter(effects.direct_effects.values()), None)
+                category = sorted(found)[0]
+                if line is not None:
+                    refuse(c, line, f"This reaction {OUTWARD[category]} and could be set off before an open "
+                                    "question is met, and that could not be put back.",
+                           "Do it in a sentence of its own, after the question has been asked.")
+    from .prover import SIf, SSeq
+
+    for at, unit in enumerate(state.units):
+        if unit.until or not (reacting or id(unit) in asking_ids):
+            continue
+        if unit.names:
+            name = sorted(unit.names)[0]
+            refuse(c, unit.line, f'This sentence names "{name}" but may be put back while a question is open, so '
+                                 "later sentences could not rely on the name.",
+                   "Do what asks the question in a sentence of its own.")
+        unless = tuple(s for q in state.questions if q.until is not None for s in q.until.steps)
+        meanwhile = tuple(getattr(step, "sym", None) for step in unless)
+        inside = SSeq(unit.sym.steps)
+        branch = ((unsettled(f"\0meanwhile {at}", f"putting back of line {unit.line.number}"), meanwhile),)
+        object.__setattr__(unit.sym, "steps", (SIf(branch, (inside,), unit.line),))
+
+
+def outward_direct(effects):
+    return [category for category in OUTWARD if category in getattr(effects, "direct_effects", {})]
+
+
+def at_event(world, error):
+    met = getattr(error, "undecided", None)
+    if met is None:
+        return False
+    _, until, view = met
+    from .runtime import Env
+
+    inner = Env(world.globals)
+    inner.vars.update(view)
+    restore = world.snapshot(world.globals)
+    try:
+        for step in until.steps:
+            step(inner)
+        if world.settlers or world.keepers:
+            world.changed = True
+            world.settle()
+    except BaseException:
+        restore()
+        raise
+    return True
+
+
+def fails_with(source, folder, name, read, answers, line):
+    from .compiler import Compiler, no_digit_limit
+
+    try:
+        with no_digit_limit():
+            trial = Compiler(folder, name, read)
+            trial.assumed_answers = answers
+            steps = trial.program(trial.read_main(source))
+        trial.check_promises(steps)
+    except EnglishError as error:
+        return error.line is not None and line is not None and error.line.number == line.number
+    return False
+
+
+def explain(error, c, source, folder, name, read):
+    state = getattr(c, "undecided", None)
+    if state is None or error.line is None:
+        return
+    notes = []
+    for question in [q for q in state.questions if not q.decided][:4]:
+        yes, no = (fails_with(source, folder, name, read, {question.words: answer}, error.line)
+                   for answer in (True, False))
+        if yes != no:
+            notes.append(f"This breaks if the answer to whether {question.said} is {'yes' if yes else 'no'}.")
+    if notes:
+        error.hint = " ".join([*notes, error.hint or ""]).strip()

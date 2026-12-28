@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import textwrap
 
+from . import _upgrade_fit
 from .lexer import EnglishError
 from .pgre import SealedContract, VerbSlot, VerifiedImpl, _clean_clause, _format_type, _indent_body
 
@@ -110,6 +111,7 @@ class ChapterRevisionData:
     unique_rules: tuple
     kind_shapes: dict
     added_fields: dict
+    values: object = None
 
 
 @dataclass
@@ -1928,30 +1930,8 @@ def _check_chapter_compatibility(old_compiler, old_unit, new_compiler, new_unit,
     return added_fields
 
 
-def _check_passed_callables(using_compiler, unit, new_compiler, data):
-    from ._ai_syntax import check_i4_tools_post
-
-    def replacement(target):
-        if target.unit is not unit:
-            return None
-        if hasattr(target, "verb"):
-            return data.procs.get((target.verb, tuple(p.prep or "" for p in target.params)))
-        return data.workouts.get(target.name)
-
-    new_compiler.verb_value_checks = [
-        (new, *check[1:]) for check in using_compiler.verb_value_checks
-        if (new := replacement(check[0])) is not None
-    ]
-    new_compiler.check_verb_values()
-    new_compiler.i4_tool_checks = [
-        (check[0], new, *check[2:]) for check in using_compiler.i4_tool_checks
-        if (new := replacement(check[1])) is not None
-    ]
-    check_i4_tools_post(new_compiler)
-
-
-def _build_chapter_revision_data(rev_id: int, source: str, folder: str | None, program, unit, added_fields: dict) -> ChapterRevisionData:
-    from .compiler import compile_source
+def _build_chapter_revision_data(rev_id: int, source: str, folder: str | None, program, unit, added_fields: dict,
+                                 chapter: ChapterSlot, line) -> ChapterRevisionData:
     compiler = program.compiler
     procs = {}
     for vname, proc in compiler.procs.every():
@@ -1989,6 +1969,7 @@ def _build_chapter_revision_data(rev_id: int, source: str, folder: str | None, p
         unique_rules=unique_rules,
         kind_shapes=kind_shapes,
         added_fields=added_fields,
+        values=_upgrade_fit.chapter_values(chapter, compiler, temp_world, line),
     )
 
 
@@ -2010,7 +1991,8 @@ def stage_chapter_replace(world, chapter_key: str, file_name: str, line) -> str 
         path = _safe_chapter_path(cslot.folder, file_name, line)
         new_source = path.read_text(encoding="utf-8-sig")
         new_folder = str(path.parent)
-        new_prog = compile_source(new_source, folder=new_folder, name=str(path))
+        new_prog = compile_source(new_source, folder=new_folder, name=str(path),
+                                  keeping=_upgrade_fit.KeptPlaces(cslot))
         cur_data = cslot.revisions[cslot.active_rev]
         old_compiler = cur_data.program.compiler
         old_unit = cslot.unit if cslot.active_rev == 1 else old_compiler.main
@@ -2019,8 +2001,9 @@ def stage_chapter_replace(world, chapter_key: str, file_name: str, line) -> str 
             cur_data.source, new_source, cur_data.folder, new_folder, line,
         )
         next_rev = max(cslot.revisions, default=1) + 1
-        data = _build_chapter_revision_data(next_rev, new_source, new_folder, new_prog, new_prog.compiler.main, added_fields)
-        _check_passed_callables(world.revision_compiler, cslot.unit, new_prog.compiler, data)
+        data = _build_chapter_revision_data(next_rev, new_source, new_folder, new_prog, new_prog.compiler.main, added_fields,
+                                            cslot, line)
+        _upgrade_fit.check_running_program(world, chapter_key, data)
     except EnglishError as err:
         return err.message
     except Exception as err:
@@ -2053,6 +2036,10 @@ def stage_chapter_restore(world, chapter_key: str, target_rev: int) -> str | Non
                 f'Restoring the "{chapter_key}" chapter to revision {target_rev} would drop {names} '
                 f'from {kname} and lose existing values.'
             )
+    try:
+        _upgrade_fit.check_running_program(world, chapter_key, want_data)
+    except EnglishError as err:
+        return err.message
     live.pending_chapter_restores[chapter_key] = target_rev
     return None
 
@@ -2073,6 +2060,10 @@ def _apply_chapter_data(world, cslot: ChapterSlot, data: ChapterRevisionData):
         old_data.unique_rules = tuple(
             u for u in world.unique_rules if u[0] in old_data.kind_shapes
         )
+    if old_data.values is None:
+        old_data.values = _upgrade_fit.values_in_use(old_data.program.compiler, old_unit, world)
+    if data.values is not None:
+        _upgrade_fit.carry_on(world, data.values)
     old_rx_ids = {id(r) for r in old_data.reactions}
     old_kp_ids = {id(k) for _, k in old_data.keepers}
 

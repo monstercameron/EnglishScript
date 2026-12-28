@@ -13,17 +13,19 @@ from contextlib import contextmanager
 from dataclasses import fields as dataclass_fields, is_dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
+from enum import Enum
 from fractions import Fraction
 from pathlib import Path
 
 _PLAIN = (str, int, float, bool, bytes, Fraction, Decimal, date, datetime, time, complex)
+_DIGITS = re.compile(r"\d+")
 _NAME = re.compile(r"[A-Za-z_]\w*\Z")
 _RUN_ONLY = {"Kind": {"components"}, "Proc": {"body"}, "Workout": {"body"}, "Rule": {"fn"},
              "HistoryRule": {"fn"}, "Prop": {"fn"}, "Adj": {"fn"}, "Refinement": {"check"},
              "Scope": {"parent", "shown", "own"}, "Unit": {"number"}}
 _LINE = ("text", "library", "terminator", "question", "carried", "unit")
 WORLD = frozenset((
-    "assumptions", "authority_rules", "call_edges", "choice_sets", "contracts", "currencies", "fixed_syms",
+    "assumptions", "authority_rules", "choice_sets", "contracts", "currencies", "fixed_syms",
     "globals", "group_loop_specs", "has_detached_work", "has_keeps_or_settled", "keep_and_settled_changes",
     "keepers_sym", "kind_lifecycles", "kinds", "lifecycles", "linked_kind_fields", "marks_made", "names",
     "nonlocal_reactions", "reaction_effects", "reactions_sym", "refinements", "settled_sym", "ui_promises",
@@ -31,6 +33,7 @@ WORLD = frozenset((
 ))
 ASKED = frozenset(("ancestors", "base_prim", "is_subkind", "refinement_ancestors", "set_off_by_program",
                    "with_reactions", "_proc_mutates_world"))
+FOLLOWED = frozenset(("call_edges", "workouts"))
 
 
 class Unrepeatable(Exception):
@@ -132,6 +135,10 @@ def _attributes(value):
     return found
 
 
+def _raw(name):
+    return repr(name).replace("\\x00", "\0")
+
+
 class Reading:
     """One pass over a part of the program. It remembers the lines and conditions it met, in order."""
 
@@ -141,22 +148,34 @@ class Reading:
         self.places = {}
         self.met = []
         self.verbs = {}
+        self.hidden = {}
 
     def say(self, *words):
         for word in words:
-            data = word if isinstance(word, bytes) else str(word).encode("utf-8", "surrogatepass")
+            data = self._plain(str(word)).encode("utf-8", "surrogatepass")
             self.digest.update(b"%d:" % len(data))
             self.digest.update(data)
+
+    def _plain(self, word):
+        """A name that the compiler made up holds a zero character and a number that an edit elsewhere can shift.
+
+        Each number is written as its place among those met here. `ProofKeys.part` adds which places are the same."""
+        return _DIGITS.sub(lambda found: f"#{self.place_of(found[0])}", word) if "\0" in word else word
+
+    def place_of(self, number):
+        return self.hidden.setdefault(number, len(self.hidden))
 
     def read(self, root):
         waiting = [root]
         while waiting:
             value = waiting.pop()
             if value is None or isinstance(value, _PLAIN):
-                self.say(type(value).__name__, repr(value))
+                self.say(type(value).__name__, value if isinstance(value, str) else repr(value))
                 continue
             if isinstance(value, (set, frozenset)):
-                self.say("set", len(value), *sorted(self.keys.apart(item, self) for item in value))
+                self.say("set", len(value))
+                for digest, numbers in sorted(self.keys.apart(item, self) for item in value):
+                    self.say(digest, *(self.place_of(number) for number in numbers))
                 continue
             place = self.places.get(id(value))
             if place is not None:
@@ -189,6 +208,12 @@ class Reading:
         if isinstance(value, Path) or isinstance(value, type):
             self.say(kind.__name__, str(value))
             return []
+        if kind.__module__ == __package__ + "._marks":
+            self.say(kind.__name__)
+            return []
+        if isinstance(value, Enum):
+            self.say(kind.__name__, value.name)
+            return []
         if kind is object:
             self.say("mark")
             return []
@@ -197,6 +222,8 @@ class Reading:
             return [value.__defaults__, value.__kwdefaults__, [cell.cell_contents for cell in value.__closure__ or ()]]
         if not kind.__module__.startswith(__package__ + ".") or value is self.keys.compiler:
             raise Unrepeatable(kind.__name__)
+        if is_dataclass(value):
+            self._compared(value)
         return self._own_parts(value, kind)
 
     def _own_parts(self, value, kind):
@@ -207,10 +234,29 @@ class Reading:
         self.say(*(f"{name} {bool(getattr(value, name, None))}" for name in sorted(skipped)))
         whole = is_dataclass(value) and kind.__module__ == __package__ + ".prover"
         names = {spec.name for spec in dataclass_fields(value)} if whole else ()
-        found = [(name, part) for name, part in sorted(_attributes(value).items())
+        found = [(name, self.keys.named(part) if name.endswith("_call_deps") else part)
+                 for name, part in sorted(_attributes(value).items())
                  if (name in self.keys.names or name in names) and name not in skipped]
         self.say(kind.__module__, kind.__qualname__, len(found), *(name for name, _ in found))
         return [part for _, part in found]
+
+
+    def _compared(self, value):
+        """What an equality test of two of these can see without naming it."""
+        for spec in dataclass_fields(value):
+            if spec.compare and spec.name not in self.keys.names:
+                part = getattr(value, spec.name, None)
+                self.say(spec.name, type(part).__name__, repr(part) if isinstance(part, _PLAIN) else "")
+
+
+class Part:
+    """The key of one part of the proof, and what was met on the way, in an order that the key settles."""
+
+    def __init__(self, key, own, met, verbs):
+        self.key = key
+        self.own = own
+        self.met = met
+        self.verbs = verbs
 
 
 class ProofKeys:
@@ -219,14 +265,19 @@ class ProofKeys:
     def __init__(self, compiler, settings):
         self.compiler = compiler
         self.names = _readable_names(ASKED, type(compiler))
-        self.allowed = WORLD | ASKED
+        self.allowed = WORLD | ASKED | FOLLOWED
         self.known = {}
         self.local = {}
         self.members = {}
+        self.calls = {}
+        for caller, callee, _, _ in compiler.call_edges:
+            if caller is not None and callee is not None:
+                self.calls.setdefault(id(caller), {})[id(callee)] = callee
         self._name_verbs()
         self._name_registered()
         self.settings = settings
-        self.world, self.world_verbs = self._read_world()
+        self.world = list(self._read_world())
+        self.world_verbs = {place: verb for _, reading in self.world for place, verb in reading.verbs.items()}
 
     def _name_verbs(self):
         labels = {}
@@ -236,10 +287,8 @@ class ProofKeys:
                 continue
             label = (type(verb).__name__, getattr(verb, "verb", None) or getattr(verb, "name", None),
                      getattr(verb.unit, "file", None), tuple((param.name, param.type) for param in verb.params))
-            if label in labels:
-                raise Unrepeatable("two verbs with one name")
-            labels[label] = verb
-            self.known[id(verb)] = ("verb", repr(label))
+            labels[label] = labels.get(label, 0) + 1
+            self.known[id(verb)] = ("verb", _raw((*label, labels[label])))
 
     def _name_registered(self):
         """What the whole program shares is read once, with the world, and is only named where it is used."""
@@ -249,11 +298,11 @@ class ProofKeys:
                                ("refinement", compiler.refinements)):
             for name, value in getattr(registry, "all", registry).items():
                 for number, each in enumerate(value if isinstance(value, list) else [value]):
-                    self.shared.append(((what, repr(name), number), each))
+                    self.shared.append(((what, _raw(name), number), each))
         for number, unit in enumerate(self._units()):
-            self.shared.append((("file", unit.kind, repr(unit.name), repr(unit.file), number), unit))
+            self.shared.append((("file", unit.kind, _raw(unit.name), _raw(unit.file), number), unit))
         for slot, binding in compiler.globals.names.items():
-            self.shared.append((("variable", repr(slot)), binding))
+            self.shared.append((("variable", _raw(slot)), binding))
         for (label, value) in self.shared:
             self.known[id(value)] = label
 
@@ -267,30 +316,42 @@ class ProofKeys:
         return found.values()
 
     def _read_world(self):
-        reading = Reading(self)
-        shared = {id(value): self.known.pop(id(value)) for _, value in self.shared}
-        self.known.update(shared)
+        """What the whole program shares, one thing at a time, so that a changed one can be named.
+
+        The proof code only compares files with each other, so nothing inside one is read."""
         for label, value in self.shared:
+            reading = Reading(self)
             reading.say(*label)
             reading.met.append(value)
-            for part in reading._own_parts(value, type(value)):
-                reading.read(part)
+            if label[0] != "file":
+                for part in reading._own_parts(value, type(value)):
+                    reading.read(part)
+            yield label, reading
         for name in sorted(WORLD):
+            reading = Reading(self)
             value = getattr(self.compiler, name, None)
             reading.say("compiler", name, hasattr(self.compiler, name))
             if name == "undo_compensators" and value:
                 value = [(comp.params, comp.line, [getattr(step, "sym", None) for step in comp.body])
                          for comp in value.values()]
             reading.read(value)
-        return reading.digest.hexdigest(), reading.verbs
+            yield ("compiler", name), reading
+
+    def named(self, deps):
+        """These deps, in which a verb or a worked-out value stands under its address, with its name instead."""
+        if not isinstance(deps, (set, frozenset)):
+            return deps
+        return {tuple(self.known.get(part, part) if isinstance(part, int) else part for part in dep)
+                if isinstance(dep, tuple) else self.known.get(dep, dep) if isinstance(dep, int) else dep
+                for dep in deps}
 
     def apart(self, item, outer):
-        """The digest of one member of a set, whose order says nothing."""
+        """The digest of one member of a set, whose order says nothing, and the hidden numbers in it."""
         kept = None if isinstance(item, _PLAIN) else self.members.get(id(item))
         if kept is None:
             reading = Reading(self)
             reading.read(item)
-            kept = item, reading.verbs, reading.digest.hexdigest()
+            kept = item, reading.verbs, (reading.digest.hexdigest(), tuple(reading.hidden))
             if not isinstance(item, _PLAIN):
                 self.members[id(item)] = kept
         outer.verbs.update(kept[1])
@@ -305,22 +366,41 @@ class ProofKeys:
             self.local[id(verb)] = reading
         return self.local[id(verb)]
 
+    def _calls_from(self, reached):
+        """Every call that starts at these, at what those call, and so on. This is all that finds a recursion."""
+        found, waiting, seen = [], list(reached), set(reached)
+        while waiting:
+            caller = waiting.pop()
+            for callee in self.calls.get(caller, ()):
+                found.append(f"{self._name_of(caller)} calls {self._name_of(callee)}")
+                if callee not in seen:
+                    seen.add(callee)
+                    waiting.append(callee)
+        return sorted(found)
+
+    def _name_of(self, place):
+        if place not in self.known:
+            raise Unrepeatable("a call of something without a name")
+        return self.known[place][1]
+
     def part(self, name, roots):
-        """The key of one part of the proof, with what was met on the way, in an order that the key settles."""
-        reading = Reading(self)
-        reading.say(name)
-        reading.read(roots)
-        reached, waiting = {}, [*reading.verbs.values(), *self.world_verbs.values()]
+        """The key of one part of the proof."""
+        own = Reading(self)
+        own.say(name)
+        own.read(roots)
+        reached, waiting = {}, [*own.verbs.values(), *self.world_verbs.values()]
         while waiting:
             verb = waiting.pop()
             if id(verb) not in reached:
                 reached[id(verb)] = verb
                 waiting.extend(self._verb(verb).verbs.values())
-        met = list(reading.met)
-        ordered = sorted(reached.values(), key=lambda verb: self.known[id(verb)])
-        whole = hashlib.sha256("\n".join((
-            *self.settings, self.world, reading.digest.hexdigest(),
-            *(self._verb(verb).digest.hexdigest() for verb in ordered))).encode()).hexdigest()
-        for verb in ordered:
-            met.extend(self._verb(verb).met)
-        return whole, met
+        verbs = [(self.known[id(verb)], self._verb(verb))
+                 for verb in sorted(reached.values(), key=lambda verb: self.known[id(verb)])]
+        places, said = {}, [*self.settings, *self._calls_from(reached)]
+        for each in (*(reading for _, reading in self.world), own, *(reading for _, reading in verbs)):
+            said.append(each.digest.hexdigest())
+            said.append(" ".join(str(places.setdefault(number, len(places))) for number in each.hidden))
+        met = list(own.met)
+        for _, reading in verbs:
+            met.extend(reading.met)
+        return Part(hashlib.sha256("\n".join(said).encode()).hexdigest(), own.digest.hexdigest(), met, verbs)

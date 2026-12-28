@@ -175,6 +175,83 @@ class ImplicitFlowTests(unittest.TestCase):
         self.refused("Use structured English.\n" + DRUG + CEILING + search, 'an option of "Look ahead"')
         compile_source("Use structured English.\n" + DRUG.replace("private ceiling", "ceiling") + CEILING + search)
 
+    def test_a_reaction_to_private_knowledge_expiring_runs_under_a_private_condition(self):
+        customer = ('A customer has a private debt status (known yes or no), considered current for 30 days.\n'
+                    'There is a customer called Ann whose debt status is unknown.\n')
+        react = '  Set x to "yes".\nWait 31 days.\n' + ASK
+        self.refused(customer + X + "Whenever a customer's debt status is no longer current:\n" + react, "private check")
+        self.refused(customer + X + "Let debt be Ann's debt status.\nWhenever debt is no longer current:\n" + react,
+                     "private check")
+        compile_source(customer.replace("private debt", "debt") + X
+                       + "Whenever a customer's debt status is no longer current:\n" + react)
+
+    def test_a_try_fails_on_private_data_inside_any_definition_it_uses(self):
+        car = ('A car has a private gap (number) and a size (number).\n'
+               'There is a car called Red whose gap is 0 and whose size is 1.\n')
+        fast = "A car is fast when 10 / its gap is more than 1.\n"
+        ratio = "To work out the ratio (number) of a car:\n  The answer is 10 / the car's gap.\n"
+        attempt = lambda step: X + "Try:\n  " + step + "\n" + REFUSED + ASK
+        for definition, step in (
+                (fast, 'If Red is fast:\n    Say "fast".'),
+                ("The ratio of a car is 10 / its gap.\n", "Say the ratio of Red."),
+                (ratio, "Let y be the ratio of Red."),
+                (fast + 'To check a car:\n  If the car is fast:\n    Say "fast".\n', "Check Red."),
+                ("To check a car:\n  Say the ratio of the car.\n" + ratio, "Check Red."),
+                ("Whenever a car's size changes:\n  Let y be 10 / the car's gap.\n", "Set Red's size to 2."),
+        ):
+            self.refused(car + definition + attempt(step), "private data")
+            compile_source(car.replace("private gap", "gap") + definition + attempt(step))
+
+    def test_a_simulation_that_divides_by_a_private_value_can_reveal_it(self):
+        car = ('Use the dynamics library.\n'
+               'A car has a position (approximate length), a velocity (approximate speed), '
+               'a private fuel (approximate length) and a private gap (approximate length).\n'
+               'Continuously for each car:\n  Its position changes at its velocity.\n'
+               '  Its fuel changes at its velocity * 1 metre / its gap.\n' + X +
+               'There is a car called Red whose position is 0 metres, whose velocity is 10 metres per second, '
+               'whose fuel is 30 metres and whose gap is 0 metres.\n'
+               'Try:\n  Simulate every car for 2 seconds with a step of 0.1 seconds.\n' + REFUSED + ASK)
+        self.refused(car, "private data")
+
+    def test_what_look_ahead_picks_is_private_when_an_option_can_fail_on_private_data(self):
+        source = ('Use structured English.\nA car has a private gap (number) and a rank (number).\n'
+                  'There is a car called Red whose gap is 0 and whose rank is 1.\n'
+                  "To shrink a car:\n  Let y be 10 / the car's gap.\n  Set the car's rank to 2.\n"
+                  'Look 1 steps ahead, giving the first action (text, if any) and the outcome (number, if any):\n'
+                  '  Option "shrink":\n    Shrink Red.\n  Option "keep":\n    Set Red\'s rank to 1.\n'
+                  "  Score by Red's rank.\n  Search at most 120 states.\n"
+                  'Ask the model "{the first action} {the outcome}" and let r (text) be the reply.\n')
+        self.refused(source, "shrink")
+        compile_source(source.replace("private gap", "gap"))
+
+    def test_changes_a_suppose_makes_do_not_show_whether_a_try_around_it_failed(self):
+        head = DRUG + CEILING + X
+        for block in ('  Suppose:\n    Set x to "tried".\n    Set D\'s dose to 2.\n',
+                      '  Suppose, giving (text) and let z be the result:\n    Set D\'s dose to 2.\n'
+                      '    The answer is "tried".\n  Say z.\n'):
+            compile_source(head + "Try:\n" + block + 'If that fails:\n  Say "failed".\n' + ASK)
+        self.refused(head + 'Try:\n  Suppose:\n    Set D\'s dose to 2.\n  Set x to "done".\n' + REFUSED + ASK,
+                     "private rule")
+
+    def test_a_send_before_anything_that_can_fail_in_a_try_is_allowed(self):
+        head = DRUG.replace("a private ceiling (number)", "a private ceiling (number) and a private stock (number)")
+        head = head.replace("ceiling is 3.", "ceiling is 3 and whose stock is 1.")
+        head += "A drug's stock is never more than its ceiling.\n"
+        send = 'Ask the model "hello" and let r (text) be the reply.\n'
+        risky = "Set D's stock to 2.\n"
+        fails = 'If that fails:\n  Say "failed".\n'
+        compile_source(head + "Try:\n  " + send + "  " + risky + fails)
+        for source in (
+                "Try:\n  " + risky + "  " + send + fails,
+                "Try up to 3 times:\n  " + send + "  " + risky + fails,
+                "Try:\n  Repeat 2 times:\n    " + send + "    " + risky + fails,
+                "Try:\n  " + risky + "If that fails:\n  " + send + "Try:\n  Say \"x\".\n" + fails,
+                "Repeat 3 times:\n  Try:\n    " + send + "    " + risky + "  If that fails:\n    Stop repeating.\n",
+                "Try:\n  Try:\n    " + send + "    " + risky + '  If that fails:\n    Say "inner".\n' + fails,
+                "Try:\n  Suppose:\n    " + risky + "  " + send + fails,
+        ):
+            self.refused(head + source, "private")
+
     def test_undo_and_restore_under_a_private_condition_are_refused(self):
         step = PATIENT + X + 'Do as a step called "s":\n  Set x to "yes".\n'
         self.refused(step + FLU + '  Undo the step called "s".\n', "what the step did")

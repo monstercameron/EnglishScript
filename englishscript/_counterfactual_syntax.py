@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 
 from . import _marks
 from . import _policy_syntax as policy_syntax
+from . import _private_flow as private_flow
 from .lexer import EnglishError
 from .runtime import Env, _Signal
 
@@ -355,8 +356,10 @@ def is_if_none_fits_line(line):
 def check_imagined_effect_calls(c, linting=False):
     """Reject imagined arguments at calls whose resolved effect graph changes reality."""
     errors = []
+    known = {}
     for proc, marked_args, line in getattr(c, "imagined_call_sites", ()):
-        imagined_args = [(text, span) for text, span, marks in marked_args if _marks.settled(marks).imagined]
+        imagined_args = [(text, span, marks) for text, span, marks in marked_args
+                         if _marks.comes_from_imagined(marks, known)]
         if not imagined_args:
             continue
         effects = getattr(proc, "effects", None)
@@ -373,9 +376,12 @@ def check_imagined_effect_calls(c, linting=False):
             break
         if not changes_world:
             continue
-        text, span = imagined_args[0]
+        text, span, marks = imagined_args[0]
+        cause = _marks.imagined_cause(marks) if text == "an imagined condition" else None
         errors.append(EnglishError(
-            f'An imagined value ({text}) cannot be passed to "{proc.verb}" because it changes real state. Adapt it to reality first.',
+            f'An imagined value ({text}) cannot be passed to "{proc.verb}" because it changes real state. Adapt it to reality first.'
+            if cause is None else
+            f'"{proc.verb}" changes real state here because of an imagined value: {cause}. Adapt it to reality first.',
             line, span[0], max(1, span[1] - span[0]), teach="evidence",
         ))
     if errors:
@@ -595,7 +601,7 @@ def stmt_suppose(c, s):
     if ret_owner is not None:
         c.counterfactual_return = ret_owner
     try:
-        with marks_put_back(c.scope):
+        with marks_put_back(c.scope), private_flow.discarded(c):
             body = c.block(s.line.children)
     finally:
         c.flow.undone()
@@ -1694,10 +1700,24 @@ def _iter_provider_impls(pv):
         yield w
 
 
+def _forbidden_directly(shape):
+    """What this verb does that imagining may not, leaving out what was assumed of a verb that is now known."""
+    found = getattr(shape, "direct_counterfactual_forbidden", ())
+    if not getattr(shape, "all_performs_known", False):
+        return list(found)
+    performs = {id(perform.line) for perform in shape.unknown_performs}
+    return [(category, line) for category, line in found
+            if id(line) not in performs or category not in ("perform", "web", "files", "wait")]
+
+
 def check_counterfactual_blocks(c, linting=False):
     errors = []
     nonlocal_ids = {id(e) for e in c.nonlocal_reactions}
     rx_map = getattr(c, "_rx_transitive", {})
+    passed = c.passed_verbs
+    passed.settle(c)
+    calls_of = {id(cb): [(passed.version(proc, line), active, line) for proc, active, line in cb.called_procs]
+                for cb in c.counterfactual_blocks}
 
     all_workouts = [w for _, w in c.workouts.every()]
     all_shapes = []
@@ -1707,6 +1727,7 @@ def check_counterfactual_blocks(c, linting=False):
             if id(sh) not in seen_shapes:
                 seen_shapes.add(id(sh))
                 all_shapes.append(sh)
+    all_shapes.extend(passed.versions())
     for pv in c.providers.values():
         for impl in _iter_provider_impls(pv):
             if hasattr(impl, "verb"):
@@ -1742,7 +1763,7 @@ def check_counterfactual_blocks(c, linting=False):
 
     proc_forbidden = {}
     for sh in all_shapes:
-        forb = list(getattr(sh, "direct_counterfactual_forbidden", ()))
+        forb = _forbidden_directly(sh)
         lib = getattr(getattr(sh, "unit", None), "name", None) if getattr(getattr(sh, "unit", None), "kind", None) == "library" else None
         if lib is not None and lib not in SAFE_COUNTERFACTUAL_LIBRARIES:
             forb.append((f"library:{lib}", sh.line))
@@ -1760,7 +1781,7 @@ def check_counterfactual_blocks(c, linting=False):
         proc_forbidden[id(sh)] = forb
 
     call_adj = {}
-    for caller, callee, _, cln in getattr(c, "call_edges", ()):
+    for caller, callee, _, cln in passed.settle(c):
         call_adj.setdefault(id(caller), []).append((callee, cln))
 
     changed = True
@@ -1811,7 +1832,7 @@ def check_counterfactual_blocks(c, linting=False):
                 rforb.append(("end", r_ends[0]))
         if getattr(eff, "direct_asks_user", None) is not None:
             rforb.append(("ask_user", eff.direct_asks_user))
-        for callee, _ in getattr(eff, "called_procs", ()):
+        for callee in passed.called_by(eff):
             rforb.extend(proc_forbidden.get(id(callee), ()))
         for cw, _ in getattr(eff, "called_workouts", ()):
             rforb.extend(workout_forbidden.get(id(cw), ()))
@@ -1855,15 +1876,16 @@ def check_counterfactual_blocks(c, linting=False):
             for cw, sub_ln in getattr(w, "called_workouts", ()):
                 _walk_workout_transitive(cw, sub_ln or cln)
 
-        for proc, active, cln in cb.called_procs:
+        for proc, active, cln in calls_of[id(cb)]:
             for cat, oln in proc_forbidden.get(id(proc), ()):
                 if cat in ("web", "library:web") and "web" in active:
                     continue
                 _report_forb(cb, cln or cb.line, oln)
                 break
             _walk_proc_transitive(proc, cln or cb.line)
-            if _collect_changes(getattr(proc, "effects", None), kinds):
-                touches_global = True
+            for used in (proc, *passed.performed_under(proc)):
+                if _collect_changes(getattr(used, "effects", None), kinds):
+                    touches_global = True
         for cw, active, cln in cb.called_workouts:
             for cat, oln in workout_forbidden.get(id(cw), ()):
                 if cat in ("web", "library:web") and "web" in active:
@@ -1878,7 +1900,7 @@ def check_counterfactual_blocks(c, linting=False):
             _check_eff_block(cb, eff, frozenset())
             _enqueue_callable_providers(eff, getattr(eff, "line", None) or cb.line)
             for callee, cln in getattr(eff, "called_procs", ()):
-                _walk_proc_transitive(callee, cln or cb.line)
+                _walk_proc_transitive(passed.version(callee, cln), cln or cb.line)
             for cw, cln in getattr(eff, "called_workouts", ()):
                 _walk_workout_transitive(cw, cln or cb.line)
 

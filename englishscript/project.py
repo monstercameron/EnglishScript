@@ -43,6 +43,8 @@ class Project:
     arguments: dict[str, Argument] = field(default_factory=dict)
     permissions: dict[str, bool] = field(default_factory=dict)
     glossary: Path | None = None
+    requires: str | None = None
+    lines: dict[tuple[str, str], int] = field(default_factory=dict)
 
     def parse_arguments(self, argv: list[str]) -> dict[str, object]:
         parser = argparse.ArgumentParser(prog=self.name, allow_abbrev=False)
@@ -108,7 +110,7 @@ def _number(value: str) -> int | float:
     return int(number) if number.is_integer() else number
 
 
-def load_project(folder: str | Path) -> Project:
+def load_project(folder: str | Path, check_minimum: bool = True) -> Project:
     root = Path(folder).resolve()
     try:
         lines = (root / "project.english").read_text(encoding="utf-8-sig").splitlines()
@@ -118,6 +120,11 @@ def load_project(folder: str | Path) -> Project:
     requires = None
     project = Project(root, "", "")
     sections = set()
+
+    def put(table, key, value):
+        _put(getattr(project, table), key, value)
+        project.lines[(table, key)] = line_number
+
     for line_number, raw in enumerate(lines, 1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -142,8 +149,9 @@ def load_project(folder: str | Path) -> Project:
             if match:
                 if requires is not None:
                     raise ProjectError("duplicate EnglishScript requirement")
-                requires = match[1]
-                if _version(__version__) < _version(requires):
+                requires = project.requires = match[1]
+                project.lines[("requires", "")] = line_number
+                if check_minimum and _version(__version__) < _version(requires):
                     raise ProjectError(f"requires EnglishScript {requires} or later; installed {__version__}")
                 continue
             match = re.fullmatch(r"Section ([A-Za-z][A-Za-z ]*)\.", line, re.I)
@@ -155,7 +163,7 @@ def load_project(folder: str | Path) -> Project:
                 continue
             match = re.fullmatch(r"The ([A-Za-z][A-Za-z ]*) program is ([A-Za-z][A-Za-z0-9_ -]*)\.", line, re.I)
             if match:
-                _put(project.programs, _key(match[1]), _path(root, _key(match[2]).replace(" ", "_") + ".english"))
+                put("programs", _key(match[1]), _path(root, _key(match[2]).replace(" ", "_") + ".english"))
                 continue
             match = re.fullmatch(r"Use the ([A-Za-z][A-Za-z0-9_-]*) library(?: version (\d+\.\d+\.\d+)( or later)?)?\.", line, re.I)
             if match:
@@ -163,22 +171,23 @@ def load_project(folder: str | Path) -> Project:
                 if version_required:
                     _version(version_required)
                 key = _key(library_name)
-                _put(project.libraries, key, Library(library_name, version_required if or_later else None, _path(root, "libraries/" + key) if version_required else None, version_required if not or_later else None))
+                put("libraries", key, Library(library_name, version_required if or_later else None, _path(root, "libraries/" + key) if version_required else None, version_required if not or_later else None))
                 continue
             match = re.fullmatch(r"Use the (?:([A-Za-z][A-Za-z0-9_ -]*) )?glossary\.", line, re.I)
             if match:
                 if project.glossary is not None:
                     raise ProjectError("duplicate glossary")
+                project.lines[("glossary", "")] = line_number
                 project.glossary = _path(root, _key(match[1] or "glossary").replace(" ", "_") + ".english")
                 continue
             match = re.fullmatch(r'The ([A-Za-z][A-Za-z ]*) (?:comes? from|are in) ("(?:[^"\\]|\\.)*")\.', line, re.I)
             if match:
-                _put(project.resources, _key(match[1]), _path(root, json.loads(match[2])))
+                put("resources", _key(match[1]), _path(root, json.loads(match[2])))
                 continue
             match = re.fullmatch(r"The ([A-Za-z][A-Za-z ]*) is text, initially (\"(?:[^\"\\]|\\.)*\")\.", line, re.I)
             if match:
                 key = _key(match[1]).replace(" ", "-")
-                _put(project.arguments, key, Argument(key, "text", json.loads(match[2])))
+                put("arguments", key, Argument(key, "text", json.loads(match[2])))
                 continue
             match = re.fullmatch(r"The ([A-Za-z][A-Za-z ]*) is a percentage, initially (\d+(?:\.\d+)?)%\.", line, re.I)
             if match:
@@ -186,7 +195,7 @@ def load_project(folder: str | Path) -> Project:
                 default = _number(match[2])
                 if not 0 <= default <= 100:
                     raise ProjectError("percentage must be from 0 to 100")
-                _put(project.arguments, key, Argument(key, "percentage", default))
+                put("arguments", key, Argument(key, "percentage", default))
                 continue
             match = re.fullmatch(r"The ([A-Za-z][A-Za-z ]*) is a number from (-?\d+(?:\.\d+)?) through (-?\d+(?:\.\d+)?), initially (-?\d+(?:\.\d+)?)\.", line, re.I)
             if match:
@@ -194,36 +203,36 @@ def load_project(folder: str | Path) -> Project:
                 minimum, maximum, default = map(_number, match.groups()[1:])
                 if not minimum <= default <= maximum:
                     raise ProjectError("number default must be within its bounds")
-                _put(project.arguments, key, Argument(key, "number", default, minimum, maximum))
+                put("arguments", key, Argument(key, "number", default, minimum, maximum))
                 continue
             match = re.fullmatch(r"The ([A-Za-z][A-Za-z ]*) is an optional file\.", line, re.I)
             if match:
                 key = _key(match[1]).replace(" ", "-")
-                _put(project.arguments, key, Argument(key, "file"))
+                put("arguments", key, Argument(key, "file"))
                 continue
             match = re.fullmatch(r"The ([A-Za-z][A-Za-z ]*) option is initially (on|off)\.", line, re.I)
             if match:
                 key = _key(match[1]).replace(" ", "-")
-                _put(project.arguments, key, Argument(key, "option", match[2].casefold() == "on"))
+                put("arguments", key, Argument(key, "option", match[2].casefold() == "on"))
                 continue
             match = re.fullmatch(r'The ([A-Za-z][A-Za-z ]*) is ("(?:[^"\\]|\\.)*")\.', line, re.I)
             if match:
-                _put(project.settings, _key(match[1]), json.loads(match[2]))
+                put("settings", _key(match[1]), json.loads(match[2]))
                 continue
             match = re.fullmatch(r"The ([A-Za-z][A-Za-z ]*) is (on|off)\.", line, re.I)
             if match:
-                _put(project.settings, _key(match[1]), match[2].casefold() == "on")
+                put("settings", _key(match[1]), match[2].casefold() == "on")
                 continue
             match = re.fullmatch(r"The ([A-Za-z][A-Za-z ]*) is (-?\d+(?:\.\d+)?)\.", line, re.I)
             if match:
-                _put(project.settings, _key(match[1]), _number(match[2]))
+                put("settings", _key(match[1]), _number(match[2]))
                 continue
             match = re.fullmatch(r"Allow (reading|writing) the ([A-Za-z][A-Za-z0-9_ -]*) folder\.", line, re.I)
             if match:
-                _put(project.permissions, f"{match[1].casefold()}:{_key(match[2])}", True)
+                put("permissions", f"{match[1].casefold()}:{_key(match[2])}", True)
                 continue
             if re.fullmatch(r"Deny network access\.", line, re.I):
-                _put(project.permissions, "network", False)
+                put("permissions", "network", False)
                 continue
             raise ProjectError(f"unrecognized declaration: {line}")
         except (ValueError, TypeError) as error:

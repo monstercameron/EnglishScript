@@ -37,6 +37,8 @@ def dispatch(argv, main):
         parser.add_argument('--seed', type=int, default=0)
         parser.add_argument('--baseline-pin')
         parser.add_argument('--change')
+        parser.add_argument('--maintaining')
+        parser.add_argument('--reviewed')
         parser.add_argument('--json', action='store_true')
     elif command in ('why', 'what-if-removed'):
         parser.add_argument('line', type=int)
@@ -166,6 +168,9 @@ def dispatch(argv, main):
                 forwarded.extend(['--baseline-pin', args.baseline_pin])
             if args.change is not None:
                 forwarded.extend(['--change', str((project.root / args.change).resolve())])
+            for option in ('maintaining', 'reviewed'):
+                if getattr(args, option) is not None:
+                    forwarded.extend([f'--{option}', getattr(args, option)])
             if args.json:
                 forwarded.append('--json')
             return main(forwarded)

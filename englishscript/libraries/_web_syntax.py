@@ -202,23 +202,29 @@ def uses_page(compiler):
 def unnamed_markup_ahead(compiler, s):
     if not uses_page(compiler) or not compiler.inside_stack or compiler.comp_stack or not s.at_word("a", "an"):
         return False
-    match = compiler.match_noun(s, offset=1, singular_only=True)
-    if match is None or not any(compiler.is_subkind(match[2], kind) for kind in (
-        "link", "heading", "paragraph", "note", "prose", "badge", "divider", "picture", "quote", "button",
-    )):
+    offset = 3 if _level_ahead(s) else 1
+    match = compiler.match_noun(s, offset=offset, singular_only=True)
+    kinds = ("heading",) if offset == 3 else (
+        "link", "heading", "paragraph", "note", "prose", "badge", "divider", "picture", "quote", "button")
+    if match is None or not any(compiler.is_subkind(match[2], kind) for kind in kinds):
         return False
-    following = s.peek(1 + match[1])
+    following = s.peek(offset + match[1])
     return not following.is_word("has", "is", "can", "also", "starts", "always", "never")
+
+
+def _level_ahead(s, offset=1):
+    return s.peek(offset).is_word("level") and s.peek(offset + 1).kind == "NUMBER"
 
 
 def compile_unnamed_markup(compiler, s):
     from ..compiler import Sentence
 
     article = s.next()
+    level = [s.next(), s.next()] if _level_ahead(s, 0) else None
     match = compiler.match_noun(s, singular_only=True)
     kind_name, count, kind_key, _ = match
     kind_tokens = [s.next() for _ in range(count)]
-    values = []
+    values = [("level", *level)] if level else []
 
     def take_text(expected, property_name):
         marker = s.peek()

@@ -278,7 +278,7 @@ def _compile_executable_actions(compiler, lines, index, line, sentence, name, na
 
     saved_present = compiler.present
     action_defs = []
-    tried = []
+    search = private_flow.search(compiler, line, "one of the executable actions")
     block_safe_checks = []
     labels = set()
     query_integrity = reality_binding.integrity
@@ -331,13 +331,13 @@ def _compile_executable_actions(compiler, lines, index, line, sentence, name, na
             compiler.try_saw_protected_stack.append(None)
             compiler.try_saw_opinion_stack.append(None)
             try:
-                body = tuple(compiler.block(child.children, Scope(compiler.scope)))
+                with private_flow.trying(compiler, search):
+                    body = tuple(compiler.block(child.children, Scope(compiler.scope)))
             finally:
                 compiler.trying -= 1
                 bp = compiler.try_saw_protected_stack.pop()
                 bo = compiler.try_saw_opinion_stack.pop()
             _reject_reality_action_effects(compiler, scratch, child, bp)
-            tried += scratch.changes
             if bo is not None:
                 query_integrity = "opinion"
                 query_integrity_from = bo[0]
@@ -384,7 +384,7 @@ def _compile_executable_actions(compiler, lines, index, line, sentence, name, na
         field_deps=reality_binding.field_deps,
     )
     out_slot = compiler.slot(name, compiler.unit) if compiler.scope is compiler.globals else name
-    private_flow.choice(compiler, line, "one of the executable actions", tried, (compiler.scope.find(name),))
+    private_flow.choice(search, (compiler.scope.find(name),))
 
     def combined(env):
         bind_step(env)

@@ -101,6 +101,15 @@ class OneLayerTests(unittest.TestCase):
         report = compile_source(source).run(output.append, testing=True)
         self.assertEqual(output[-1], "done")
 
+    def test_a_possessive_reads_a_worked_out_value(self):
+        box = ("A box has a side (number).\nA room has a chest (box).\n"
+               "To work out the area (number) of a box:\n  The answer is its side * its side.\n"
+               "There is a box called Tin whose side is 5.\nThere is a room called Den whose chest is Tin.\n")
+        self.both(box + "Say Tin's area.\nSay Den's chest's area + the area of Tin.\n"
+                  "For each box:\n  Say its area.\n", ["25", "50", "25"])
+        self.refused(box + "Set Tin's area to 3.\n", "be changed")
+        self.refused(box + "Say Den's area.\n", 'A room has no "area".')
+
     def test_two_readings_of_a_count_are_refused_with_both_named(self):
         score = ("A score has a count (number).\nLet stock be a new score whose count is 9.\n"
                  "Let held be an empty map from score to number.\nLet other be an empty map from number to number.\n")

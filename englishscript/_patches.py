@@ -104,7 +104,8 @@ def differences(before, after, *, allow_callbacks=False):
         _conflict('A patch cannot span a change to erased data.')
     if (getattr(before, 'history_slots', None) != getattr(after, 'history_slots', None)
             or getattr(before, 'history_guard', None) != getattr(after, 'history_guard', None)):
-        _conflict('A patch cannot span a change to recorded history.')
+        _conflict('Recorded history changed between these two states, and history is never rewound, so the world '
+                  "can't be put back or patched across that change. Take the snapshot after the last dated \"Set\".")
     if before.forgettable_fields or after.forgettable_fields:
         _conflict('Patches cannot be made from worlds with forgettable fields.')
     if not allow_callbacks and (before.has_callbacks or after.has_callbacks):

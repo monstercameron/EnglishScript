@@ -76,6 +76,16 @@ The [development examples](docs/SYNTAX.md#1810-single-use-values-generators-attr
 
 ## A compact tour of the working language
 
+Start with a small project that already passes its own checks, and follow the first edit in its `GUIDE.md`:
+
+```bash
+python -m englishscript new my-desk --example service
+python -m englishscript test my-desk
+python -m englishscript prove my-desk
+```
+
+`python -m englishscript help "try a change without saving it"` finds a checked example or the right command from a description of the task ([docs/HELP.md](docs/HELP.md)). `python -m englishscript doctor my-desk` says which compiler, manifest, chapters, lock and limits are in use, without running the program.
+
 Run `python -m englishscript` for the guided tour. The current checkout also has an experimental project book in [apps/red-syntax](apps/red-syntax/README.md). From the repository root, check its locked dependency and run its examples with:
 
 ```bash

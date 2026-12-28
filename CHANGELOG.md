@@ -6,6 +6,7 @@ All notable changes to EnglishScript are documented in this file.
 
 These changes came after the recorded 1.13.0 release. They are in `main` and have no release number yet. `python -m englishscript --version` prints 1.41.0, the newest syntax header that the compiler accepts.
 
+- Added `new`, which creates a small project with a guided first edit, `help`, which finds a checked example or a command by task, and `doctor`, which says which compiler, project, chapters, lock and limits are in use. The language server answers the same three requests.
 - Fixed: the prover ignored what a compensator does when a step is undone. A compensator can no longer leak a private value, get past `no external effects`, or use up a single-use record.
 - Corrected false `never fails` proofs about list positions, grammar parsing, character lookups, interval ranges, pulled values, map arithmetic, agreements and the time limits of `Try`.
 - Fixed: a proof could miss what a rewritable verb changes. Such changes are now also counted in pure claims, work done at the same time and constitutions.

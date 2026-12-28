@@ -291,9 +291,9 @@ def interpret(compiler, sentence):
     optional_type = opt(target_type)
     if action.lower() == "set":
         binding = compiler.scope.find(target_name)
-        if binding is None:
+        if binding is None and "'s " not in target_name:
             sentence.fail(f'There is no value called "{target_name}" to set.', teach="unknown_variable")
-        if not compiler.fits(optional_type, binding.type):
+        if binding is not None and not compiler.fits(optional_type, binding.type):
             sentence.fail(
                 f'Interpreting this as {compiler.describe(target_type)} may give nothing, but "{target_name}" '
                 f'is {compiler.describe(binding.type)}.', teach="fit",
@@ -312,7 +312,15 @@ def interpret(compiler, sentence):
     ask_line, ask_step = _compile_line(compiler, ask_text)
     compiler.line = old_line
     if action.lower() == "set":
-        set_line, set_step = _compile_line(compiler, f"Set {target_name} to {temporary}.")
+        try:
+            set_line, set_step = _compile_line(compiler, f"Set {name} to {temporary}.")
+        except EnglishError as error:
+            if temporary not in error.message.lower():
+                raise
+            compiler.line = old_line
+            sentence.fail(f'Interpreting this as {compiler.describe(target_type)} may give nothing, so "{name}" '
+                          'cannot hold it.', hint='Use "and let ... be the result", then check it for nothing.',
+                          teach="fit")
         compiler.line = old_line
 
         return _both(ask_step, set_step)

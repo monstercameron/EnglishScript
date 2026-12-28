@@ -1,7 +1,7 @@
 """Marks that travel with values, verbs and control, and the one place they meet real state."""
 
 from contextlib import contextmanager
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, replace
 
 from .lexer import EnglishError
 
@@ -11,16 +11,18 @@ class Marks:
     imagined: bool = False
     via: frozenset = frozenset()
     opinion: frozenset = frozenset()
+    deps: frozenset = frozenset()
 
     def __or__(self, other):
         if not other or other is self:
             return self
         if not self:
             return other
-        return Marks(*(getattr(self, f.name) | getattr(other, f.name) for f in fields(self)))
+        return Marks(self.imagined | other.imagined, self.via | other.via,
+                     self.opinion | other.opinion, self.deps | other.deps)
 
     def __bool__(self):
-        return any(getattr(self, f.name) for f in fields(self))
+        return bool(self.imagined or self.via or self.opinion or self.deps)
 
     @property
     def may_be_imagined(self):
@@ -38,6 +40,8 @@ class Summary:
         self.marks = CLEAN
         self.opinion = frozenset()
         self.stands_for = []
+        self.timing = False
+        self.said = None
 
 
 def used(summary):
@@ -49,9 +53,51 @@ def opinions(marks):
 
     Where a verb, worked-out value or definition came into it, only the integrity check's verdict on its
     answer counts: a body that reads an opinion, or is handed one, may still answer with something else."""
-    if not marks.via:
+    callables = [summary for summary in marks.via if not summary.timing]
+    if not callables:
         return sorted(marks.opinion)
-    return sorted(set().union(*(each.opinion for summary in marks.via for each in (summary, *summary.stands_for))))
+    return sorted(set().union(*(each.opinion for summary in callables for each in (summary, *summary.stands_for))))
+
+
+def comes_from_imagined(marks, known):
+    """Once every body is compiled: is any of this imagined? `known` keeps the answers of one check."""
+    if marks.imagined:
+        return True
+    new, users, waiting = [], {}, [summary for summary in marks.via if summary not in known]
+    while waiting:
+        summary = waiting.pop()
+        if summary in known:
+            continue
+        known[summary] = False
+        new.append(summary)
+        for source in summary.marks.via:
+            users.setdefault(source, []).append(summary)
+            if source not in known:
+                waiting.append(source)
+    marked = [summary for summary in new if summary.marks.imagined]
+    marked += [summary for summary in users if known[summary]]
+    while marked:
+        summary = marked.pop()
+        known[summary] = True
+        marked.extend(user for user in users.get(summary, ()) if not known[user])
+    return any(known[summary] for summary in marks.via)
+
+
+def imagined_cause(marks):
+    """The imagined value that decided when a sentence is done or whether it fails, and which sentence, if one did."""
+    seen, waiting = set(), sorted(marks.via, key=id)
+    while waiting:
+        summary = waiting.pop(0)
+        if summary in seen:
+            continue
+        seen.add(summary)
+        if summary.said is not None:
+            values, what = summary.said
+            text = next((text for read, text in values if settled(read).imagined), None)
+            if text is not None:
+                return f"{text} decides {what}"
+        waiting.extend(summary.marks.via)
+    return None
 
 
 def settled(marks):
@@ -76,7 +122,7 @@ class MarkedValue:
 
     @imagined.setter
     def imagined(self, value):
-        self.marks = self.marks | IMAGINED if value else Marks(opinion=self.marks.opinion)
+        self.marks = self.marks | IMAGINED if value else replace(self.marks, imagined=False, via=frozenset())
 
 
 class Frame:
@@ -90,8 +136,13 @@ class Frame:
         self.changed = False
         self.writes = set()
         self.confirmed = False
+        self.line = None
+        self.origin = {}
 
     def read(self, marks):
+        if marks.deps and self.line is not None:
+            for place in marks.deps - self.marks.deps:
+                self.origin.setdefault(place, self.line)
         self.marks = self.marks | marks
         self.seen = self.seen | marks
 
@@ -119,9 +170,26 @@ class MarkFlow:
         if self.frames:
             self.frames[-1].changed = True
 
-    def wrote(self, kind, prop):
+    def wrote(self, place):
         if self.frames:
-            self.frames[-1].writes.add((kind, prop))
+            self.frames[-1].writes.add(place)
+
+    def condition(self):
+        """Why the sentence being compiled runs at all, without what it reads itself."""
+        return next((frame.pc for frame in reversed(self.frames) if frame.line is not None), CLEAN)
+
+    def origin_of(self, place):
+        """The line of the outermost sentence that read this place, for a path that shows where a choice was made."""
+        return next((frame.origin[place] for frame in self.frames if place in frame.origin), None)
+
+    @contextmanager
+    def under(self, marks):
+        """Compile a block that happens at all only because of `marks`."""
+        self.open(self.here | marks)
+        try:
+            yield
+        finally:
+            self.close_block()
 
     def undone(self):
         """What was left early inside a block that only tries things out says nothing about what follows it."""
@@ -185,8 +253,8 @@ class MarkFlow:
         finally:
             self.releasing.pop()
         frame = self.frame
-        frame.marks = Marks(opinion=frame.marks.opinion)
-        frame.seen = Marks(opinion=frame.seen.opinion)
+        frame.marks = replace(frame.marks, imagined=False, via=frozenset())
+        frame.seen = replace(frame.seen, imagined=False, via=frozenset())
 
     def confirm(self):
         """A named person stands behind this sentence, so an opinion in it releases here: it is not a claim."""
@@ -197,7 +265,9 @@ class MarkFlow:
         """Remember that this sentence writes properties while it may hold an opinion."""
         frame = self.frame
         if frame.writes and not frame.confirmed and (marks.opinion or marks.via):
-            self.claims.append((marks, frozenset(frame.writes), line))
+            fields_written = frozenset(place[1:3] for place in frame.writes if place[0] == "field")
+            if fields_written:
+                self.claims.append((marks, fields_written, line))
 
     def check_claims(self, rules, is_subkind, lint=None):
         """The sink for opinions, after the integrity check: a protected property, written from any opinion."""
@@ -217,12 +287,13 @@ class MarkFlow:
                 if not any(problem.line == line.number for problem in lint.problems):
                     lint.add(error, "error")
 
-    def reaches_real_state(self, marks, line):
-        """Refuse imagined information at a sentence that changes real state, now or once every body is compiled."""
+    def reaches_real_state(self, marks, line, does="changes real state"):
+        """Refuse imagined information at a sentence that changes real state, now or once every body is compiled.
+        `does` says what else the sentence does in the real world, such as waiting."""
         if not marks.may_be_imagined:
             return
         error = EnglishError(
-            "This sentence changes real state because of an imagined value. Adapt it to reality first.",
+            f"This sentence {does} because of an imagined value. Adapt it to reality first.",
             line, line.indent, max(1, len(line.text.strip())), teach="evidence",
         )
         if marks.imagined:
@@ -230,8 +301,16 @@ class MarkFlow:
         self.deferred.append((marks, error))
 
     def check(self, lint=None):
+        known = {}
         for marks, error in self.deferred:
-            if settled(marks).imagined:
+            if comes_from_imagined(marks, known):
+                cause = imagined_cause(marks)
+                if cause is not None:
+                    error = EnglishError(
+                        f"{error.message.partition(' an imagined value.')[0]} an imagined value: {cause}. "
+                        "Adapt it to reality first.",
+                        error.line, error.line.indent, max(1, len(error.line.text.strip())), teach="evidence",
+                    )
                 if lint is None:
                     raise error
                 lint.add(error, "error")

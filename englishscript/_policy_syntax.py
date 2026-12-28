@@ -144,6 +144,7 @@ def current_pc_source_deps(c):
 
 def current_pc_deps(c):
     eg, er, ec = getattr(c, "pc_exit_deps", (frozenset(), frozenset(), frozenset()))
+    eg = eg | c.timing.deps
     if not c.pc_dep_stack:
         return eg, er, ec
     g, r, k = set(eg), set(er), set(ec)
@@ -185,6 +186,7 @@ def check_pc_sink(c, s, sink_name, span=None):
             s.fail_span(msg, span, teach="privacy")
         s.fail(msg, s.toks[0], teach="privacy")
     pc_g, pc_r, pc_c = current_pc_deps(c)
+    pc_g = pc_g | c.timing.sending
     if pc_r:
         owner = c.workout or c.verb
         if owner is not None:
@@ -193,6 +195,8 @@ def check_pc_sink(c, s, sink_name, span=None):
                 owner.disclosed_role_info.setdefault(rname, (sink_name, s.line))
     if pc_g or pc_c:
         err_span = span if span is not None else (s.toks[0].col, s.toks[-1].end)
+        from . import _private_flow as private_flow
+        private_flow.sending(c, s.line, len(c.privacy_global_sinks))
         c.privacy_global_sinks.append(("sink", s.line, err_span, sink_name, pc_g, pc_c))
 
 

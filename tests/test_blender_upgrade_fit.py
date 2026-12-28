@@ -1,0 +1,185 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from englishscript import EnglishError, compile_source
+from englishscript._live_upgrades import stage_chapter_replace
+
+
+SEATS = '''This chapter shares only seat, taken, book.
+A seat has a row (number).
+A seat can be taken.
+To book a seat:
+  Now the seat is taken.
+'''
+
+START = '''Use the calc chapter.
+There is a seat called Front whose row is 1.
+'''
+
+REPLACE = 'Replace the calc chapter with "calc_v2.english".\n'
+RESTORE = "Restore the calc chapter to revision 1.\n"
+CHECK = "Say whether (Front is taken).\n"
+
+BUMP = '''This chapter shares only bump.
+Let tally be 0.
+{}To bump:
+  Add {} to tally.
+  Say tally.
+'''
+
+
+class UpgradeCase(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+
+    def write(self, name, text):
+        Path(self.folder, f"{name}.english").write_text(text, encoding="utf-8")
+
+    def versions(self, first, second):
+        self.write("calc", first)
+        self.write("calc_v2", second)
+
+    def run_program(self, source, output=None):
+        output = [] if output is None else output
+        compile_source(source, folder=self.folder, name=str(Path(self.folder, "main.english"))).run(output.append)
+        return output
+
+    def refused(self, source, *words):
+        output = []
+        with self.assertRaises(EnglishError) as caught:
+            self.run_program(source, output)
+        for wanted in words:
+            self.assertIn(wanted, caught.exception.message)
+        return output
+
+
+class EffectsCallersReliedOnTests(UpgradeCase):
+    def setUp(self):
+        super().setUp()
+        self.versions(SEATS, SEATS + '  Say "outside".\n')
+
+    def test_an_effect_no_caller_relied_on_is_allowed(self):
+        self.assertEqual(self.run_program(START + "Book Front.\n" + REPLACE + "Book Front.\n"), ["outside"])
+
+    def test_a_step_that_books(self):
+        self.refused(START + REPLACE + 'Do as a step called "one":\n  Book Front.\n',
+                     '"book" now talks to the user', '(line 5): "Book Front."')
+
+    def test_one_change_that_books_through_another_verb(self):
+        self.refused(START + "To reserve a seat:\n  Book the seat.\n" + REPLACE
+                     + "Together as one change:\n  Reserve Front.\n",
+                     '"book" now talks to the user', '(line 7): "Reserve Front."')
+
+    def test_a_step_that_performs_the_verb(self):
+        self.refused(START + REPLACE + 'Let job be the verb book.\nDo as a step called "one":\n  Perform job with Front.\n',
+                     '"book" now talks to the user', '"Perform job with Front."')
+
+    def test_one_change_in_a_private_verb_of_another_chapter(self):
+        self.write("desk", '''This chapter shares only reserve.
+Use the calc chapter.
+To hold a seat:
+  Together as one change:
+    Book the seat.
+To reserve a seat:
+  Hold the seat.
+''')
+        self.refused(START + "Use the desk chapter.\n" + REPLACE + "Reserve Front.\n",
+                     '"book" now talks to the user', "in the desk chapter", '"Book the seat."')
+
+    def test_imagining_a_verb_that_now_waits(self):
+        self.write("calc_v2", SEATS + "  Wait 1 second.\n")
+        self.refused(START + REPLACE + "Suppose:\n  Book Front.\n", '"book" now waits', '"Book Front."')
+
+    def test_a_verb_that_now_shows_a_private_value(self):
+        self.versions('''This chapter shares only log.
+To log a note (text):
+  Let copy be the note.
+''', '''This chapter shares only log.
+To log a note (text):
+  Ask the model "Q {the note}" and let r (text) be the reply.
+''')
+        self.refused('''Use the calc chapter.
+A user has a private pin (text).
+There is a user called Ada whose pin is "42".
+''' + REPLACE + "Log Ada's pin.\n", '"log" now', "private data", '"Log Ada\'s pin."')
+
+    def test_a_verb_passed_as_pure_that_now_changes_something(self):
+        double = "To double a n (number), giving (number):\n{}  The answer is n * 2.\n"
+        self.versions(double.format(""), "Let calls be 0.\n" + double.format("  Add 1 to calls.\n"))
+        self.refused('''Use the calc chapter.
+To relay a job (pure verb taking (number), giving (number)):
+  Perform the job with 2 and let found be the result.
+  Say found.
+''' + REPLACE + "Relay (the verb double).\n", '"double" now changes', '"Relay (the verb double)."')
+
+    def test_a_new_reaction_in_the_replacement(self):
+        self.write("calc_v2", SEATS + 'Whenever a seat becomes taken:\n  Say "taken".\n')
+        self.refused(START + REPLACE + 'Do as a step called "one":\n  Book Front.\n', "This step can set off the reaction")
+
+    def test_a_refusal_leaves_the_old_version_and_its_values(self):
+        self.versions(BUMP.format("", 1), BUMP.format("Let extra be 7.\n", "extra"))
+        source = 'Use the calc chapter.\nBump.\nTo pair:\n  Together as one change:\n    Quiet.\n'
+        self.write("calc", BUMP.format("", 1).replace("only bump", "only bump, quiet") + "To quiet:\n  Add 1 to tally.\n")
+        self.write("calc_v2", BUMP.format("Let extra be 7.\n", "extra").replace("only bump", "only bump, quiet")
+                   + '  Say "loud".\nTo quiet:\n  Say "loud".\n')
+        program = compile_source(source + REPLACE, folder=self.folder, name=str(Path(self.folder, "main.english")))
+        program.steps[:] = program.steps[:-1]
+        world = program.run(out=lambda _: None, testing=True)
+        before = dict(world.globals.vars)
+        chapter = next(iter(world.live_upgrades.chapters))
+        self.assertIn('"quiet" now talks to the user', stage_chapter_replace(world, chapter, "calc_v2.english", None))
+        self.assertEqual(world.live_upgrades.chapters[chapter].active_rev, 1)
+        self.assertEqual(world.live_upgrades.pending_chapters, {})
+        self.assertEqual(world.globals.vars, before)
+
+
+class ValuesCarryOnTests(UpgradeCase):
+    def test_a_private_variable_keeps_its_value(self):
+        self.versions(BUMP.format("", 1), BUMP.format("", 10))
+        self.assertEqual(self.run_program("Use the calc chapter.\nBump.\n" + REPLACE + "Bump.\nBump.\n"),
+                         ["1", "11", "21"])
+
+    def test_new_variables_over_two_upgrades_and_a_restore(self):
+        self.versions(BUMP.format("", 1), BUMP.format("Let extra be 7.\n", "extra"))
+        self.write("calc_v3", BUMP.format("Let extra be 9.\nLet bonus be 100.\n", "(extra + bonus)"))
+        self.assertEqual(self.run_program(
+            "Use the calc chapter.\nBump.\n" + REPLACE + "Bump.\n" + REPLACE.replace("v2", "v3") + "Bump.\n"
+            + RESTORE + "Bump.\n"), ["1", "8", "115", "116"])
+
+    def test_a_value_that_is_always_the_same_belongs_to_its_version(self):
+        limit = "This chapter shares only show.\nLet the limit always be {}.\nTo show:\n  Say the limit.\n"
+        self.versions(limit.format(3), limit.format(5))
+        self.assertEqual(self.run_program("Use the calc chapter.\nShow.\n" + REPLACE + "Show.\n" + RESTORE + "Show.\n"),
+                         ["3", "5", "3"])
+
+    def test_a_private_thing_and_its_marks_are_kept(self):
+        crate = '''This chapter shares only bump, show.
+A box has a size (number).
+A box can be full.
+There is a box called Crate whose size is 1.
+To bump:
+  Add {} to Crate's size.
+  Now Crate is full.
+To show:
+  Say "{{Crate's size}} {{whether (Crate is full)}}".
+'''
+        self.versions(crate.format(1), crate.format(10))
+        self.assertEqual(self.run_program("Use the calc chapter.\nBump.\n" + REPLACE + "Show.\nBump.\nShow.\n"),
+                         ["2 yes", "12 yes"])
+
+    def test_a_variable_that_changes_type_is_refused(self):
+        limit = "This chapter shares only show.\nLet limit be {}.\nTo show:\n  Say limit.\n"
+        self.versions(limit.format(3), limit.format('"x"'))
+        self.assertEqual(self.refused("Use the calc chapter.\nShow.\n" + REPLACE, "changes the type", '"limit"'), ["3"])
+
+    def test_a_new_thing_in_the_replacement_is_refused(self):
+        self.versions(BUMP.format("", 1), BUMP.format(
+            "A box has a size (number).\nThere is a box called Crate whose size is 1.\n", 1))
+        self.refused("Use the calc chapter.\n" + REPLACE, 'makes a new thing called "Crate"')
+
+
+if __name__ == "__main__":
+    unittest.main()

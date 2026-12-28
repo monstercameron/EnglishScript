@@ -1,0 +1,30 @@
+Not accepted: something isn't settled.
+Compared with the earlier version pinned to sha256:PIN.
+
+Not settled (4):
+  "the refund" answers exactly the inputs it answered before.
+    every change, line 1: tested on 192 samples. No case against it was found, but it isn't proved: a loop or a step that can't be followed.
+  If the customer's membership is at least 3, the answer is the smaller of the purchase and (the old answer + 5% of the purchase).
+    change file, line 2: tested on 192 samples. No case against it was found, but it isn't proved: a loop or a step that can't be followed.
+  Keep everything else the same.
+    change file, line 1: tested on 192 samples. No case against it was found, but it isn't proved: a loop or a step that can't be followed.
+  By the end, the answer is at most the purchase.
+    earlier version, line 8: unestablished. I can't tell whether this holds in every case: it is changed by the loop on line 12, which has no "Each time round" promise.
+
+Kept (8):
+  This value works only when the purchase is at least $0 and the fee is at least $0 and the fee is at most the purchase.
+    earlier version, line 7: checked statically.
+  "the delivery fee" stays the same.
+    every change, line 16: checked statically.
+  A customer's membership is never less than 0.
+    earlier version, line 2: proved.
+  Every other sentence stays the same (3).
+    every change: checked statically. The same sentences in the same order.
+  For example, the refund for Ann from $100 with $20 is $80.
+    earlier version, line 14: tested on 1 sample.
+  For example, the refund for Bea from $100 with $20 is $85.
+    new version, line 20: tested on 1 sample.
+  For example, the refund for Bea from $100 with $2 is $100.
+    new version, line 21: tested on 1 sample.
+  No new outside service is used.
+    every change: checked statically.

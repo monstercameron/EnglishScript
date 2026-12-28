@@ -16,6 +16,11 @@ The server has been run and tested on Windows and Linux with Python 3.12 by the 
 - **Rename.** Renames a name throughout the file, and refuses if the result would read any worse than what was there. See "The rename tool" below.
 - **Formatting.** Formats files that begin with a controlled-language header (`This program is written in controlled English.` or `Este programa está escrito en español.`). Ordinary files without that header are left unchanged.
 
+- **Project doctor, help and new projects.** Three requests share the command line's results. An editor extension has to call them; no standard menu does.
+  - `englishscript/doctor` takes a `textDocument` or a `path`, and otherwise uses the open folder. It gives what `python -m englishscript doctor --json` gives, reads open files from the editor, and says so. Pass a saved report as `report` and `mismatches` names a different compiler, version, interpreter or root.
+  - `englishscript/help` takes a `query` and a `textDocument` or `path`, and gives what `python -m englishscript help --json` gives.
+  - `englishscript/newProject` takes a `folder` inside the open folder and an `example` (`minimal` or `service`). It only previews unless `preview` is `false`. The answer gives the locations of the first line to edit and of its test.
+
 ## Starting it
 
 ```bash

@@ -114,6 +114,9 @@ def reconsider(compiler, sentence):
     compiler.check_disclosure_sink(sentence, evidence, "a judge")
     compiler.no_change_here(sentence, "reconsider an assessment")
     compiler.record_effect("judge", sentence.line)
+    if not compiler.pc_imagined_stack:
+        from ._undo_syntax import cannot_be_taken_back
+        cannot_be_taken_back(compiler, sentence.line, "records an assessment")
     previous_target = getattr(compiler, "_assessment_write_field", None)
     compiler._assessment_write_field = (compiler.kinds[subject.type].name, field_name)
     slot = f"\0assessment:{compiler.uid()}"

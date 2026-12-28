@@ -61,6 +61,21 @@ def _answer(means, *edits):
     return {"means": means, "edits": list(edits)}
 
 
+def _choices(inventory, shape):
+    return [choice for choice in getattr(inventory.compiler, "choices", ()) if choice.shape == shape]
+
+
+def _even_when(inventory, action, *conditions):
+    wanted = {condition.casefold() for condition in conditions}
+    return any(choice.owner is action.shape and choice.condition.casefold() in wanted
+               for choice in _choices(inventory, "even"))
+
+
+def _may_be_below(inventory, kind, prop):
+    names = [record.name for record in _ancestors(inventory, kind)]
+    return any(choice.kind in names and choice.prop == prop for choice in _choices(inventory, "below"))
+
+
 def _sign_items(inventory, action):
     compiler = inventory.compiler
     used, stated = inv.used_params(action), inv.constrained_params(action)
@@ -70,12 +85,16 @@ def _sign_items(inventory, action):
         if inv.base_type(param.type) in getattr(compiler, "refinements", {}):
             continue
         floor = inv.zero(compiler, param.type)
+        if _even_when(inventory, action, f"the {param.name} is at most {floor}", f"the {param.name} is less than {floor}"):
+            continue
         yield _item(action, "may_be_negative", param.name,
                     f'May the {param.name} given to "{action.name}" be negative or zero?',
                     [_answer("No, it must be more than nothing.",
                              Edit("precondition", f"This verb works only when the {param.name} is more than {floor}.")),
                      _answer("Zero is fine but negative is not.",
-                             Edit("precondition", f"This verb works only when the {param.name} is at least {floor}."))])
+                             Edit("precondition", f"This verb works only when the {param.name} is at least {floor}.")),
+                     _answer("Yes, either is meant.",
+                             Edit("precondition", f"This verb works even when the {param.name} is at most {floor}."))])
 
 
 def _floor_items(inventory, action):
@@ -91,13 +110,18 @@ def _floor_items(inventory, action):
         if not inv.is_numeric(compiler, type_) or inv.bounded_below(inventory, write.kind, write.name):
             continue
         floor = inv.zero(compiler, type_)
+        if _may_be_below(inventory, write.kind, write.name):
+            continue
         word = record.word
         role = _role(action, write.kind, inventory)
         owner = f"the {role}'s" if role else f"{article(word)}'s"
         rule = f"{article(word).capitalize()}'s {write.name} is never less than {floor}."
         yield _item(action, "may_go_below_zero", f"{write.kind}.{write.name}",
                     f'May {owner} {write.name} go below {floor}? "{action.name}" can lower it.',
-                    [_answer("No, never.", rule_edit(inventory, write.kind, action, rule))])
+                    [_answer("No, never.", rule_edit(inventory, write.kind, action, rule)),
+                     _answer("Yes, that is meant.", rule_edit(
+                         inventory, write.kind, action,
+                         f"{article(word).capitalize()}'s {write.name} may be less than {floor}."))])
 
 
 def _state_items(inventory, action):
@@ -114,24 +138,31 @@ def _state_items(inventory, action):
             for adjective in record.adjectives.values():
                 word = adjective.mark
                 if not adjective.stored or adjective.name in adjectives or word in adjectives \
-                        or adjective.name in set_here or word in set_here:
+                        or adjective.name in set_here or word in set_here \
+                        or _even_when(inventory, action, f"the {param.name} is {word}"):
                     continue
                 yield _item(action, "used_in_any_state", f"{param.name}.{word}",
                             f'May "{action.name}" be used when the {param.name} is {word}?',
                             [_answer(f"No, not when it is {word}.",
-                                     Edit("precondition", f"This verb works only when the {param.name} is not {word}."))])
+                                     Edit("precondition", f"This verb works only when the {param.name} is not {word}.")),
+                             _answer("Yes, even then.",
+                                     Edit("precondition", f"This verb works even when the {param.name} is {word}."))])
             for name, type_ in record.fields.items():
                 choices = compiler.choice_sets.get(inv.base_type(type_))
                 if choices is None or name in fields or name in written:
                     continue
                 for choice in choices.choices:
-                    if choice not in _STOPPED:
+                    if choice not in _STOPPED or _even_when(
+                            inventory, action, f"the {param.name}'s {name} is {choice}"):
                         continue
                     yield _item(action, "used_in_any_state", f"{param.name}.{name}.{choice}",
                                 f'May "{action.name}" be used when the {param.name}\'s {name} is {choice}?',
                                 [_answer(f"No, not when it is {choice}.", Edit(
                                     "precondition",
-                                    f"This verb works only when the {param.name}'s {name} is not {choice}."))])
+                                    f"This verb works only when the {param.name}'s {name} is not {choice}.")),
+                                 _answer("Yes, even then.", Edit(
+                                     "precondition",
+                                     f"This verb works even when the {param.name}'s {name} is {choice}."))])
 
 
 def change_targets(inventory, action):
@@ -193,6 +224,8 @@ def _actor_kinds(inventory):
 def _who_items(inventory, action):
     if inv.authority(inventory, action) or getattr(action.shape, "needs_actor", False) or not action.writes:
         return
+    if any(choice.verb.verb == action.name for choice in _choices(inventory, "anyone")):
+        return
     verb = action.name
     kinds = _actor_kinds(inventory)
     if kinds:
@@ -203,6 +236,7 @@ def _who_items(inventory, action):
             "Only one kind of actor may. Use whichever role is right; \"supervisor\" is a stand-in.",
             Edit("before", "A supervisor has a badge (text)."),
             Edit("after", f"Only a supervisor may {verb}."))]
+    answers.append(_answer("Anyone, on purpose.", Edit("after", f"Anyone may {verb}.")))
     yield _item(action, "anyone_may_do_it", "who", f'Who may {verb}? Nothing limits it.', answers)
 
 
@@ -264,7 +298,7 @@ def _settle(inventory, action, item, checker):
             if also is not None:
                 entry["also_needed"] = also
                 entry["compiles_with_those"] = entry["settles_with_those"] = True
-        if floor and result.get("settles"):
+        if floor and result.get("settles") and " never " in edits[0].sentence:
             status, failure = _proof_of(inventory, action, edits, edits[0].sentence)
             entry["proof"] = status
             guard = _guard(inventory, action, item) if status != "proved" else None
@@ -278,10 +312,10 @@ def _settle(inventory, action, item, checker):
 
 def _stand_in(inventory, edits):
     word = edits[-1].sentence.split(" may ")[0].split()[-1]
-    for name, thing in inventory.compiler.globals.names.items():
+    for thing in inventory.compiler.globals.names.values():
         kind = _kind_of(inventory, thing.type)
         if kind and _word(inventory, kind) == word:
-            return None, name
+            return None, thing.name
     record = next((k for k in inventory.compiler.kinds.values() if k.word == word), None)
     fields = dict(record.fields) if record else {"badge": "text"}
     given = [f'{name} is "{name} 1"' if inv.base_type(type_) == "text" else
@@ -361,7 +395,7 @@ def unprotected_state(source, *, folder=None, name=None, limit=CHECK_LIMIT):
     tried = 0
     entries = []
     for (scope, kind, prop), actions in sorted(changeable_state(inventory).items()):
-        if guards_on(inventory, scope, kind, prop):
+        if guards_on(inventory, scope, kind, prop) or scope == "field" and _may_be_below(inventory, kind, prop):
             continue
         record = compiler.kinds.get(kind)
         label = f"{article(record.word)}'s {prop}" if record else f"the {prop}"
@@ -434,7 +468,8 @@ def candidates(inventory):
             continue
         stated = {rule.text.rstrip(".").casefold() for rule in inv.rules_of(inventory, kind, prop)}
         owner = f"{article(record.word).capitalize()}'s {prop}"
-        sentences = [f"{owner} is never less than {inv.zero(compiler, type_)}."]
+        sentences = [] if _may_be_below(inventory, kind, prop) else [
+            f"{owner} is never less than {inv.zero(compiler, type_)}."]
         for value, _ in _constants(inventory, prop):
             written = _amount(compiler, value, type_) if hasattr(value, "denominator") else None
             if written and value > 0:

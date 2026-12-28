@@ -59,9 +59,17 @@ class Problem:
     rule: str | None = None  # the rule to remember, one sentence, the same each time it is broken
     see: str | None = None  # the section of docs/SYNTAX.md that teaches it: "1", "4.2"
     fix: dict | None = None  # {"line": number, "text": the line as it should be}, when certain
+    code: str | None = None
 
     def as_dict(self):
-        return asdict(self)
+        found = asdict(self)
+        del found["code"]
+        return found
+
+    @property
+    def later(self):
+        """[(line, column, width, message)] of the later errors left out because this one may cause them."""
+        return getattr(self, "_later", ())
 
     def render(self, filename=None):
         """The same layout as EnglishError.render: a teacher's mark."""
@@ -124,23 +132,7 @@ def lint(source, folder=None, name=None, notes=False, read=None):
     With `notes=True`, gives back (problems, notes) instead: the notes are
     (line, text), how each sentence that could be read was read, as --explain
     shows them, for every line that has no error."""
-    try:
-        with no_digit_limit():
-            problems, compiler = _lint(source, folder, name, read)
-    except RecursionError:
-        problems, compiler = [_whole("This program nests more deeply than I can follow.", source)], None
-    except EnglishError as error:
-        from ._languages import detect_language, localize_error
-        lang = getattr(error, "source_language", None) or detect_language(source)
-        if lang:
-            localize_error(error, lang)
-        collector = Collector(source, language=lang)
-        collector.add(error, "error")
-        problems = collector.problems or [_whole(error.message, source)]
-        compiler = None
-    except Exception as error:  # noqa: BLE001 - the linter must never raise
-        problems = [_whole(f"The linter could not read this program: {type(error).__name__}: {error}", source)]
-        compiler = None
+    problems, compiler = examine(source, folder, name, read)
     if not notes:
         return problems
     wrong = {p.line for p in problems if p.kind == "error" and p.file is None}
@@ -155,6 +147,25 @@ def lint(source, folder=None, name=None, notes=False, read=None):
         if mapped_num not in wrong:
             found.append((mapped_num, text))
     return problems, found
+
+
+def examine(source, folder=None, name=None, read=None, compiler=None):
+    """(every problem, the compiler that found them, or None if it could not finish). Never raises."""
+    try:
+        with no_digit_limit():
+            return _lint(source, folder, name, read, compiler)
+    except RecursionError:
+        return [_whole("This program nests more deeply than I can follow.", source)], None
+    except EnglishError as error:
+        from ._languages import detect_language, localize_error
+        lang = getattr(error, "source_language", None) or detect_language(source)
+        if lang:
+            localize_error(error, lang)
+        collector = Collector(source, language=lang)
+        collector.add(error, "error")
+        return collector.problems or [_whole(error.message, source)], None
+    except Exception as error:  # noqa: BLE001 - the linter must never raise
+        return [_whole(f"The linter could not read this program: {type(error).__name__}: {error}", source)], None
 
 
 def names(source, folder=None, name=None, read=None):
@@ -230,7 +241,9 @@ def _lint(source, folder=None, name=None, read=None, compiler=None):
     if not any(p.kind == "error" for p in collector.problems):
         compiler.check_promises(steps, linting=True)
     collector.never_used(compiler)
-    return collector.result(), compiler
+    problems = collector.result()
+    collector.tell_causes()
+    return problems, compiler
 
 
 def chapter_file(line):
@@ -259,10 +272,14 @@ class Collector:
         self.hidden = set()  # names (tuples of words) whose definitions were refused
         self.unknown_library = False  # a library that doesn't exist was used
         self.refused_words = set()  # every word of a refused or lost sentence
+        self.hidden_by = {}
+        self.unread = []
+        self.left_out = []
+        self.unchecked = {}
 
     # Recording ------------------------------------------------------------
 
-    def add(self, error, kind, line=None):
+    def add(self, error, kind, line=None, into=None):
         where = error.line if error.line is not None and not error.line.library else line
         if where is None:
             return
@@ -277,10 +294,11 @@ class Collector:
                 phys_num, _, phys_col, phys_w = where.physical_at(col, error.width)
         else:
             phys_num, _, phys_col, phys_w = where.physical_at(col, error.width)
-        self.record(kind, phys_num, phys_col, phys_w, error.message, error.hint, chapter_file(where),
-                    error.key, error.category, fix, where.text)
+        return self.record(kind, phys_num, phys_col, phys_w, error.message, error.hint, chapter_file(where),
+                           error.key, error.category, fix, where.text, into)
 
-    def record(self, kind, number, col, width, message, hint, file=None, teach=None, category=None, fix=None, text=None):
+    def record(self, kind, number, col, width, message, hint, file=None, teach=None, category=None, fix=None, text=None,
+               into=None):
         if kind == "warning" and self.language:
             from ._languages import should_suppress_warning
             if should_suppress_warning(teach, self.language):
@@ -288,13 +306,15 @@ class Collector:
         sentence = self.raw[number - 1] if 0 < number <= len(self.raw) else ""
         if file is not None and text is not None:
             sentence = text
-        found, rule, see = RULES[teach or ("unused" if kind == "warning" else "sentence_form")]
+        code = teach or ("unused" if kind == "warning" else "sentence_form")
+        found, rule, see = RULES[code]
         problem = Problem(number, col, max(1, width or 1), kind, message, hint, sentence, file,
-                          category or found, rule, see, fix)
+                          category or found, rule, see, fix, code)
         if self.language:
             from ._languages import localize_problem
             localize_problem(problem, self.language, teach)
-        self.problems.append(problem)
+        (self.problems if into is None else into).append(problem)
+        return problem
 
     def warn(self, line, col, width, message, hint=None, teach="unused", fix=None):
         if not line.library:
@@ -345,15 +365,57 @@ class Collector:
     def refused(self, error, line, compiler):
         """The compiler refused `line` (and its block) with `error`."""
         if not self.caused_by_hidden(error):
-            self.add(error, "error", line)
-        self.lost(line, compiler)
+            problem = self.add(error, "error", line)
+        else:
+            found = []
+            problem = self.add(error, "error", line, found)
+            self.left_out += [(left, self.causes_of(error)) for left in found]
+        self.lost(line, compiler, problem)
 
-    def lost(self, line, compiler):
+    def lost(self, line, compiler, problem=None):
         """`line` will not be compiled: what it defines is unknown from now on."""
+        problem = problem or next((p for p in reversed(self.problems)
+                                   if p.kind == "error" and p.line == line.number and p.file == chapter_file(line)), None)
+        knew_every_library = not self.unknown_library
         for name in self.defined_names(line):
             if not self.known(compiler, name):
                 self.hidden.add(name)
+                if problem is not None:
+                    self.hidden_by.setdefault(name, []).append(problem)
+        first = line.tokens[0] if line.tokens else None
+        if problem is not None:
+            if self.unknown_library and (knew_every_library or first is not None and first.is_word("use")):
+                self.unread.append(problem)
+            if line.children:
+                self.unchecked[id(problem)] = (line.children[0].number, self.last_number(line))
         self.remember_words(line)
+
+    def last_number(self, line):
+        while line.children:
+            line = line.children[-1]
+        return max(line.number, line.end_number)
+
+    def causes_of(self, error):
+        """[(the problem of an earlier refused sentence, how it is related, is that certain?)]"""
+        found = []
+        written = ()
+        if error.line is not None and error.col is not None:
+            written = tuple(WORD.findall(error.line.text[error.col:].lower()))
+        quoted = [tuple(WORD.findall(text.lower())) for text in QUOTED.findall(error.message)]
+        for name, problems in self.hidden_by.items():
+            related = self.names_it(error, name)
+            if not related:
+                continue
+            whole = written[:len(name)] == name or any(
+                words[k:k + len(name)] == name for words in quoted for k in range(len(words)))
+            found += [(problem, "refused name", whole, " ".join(name)) for problem in problems]
+        if any(certain for _, _, certain, _ in found):
+            found = [entry for entry in found if entry[2]]
+        if not found and self.unknown_library:
+            found = [(problem, "unread file", False, None) for problem in self.unread]
+        if len({id(problem) for problem, _, _, _ in found}) > 1:
+            found = [(problem, how, False, name) for problem, how, _, name in found]
+        return found
 
     def remember_words(self, line):
         self.refused_words.update(WORD.findall(line.text.lower()))
@@ -372,12 +434,13 @@ class Collector:
 
     def caused_by_hidden(self, error):
         """Does the error only exist because an earlier definition was refused?"""
-        message = error.message
         if self.unknown_library and error.key in UNKNOWN_RULES:
             return True
-        if not self.hidden:
-            return False
-        candidates = [WORD.findall(quoted.lower()) for quoted in QUOTED.findall(message)]
+        return any(self.names_it(error, name) for name in self.hidden)
+
+    @staticmethod
+    def names_it(error, name):
+        candidates = [WORD.findall(quoted.lower()) for quoted in QUOTED.findall(error.message)]
         if error.line is not None and error.col is not None:
             span = error.line.text[error.col:error.col + max(1, error.width)]
             candidates.append(WORD.findall(span.lower()))
@@ -386,11 +449,10 @@ class Collector:
                 words = words[1:]
             if not words:
                 continue
-            for name in self.hidden:
-                if tuple(words[:len(name)]) == name or name[:len(words)] == tuple(words):
-                    return True
-                if any(tuple(words[k:k + len(name)]) == name for k in range(len(words))):
-                    return True
+            if name[:len(words)] == tuple(words):
+                return True
+            if any(tuple(words[k:k + len(name)]) == name for k in range(len(words))):
+                return True
         return False
 
     def defined_names(self, line):
@@ -529,6 +591,12 @@ class Collector:
 
     # The result -----------------------------------------------------------
 
+    def tell_causes(self):
+        for left, causes in self.left_out:
+            for cause, how, _, _ in causes:
+                if how != "same line" and left.file is None:
+                    cause._later = (*cause.later, (left.line, left.col, left.width, left.message))
+
     def result(self):
         """At most one error per line; no warning on a line with an error; in order."""
         errors, kept = {}, []
@@ -541,6 +609,7 @@ class Collector:
                 kept.append(problem)
             elif first.message in NO_ENDING and first in kept:
                 # A missing period is easily seen; what else is wrong matters more.
+                self.left_out.append((first, [(problem, "same line", True, None)]))
                 kept[kept.index(first)] = errors[problem.line] = problem
                 ending = "a colon" if first.message == NO_COLON else "a period"
                 problem.hint = (problem.hint + "\n" if problem.hint else "") + \
@@ -552,6 +621,8 @@ class Collector:
                     code = len(_strip_comment(text).rstrip())
                     if not text[:code].endswith((".", ":", '"')):  # the correction may end the sentence itself
                         problem.fix = {"line": problem.line, "text": text[:code] + mark_ + text[code:]}
+            elif problem != first:
+                self.left_out.append((problem, [(first, "same line", True, None)]))
         seen = set()
         for problem in self.problems:
             key = (problem.line, problem.col, problem.message)

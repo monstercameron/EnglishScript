@@ -1,0 +1,14 @@
+A customer has a membership (number).
+A customer's membership is never less than 0.
+There is a customer called Ann whose membership is 2.
+There is a customer called Bea whose membership is 3.
+
+To work out the refund (USD) for a customer from a purchase (USD) with a fee (USD):
+  This value works only when the purchase is at least $0 and the fee is at least $0 and the fee is at most the purchase.
+  By the end, the answer is at most the purchase.
+  The answer is the purchase - the fee.
+
+To work out the delivery fee (USD) of a purchase (USD):
+  The answer is $5.
+
+For example, the refund for Ann from $100 with $20 is $80.

@@ -2377,7 +2377,7 @@ Say BackRow's holder.                     #> Grace
 - `Undo` can't be used inside a step. A `Whenever` can use it when it answers something a person does, such as `Whenever Take Back is pressed:`, so a page can have an undo button. Other reactions can't.
 - **A step can be done again** once it has been undone, for example when a person presses the same button twice. The name still belongs to one sentence of the program.
 - **Forgotten data stays forgotten.** After `Forget`, the steps done before it can no longer be undone, because their records would hold what was forgotten.
-- A step that records an event or makes an obligation is refused, because neither can be taken back.
+- A step that makes an obligation, records an assessment or changes a historical value is refused before the program runs, also when a verb or a reaction does it, because none of these can be taken back. Discharging, waiving or escalating an obligation can be undone.
 - What a `Whenever everything has settled:` block does comes after the step, so it stays. It is refused when the block changes something that the step changes too.
 
 `causes FILE --event N --propose-repair` shows, without running anything again, which changes an undo would have to put back.
@@ -4615,7 +4615,7 @@ Set Badge One's code to "B-2".
 - **Capability and effect declarations:** At the head of a verb block, declare an allow-list (`This verb may ask a judge.`, `This verb may ask a model.`, `This verb may contact the web.`, `This verb may write files.`, `This verb may talk to the user.`) and/or explicit denials (`This verb uses no network.`, `This verb asks no judge.`, `This verb asks no model.`, `This verb asks no judge or model.`, `This verb writes no files.`, `This verb produces no external effects.`). When any `This verb may ...` line is present, only the listed categories are permitted. Violations are caught statically across the full call graph and triggered `Whenever` reactions.
 - **Constrained model generation (`where`):** `Ask the model <question> [about <state>] and let [the] <name> (<type>) be the reply where <condition>.` checks `<condition>` deterministically in System 0 (retrying up to 2 more times with a plain-English complaint on mismatch, or raising `a bad reply`), refuses protected data inside `<condition>`, and assumes `<condition>` in System 3 immediately afterwards.
 - **Data disclosure boundaries (`private` / `confidential`):** Marking a stored property, record field, or tagged-union payload `private` or `confidential` (exact synonyms) tracks protected values statically through expressions, local variables, loops, verbs, and worked-out values. Non-private properties on the same thing remain readable (`customer's full title`), while protected values are statically refused at external disclosure sinks (`Judge`, `Ask the model`, `Ask the web`, `Send`, file writes, `the json of`, `Fail because`, and non-private storage).
-- **What happens only because of private data:** Whether something happens can tell as much as a value, so it counts as private too. A reaction to a private change, or to an adjective worked out from private data, may change only private data. `Keep` can't store a private condition in an adjective. A `never` or `always` rule about a private property, and `No two ... may have the same` private property, make it private whether a change succeeds: a `Try:` that could break one may not change public data or send anything, in its block or in `If that fails:`, and what `Look ahead` picks among options that could break one is private.
+- **What happens only because of private data:** Whether something happens can tell as much as a value, so it counts as private too. A reaction to a private change, to an adjective worked out from private data, or to private knowledge expiring, may change only private data. `Keep` can't store a private condition in an adjective. A `never` or `always` rule about a private property, and `No two ... may have the same` private property, make it private whether a change succeeds. So does a step that can fail on private data, such as dividing by it, wherever it is written: in the block, or in a verb, a worked-out value, an adjective, a reaction or a `Continuously` sentence that the block uses. A `Try:` that could fail that way may not change public data or send anything, in its block or in `If that fails:`, and what `Look ahead` picks among options that could is private. Two things are still allowed, because every run does the same whatever the private data is. A change inside a `Suppose:` never lasts. A send written directly in the `Try:`, before anything that can fail on private data, is always made; this does not hold in a loop, or when the `Try:` is repeated or has a time limit or condition.
 - **Atomic blocks (`Together as one change:`):** Snapshots mutable world state (things, properties, adjectives, collections, uniqueness indices, component parts, variables, and PRNG state) on entry and atomically rolls back every change if any recoverable problem arises inside the block, whether or not an enclosing `Try:` catches it. External effects, waiting, and concurrency are statically refused inside `Together as one change:` (directly or transitively).
 
 ```englishscript
@@ -4855,10 +4855,14 @@ The following forms are part of EnglishScript itself and need no header. The hea
 | --- | --- |
 | `Expect X to be Y.`, `to have`, `to contain`, `to exist`, `not to` | The same check as `For example, X is Y.` |
 | `Require X to be Y.` | Fails with `Requirement failed: ...` unless the whole condition holds |
+| `a tally of moods`, `the count of glads in t`, `Set`, `Add`, `Subtract` that count | A map from a choice to a whole number of at least 0, reading 0 where nothing was counted |
 | `the only one of the xs, if any` | `item 1 of xs`, failing if the list has more than one; not in `While`, `Otherwise if` or a definition |
 | `Change only the thing's field.` | `This verb changes only ...` |
 | `Finish with:`, `On return:` | Planned updates and checks before a verb ends |
 | `If X, stop.`, `If X, answer Y.`, `If X, finish with:` | A one-sentence exit |
+| `To ..., giving a result (T):`, `Set the result to v.` | A returning verb; `Stop.` and the end of the verb give the result |
+| `Do a thing, giving the total.` | `Do a thing and let the total be the result.` |
+| `Tin's area`, `its area` | The worked-out value `the area of` that thing, when no property has the name |
 | `queue of T`, `Add x to the back of q.`, `Take the first of q as item.` | A list read first in, first out |
 | `from 1 through 5`, `of at least 1` | `between 1 and 5`, `that is at least 1` |
 | `A dragon has:` with one indented property on each line | The same properties in `has` sentences |
@@ -4866,6 +4870,8 @@ The following forms are part of EnglishScript itself and need no header. The hea
 | `For each x in xs with their positions:` | `x's value` and `x's position` |
 
 These rewrites read words, never the inside of a quoted text. A verb you declare keeps its own sentences: after `To require a permit from a town:`, every sentence starting `Require` calls your verb. A property called `back` keeps `Add 1 to the back of c.`, and a generic kind called `queue` keeps `queue of`.
+
+If `the count of x in y` could also mean your own `count` property, worked out from what follows `of`, and both readings fit, the sentence is refused and both readings are named. Write `(the entry for x in y or else 0)` for the tally.
 
 ```englishscript
 To require a permit (text):
@@ -4881,7 +4887,7 @@ Require "a fishing permit".
 #> a fishing permit
 ```
 
-Tallies, `Example "name":`, `, giving a result`, worked-out values read with `'s`, amount types, relationship sentences and history events still need the header.
+`Example "name":`, amount types, relationship sentences and history events still need the header.
 
 The examples below cover related patterns. Each block is a small program with its own declarations, so it can be read on its own.
 
@@ -6541,7 +6547,14 @@ A replay changes nothing and reaches nobody. Nothing it does is said, asked, spe
 
 Some things can't be replayed yet and are refused: reactions, `Keep` sentences, kinds and chapters; a verb that another rewritable verb uses (replay that one instead); a program that waits or does things at once; kinds with properties that expire; calls answered by checked rules; and a call inside a step that was later undone. A measure or condition can't use private information or an opinion, or ask a model or a judge.
 
-To get a report without carrying anything out, run `python -m englishscript depot.english --replay`. The program runs as under `--test`: nothing is shown or asked, no model or web is connected and no file is written. For each of these sentences it reaches, the report gives how many calls were replayed, each measure with the version in use and with the revision, each condition, and the verdict.
+A total or an average can improve while one case gets worse. To refuse that, measure which cases are bad, and ask that each was bad before:
+
+```text
+  Let the late ones be the list of parcel's name for each parcel in all parcels where parcel's status is "delayed".
+  Every item in the late ones is in the old late ones.
+```
+
+To get a report without carrying anything out, run `python -m englishscript depot.english --replay`. The program runs as under `--test`: nothing is shown or asked, no model or web is connected and no file is written. For each of these sentences it reaches, the report gives how many calls were replayed, each measure with the version in use and with the revision, each condition, each call whose outcome differs, what ends up different, and the verdict.
 
 ```text
 Line 40: revision "bikes first" for "dispatch"
@@ -6550,10 +6563,20 @@ Line 40: revision "bikes first" for "dispatch"
   spend: $24 -> $13
   holds: The late count is less than the old late count.
   holds: The spend is at most the old spend.
+  3 of 3 calls came out differently.
+    call 1 (parcel Book, depot North):
+      in use: North's vans goes down by 1; Book's cost becomes $12; Book's status becomes sent
+      revision: North's bikes goes down by 1; Book's cost becomes $2; Book's status becomes sent
+    ...
+  at the end: Sofa's status is sent instead of delayed
   Accepted and installed.
 ```
 
-Add `--json` to read it from another program. The command exits with status 1 if a revision was refused, the program stopped, or no such sentence was reached.
+**Comparing several revisions.** `python -m englishscript depot.english --compare-revisions` replays the same calls with every revision declared for the verb, not only the one the sentence names, and installs none of them. Each revision starts from the same state, is measured against the version in use by the same lines, and is reported with each call it decides differently. A revision that can't finish stays in the report, with the reason and the calls it did make. The versions are run a second time in reverse order, and the report says so if anything came out differently. Choosing is left to whoever reads it: to install one, name it in an `Install` sentence and run the program as usual. `tests/fixtures/compare_schedulers.english` is a program to try it on.
+
+Add `--json` to either to read the report from another program. It carries a format number, the digest of the program file and the step limit for one call, and it lists every call that differs. What it reports was observed on the recorded calls; nothing in it is proved about other calls. `--replay` exits with status 1 if a revision was refused, `--compare-revisions` if the comparison did not finish, and both if the program stopped or no such sentence was reached.
+
+Because these reports show what each call was given, private values can't be passed to a verb that is replayed.
 
 #### Upgrading reactions, properties and chapters while the program runs
 
@@ -7284,6 +7307,10 @@ Say the number of items in fixes.
 ```
 
 `Correct` needs an earlier entry and an effective date no later than its recorded date. Without `recorded on`, the entry is recorded today. Recorded dates can't move backwards or lie in the future. `the history of Alice's salary` lists every entry. The reaction runs when a value takes effect before the day it was recorded, and nothing else is worked out again by itself. Write the reaction in the same file as the changes, above them. The history grows with every change, so use it for salaries and rates, not for counters.
+
+A rule about a historical property (`A worker's salary is never more than $60.`) is about the current value, and every dated `Set` or `Correct` that changes it is checked. Such a property can't be dated ahead of today, because nothing would check the rule when the date came.
+
+History is never rewound. `Restore the world` or a patch across a dated change is a patch conflict.
 
 #### Forget an optional field
 

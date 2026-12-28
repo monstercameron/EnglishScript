@@ -292,7 +292,7 @@ def lower(source: str, declarations=None) -> str:
                 initializers.append((field_name, _default_value(typ, semantic_lines)))
     called = ".+" if held else re.escape(pauses[0]["destination"][0])
     owner_lines = [i for i, line in enumerate(rewritten)
-                   if re.match(rf"There is an? {re.escape(kind_name)} called {called}\.$", line, re.I)]
+                   if re.match(rf"There is an? {re.escape(kind_name)} called {called}(?: whose .+)?\.$", line, re.I)]
     if initializers and not owner_lines:
         _fail(f"I can only save continuation values on a named {kind_name}.", lines[pauses[0]["line"]])
     if initializers:

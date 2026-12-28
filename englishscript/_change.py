@@ -7,15 +7,18 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from difflib import SequenceMatcher
+import hashlib
+from pathlib import Path
 import re
 
 from . import _maintenance
-from ._change_compare import Claim, Finding, answering, read_version, relate
+from ._change_compare import Claim, Finding, answering, case_for, clash, read_version, relate
 from ._intent import _goal_heading
 from ._sections import (
     divide, flat as _flat, outline as _outline, place as _place, project_files as _project_files,
     promise_lines as _promise_lines, read_alike, written as _written,
 )
+from ._memory import incident_changes, replay_incident
 from .describe import _dropped_promises, _params_signature, compute_ast_sha256
 from .lexer import EnglishError, read_source
 from .prover import SBool, SCmp, SVar
@@ -27,6 +30,7 @@ HOST = re.compile(r"https?://([^/\s\"'?#]+)", re.IGNORECASE)
 CHECKED = "checked statically"
 UNKNOWN = "unestablished"
 PERSON = "needs a person"
+REVIEWED = "reviewed by a person"
 
 
 @dataclass
@@ -52,6 +56,7 @@ class Part:
     open_everywhere: bool = False
     further: list = field(default_factory=list)
     notes: list = field(default_factory=list)
+    offers: dict = field(default_factory=dict)
     old: object = None
 
 
@@ -59,6 +64,7 @@ class Part:
 class Request:
     parts: list
     retired: list
+    lists: object = None
 
 
 def _plain(line):
@@ -71,6 +77,14 @@ def _plain(line):
 def read_request(source, old_compiler):
     lines = read_source(source, unit=old_compiler.main)
     parts, retired = [], []
+    if lines and _maintenance.about_the_lists(lines[0]):
+        if len(lines) > 1:
+            raise EnglishError("A change to what an assistant may do is checked by itself.", lines[1], teach="intent",
+                               hint="Put the other changes in a change file of their own.")
+        written = getattr(old_compiler, "maintenance", None)
+        if written is None or written.label != _maintenance.about_the_lists(lines[0]):
+            raise EnglishError("The earlier version has no such list.", lines[0], teach="intent")
+        return Request([], [], lines[0])
     for line in lines:
         words = _maintenance.words_of(line)
         if _retired(line):
@@ -128,15 +142,48 @@ def _read_part(line, target, compiler):
 def _read_claim(compiler, part, line):
     """(the claim, when it applies or None for always), or None for a note."""
     from ._intent import CONDITION_STARTS, _is_condition
-    from .compiler import Binding, Scope, Sentence as Stream
 
     if line.children:
         raise EnglishError("Say this in one sentence.", line, teach="intent",
                            hint='A requirement that applies in some cases is written "If <condition>, <condition>."')
     words = _maintenance.words_of(line)
-    if words[:5] == _maintenance.PERSON or not (_is_condition(line) or words[0] in CONDITION_STARTS):
+    if words[:5] == _maintenance.PERSON:
         part.notes.append(line)
         return None
+    if not (_is_condition(line) or words[0] in CONDITION_STARTS):
+        part.notes.append(line)
+        part.offers[id(line)] = _offers(compiler, part, line)
+        return None
+    try:
+        return _exact_claim(compiler, part, line)
+    except EnglishError as error:
+        person = 'Start it with "a person should check that" if only a person can tell.'
+        offers = _offers(compiler, part, line)
+        hints = [error.hint, f"This can be checked: {_either(offers)}" if offers else None, person]
+        error.hint = "\n".join(filter(None, hints))
+        raise
+
+
+def _either(offers):
+    return " Or: ".join(f'"{offer}"' for offer in offers)
+
+
+def _offers(compiler, part, line):
+    from ._change_wording import suggest
+
+    def readable(offer):
+        try:
+            _exact_claim(compiler, part, read_source(offer, unit=compiler.main)[0])
+        except EnglishError:
+            return False
+        return True
+
+    return suggest(compiler, part.old, _plain(line), readable) if answering(part.old) is not None else []
+
+
+def _exact_claim(compiler, part, line):
+    from .compiler import Binding, Scope, Sentence as Stream
+
     answer = answering(part.old)
     saved = compiler.scope, compiler.line
     compiler.scope, compiler.line = Scope(compiler.globals), line
@@ -148,22 +195,21 @@ def _read_claim(compiler, part, line):
                 compiler.scope.names[name] = Binding(name, answer.type, let=True)
         stream = Stream(line)
         compiler.needs_block(stream, False)
-        when = None
+        when = then = None
         if stream.at_word("if"):
             stream.next()
             start = compiler.condition(stream)
             stream.expect_punct(",")
             when = Claim("", start.sym, start.fn)
+            rest = compiler.condition(stream)
+            then = Claim("", rest.sym, rest.fn)
             stream = Stream(line)
         condition = compiler.promise_condition(stream)
         compiler.end(stream)
-    except EnglishError as error:
-        person = 'Start it with "a person should check that" if only a person can tell.'
-        error.hint = f"{error.hint}\n{person}" if error.hint else person
-        raise
     finally:
         compiler.scope, compiler.line = saved
-    return Claim(_plain(line), condition.sym, condition.fn), when
+    return Claim(_plain(line), condition.sym, condition.fn, when,
+                 then or Claim("", condition.sym, condition.fn)), when
 
 
 def _the_rest(part):
@@ -336,8 +382,46 @@ class Assessment:
         self.sentences()
         self.examples()
         self.whole_program()
+        self.incidents()
+        self.wording()
         self.limits()
         return self.rows
+
+    def incidents(self):
+        """Run the answers recorded for each incident through both versions."""
+        paths = _incident_paths(self.old.compiler)
+        self.replayed = {"recorded": len(paths), "replayed": 0}
+        if not paths:
+            return
+        missed = []
+        for path in paths:
+            runs = [_replayed(version, path) for version in (self.old.version, self.new.version)]
+            problem = next((f"{path}: {run['detail']}" for run in runs if run["status"] != "replayed"), None)
+            if problem is None and runs[0]["recording"] != runs[1]["recording"]:
+                problem = f"{path}: the two versions have different recordings of it."
+            if problem is not None:
+                missed.append(problem)
+                continue
+            self.replayed["replayed"] += 1
+            changed = incident_changes(*runs)
+            if changed:
+                self.say(f"A person should compare how the incident {path} goes.", "every change", None, "note", PERSON,
+                         f"The old version {changed['before']}. The new version {changed['after']}.", topic="incident")
+        done = self.replayed["replayed"]
+        self.say("Every recorded incident is replayed.", "every change", None, "undecided" if missed else "met",
+                 f"replayed on {done} of {len(paths)} cases", " ".join(missed), topic="incident")
+
+    def wording(self):
+        """A text that a rewritten definition says and did not say before is for a person to read."""
+        for key in sorted(self.rewritten, key=str):
+            old, new = self.old.definitions[key], self.new.definitions[key]
+            before, after = _texts(old), _texts(new)
+            gone, come = list((before - after).elements()), list((after - before).elements())
+            if come or gone:
+                said = [f"{name} {', '.join(chr(34) + text + chr(34) for text in texts)}"
+                        for name, texts in (("It said", gone), ("It says", come)) if texts]
+                self.say(f"A person should read the changed wording of {self._called(old)}.", "every change", new.line,
+                         "note", PERSON, ". ".join(said) + ".", topic="wording")
 
     # what the change file asks for
 
@@ -359,6 +443,7 @@ class Assessment:
                     self.say(claim.text, source, line, "undecided", UNKNOWN, "Its results can't be compared.")
             else:
                 same = {}
+                self._sound(part)
                 if self._unmoved(key):
                     kept = Finding("met", CHECKED, "Its sentences are the same, and so is everything they use.")
                     same = {None: kept, f"{SAME}.": kept}
@@ -370,7 +455,32 @@ class Assessment:
                 for line, claim, source in claims:
                     self.found(claim.text, source, line, known[claim.text])
             for line in part.notes:
-                self.say(_plain(line), "change file", line, "note", PERSON, "This can't be checked, so it allows nothing.")
+                offers = part.offers.get(id(line))
+                self.say(_plain(line), "change file", line, "note", PERSON,
+                         "This can't be checked, so it allows nothing."
+                         + (f" This can be checked, if it is what you mean: {_either(offers)}" if offers else ""))
+
+    def _sound(self, part):
+        """The request itself: each case it names can happen, and no two of its sentences contradict each other."""
+        old, claims = answering(part.old), [*part.allowed, *part.further]
+        for line, claim in claims:
+            happens = claim.when is None or case_for(self.old.version, old, claim.when, samples=self.samples, seed=self.seed)
+            if happens is not True:
+                self.say(f"There is a case for: {_plain(line)}", "change file", line,
+                         "broken" if happens is False else "undecided", "proved" if happens is False else UNKNOWN,
+                         "No input that the earlier version answers fits its condition, so it asks for nothing."
+                         if happens is False else "No input that fits its condition was found.")
+        for at, (line, claim) in enumerate(claims):
+            for other_line, other in claims[at + 1:]:
+                shown = clash(self.old.version, old, claim, other)
+                first, second = line, other_line
+                if shown is None:
+                    shown, first, second = clash(self.old.version, old, other, claim), other_line, line
+                if shown is not None:
+                    self.say(f"Lines {line.number} and {other_line.number} can both be followed.", "change file",
+                             other_line, "broken", "counterexample",
+                             f'Line {first.number} says "{_plain(first)}" {shown}, and line {second.number} says '
+                             f'"{_plain(second)}", which doesn\'t allow that.')
 
     @staticmethod
     def _called(definition):
@@ -505,7 +615,8 @@ class Assessment:
                     if str(each) == extra and isinstance(each, tuple):
                         shown = "'s ".join(map(str, each[:2]))
                 self.say(f"{self._called(old).capitalize()} reaches nothing new.", "every change", new.line, "broken",
-                         CHECKED, f"It now {words.format(shown)}.", topic="service" if name == "actual_effects" else "permission")
+                         CHECKED, f"It now {words.format(shown)}{self._through(new, name, extra)}.",
+                         topic="service" if name == "actual_effects" else "permission")
         for name, words in (("actual_reads_external", "reads something outside the program"),
                             ("actual_asks_user", "asks a person"), ("actual_waits", "waits"),
                             ("actual_ends", "can end the program")):
@@ -515,6 +626,21 @@ class Assessment:
         if getattr(before, "needs_actor", False) and not getattr(after, "needs_actor", False):
             self.say(f"{self._called(old).capitalize()} needs someone to act.", "earlier version", new.line, "broken",
                      CHECKED, "It can now be used without saying who acts.", topic="permission")
+
+    def _through(self, start, kind, reached):
+        """The calls that lead from a definition to what it reaches, when other definitions are on the way."""
+        others = {one.name: one for one in self.new.definitions.values()
+                  if reached in map(str, getattr(one.item, kind, ()))}
+        waiting, seen = [(start,)], {start.name}
+        while waiting:
+            path = waiting.pop(0)
+            following = sorted(_mentions(path[-1].line, others.keys() - seen))
+            if not following and len(path) > 1:
+                return ": " + ", then ".join(
+                    f"{self._called(one)} ({one.unit + ', ' if one.unit else ''}line {one.line.number})" for one in path)
+            seen.update(following)
+            waiting += [(*path, others[name]) for name in following]
+        return ""
 
     def _untouched(self, key, old, new):
         name = f"{self._called(old).capitalize()} stays the same."
@@ -564,6 +690,8 @@ class Assessment:
 
     def sentences(self):
         old, new = self.old.sentences, self.new.sentences
+        if self.request.lists is not None:
+            old, new = self._lists(old, new)
         self.examples_to_check, self.new_examples = [], []
         same = 0
         matcher = SequenceMatcher(None, [(one.unit, one.text) for one in old], [(one.unit, one.text) for one in new],
@@ -600,6 +728,25 @@ class Assessment:
             also = f" What some of them do follows {', '.join(follow)}." if follow else ""
             self.say(f"Every other sentence stays the same ({same}).", "every change", None, "met", CHECKED,
                      "The same sentences in the same order." + also)
+
+    def _lists(self, old, new):
+        """Leave a requested change of the maintenance lists to a person. The sentences that are not in the lists."""
+        entries, rest = [], []
+        for program, sentences in ((self.old, old), (self.new, new)):
+            mine = [each for each in sentences if program.topic(each.line)[0] == "boundaries"]
+            entries.append([(_plain(each.line), _plain(child), child) for each in mine for child in each.line.children])
+            rest.append([each for each in sentences if not any(each is other for other in mine)])
+        before, after = ([entry[:2] for entry in side] for side in entries)
+        for side, others, source, words in ((entries[0], after, "earlier version", "is taken out of"),
+                                            (entries[1], before, "new version", "is new under")):
+            for heading, text, line in side:
+                if (heading, text) not in others:
+                    self.say(f"A person should decide about the list: {text}", source, line, "note", PERSON,
+                             f'It {words} "{heading}"')
+        if before == after:
+            self.say(f"{_plain(self.request.lists)}", "change file", self.request.lists, "broken", CHECKED,
+                     "The lists are the same as before.")
+        return rest
 
     def _kept(self, before, after):
         """Give an obligation its own row. True for a sentence that is only counted."""
@@ -799,6 +946,25 @@ def _releases(program):
     return [_normalize_declassification(entry, "") for entry in getattr(program.compiler, "declassifications", ())]
 
 
+def _incident_paths(compiler):
+    kept = [getattr(compiler, "rule_metadata", None) or {}, *getattr(compiler, "rule_metadata_by_unit", {}).values()]
+    return sorted({record["verified_by"] for metadata in kept for record in metadata.values()
+                   if record.get("verified_by")})
+
+
+def _replayed(version, path):
+    if version.folder is None:
+        return {"status": "missing", "detail": "The program has no folder to look for it in."}
+    run = replay_incident(version.source, version.folder, version.name, path)
+    recording = Path(version.folder, path)
+    return {**run, "recording": recording.read_bytes() if run["status"] == "replayed" else None}
+
+
+def _texts(definition):
+    return Counter(token.value for line in _flat(definition.line) if _maintenance.words_of(line)[:2] != ("for", "example")
+                   for token in line.tokens if token.kind == "STRING")
+
+
 def _assumptions(program):
     return sorted({str(each) for result in program.version.results for each in result.assumptions})
 
@@ -813,7 +979,7 @@ def _from(origin, action, *args, **options):
 
 
 def assess(old_source, new_source, change_source, pin, *, old_folder=None, new_folder=None, old_name=None,
-           new_name=None, samples=500, seed=0):
+           new_name=None, maintaining=None, reviewed=None, samples=500, seed=0):
     from ._chapter_pin import parse_pin
 
     old_version = _from("old", read_version, old_source, old_folder, old_name)
@@ -827,34 +993,85 @@ def assess(old_source, new_source, change_source, pin, *, old_folder=None, new_f
                              hint=f"As it is now, its pin is {actual}. Use that only if you have reviewed it.")
         error.origin = "old"
         raise error
+    if maintaining is not None:
+        _from("old", _known_maintainer, old_version.compiler, maintaining)
     request = _from("change", read_request, change_source, old_version.compiler)
     new_version = _from("new", read_version, new_source, new_folder, new_name)
     old, new = _from("old", Program, old_version), _from("new", Program, new_version)
-    rows = _from("change", Assessment(old, new, request, samples, seed).run)
+    assessment = Assessment(old, new, request, samples, seed)
+    rows = _from("change", assessment.run)
+    new_pin = "sha256:" + compute_ast_sha256(new_source, folder=new_folder, program=new_version.compiler)
+    review = _review_code(actual, new_pin, change_source, rows)
+    seen = reviewed is not None and reviewed.strip().lower() == review
+    for row in rows if seen else ():
+        if row.status == "note":
+            row.status, row.evidence = "met", REVIEWED
     counts = Counter(row.status for row in rows)
-    verdict = "rejected" if counts["broken"] else "undecided" if counts["undecided"] else "accepted"
+    verdict = ("rejected" if counts["broken"] else "undecided" if counts["undecided"] else
+               "awaiting review" if counts["note"] else "accepted")
     return {
+        "format": 1,
         "verdict": verdict,
         "baseline_pin": actual,
-        "new_ast_sha256": "sha256:" + compute_ast_sha256(new_source, folder=new_folder, program=new_version.compiler),
+        "new_ast_sha256": new_pin,
+        "review": {"code": review, "given": reviewed is not None, "matches": seen},
+        "incidents": assessment.replayed,
         "counts": {status: counts[status] for status in ("met", "broken", "undecided", "note")},
-        "requirements": [asdict(row) for row in rows],
+        "requirements": [{"id": name, **asdict(row), "next": NEXT[row.status]}
+                         for name, row in zip(_row_names(rows), rows)],
         "seed": seed,
         "samples": samples,
     }
 
 
+def _known_maintainer(compiler, wanted):
+    written = getattr(compiler, "maintenance", None)
+    if written is None or written.label != " ".join(wanted.lower().split()):
+        raise EnglishError(f'The earlier version has no list for an assistant maintaining "{wanted}".', teach="intent",
+                           hint=None if written is None else f'It has one for "{written.label}".')
+
+
+def _row_names(rows):
+    """A name for each requirement that stays the same from one report to the next."""
+    seen, names = Counter(), []
+    for row in rows:
+        name = hashlib.sha256(f"{row.source}\n{row.requirement}".encode()).hexdigest()[:12]
+        seen[name] += 1
+        names.append(name if seen[name] == 1 else f"{name}-{seen[name]}")
+    return names
+
+
+def _review_code(old_pin, new_pin, change_source, rows):
+    from . import __version__
+
+    asked = [f"{row.requirement}\n{row.detail}" for row in rows if row.status == "note"]
+    return hashlib.sha256("\n".join((__version__, old_pin, new_pin, change_source, *asked)).encode()).hexdigest()[:16]
+
+
+NEXT = {
+    "met": None,
+    "broken": "Correct the new version, or have the change file ask for this.",
+    "undecided": "Give evidence for this, or simplify the new steps until it can be proved.",
+    "note": "Have a person decide.",
+}
 HEADINGS = (("broken", "Not kept"), ("undecided", "Not settled"), ("note", "For a person to check"), ("met", "Kept"))
+EXITS = {"accepted": 0, "rejected": 1, "undecided": 3, "awaiting review": 4}
 
 
 def format_assessment(report):
     counts = report["counts"]
     notes = counts["note"]
-    head = {"accepted": "Accepted", "rejected": "Rejected", "undecided": "Not accepted: something isn't settled"}
+    head = {"accepted": "Accepted", "rejected": "Rejected", "undecided": "Not accepted: something isn't settled",
+            "awaiting review": "Not accepted yet"}
     first = head[report["verdict"]]
     if notes:
-        first += f", with {notes} {'sentence' if notes == 1 else 'sentences'} for a person to check"
+        first += f", with {notes} {'point' if notes == 1 else 'points'} for a person to check"
     out = [f"{first}.", f"Compared with the earlier version pinned to {report['baseline_pin']}."]
+    if report["review"]["given"] and not report["review"]["matches"]:
+        out.append("The review code given is for something else, so it settles nothing here.")
+    if report["verdict"] == "awaiting review":
+        out.append(f"When a person has checked them, run this again with --reviewed {report['review']['code']}. "
+                   "Any later change makes that code out of date.")
     for status, heading in HEADINGS:
         rows = [row for row in report["requirements"] if row["status"] == status]
         if not rows:

@@ -235,6 +235,9 @@ def _replayed_install(compiler, s, candidate):
 
     def step(env):
         world = env.world
+        if getattr(world.replay_reports, 'compare', False):
+            world.replay_reports.append(_replay.compare(world, env, spec))
+            return
         report = _replay.decide(world, env, spec)
         world.replay_reports.append(report)
         if not report['accepted']:

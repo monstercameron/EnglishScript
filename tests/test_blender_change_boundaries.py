@@ -199,7 +199,7 @@ class Boundaries(unittest.TestCase):
         old = edit(("  add examples.", "  add examples.\n  tidy things up."),
                    ("  remove an existing promise.", "  remove an existing promise.\n  annoy our customers."))
         report = check(edit(*TWENTY, source=old), old=old)
-        self.assertEqual(report["verdict"], "accepted", self.rows(report, "broken"))
+        self.assertEqual(report["verdict"], "awaiting review", self.rows(report, "broken"))
         self.assertEqual(set(self.rows(report, "note")),
                          {"Maintenance may tidy things up.", "Maintenance may never annoy our customers."})
 

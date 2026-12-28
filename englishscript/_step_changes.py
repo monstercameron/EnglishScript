@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
 
+from ._real import RealValue
 from .lexer import EnglishError
 
 GONE = object()
@@ -58,7 +59,28 @@ def picture(world):
 
 
 def _same(left, right):
-    return left is right or type(left) is type(right) and left == right
+    """Whether a value is untouched. Approximate values count as untouched only when their bits are,
+    which is a question about storage that the language's own "is" never asks."""
+    if left is right:
+        return True
+    if type(left) is not type(right):
+        return False
+    if type(left) is RealValue:
+        return left.value == right.value
+    try:
+        return left == right
+    except EnglishError:
+        return _same_parts(left, right)
+
+
+def _same_parts(left, right):
+    if isinstance(left, (list, tuple)):
+        return len(left) == len(right) and all(map(_same, left, right))
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(_same(value, right[key]) for key, value in left.items())
+    if is_dataclass(left):
+        return all(_same(getattr(left, part.name), getattr(right, part.name)) for part in fields(left))
+    return False
 
 
 def _differing(before, after):

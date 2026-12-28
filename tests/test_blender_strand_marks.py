@@ -1,0 +1,170 @@
+import unittest
+
+from englishscript import EnglishError, compile_source
+
+ANN = '''A patient has a private stay (time), a private illness (text) and a private dose (number).
+There is a patient called Ann whose stay is 2 seconds and whose illness is "flu" and whose dose is 2.
+'''
+DOCK = '''A dock has a load (number).
+There is a dock called East whose load is 0.
+'''
+GUESS = 'Imagine guess (number):\n  The answer is 2.\n'
+STAY = 'Imagine stay (time):\n  The answer is 2 seconds.\n'
+ASK = 'Ask the model "{x}" and let r (text) be the reply.\n'
+X = "Let x be 0.\n"
+TICKER = "Meanwhile:\n  Every 1 second until x is 5:\n    Add 1 to x.\n"
+WORKER = 'Supervise worker "feed" with up to 1 restart in 10 seconds, waiting 1 second between attempts:\n'
+NOTE = "To note a mark (number) with a delay (time):\n  Wait the delay.\n  Set x to the mark.\n"
+
+
+class StrandMarkTests(unittest.TestCase):
+    def refused(self, source, *words, key="privacy"):
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(source)
+        self.assertEqual(caught.exception.key, key, caught.exception.message)
+        for word in words:
+            self.assertIn(word, caught.exception.message)
+
+    def imagined(self, source, *words):
+        self.refused(source, "imagined value", *words, key="evidence")
+
+    def said(self, source):
+        out = []
+        compile_source(source).run(out=out.append, model=lambda *a, **k: "ok", simulated=True)
+        return out
+
+    def test_every_until_a_private_value(self):
+        self.refused(ANN + X + "Every 1 second until x is Ann's dose:\n  Add 1 to x.\n" + ASK, "private dose")
+
+    def test_wait_until_a_private_value(self):
+        self.refused(ANN + X + TICKER + "Wait until x is Ann's dose.\n" + ASK, "private dose", "Wait until")
+
+    def test_a_private_wait_inside_a_limit(self):
+        self.refused(ANN + X + "Try within 1 second:\n  Wait Ann's stay.\nIf that fails:\n  Set x to 1.\n", "private stay")
+        self.refused(ANN + X + "Try within 1 second:\n  Wait Ann's stay.\nIf that fails:\n" + "  " + ASK, "private stay")
+        self.refused(ANN + X + "Try within Ann's stay:\n  Wait 1 second.\nIf that fails:\n  Set x to 1.\n", "private stay")
+        self.refused(ANN + X + "To pause for a gap (time):\n  Wait the gap.\n"
+                     "Try within 1 second:\n  Pause for Ann's stay.\nIf that fails:\n  Set x to 1.\n", "private stay")
+
+    def test_a_race_a_private_value_decides(self):
+        self.refused(ANN + X + NOTE + "Whichever finishes first:\n  Note 1 with Ann's stay.\n  Note 2 with 3 seconds.\n",
+                     "private stay", "delay")
+        self.refused(ANN + X + "To rest:\n  Wait Ann's stay.\nTo mark:\n  Wait 1 second.\n  Set x to 1.\n"
+                     "Whichever finishes first:\n  Rest.\n  Mark.\n", "private stay")
+
+    def test_a_strand_after_a_private_wait(self):
+        late = "Meanwhile:\n  Wait Ann's stay.\n"
+        self.refused(ANN + X + late + "  Set x to 1.\n", "private stay", "Wait Ann's stay")
+        self.refused(ANN + X + late + "  " + ASK, "private stay")
+        self.refused(ANN + X + "To mark:\n  Set x to 1.\n" + late + "  Mark.\n", "private stay", "mark")
+        self.refused(ANN + X + "Meanwhile:\n  If Ann's illness is \"flu\":\n    Wait 3 seconds.\n  Set x to 1.\n",
+                     "private illness")
+        self.refused(ANN + X + "Meanwhile:\n  Repeat 3 times:\n    Set x to x + 1.\n    Wait Ann's stay.\n",
+                     "private stay")
+
+    def test_the_order_strands_send_in(self):
+        self.refused(ANN + X + 'To send a word (text) with a gap (time):\n  Wait the gap.\n'
+                     '  Ask the model "{the word}" and let r (text) be the reply.\n'
+                     'At the same time:\n  Send "a" with Ann\'s stay.\n  Send "b" with 1 second.\n', "private stay")
+
+    def test_a_worker_that_fails_on_a_private_value(self):
+        failing = WORKER + '  Add 1 to x.\n  If Ann\'s illness is "flu":\n    Wait -1 seconds.\n'
+        self.refused(ANN + X + failing, "private illness")
+        self.refused(ANN + X + WORKER + "  If Ann's illness is \"flu\":\n    Wait -1 seconds.\n"
+                     "  If the restarts run out:\n    Set x to 1.\n", "private illness")
+
+    def test_pausing_a_worker_because_of_a_private_value(self):
+        for verb in ("Pause", "Resume"):
+            self.refused(ANN + X + WORKER + "  Every 1 second until x is 3:\n    Add 1 to x.\n"
+                         f"If Ann's illness is \"flu\":\n  {verb} worker \"feed\".\n", "private illness", "worker")
+
+    def test_ending_the_program_from_a_strand(self):
+        self.refused(ANN + X + "Meanwhile:\n  If Ann's illness is \"flu\":\n    End the program.\nWait 1 second.\n" + ASK,
+                     "private illness", "Ending")
+        self.assertEqual(self.said(ANN + X + "Meanwhile:\n  Wait 1 second.\n  End the program.\nSay x.\nWait 2 seconds.\nSay x.\n"),
+                         ["0"])
+
+    def test_a_private_pause_between_attempts(self):
+        tries = ("  Try up to 2 times, waiting Ann's stay between attempts:\n    Wait -1 seconds.\n"
+                 "  If that fails:\n    Set x to 1.\n")
+        self.refused(ANN + X + "Meanwhile:\n" + tries, "private stay")
+        self.assertEqual(self.said(ANN + X + "If x is 0:\n" + tries + "Say x.\n"), ["1"])
+
+    def test_private_loops_and_limits(self):
+        self.refused(ANN + X + "Meanwhile:\n  Let n be 0.\n  While n is less than Ann's dose:\n    Wait 1 second.\n"
+                     "    Add 1 to n.\n  Set x to 1.\n", "private dose")
+        self.refused(ANN + X + "Try while Ann's dose is 2:\n  Wait 1 second.\nIf that fails:\n  Set x to 1.\n", "private dose")
+        self.refused(ANN + X + "Meanwhile:\n  Every Ann's stay until x is 3:\n    Add 1 to x.\n", "private stay")
+        self.assertEqual(self.said(ANN + X + "Try within 5 seconds:\n  " + ASK + "  Wait Ann's stay.\nIf that fails:\n"
+                                   "  Say \"late\".\nSay \"ok\".\n"), ["ok"])
+
+    def test_a_reaction_after_a_private_stillness(self):
+        self.refused(ANN + DOCK + X + "Whenever a dock's load changes, after Ann's stay of stillness:\n  Set x to 1.\n",
+                     "private stay")
+
+    def test_a_relation_described_later_keeps_private_data(self):
+        self.refused(ANN + X + "A patient (p) outranks a patient (q) when p beats q.\n"
+                     "A patient (p) beats a patient (q) when p's dose is more than q's dose.\n"
+                     "If Ann outranks Ann:\n  Set x to 1.\n", "private")
+
+    def test_imagined_failures(self):
+        for body in ("  Let m be 1 / guess.\n", "  Set East's load to 5.\n  Let m be 1 / guess.\n"):
+            self.imagined(DOCK + GUESS + "Try:\n" + body + "If that fails:\n  Set East's load to 9.\n", "guess")
+        self.imagined(DOCK + GUESS + "Try:\n  Set East's load to 5.\n  Let m be 1 / guess.\n"
+                      'If that fails:\n  Say "no".\n', "guess")
+
+    def test_imagined_waits(self):
+        self.imagined(DOCK + STAY + "Try within 1 second:\n  Wait stay.\nIf that fails:\n  Set East's load to 9.\n", "stay")
+        self.imagined(DOCK + GUESS + X + TICKER + "Wait until x is guess.\nSet East's load to x.\n", "guess", "Wait until")
+        self.imagined(DOCK + STAY + "Meanwhile:\n  Wait stay.\n  Set East's load to 9.\n", "stay", "Wait stay")
+        self.imagined(DOCK + STAY + "To fill:\n  Set East's load to 9.\nMeanwhile:\n  Wait stay.\n  Fill.\n", "stay")
+
+    def test_an_imagined_race(self):
+        self.imagined(DOCK + STAY + "To rest:\n  Wait stay.\nTo fill:\n  Wait 1 second.\n  Set East's load to 9.\n"
+                      "Whichever finishes first:\n  Rest.\n  Fill.\n", "stay")
+
+    def test_imagined_workers(self):
+        self.imagined(DOCK + GUESS + WORKER + "  If guess is 2:\n    Wait -1 seconds.\n"
+                      "  If the restarts run out:\n    Set East's load to 9.\n", "guess", "worker")
+        self.imagined(DOCK + GUESS + X + WORKER + "  Wait 1 second.\nIf guess is 2:\n  Pause worker \"feed\".\n")
+
+    def test_an_imagined_relation(self):
+        self.imagined(DOCK + GUESS + "A dock (p) beats a dock (q) when p's load is less than guess.\n"
+                      "If East beats East:\n  Set East's load to 9.\n", "guess", "beats")
+
+    def test_a_wait_nothing_else_can_see(self):
+        self.assertEqual(self.said(ANN + X + "Wait Ann's stay.\nSet x to 1.\n" + ASK + "Say r.\n"), ["ok"])
+        self.assertEqual(self.said(DOCK + STAY + "Wait stay.\nSet East's load to 1.\nSay East's load.\n"), ["1"])
+        self.assertEqual(self.said(ANN + X + "Every Ann's stay until x is 2:\n  Add 1 to x.\nSay x.\n"), ["2"])
+        self.assertEqual(self.said(ANN + X + NOTE + "Note 1 with Ann's stay.\nSay x.\n"), ["1"])
+        self.assertEqual(self.said(
+            "A patient has a private stay (time) and a status (text).\n"
+            'There is a patient called Ann whose stay is 2 seconds and whose status is "in".\n'
+            "For each patient at the same time:\n  Wait the patient's stay.\n  Set the patient's status to \"out\".\n"
+            "Say Ann's status.\n"), ["out"])
+
+    def test_public_and_real_strands(self):
+        self.assertEqual(self.said(X + TICKER + "Wait until x is 3.\n" + ASK + "Say x.\n"), ["3"])
+        self.assertEqual(self.said(X + "Try within 1 second:\n  Wait 2 seconds.\nIf that fails:\n  Set x to 1.\nSay x.\n"), ["1"])
+        self.assertEqual(self.said(X + NOTE + "Whichever finishes first:\n  Note 1 with 2 seconds.\n"
+                                   "  Note 2 with 3 seconds.\nSay x.\n"), ["1"])
+        self.assertEqual(self.said(X + WORKER + "  Wait -1 seconds.\n  If the restarts run out:\n    Set x to 1.\n"
+                                   "Wait 5 seconds.\nSay x.\n")[-1], "1")
+
+    def test_private_strands_may_change_private_data_and_say(self):
+        self.assertEqual(self.said(ANN + "Meanwhile:\n  Wait Ann's stay.\n  Set Ann's dose to 3.\n  Say \"done\".\n"
+                                   "Wait 3 seconds.\nSay \"end\".\n"), ["done", "end"])
+
+    def test_what_comes_before_a_private_wait_or_beside_it(self):
+        self.assertEqual(self.said(ANN + X + "Meanwhile:\n  Set x to 1.\n  Wait Ann's stay.\n  Say \"done\".\nWait 1 second.\n"
+                                   + ASK + "Say x.\n"), ["1", "done"])
+        self.assertEqual(self.said(ANN + X + "Meanwhile:\n  If x is 1:\n    Wait Ann's stay.\n  Otherwise:\n    Set x to 2.\n"
+                                   "Wait 1 second.\nSay x.\n"), ["2"])
+
+    def test_a_try_that_only_says_an_imagined_failure(self):
+        self.assertEqual(self.said(DOCK + "Imagine guess (number):\n  The answer is 0.\nTry:\n  Let m be 1 / guess.\n"
+                                   'If that fails:\n  Say "no".\nSet East\'s load to 1.\nSay East\'s load.\n'), ["no", "1"])
+
+
+if __name__ == "__main__":
+    unittest.main()

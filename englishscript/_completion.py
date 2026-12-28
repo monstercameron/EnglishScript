@@ -7,77 +7,43 @@ import time
 from pathlib import Path
 
 from . import lexer
-from .compiler import Compiler, compile_source, no_digit_limit, pluralize
-from .lexer import EnglishError
-from .linter import _table
+from ._trials import PROBE, STAND_IN, Checkpoint, Recompile, block_end, with_sentence
+from .compiler import BASE_TYPES, KEYWORDS, POSSESSIVES, PRONOUNS, ROLE_WORDS, VERB_LINKS, pluralize
 
-PROBE = "qzxprobe"
 NEW_NAME = "gadget"
-LITERALS = (("number", "7"), ("text", '"a"'), ("money", "$1"), ("percent", "10%"), ("new name", NEW_NAME))
-BODIES = (('Say "".',), ("The answer is 0.",), ('The answer is "a".',))
-FAILS = ("If that fails:", '  Say "".')
-MAX_DEPTH = 7
-ROOT_COMPILES = 60
-SEEDS = 3
-EAGER = 8
-STUCK = 12
-CHILDREN = 30
+LITERALS = (("number", "7"), ("text", '"a"'), ("new name", NEW_NAME), ("money", "$1"), ("percent", "10%"))
+BODIES = (('Say "".',), ("The answer is 0.",), ('The answer is "a".',), ("A size (number).",),
+          ('If it is above 0:', '  Say "".'))
+TEMPLATES = (
+    "Say 7", "Let the gadget be 7", "Set the {variable} to 7", "Add 7 to the {variable}",
+    "Subtract 7 from the {variable}", "If 7 is 7", "Otherwise if 7 is 7", "Otherwise", "For each {kind}",
+    "While 7 is 7", "Repeat 7 times", "Stop", "Stop repeating", "Skip this round", "End the program",
+    "For example, 7 is 7", "The answer is 7", "There is a new {kind}", "To gadget",
+    "To work out the gadget (number)", "To work out the gadget (number) of a {kind}", "A gadget has a size (number)",
+    "When {thing} changes", "Use the page library", "Multiply the {variable} by 7", "Divide the {variable} by 7",
+    'Ask "a" and let the gadget (number) be the reply', "Remove {thing}", 'Fail because "a"', "Try",
+    'Write 7 to the file "a"', 'Set the {variable} to "a"',
+)
+EXTENSIONS = (" of 7", " of {thing}", "'s {property}", ' of "a"')
+ENDINGS = (" of 7", ' of "a"', " of {thing}", " 7", ' "a"', " {thing}", " of {list}", "'s {property}", " is 7")
+OPENING = (lexer._BLOCK_OPENER_SINGLE | {first for first, _ in lexer._BLOCK_OPENER_PAIR}
+           | {"there", "a", "an", "at", "when", "keep", "either", "consider", "on", "inside", "option", "do",
+              "continuously", "look", "each", "adapt", "imagine"})
+STARTS = (lexer._BODY_SENTENCE_SINGLE | OPENING | {first for first, _ in lexer._BODY_SENTENCE_PAIR}
+          | {"a", "an", "the", "there", "to", "no", "use", "this", "keep", "when", "whenever"})
+VOCABULARY = tuple(sorted(word for word in set(KEYWORDS) | set(BASE_TYPES) | set(POSSESSIVES) | set(PRONOUNS)
+                          | set(ROLE_WORDS) | set(VERB_LINKS) if word.isalpha()))
+MARKS = (",", "(", "+", "-", "*", "/", ")", ":")
+MAX_DEPTH = 8
+ROOT_TRIALS = 120
+CHILDREN = 24
+EAGER = 6
 SKIPS = 20
-COMPILES = 2000
-_DEFINING = {"a", "an", "the", "there", "to", "let", "use", "whenever", "keep", "this", "no", "for", "when",
-             "provably", "englishscript"}
+TRIALS = 4000
+FORK_FROM = 0.006
 _STRAIGHT = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
 _QUOTED = re.compile(r'"([A-Za-z]+)"')
-_NAMED = {"reaction", "verb"}
-
-
-class _Heard:
-    def __init__(self):
-        self.words = {}
-        self.marks = {}
-        self.named = set()
-        self.clock = 0
-
-    def add(self, table, value):
-        self.clock += 1
-        table[value] = self.clock
-
-
-class _Asked(str):
-    heard = None
-
-    def __eq__(self, other):
-        if isinstance(other, str) and other.isalpha() and other != PROBE:
-            self.heard.add(self.heard.words, other.lower())
-        return str.__eq__(self, other)
-
-    def __ne__(self, other):
-        return not self.__eq__(other)
-
-    __hash__ = str.__hash__
-
-    def lower(self):
-        return self
-
-
-class _ProbeToken(lexer.Token):
-    heard = None
-
-    @property
-    def low(self):
-        asked = _Asked(PROBE)
-        asked.heard = self.heard
-        return asked
-
-    def is_word(self, *words):
-        for word in words:
-            self.heard.add(self.heard.words, word)
-        return False
-
-    def is_punct(self, *marks):
-        for mark in marks:
-            self.heard.add(self.heard.marks, mark)
-        return False
+_PIECE = re.compile(r"\"(?:[^\"]|\"\")*\"|'s\b|[^\W\d_][\w-]*|[$€£]?\d[\d.,]*%?|\S")
 
 
 def context(prefix):
@@ -111,252 +77,183 @@ def _indent(text):
     return len(text) - len(text.lstrip(" "))
 
 
-def _block_end(lines, at):
-    depth = _indent(lines[at])
-    end = at + 1
-    while end < len(lines) and (not lines[end].strip() or _indent(lines[end]) > depth):
-        end += 1
-    while end > at + 1 and not lines[end - 1].strip():
-        end -= 1
-    return end
-
-
-def with_sentence(source, line, lines, skipped=()):
-    """`source` with line `line` (from 1) replaced by `lines`, and the `skipped` lines left blank."""
-    old = source.split("\n")
-    while len(old) < line:
-        old.append("")
-    for number in skipped:
-        old[number - 1] = ""
-    at = line - 1
-    body = list(lines)
-    if len(body) > 1 and _block_end(old, at) > at + 1 and old[at + 1:]:
-        children = [text for text in old[at + 1:_block_end(old, at)] if text.strip()]
-        if children and _indent(children[0]) > _indent(body[0]):
-            body = body[:1]
-    return "\n".join(old[:at] + body + old[at + 1:])
-
-
-class _Search:
-    def __init__(self, source, line, column, folder, name, read, seconds, compiles=COMPILES):
-        self.folder, self.name, self.read = folder, name, read
-        self.deadline = time.monotonic() + seconds
-        self.budget = compiles
+class _Position:
+    def __init__(self, source, line, column):
         self.source = source.replace("\r\n", "\n")
         rows = self.source.split("\n")
         self.line = line
         text = rows[line - 1] if line <= len(rows) else ""
-        cursor = len(text) if column is None else max(0, min(column - 1, len(text)))
-        if column is not None and column - 1 > len(text):
-            text = text + " " * (column - 1 - len(text))
-            cursor = column - 1
+        cursor = len(text) if column is None else max(0, column - 1)
+        if cursor > len(text):
+            text = text + " " * (cursor - len(text))
         head = text[:cursor]
         self.indent = " " * _indent(head)
         head = head[len(self.indent):]
         self.where = context(head)
         self.suffix = '}"' if self.where == "fill" else ""
-        self.base, self.partial = self.split(head)
-        self.original = rows[line - 1].strip() if line <= len(rows) else ""
-        self.skipped = []
-        self.compiles = 0
-        self.cut = False
-        self.cache = {}
-        self.probes = {}
-        self.onward = set()
-        self.tails = {}
-        self.seeds = self.sentences()
-
-    @staticmethod
-    def split(head):
         found = re.search(r"(?:^|(?<=[\s{(]))[^\W\d_][\w-]*$", head)
-        if found:
-            return head[:found.start()], head[found.start():]
-        return head, ""
+        self.base, self.partial = (head[:found.start()], head[found.start():]) if found else (head, "")
+        self.original = rows[line - 1].strip() if line <= len(rows) else ""
+        rest = re.match(r"[\w-]*", text[cursor:]).group() if self.partial else ""
+        start = cursor - len(self.partial) + 1
+        self.replace = {"line": line, "start": start, "end": cursor + len(rest) + 1}
+        self.others = [row for number, row in enumerate(rows, 1) if number != line]
+        self.skipped = []
+        self.settling = 0
 
-    def sentences(self):
-        from .server import OPENERS, plain_snippet
-        rows = [row.strip() for row in self.source.split("\n")]
-        rows += [plain_snippet(snippet).split("\n")[0] for _, snippet, _, _ in OPENERS]
-        return list(dict.fromkeys(row[:-1] for row in rows if row.endswith((".", ":")) and "#" not in row))
-
-    def late(self):
-        if time.monotonic() > self.deadline or self.compiles >= self.budget:
-            self.cut = True
-        return self.cut
-
-    def problem(self, source, prove=False):
-        self.compiles += 1
-        try:
-            compile_source(source, self.folder, self.name, self.read, prove=prove)
-        except EnglishError as error:
-            return error
-        except Exception as error:
-            return EnglishError(str(error) or type(error).__name__)
-        return None
-
-    def put(self, lines):
-        return with_sentence(self.screen, self.line, lines, self.skipped)
-
-    def narrow(self):
-        rows = self.source.split("\n")
-        at = 0
-        kept = list(rows)
-        while at < len(rows):
-            end = _block_end(rows, at) if rows[at].strip() else at + 1
-            words = rows[at].split()
-            if words and not at < self.line <= end and words[0].lower().rstrip(",:") not in _DEFINING:
-                kept[at:end] = [""] * (end - at)
-            at = end
-        screen = "\n".join(kept)
-        if screen != self.source and self.problem(with_sentence(screen, self.line, [self.indent + 'Say "".'],
-                                                              self.skipped)) is None:
-            self.screen = screen
-
-    def settle(self):
-        stand_ins = [[self.indent + 'Say "".'], [""]]
+    def settle(self, folder, name, read):
+        """Leave blank the other sentences that are mistaken. Return what stops that, if anything."""
+        stand_ins = [[self.indent + STAND_IN], [""]]
         if self.original.endswith((".", ":")):
             stand_ins.insert(0, [self.indent + self.original])
         for cut in (False, True):
             if cut:
                 self.source = "\n".join(self.source.split("\n")[:self.line])
             self.skipped = []
+            trials = Recompile(self.source, self.line, folder, name, read, self.skipped)
             for stand_in in stand_ins:
                 while len(self.skipped) <= SKIPS:
-                    error = self.problem(with_sentence(self.source, self.line, stand_in, self.skipped))
-                    if error is None:
-                        self.screen = self.source
-                        self.narrow()
+                    trials.skipped = tuple(self.skipped)
+                    began = time.process_time()
+                    outcome = trials.trial(stand_in)
+                    self.cost = time.process_time() - began
+                    self.settling += 1
+                    if outcome["ok"]:
                         return None
-                    number = self.line_of(error)
-                    if number is None or number == self.line or number in self.skipped:
-                        break
+                    number = outcome["row"]
                     rows = self.source.split("\n")
-                    if number > len(rows):
+                    if number is None or number == self.line or number in self.skipped or number > len(rows):
                         break
-                    self.skipped.extend(n for n in range(number, _block_end(rows, number - 1) + 1) if n != self.line)
-        return error
+                    self.skipped.extend(n for n in range(number, block_end(rows, number - 1) + 1) if n != self.line)
+        return outcome["message"]
+
+
+class _Search:
+    def __init__(self, position, seconds, budget, kinds, enough=None):
+        self.at = position
+        self.kinds = kinds
+        self.enough = enough
+        self.refusal = None
+        self.deadline = time.monotonic() + seconds
+        self.budget = budget
+        self.cut = False
+        self.oracle = None
+        self.nodes = {}
+        self.sentences = {}
+        self.more = set()
+        self.endings = {}
+        self.first_words, self.next_words = self.follow()
+
+    def follow(self):
+        firsts, after = {}, {}
+        for row in self.at.others:
+            pieces = [piece for piece in _PIECE.findall(row.split("#")[0]) if piece]
+            if pieces:
+                firsts[pieces[0].lower()] = pieces[0]
+            for before, piece in zip(pieces, pieces[1:]):
+                if piece.isalpha() or piece in MARKS or piece == "'s":
+                    after.setdefault(before.lower(), {})[piece.lower()] = piece
+        return firsts, after
+
+    def late(self):
+        if time.monotonic() > self.deadline or self.oracle.trials >= self.budget:
+            self.cut = True
+        return self.cut
+
+    def put(self, text, end, body=()):
+        indent = self.at.indent
+        return [indent + text + self.at.suffix + end] + [indent + "  " + row for row in body]
+
+    def reaches(self, outcome, prefix):
+        return (outcome["ok"] or outcome["col"] is None or outcome["row"] != self.at.line
+                or outcome["col"] >= len(self.at.indent) + len(prefix))
 
     @staticmethod
-    def line_of(error):
-        line = error.line
-        if line is None or line.library or getattr(line.unit, "file", None):
-            return None
-        return line.physical_at(0)[0]
+    def first_word(prefix):
+        words = re.findall(r"[^\W\d_]+", prefix.lower())
+        return words[0] if words else ""
 
-    def forms(self, prefix):
-        text = self.indent + prefix + self.suffix
-        yield [text + "."]
-        if not self.suffix:
-            for body in BODIES:
-                yield [text + ":"] + [self.indent + "  " + row for row in body]
-            if prefix.lower().startswith("try"):
-                yield [text + ":", self.indent + '  Say "".'] + [self.indent + row for row in FAILS]
+    def opens(self, prefix):
+        return not self.at.suffix and (self.first_word(prefix) in OPENING or self.at.original.endswith(":"))
 
-    def accepts(self, prefix, spent):
-        if prefix in self.cache:
-            return self.cache[prefix]
+    def bodies(self, prefix):
+        found = list(BODIES[:1])
+        rows = self.at.others
+        first = self.first_word(prefix)
+        for index, row in enumerate(rows):
+            if len(found) > 2:
+                break
+            if self.first_word(row) == first and row.rstrip().endswith(":"):
+                below = rows[index + 1:block_end(rows, index)]
+                if below:
+                    body = tuple(text[_indent(row) + 2:] for text in below if text.strip())
+                    if body not in found:
+                        found.append(body)
+        return found + [body for body in BODIES[1:] if body not in found]
+
+    def accepts(self, prefix):
+        if prefix in self.sentences:
+            return self.sentences[prefix]
         found = None
-        for index, lines in enumerate(self.forms(prefix)):
-            if index and lines[0].endswith(":") and not self.blockish(prefix):
-                break
-            error = self.problem(self.put(lines))
-            spent[0] += 1
-            if error is None:
-                error = self.problem(with_sentence(self.source, self.line, lines, self.skipped), prove=True)
-                spent[0] += 1
-            if error is None:
+        opens = self.opens(prefix)
+        outcome = None
+        if not opens or self.first_word(prefix) in ("there", "a", "an", "keep", "when", "use", "look"):
+            lines = self.put(prefix, ".")
+            outcome = self.oracle.trial(lines)
+            if outcome["ok"]:
                 found = lines
-                break
-            if error.col is not None and error.col >= len(self.indent) + len(prefix):
-                self.onward.add(prefix)
-            self.clues(prefix, error)
-        self.cache[prefix] = found
+            elif self.reaches(outcome, prefix):
+                self.more.add(prefix)
+        if found is None and not self.at.suffix and (opens or "colon" in outcome["message"]):
+            for body in self.bodies(prefix):
+                lines = self.put(prefix, ":", body)
+                outcome = self.oracle.trial(lines)
+                if outcome["ok"]:
+                    found = lines
+                    break
+                if self.reaches(outcome, prefix):
+                    self.more.add(prefix)
+                if outcome["row"] == self.at.line:
+                    break
+        self.sentences[prefix] = found
         return found
 
-    @staticmethod
-    def blockish(prefix):
-        words = prefix.lower().split()
-        return bool(words) and words[0].rstrip(":,") in (
-            lexer._BLOCK_OPENER_SINGLE | {a for a, _ in lexer._BLOCK_OPENER_PAIR}
-            | {"there", "a", "an", "at", "when", "keep", "either", "consider"})
-
-    def clues(self, prefix, error):
-        heard = self.probes.get(prefix)
-        if heard:
-            self.expect(heard[0], error)
-
-    @staticmethod
-    def expect(heard, error):
-        for word in _QUOTED.findall(error.message):
-            if word != PROBE:
-                heard.named.add(word.lower())
-                heard.add(heard.words, word.lower())
-
-    def probe(self, prefix, spent):
-        if prefix in self.probes:
-            return self.probes[prefix]
-        heard = _Heard()
-        names = []
-        alive = False
-        ends = [".", ":"] if not self.suffix and (not prefix or self.blockish(prefix)) else ["."]
+    def probe(self, prefix):
+        if prefix in self.nodes:
+            return self.nodes[prefix]
+        spaced = prefix + " " if prefix and not prefix.endswith(("(", "{")) else prefix
+        ends = [".", ":"] if not self.at.suffix else ["."]
+        if not (not prefix or self.opens(prefix)):
+            ends = ["."]
+        words, marks, named, names, reaches = {}, {}, set(), [], False
+        clock = 0
         for end in ends:
-            lines = [self.indent + (prefix + " " if prefix and not prefix.endswith(("(", "{")) else prefix)
-                     + PROBE + self.suffix + end]
-            if end == ":":
-                lines.append(self.indent + '  Say "".')
-            source = self.put(lines)
-            self.compiles += 1
-            spent[0] += 1
-            compiler = None
-            try:
-                with no_digit_limit():
-                    compiler = Compiler(self.folder, self.name, self.read)
-                    rows = compiler.read_main(source)
-                    self.plant(rows, heard)
-                    compiler.program(rows)
-                alive = True
-            except EnglishError as error:
-                if error.line is None or error.col is None or self.line_of(error) != self.line \
-                        or error.col >= self.reach(prefix):
-                    alive = True
-                    self.expect(heard, error)
-            except Exception:
-                pass
-            if compiler is not None:
-                try:
-                    names.extend(_table(compiler)["names"])
-                except Exception:
-                    pass
-        self.probes[prefix] = (heard, names, alive)
-        return self.probes[prefix]
-
-    def reach(self, prefix):
-        words = list(re.finditer(r"\S+", prefix))
-        return len(self.indent) + (words[-2].start() if len(words) > 1 else 0)
-
-    def plant(self, rows, heard):
-        for row in rows:
-            for index, token in enumerate(row.tokens):
-                if token.kind == "WORD" and token.text == PROBE:
-                    planted = _ProbeToken("WORD", PROBE, token.col)
-                    planted.heard = heard
-                    row.tokens[index] = planted
-            self.plant(row.children, heard)
-
-    @staticmethod
-    def join(prefix, text):
-        if not prefix or text in (",", "'s", "'", ")", ":") or prefix.endswith(("(", "{")):
-            return prefix + text
-        return prefix + " " + text
+            lines = self.put(spaced + PROBE, end, ('Say "".',) if end == ":" else ())
+            outcome = self.oracle.trial(lines, probe=True)
+            message = outcome["message"]
+            wrong_end = "ends with a colon" in message or "ends with a period" in message
+            if not wrong_end and self.reaches(outcome, prefix):
+                reaches = True
+            for table, heard in ((words, outcome["words"]), (marks, outcome["marks"])):
+                for word, when in heard.items():
+                    table[word] = clock + when
+            clock += 1000
+            if not wrong_end:
+                named.update(word.lower() for word in _QUOTED.findall(message))
+            names.extend(outcome["names"])
+        named.discard(PROBE)
+        named.difference_update(prefix.lower().split())
+        self.nodes[prefix] = {"words": words, "marks": marks, "named": named, "names": names, "reaches": reaches}
+        return self.nodes[prefix]
 
     def phrases(self, prefix, names):
-        written = [w.lower() for w in re.findall(r"[^\W\d_][\w-]*", prefix)]
+        written = [word.lower() for word in re.findall(r"[^\W\d_][\w-]*", prefix)]
         found = {}
         for entry in names:
             what = entry["what"]
             if what == "reaction" or (what == "verb" and prefix):
                 continue
-            forms = [(entry["name"], what, entry.get("type"))]
+            forms = [(entry["name"], what, entry["type"])]
             if what == "kind":
                 forms.append((pluralize(entry["name"]), "plural of a kind", None))
             for text, sort, type_ in forms:
@@ -364,184 +261,304 @@ class _Search:
                 if not words:
                     continue
                 for k in range(len(words) - 1, 0, -1):
-                    if written[-k:] == [w.lower() for w in words[:k]]:
+                    if written[-k:] == [word.lower() for word in words[:k]]:
                         found.setdefault(" ".join(words[k:]).lower(), (" ".join(words[k:]), sort, type_, entry))
                         break
                 found.setdefault(text.lower(), (text, sort, type_, entry))
-        return sorted(found.values(), key=lambda item: (
-            bool(item[3].get("library")), item[3].get("scope") is None, -(item[3].get("line") or 0)))
+        found = sorted(found.values(),
+                       key=lambda item: (item[3]["library"], not item[3]["scope"], -(item[3]["line"] or 0)))
+        last = written[-1] if written else ""
+        if prefix.endswith("'s") or last == "its":
+            found.sort(key=lambda item: "property" not in item[1])
+        elif last == "of":
+            found.sort(key=lambda item: item[1] != "thing")
+        return found
 
-    def candidates(self, prefix, spent):
-        heard, names, alive = self.probe(prefix, spent)
-        if not alive:
-            return []
-        words = sorted(heard.words, key=lambda word: (word in heard.named, heard.words[word]), reverse=True)
+    def of_name(self, prefix, item):
+        text, sort, type_, _ = item
         if not prefix:
-            starts = (lexer._BODY_SENTENCE_SINGLE | lexer._BLOCK_OPENER_SINGLE
-                      | {a for a, _ in lexer._BODY_SENTENCE_PAIR | lexer._BLOCK_OPENER_PAIR}
-                      | {"a", "an", "the", "there", "to", "no", "use", "this", "keep", "when", "whenever"})
-            words += sorted(starts - set(words))
+            text = text[:1].upper() + text[1:]
+        return (text, "name", {"what": sort, **({"type": type_} if type_ else {})})
+
+    def candidates(self, prefix):
+        node = self.probe(prefix)
+        phrases = self.phrases(prefix, node["names"])
+        named = {item[0].lower(): item for item in phrases}
         written = prefix.lower().split()
         last = written[-1] if written else ""
-        phrases = self.phrases(prefix, names)
-        if prefix.endswith("'s") or prefix.lower().endswith(" its"):
-            phrases.sort(key=lambda item: "property" not in item[1])
-        elif last == "of":
-            phrases.sort(key=lambda item: item[1] != "thing")
-        named = {item[0].lower(): item for item in phrases}
 
         def of_word(word):
             if word in named:
-                return of_name(named[word])
+                return self.of_name(prefix, named[word])
             return (word[:1].upper() + word[1:] if not prefix else word, "word", {})
 
-        def of_name(item):
-            text, sort, type_, _ = item
-            if not prefix:
-                text = text[:1].upper() + text[1:]
-            return (text, "name", {"what": sort, **({"type": type_} if isinstance(type_, str) else {})})
-
-        heard.named.difference_update(written)
-        others = []
+        heard = sorted(node["words"], key=node["words"].get, reverse=True)
+        expected = [word for word in heard if word in node["named"]] + [
+            word for word in sorted(node["named"]) if word not in node["words"]]
+        out = {found[0].lower(): found for found in map(of_word, expected)}
+        others = [(")", "mark", {})] if prefix.count("(") > prefix.count(")") else []
         if last.endswith("'s") or last == "its":
             others.append(("name", "name", {"what": "property", "type": "text"}))
         if any(last in item[0].lower().split() for item in phrases):
             others.append(("'s", "mark", {}))
-        marks = [(mark, "mark", {}) for mark in sorted(heard.marks, key=heard.marks.get, reverse=True)
-                 if mark in (",", "(", "+", "-", "*", "/", ")", ":")
-                 and (mark != ")" or prefix.count("(") > prefix.count(")"))]
         literals = [(example, "slot", {"slot": slot}) for slot, example in LITERALS] if prefix else []
-        first = [of_name(item) for item in phrases[:4]]
-        for index in range(4):
+        first = [self.of_name(prefix, item) for item in phrases[:5]]
+        for index in range(5):
             others += first[index:index + 1] + literals[index:index + 1]
-        others += literals[4:] + [of_name(item) for item in phrases[4:]] + marks
-        named = [of_word(word) for word in words if word in heard.named]
-        expected = [of_word(word) for word in words if word not in heard.named and word != last]
-        out = {found[0].lower(): found for found in named}
-        for index in range(max(len(expected), len(others))):
-            for found in others[index:index + 1] + expected[index:index + 1]:
-                out.setdefault(found[0].lower(), found)
+        follows = self.next_words.get(last, {}) if prefix else self.first_words
+        seen = [(text if prefix else text[:1].upper() + text[1:], "mark" if not text[0].isalpha() else "word", {})
+                for text in follows.values()]
+        plain = [of_word(word) for word in heard if word != last and word not in node["named"]]
+        for index in range(max(len(plain), len(seen))):
+            others += seen[index:index + 1] + plain[index:index + 1]
+        others += [self.of_name(prefix, item) for item in phrases[5:]]
+        others += [(mark, "mark", {}) for mark in sorted(node["marks"], key=node["marks"].get, reverse=True)
+                   if mark in MARKS and (mark != ")" or prefix.count("(") > prefix.count(")"))]
+        for found in others:
+            out.setdefault(found[0].lower(), found)
         return list(out.values())
 
-    def witness(self, prefix, kind, spent, first=True):
-        lines = self.accepts(prefix, spent)
+    def roots(self, prefix):
+        found = self.candidates(prefix)
+        taken = {entry[0].lower() for entry in found}
+        pool = sorted(STARTS) if not prefix else list(VOCABULARY) + [",", "'s"]
+        found += [(word[:1].upper() + word[1:] if not prefix else word, "word" if word.isalpha() else "mark", {})
+                  for word in pool if word not in taken]
+        if self.kinds:
+            found = sorted((entry for entry in found if entry[1] in self.kinds), key=lambda entry: entry[1] != "name")
+        partial = self.at.partial.lower()
+        return [entry for entry in found if entry[0].lower().startswith(partial)]
+
+    @staticmethod
+    def join(prefix, text):
+        if not prefix or text in (",", "'s", ")", ":") or prefix.endswith(("(", "{")):
+            return prefix + text
+        return prefix + " " + text
+
+    def fill(self, pattern, names):
+        usual = sorted(names, key=lambda item: item[2] != "number")
+
+        def named(match):
+            wanted = match.group(1)
+            for text, sort, type_, _ in usual:
+                if (sort == wanted or wanted == "plural" and sort == "plural of a kind"
+                        or wanted == "list" and str(type_).startswith("list")):
+                    return text
+            raise LookupError(wanted)
+        try:
+            return re.sub(r"\{(variable|kind|thing|plural|list|property)\}", named, pattern)
+        except LookupError:
+            return None
+
+    def witness(self, prefix, kind, deep):
+        lines = self.accepts(prefix)
         if lines is not None:
             return lines
+        names = self.phrases("x", self.probe(prefix)["names"])
         low = prefix.lower()
-        seeds = [seed for seed in self.seeds if seed.lower().startswith(low)
-                 and not seed[len(low):len(low) + 1].isalnum()][:SEEDS]
-        for joined in (seeds if first else []) + [prefix + tail for tail in self.tails.get(kind, ())[:SEEDS if first else 1]]:
-            lines = self.accepts(joined, spent)
+
+        def follows(text):
+            return text and text.lower().startswith(low) and not text[len(low):len(low) + 1].isalnum()
+
+        tried = [row.split("#")[0].strip() for row in self.at.others]
+        tried = [text[:-1] for text in tried if text.endswith((".", ":")) and follows(text[:-1])][:2]
+        tried += [text for text in (self.fill(template, names) for template in TEMPLATES) if follows(text)][:2]
+        learned = sorted(self.endings.get(kind, {}), key=self.endings.get(kind, {}).get, reverse=True)
+        if prefix in self.more:
+            tried += [prefix + ending for ending in learned[:3]]
+            endings = ENDINGS[:5] if deep else ()
+        else:
+            endings = EXTENSIONS if kind == "name" else EXTENSIONS[:1]
+        if prefix:
+            tried += [prefix + text for text in (self.fill(ending, names) for ending in endings) if text]
+        for text in dict.fromkeys(tried):
+            if self.late():
+                break
+            lines = self.accepts(text)
             if lines is not None:
                 return lines
         return None
 
     def learn(self, prefix, kind, lines):
-        first = lines[0][len(self.indent):]
-        whole = first[:-1]
-        if self.suffix:
-            whole = whole[:-len(self.suffix)]
-        if whole.startswith(prefix):
-            tail = whole[len(prefix):]
-            tails = self.tails.setdefault(kind, [])
-            if kind != "word" and tail and tail not in tails:
-                tails.append(tail)
+        whole = lines[0][len(self.at.indent):-1]
+        if self.at.suffix:
+            whole = whole[:-len(self.at.suffix)]
+        ending = whole[len(prefix):]
+        if whole.startswith(prefix) and ending:
+            table = self.endings.setdefault(kind, {})
+            table[ending] = table.get(ending, 0) + 1
 
-    def run(self, kinds=None):
-        error = self.settle()
-        if error is not None:
-            return [], None, error
-        spent = [0]
-        top = self.candidates(self.base.rstrip(), spent)
-        prefix = self.base.rstrip()
-        if kinds:
-            top = sorted((c for c in top if c[1] in kinds), key=lambda c: c[1] != "name")
-        if self.partial:
-            top = [c for c in top if c[0].lower().startswith(self.partial.lower())]
-        found = {}
-        queue = []
+    def refused(self, prefix):
+        """The compiler's complaint about a word already written, or None if it read every one."""
+        spaced = prefix + " " if not prefix.endswith(("(", "{")) else prefix
+        ends = [".", ":"] if self.opens(prefix) else ["."]
+        complaint = None
+        for end in ends:
+            outcome = self.oracle.trial(self.put(spaced + PROBE, end, ('Say "".',) if end == ":" else ()), probe=True)
+            if "ends with a colon" in outcome["message"] or "ends with a period" in outcome["message"]:
+                continue
+            if self.reaches(outcome, prefix):
+                return None
+            complaint = outcome
+        return complaint
+
+    def __call__(self, oracle):
+        self.oracle = oracle
+        prefix = self.at.base.rstrip()
+        roots = self.roots(prefix)
+        found, spent, queue = {}, {}, []
         order = 0
-        cost = {}
-        for rank, (text, kind, extra) in enumerate(top):
+
+        def push(priority, rank, depth, node):
+            nonlocal order
+            order += 1
+            heapq.heappush(queue, (priority, order, rank, depth, node))
+
+        def done(rank, node, lines):
+            found[rank] = lines
+            self.learn(node, roots[rank][1], lines)
+
+        for rank, (text, kind, extra) in enumerate(roots):
+            if self.enough is not None and len(found) >= self.enough:
+                break
             if self.late():
                 break
+            began = oracle.trials
             joined = self.join(prefix, text)
-            spent = [0]
-            lines = self.witness(joined, kind, spent)
-            cost[rank] = spent[0]
-            if lines is not None:
-                found[rank] = lines
-                self.learn(joined, kind, lines)
-            else:
-                order += 1
-                heapq.heappush(queue, (0 if joined in self.onward else STUCK, order, rank, 1, joined))
-                if extra.get("what") in ("property", "worked-out property", "worked-out value"):
-                    order += 1
-                    heapq.heappush(queue, (1, order, rank, 2, joined + " of"))
-                if extra.get("what") == "thing":
-                    owned = [entry["name"] for entry in self.probe(joined, [0])[1] if entry["what"] == "property"]
-                    for part in list(dict.fromkeys(owned))[:3]:
-                        order += 1
-                        heapq.heappush(queue, (1, order, rank, 2, joined + "'s " + part))
-        while queue and not self.late():
+            what = extra.get("what")
+            if self.probe(joined)["reaches"]:
+                lines = self.witness(joined, kind, True)
+                if lines is not None:
+                    done(rank, joined, lines)
+                else:
+                    push(1, rank, 1, joined)
+            if rank not in found:
+                if what in ("thing", "variable", "role", "kind"):
+                    push(2, rank, 2, joined + "'s")
+                if what in ("property", "worked-out property", "worked-out value", "plural of a kind", "kind"):
+                    push(2, rank, 2, joined + " of")
+            spent[rank] = oracle.trials - began
+        while queue and not self.late() and (self.enough is None or len(found) < self.enough):
             priority, _, rank, depth, node = heapq.heappop(queue)
-            if rank in found or cost[rank] >= ROOT_COMPILES:
+            if rank in found or spent.get(rank, 0) >= ROOT_TRIALS:
                 continue
-            kind = top[rank][1]
-            spent = [0]
-            lines = self.witness(node, kind, spent, False) if depth > 1 else None
-            if lines is not None:
-                found[rank] = lines
-                self.learn(self.join(prefix, top[rank][0]), kind, lines)
-            elif depth < MAX_DEPTH:
-                children = self.candidates(node, spent)[:CHILDREN]
-                named = self.probes[node][0].named
-                if node in self.probes and depth > 0:
+            began = oracle.trials
+            kind = roots[rank][1]
+            lines = None
+            if self.probe(node)["reaches"] or node.endswith(("'s", " of")):
+                if depth > 1:
+                    lines = self.witness(node, kind, depth == 2)
+                if lines is None and depth < MAX_DEPTH:
+                    self.accepts(node)
+                    children = self.candidates(node)[:CHILDREN]
+                    if node not in self.more:
+                        children = [child for child in children if child[0] in ("of", "'s")]
                     for text, _, _ in children[:EAGER]:
                         if self.late():
                             break
-                        lines = self.accepts(self.join(node, text), spent)
+                        lines = self.accepts(self.join(node, text))
                         if lines is not None:
-                            found[rank] = lines
-                            self.learn(self.join(prefix, top[rank][0]), kind, lines)
                             break
-                for index, (text, _, _) in enumerate(children if lines is None else ()):
-                    order += 1
-                    ahead = priority + (0 if text.lower() in named else 1 + index // 2) + cost[rank] // 16
-                    heapq.heappush(queue, (ahead, order, rank, depth + 1, self.join(node, text)))
-            cost[rank] += spent[0]
-        end = None if self.partial or not prefix else self.accepts(prefix, [0])
-        return [(top[rank], found[rank]) for rank in sorted(found)], end, None
+                    if lines is None:
+                        named = self.probe(node)["named"]
+                        for index, (text, _, _) in enumerate(children):
+                            ahead = 0 if text.lower() in named else 1 + index // 3
+                            push(priority + ahead + spent.get(rank, 0) // 8, rank, depth + 1, self.join(node, text))
+            if lines is not None:
+                done(rank, self.join(prefix, roots[rank][0]), lines)
+            spent[rank] = spent.get(rank, 0) + oracle.trials - began
+        whole = self.join(prefix, self.at.partial) if self.at.partial else prefix
+        end = None if not whole else self.accepts(whole)
+        if not found and end is None and whole:
+            self.refusal = self.refused(whole)
+        return [(roots[rank], found[rank]) for rank in sorted(found)], end
 
 
-def complete(source, line, column=None, *, folder=None, name=None, read=None, seconds=20.0, compiles=COMPILES,
-             kinds=None):
+def complete(source, line, column=None, *, folder=None, name=None, read=None, seconds=20.0, compiles=TRIALS,
+             kinds=None, mode=None, enough=None):
     """What may be written next at `line` and `column` (both from 1; no column means the end of the line).
 
-    Every suggestion carries `lines`: what stands in place of the line in a program that
-    compiles (`with_sentence` puts them there, blanking `skipped_lines`)."""
-    search = _Search(source, line, column, folder, name, read, seconds, compiles)
-    result = {"line": line, "prefix": search.indent + search.base + search.partial, "partial": search.partial,
-              "context": search.where, "suggestions": [], "can_end": None, "skipped_lines": [],
-              "complete": True, "error": None, "compiles": 0}
-    if search.where in ("comment", "text"):
+    `status` is "complete" (the words so far are a sentence the compiler accepts, though more may follow),
+    "incomplete" (more words are needed, and `suggestions` has them), "invalid" (the compiler refuses a word
+    already written) or "unsupported" (nothing can be said either way). A suggestion's word goes in place of
+    `replace`. Its `lines` stand in place of the whole line in a program that compiles: `with_sentence`
+    puts them there, leaving `skipped_lines` blank. Only that one sentence is checked."""
+    at = _Position(source, line, column)
+    result = {"version": 1, "status": "unsupported", "explanation": "", "line": line,
+              "prefix": at.indent + at.base + at.partial, "partial": at.partial, "replace": at.replace,
+              "context": at.where, "expected": [], "suggestions": [], "can_end": None, "skipped_lines": [],
+              "complete": True, "error": None, "compiles": 0, "mode": None}
+    if at.where in ("comment", "text"):
+        result["explanation"] = f"The cursor is inside {'a comment' if at.where == 'comment' else 'quoted text'}."
         return result
-    found, end, error = search.run(kinds)
+    search = _Search(at, seconds, compiles, kinds, enough)
+    error = at.settle(folder, name, read)
+    result["skipped_lines"] = sorted(set(at.skipped))
+    result["compiles"] = at.settling
+    if error is not None:
+        result.update(error=error, explanation=f"The program around this line has a mistake: {error}")
+        return result
+    if mode is None:
+        mode = "checkpoint" if at.cost >= FORK_FROM else "recompile"
+    oracle = (Checkpoint if mode == "checkpoint" else Recompile)(
+        at.source, line, folder, name, read, result["skipped_lines"])
+    found, end = oracle.session(search)
     for (text, kind, extra), lines in found:
         result["suggestions"].append({"text": text, "kind": kind, **extra, "lines": lines})
+    result["expected"] = sorted({entry["slot"] for entry in result["suggestions"] if entry["kind"] == "slot"}
+                                | {entry["kind"] for entry in result["suggestions"] if entry["kind"] != "slot"})
     if end is not None:
         result["can_end"] = end[0].strip()[-1]
         result["end_lines"] = end
-    if error is not None:
-        result["error"] = error.message
-    result.update(skipped_lines=sorted(set(search.skipped)), complete=not search.cut, compiles=search.compiles)
+    result.update(complete=not search.cut, compiles=at.settling + oracle.trials, mode=oracle.mode)
+    result["status"], result["explanation"] = _judge(result, search, at)
     return result
 
 
-def cli(path, where, seconds=20.0):
+def _judge(result, search, at):
+    left = f" Lines {', '.join(map(str, result['skipped_lines']))} were left out." if result["skipped_lines"] else ""
+    if result["can_end"]:
+        return "complete", "The sentence may end here. Only this sentence was checked." + left
+    if result["suggestions"]:
+        return "incomplete", "More words are needed. Only this sentence was checked." + left
+    refusal = search.refusal
+    if refusal is not None:
+        said = " ".join(part for part in (refusal["message"], refusal["hint"]) if part)
+        if refusal["col"] is not None and refusal["row"] == at.line:
+            result["refused_at"] = refusal["col"] + 1
+        return "invalid", said
+    if result["complete"]:
+        return "unsupported", "I read every word so far, but I know no way to finish a sentence from here."
+    return "unsupported", "I ran out of time before finding a way to finish this sentence."
+
+
+def check(source, line, column, text, **options):
+    """Whether `text`, written at the cursor, leaves a sentence that can still be finished: the status,
+    for a generator that proposes words. Costs no more than finding one way to finish."""
+    rows = source.replace("\r\n", "\n").split("\n")
+    while len(rows) < line:
+        rows.append("")
+    cursor = len(rows[line - 1]) if column is None else column - 1
+    rows[line - 1] = rows[line - 1][:cursor].ljust(cursor) + text
+    found = complete("\n".join(rows), line, None, enough=1, **options)
+    return {key: found[key] for key in ("status", "explanation", "can_end")}
+
+
+def describe(found):
+    """The result of `complete` as a short list for a person."""
+    rows = [found["status"] + ": " + found["explanation"]]
+    shown = [(entry["text"], entry.get("type") or entry.get("slot") or entry.get("what") or entry["kind"],
+              entry["lines"][0].strip()) for entry in found["suggestions"]]
+    width = max((len(text) for text, _, _ in shown), default=0)
+    wide = max((len(sort) for _, sort, _ in shown), default=0)
+    rows += [f"  {text:<{width}}  {sort:<{wide}}  {sentence}" for text, sort, sentence in shown]
+    return "\n".join(rows)
+
+
+def cli(path, where, seconds=60.0, as_json=True):
     found = re.fullmatch(r"(\d+)(?::(\d+))?", where)
     if not path or not found or int(found[1]) < 1 or found[2] == "0":
-        print("--complete takes a file and LINE or LINE:COLUMN, both counted from 1.", file=sys.stderr)
+        print("This takes a file and LINE or LINE:COLUMN, both counted from 1.", file=sys.stderr)
         return 2
     path = Path(path)
     try:
@@ -551,5 +568,5 @@ def cli(path, where, seconds=20.0):
         return 1
     result = complete(source, int(found[1]), int(found[2]) if found[2] else None,
                       folder=path.parent, name=str(path), seconds=seconds)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    print(json.dumps(result, ensure_ascii=False, indent=2) if as_json else describe(result))
     return 0

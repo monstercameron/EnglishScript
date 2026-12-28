@@ -24,6 +24,8 @@ class Claim:
     text: str
     sym: object
     holds: object
+    when: Claim | None = None
+    then: Claim | None = None
 
 
 @dataclass
@@ -46,6 +48,7 @@ class Version:
     examples: list = field(default_factory=list)
     run_problem: str | None = None
     constants: tuple = ()
+    name: str | None = None
 
     @property
     def all_proved(self):
@@ -56,7 +59,7 @@ def read_version(source, folder, name=None):
     from ._memory import replay_safety_reason
 
     results, proved_rules, compiler = prove_source(source, folder=folder, name=name)
-    version = Version(source, folder, compiler, list(results), tuple(proved_rules or ()))
+    version = Version(source, folder, compiler, list(results), tuple(proved_rules or ()), name=name)
     program = compile_source(source, folder=folder, name=name, prove=False)
     problem = replay_safety_reason(program)
     if problem is None:
@@ -76,7 +79,7 @@ def read_version(source, folder, name=None):
 
 
 def _constants(compiler):
-    from .lexer import read_source
+    from ._memory import read_with_reasons
 
     found = set()
 
@@ -89,7 +92,7 @@ def _constants(compiler):
     for unit in (compiler.main, *compiler.chapters.values()):
         if isinstance(getattr(unit, "source", None), str):
             try:
-                collect(read_source(unit.source))
+                collect(read_with_reasons(unit.source)[0])
             except EnglishError:
                 continue
     return tuple(sorted(found))
@@ -395,6 +398,111 @@ def describe_witness(witness):
     does = [value.rstrip(".") if value == "refuses" or value.startswith("stops: ") else f"gives {value}"
             for value in (witness["old_value"], witness["new_value"])]
     return f"{given} old version {does[0]} and the new one {does[1]}."
+
+
+def _true_with(version, claim, args, **answers):
+    from .runtime import Env
+
+    frame = Env(version.world.globals)
+    frame.vars.update(args)
+    frame.vars.update({name.replace("_", " "): value for name, value in answers.items()})
+    with no_digit_limit(), using_currencies(version.world.currencies):
+        return bool(claim.holds(frame))
+
+
+def _accepted(version, old, args):
+    from .runtime import Env
+
+    frame = Env(version.world.globals)
+    frame.vars.update(args)
+    try:
+        return all(_possible(version, value) for value in args.values()) and all(
+            predicate(frame) for predicate, _ in getattr(old, "pre_fns", ()))
+    except EnglishError:
+        return False
+
+
+def case_for(version, old, when, *, samples=500, seed=0):
+    """Whether some input of the earlier version fits a condition: True, False when that is proved, or None."""
+    rng = _SplitMixRng(seed)
+
+    def fits(args):
+        try:
+            return _accepted(version, old, args) and _true_with(version, when, args)
+        except EnglishError:
+            return False
+
+    settled = False
+    try:
+        with no_digit_limit(), using_currencies(version.compiler.currencies):
+            verifier, settled = _Following(version), True
+            if when.sym is None or isinstance(when.sym, SUnknown):
+                raise _CantTell("the condition can't be followed")
+            for start in _starts(verifier, old):
+                for state in verifier._split_cond(when.sym, True, start.copy()):
+                    found, model = state.check_sat()
+                    if found:
+                        settled = False
+                        if fits(_build(version, state, model, old.params, rng)):
+                            return True
+    except (_CantTell, EnglishError, RecursionError):
+        settled = False
+    if settled:
+        return False
+    for _ in range(samples):
+        if fits({param.name: _nudge(version, _sample_value(version.compiler, param.type, rng), param.type,
+                                    version.constants, rng) for param in old.params}):
+            return True
+    return None
+
+
+def _names_the_answer(claim):
+    sym = claim.then.sym
+    return type(sym).__name__ == "SCmp" and sym.op in ("=", "==") and getattr(sym.left, "name", None) == "answer"
+
+
+def clash(version, old, first, second):
+    """A case where the answer that `first` asks for is one that `second` doesn't allow, or None."""
+    if not _names_the_answer(first):
+        return None
+    rng = _SplitMixRng(0)
+    try:
+        with no_digit_limit(), using_currencies(version.compiler.currencies):
+            verifier = _Following(version)
+            for start in _starts(verifier, old):
+                for state, answer in _paths(verifier, old, start.copy())[0]:
+                    state = state.copy()
+                    asked = verifier._make_unknown_for_type(state, old.type, "the answer", source="var")
+                    state.env = {**start.env, "old answer": answer, "answer": asked}
+                    state.var_types = {**start.var_types, "old answer": old.type, "answer": old.type}
+                    states = [state]
+                    for claim, wanted in ((first.when, True), (first.then, True), (second.when, True), (second.then, False)):
+                        if claim is not None:
+                            states = [after for each in states for after in verifier._split_cond(claim.sym, wanted, each)
+                                      if after.check_sat()[0]]
+                    for each in states:
+                        found = _clash_shown(version, old, first, second, each, answer, asked, rng)
+                        if found:
+                            return found
+    except (_CantTell, EnglishError, RecursionError):
+        return None
+    return None
+
+
+def _clash_shown(version, old, first, second, state, answer, asked, rng):
+    _, model = state.check_sat()
+    args = _build(version, state, model, old.params, rng)
+    before, wanted = (_eval_sym_val_in_model(each, model) for each in (answer, asked))
+    if before is None or wanted is None or not _accepted(version, old, args):
+        return None
+    if not _true_with(version, first, args, old_answer=before, answer=wanted) or _true_with(
+            version, second, args, old_answer=before, answer=wanted):
+        return None
+    inputs = {}
+    for param in old.params:
+        inputs.update(_shown_inputs(version, param.name, args[param.name], param.type))
+    given = join_words([f"the {name} {value}" for name, value in inputs.items()])
+    return f"{f'With {given}, it' if given else 'It'} asks for {_show(version, wanted, old.type)}"
 
 
 def relate(old_version, new_version, old, new, claims, *, samples=500, seed=0, domain=True):

@@ -127,7 +127,7 @@ def read_outline(source, path=None):
             output[number - 1] = ending
             continue
         if stripped == 'Use structured English.':
-            if seen_content:
+            if seen_content and not (len(paragraphs) == 1 and paragraphs[0].heading.startswith('This chapter shares ')):
                 raise EnglishError(f'Use structured English must come before content on line {number}.')
             current = None
             continue

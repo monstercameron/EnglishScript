@@ -29,6 +29,7 @@ _SET_QUERY = re.compile(r'^Set (.+?) to (.+?)\'s ([a-z][a-z0-9 ]*?) as of (?:the
 _SET_QUERY_RECORDED = re.compile(r'^Set (.+?) to (.+?)\'s ([a-z][a-z0-9 ]*?) as (?:known|recorded) on (?:the )?date "([^"]+)"(?: or else (.+))?\.$', re.I)
 _RETROACTIVE = re.compile(r'^Whenever an? ([a-z][a-z0-9 ]*?)\'s ([a-z][a-z0-9 ]*?) is retroactively changed:$', re.I)
 _MUTATING = re.compile(r'^(?:Add|Subtract|Multiply|Divide|Append|Remove|Insert|Delete|Clear|Empty|Shuffle|Sort|Increase|Decrease)\b', re.I)
+_RULE = re.compile(r"^(?:once an? .+|an? .+?'s .+? (?:is (?:never|always)|may (?:provably )?never) .+)\.$", re.I)
 
 
 def _key(text):
@@ -407,10 +408,17 @@ def _expand(source, declarations, chapter, at):
             if iteration:
                 owner_names.add(_key(iteration[1]))
 
+    rule_sentences = [line.strip() for text in (declarations, source) for line in _without_strings(text).splitlines()
+                      if _RULE.match(line.strip())]
+
+    def ruled(property_):
+        about = re.compile(rf"(?i)^(?:once )?an? {re.escape(property_['kind'])}\b.*(?<![\w]){re.escape(property_['name'])}(?![\w])")
+        return any(about.match(sentence) for sentence in rule_sentences)
+
     def current_accesses(line):
         stripped = at[0] = line.strip()
         if (not stripped or _SET.fullmatch(stripped) or _CORRECT.fullmatch(stripped) or _PLAIN_SET.fullmatch(stripped)
-                or _parse_query(stripped) is not None
+                or _RULE.match(stripped) or _parse_query(stripped) is not None
                 or _KIND.fullmatch(stripped) or re.match(r'^(?:There is|Use |This chapter shares|Only |To |Chapter |Section )', stripped, re.I)):
             return []
         masked = _without_strings(line)
@@ -650,6 +658,11 @@ def _expand(source, declarations, chapter, at):
                         indent + f'  If {duplicate_name}\'s value is not {value} or {duplicate_name}\'s asserted actor is not {actor}:',
                         indent + '    ' + collide,
                     ]
+                if ruled(property_):
+                    output.extend([
+                        indent + f'If the date {_literal(effective)} is more than today:',
+                        indent + f'  Fail because "A rule is about {property_["name"]}, so it can\'t be dated ahead of today: nothing would check the rule when the date came.".',
+                    ])
                 output.extend([
                     indent + f'If {collision} is more than 0:',
                     *on_collision,

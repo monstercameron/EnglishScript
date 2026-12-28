@@ -1,0 +1,176 @@
+"""Sentences with which an author answers a report's question on purpose. They change nothing."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from types import SimpleNamespace
+
+from .lexer import EnglishError
+
+
+@dataclass(eq=False)
+class Choice:
+    shape: str
+    line: object
+    unit: object
+    verb: object = None
+    kind: object = None
+    prop: object = None
+    condition: str = ""
+    owner: object = None
+
+    @property
+    def sentence(self):
+        return self.line.text.strip()
+
+
+def chosen(c):
+    found = getattr(c, "choices", None)
+    if found is None:
+        found = c.choices = []
+    return found
+
+
+def ahead(c, line):
+    words = [token.low for token in line.tokens if token.kind != "END"]
+    if words[:2] == ["anyone", "may"]:
+        return "anyone" not in c.names
+    return words[:1] in (["a"], ["an"]) and any(
+        words[at:at + 4] == ["may", "be", "less", "than"] for at in range(3, len(words)))
+
+
+def declaration(c, line):
+    from .compiler import Sentence
+
+    c.line = line
+    s = Sentence(line)
+    c.needs_block(s, False)
+    if c.scope is not c.globals:
+        s.fail("Say this at the top level.", teach="top_level")
+    if s.at_word("anyone"):
+        s.next()
+        s.next()
+        verbs = c.verbs_ahead(s)
+        if not verbs:
+            s.fail(f'I don\'t know a verb starting with "{s.peek().text}".', s.peek(), teach="unknown_verb")
+        name, count = verbs[0]
+        for _ in range(count):
+            s.next()
+        c.end(s)
+        chosen(c).append(Choice("anyone", line, c.unit, verb=c.procs[name]))
+        return
+    s.next()
+    noun = c.match_noun(s, singular_only=True)
+    if noun is None:
+        s.fail("Name a kind of thing here.", s.peek(), teach="unknown_kind")
+    for _ in range(noun[1]):
+        s.next()
+    kind = noun[2]
+    if s.peek().kind != "POS":
+        s.fail("Write \"An account's balance may be less than $0.\", naming one property.", s.peek(),
+               teach="sentence_form")
+    s.next()
+    words = []
+    while not s.at_end() and not s.at_word("may"):
+        words.append(s.next().low)
+    prop = " ".join(words)
+    type_ = property_type(c, kind, prop)
+    if type_ is None:
+        s.fail(f'{kind} has no property "{prop}".', s.toks[0], teach="unknown")
+    for _ in range(4):
+        s.next()
+    bound = c.expr(s)
+    c.need(s, bound)
+    c.end(s)
+    if not c.fits(bound.type, type_):
+        s.fail_span(f"The {prop} is {c.describe(type_)}, not {c.describe(bound.type)}.", bound.span, teach="fit")
+    chosen(c).append(Choice("below", line, c.unit, kind=kind, prop=prop, condition=bound.text))
+
+
+def made(c):
+    found = [{"file": choice.unit.file, "line": choice.line.number, "sentence": choice.sentence}
+             for choice in chosen(c)]
+    state = getattr(c, "undecided", None)
+    for question in state.questions if state is not None else ():
+        if question.decided:
+            found.append({"file": question.unit.file, "line": question.line.number,
+                          "sentence": question.line.text.strip()})
+    return sorted(found, key=lambda item: (item["file"] or "", item["line"]))
+
+
+def property_type(c, kind, prop):
+    while kind in c.kinds:
+        record = c.kinds[kind]
+        if prop in record.fields:
+            return record.fields[prop]
+        kind = record.parent
+    return None
+
+
+def even_when(c, s, owner, line, preconditions, functions):
+    from .prover import SUnknown
+
+    c.needs_block(s, False)
+    for _ in range(5):
+        s.next()
+    start = s.peek().col
+    c.in_works_only_when = True
+    try:
+        cond = c.promise_condition(s)
+        c.end(s)
+    finally:
+        c.in_works_only_when = False
+    said = line.text[start:].rstrip().rstrip(".")
+    chosen(c).append(Choice("even", line, c.unit, condition=said, owner=owner))
+    if getattr(c, "probe_choice", None) == line.number:
+        sym = cond.sym if cond.sym is not None else SUnknown("truth", "I can't follow this condition yet")
+        preconditions.append((sym, line))
+        functions.append((cond.fn, said))
+
+
+def excluded(source, folder, name, read, line):
+    from .compiler import Compiler, no_digit_limit
+
+    try:
+        with no_digit_limit():
+            trial = Compiler(folder, name, read)
+            trial.probe_choice = line.number
+            steps = trial.program(trial.read_main(source))
+        results = trial.check_promises(steps, linting=True)
+    except EnglishError:
+        return False
+    return any(result.status == "fails" and "can never hold" in result.message for result in results or ())
+
+
+def refuse(line, message, hint=None):
+    raise EnglishError(message, line, line.indent, max(1, len(line.text.strip())), hint=hint, teach="chosen")
+
+
+def finish(c):
+    from ._contracts import authority_rules_for
+    from ._inventory import bounded_below, rules_of
+
+    holder = SimpleNamespace(compiler=c)
+    for choice in chosen(c):
+        if choice.shape == "anyone":
+            verb = choice.verb.verb
+            limit = next((rule for rule in authority_rules_for(c, verb)
+                          if getattr(rule, "kind", getattr(rule, "rule_kind", "")) in ("only", "deny_all")), None)
+            if limit is not None:
+                at = getattr(limit, "line", None)
+                where = f" on line {at.number}" if at is not None else ""
+                refuse(choice.line, f"The rule{where} limits who may {verb}, so not just anyone may.",
+                       "Keep one of the two sentences.")
+        elif choice.shape == "below" and bounded_below(holder, choice.kind, choice.prop):
+            rule = next((r for r in rules_of(holder, choice.kind, choice.prop) if r.line is not None), None)
+            where = f"The rule on line {rule.line.number}" if rule is not None else "The type of the property"
+            refuse(choice.line, f"{where} keeps the {choice.prop} from going that low.",
+                   "Keep one of the two sentences.")
+
+
+def check_excluded(c, source, folder, name, read):
+    for choice in chosen(c):
+        if choice.shape == "even" and choice.unit is c.main and getattr(choice.owner, "pre_clauses", ()):
+            if excluded(source, folder, name, read, choice.line):
+                refuse(choice.line, f"The verb cannot work when {choice.condition}: its "
+                                    '"works only when" leaves no such case.', "Keep one of the two sentences.")

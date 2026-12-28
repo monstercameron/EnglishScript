@@ -568,10 +568,14 @@ class LinearHandles:
                                 teach="fit",
                             )
                         if in_try and try_outer is not None and slot in try_outer:
+                            tried = context.get("tried", '"Try:"')
+                            why = (f'a later failure would roll back the block after "{slot}" was already used'
+                                   if tried == '"Try:"' else
+                                   f'the block is undone afterwards, and a used value can\'t be made unused')
                             self._fail(
-                                f'The outer single-use value "{slot}" cannot be consumed inside "Try:"{_at_line(line)}, because a later failure would roll back the block after "{slot}" was already used.',
+                                f'The outer single-use value "{slot}" cannot be consumed inside {tried}{_at_line(line)}, because {why}.',
                                 line,
-                                hint=f'Consume "{slot}" after "Try:" succeeds, or create a fresh single-use value inside "Try:".',
+                                hint=f'Consume "{slot}" after the {tried} block, or create a fresh single-use value inside it.',
                                 teach="fit",
                             )
                         state[slot] = _SlotState("consumed", born_line=info.born_line, used_line=line)
@@ -696,10 +700,13 @@ class LinearHandles:
                 self._check_consumed_in(node.body, state, line)
                 self._check_global_linear_ref(node.body, context, line)
                 outer_keys = frozenset(state.keys())
+                was_tried = context.get("tried", '"Try:"')
+                context["tried"] = '"Suppose:"'
                 after = self._walk_linear(
                     node.body, state, linear_types, context,
                     loop=loop, in_try=True, try_outer=outer_keys, early_exits=None, loop_stack=loop_stack,
                 )
+                context["tried"] = was_tried
                 if after is not None:
                     self._require_block_locals(after, outer_keys, '"Suppose:"', line, "counterfactual")
                 continue

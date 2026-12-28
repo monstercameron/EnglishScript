@@ -70,7 +70,7 @@ class Changes(unittest.TestCase):
         return found[0]
 
     def test_what_was_asked_is_proved(self):
-        report = self.verdict("accepted", NEW)
+        report = self.verdict("awaiting review", NEW)
         proved = {row["requirement"] for row in self.only(report, "met") if row["evidence"] == "proved"}
         self.assertLessEqual({"Keep everything else the same.", "The answer is at least the old answer.",
                               "By the end, the answer is at most the purchase."}, proved)
@@ -260,8 +260,11 @@ class Files(unittest.TestCase):
 
             pin = ("--baseline-pin", pin_of(OLD))
             status, out, _ = run("new", *pin)
-            self.assertEqual(status, 0, out)
-            self.assertTrue(out.startswith("Accepted, with 1 sentence for a person to check."), out)
+            self.assertEqual(status, 4, out)
+            self.assertTrue(out.startswith("Not accepted yet, with 1 point for a person to check."), out)
+            code = out.split("--reviewed ")[1].split(".")[0]
+            status, out, _ = run("new", *pin, "--reviewed", code)
+            self.assertEqual((status, out.splitlines()[0]), (0, "Accepted."))
             status, out, _ = run("bad", *pin, "--json")
             report = json.loads(out)
             self.assertEqual((status, report["verdict"]), (1, "rejected"))

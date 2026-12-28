@@ -3,8 +3,8 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 
+from englishscript import compile_source
 from englishscript.__main__ import main, test_program as run_examples
 from englishscript._project_cli import dispatch
 
@@ -56,8 +56,7 @@ class ProjectCLITests(unittest.TestCase):
 
 
     def test_structured_scenarios_affect_status(self):
-        example = SimpleNamespace(file=None, line=3, held=False, sentence='false', fact=None)
-        program = SimpleNamespace(test=lambda seed=None: [], test_examples=lambda seed=None: {'failure': [example]})
+        program = compile_source('Example "failure":\n  Expect 1 to be 2.\n')
         self.assertTrue(run_examples(program, 'example.english') == 1)
         self.assertTrue('DOES NOT HOLD' in self.output.getvalue())
 

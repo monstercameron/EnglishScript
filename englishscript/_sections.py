@@ -4,8 +4,10 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+import re
 
-from .lexer import EnglishError, read_source
+from ._memory import read_with_reasons, reasons_in
+from .lexer import EnglishError
 
 CONTRACT_STARTS = (("this", "verb"), ("this", "value"), ("by", "the", "end"), ("on", "success"), ("on", "failure"),
                    ("each", "recursive", "call"))
@@ -83,7 +85,9 @@ def divide(compiler):
         source = getattr(unit, "source", None)
         if source is None:
             raise EnglishError(f"I couldn't read {label or 'the program'} again to compare it.", teach="chapter")
-        for line in read_source(source, unit=unit):
+        lines, said = read_with_reasons(source, unit)
+        for line in lines:
+            text = (*written(line), *reasons_in([line], said))
             items = taught.get((id(unit), line.number), ())
             steps = items and _maintenance.words_of(line)[:1] in (("to",), ("the",))
             for kind, item in items:
@@ -91,13 +95,13 @@ def divide(compiler):
                 key = (kind, name, tuple(sorted(str(param.prep) for param in item.params)), label)
                 while key in definitions:
                     key = (*key, "again")
-                definition = Definition(key, kind, name, item, label, line, written(line))
+                definition = Definition(key, kind, name, item, label, line, text)
                 if steps:
                     definitions[key] = definition
                 else:
                     implied.append(definition)
             if not steps:
-                sentences.append(Sentence(label, line, written(line)))
+                sentences.append(Sentence(label, line, text))
     return definitions, sentences, implied
 
 
@@ -143,13 +147,12 @@ def names_shown(old, new):
     shown = {}
     for side in (old, new):
         for one in side:
-            twins = [other for each in (old, new) for other in each if (other.kind, other.name) == (one.kind, one.name)]
+            twins = [[other for other in each if (other.kind, other.name) == (one.kind, one.name)] for each in (old, new)]
             text = one.name
-            if len({_inputs(other) for other in twins}) > 1 and max(
-                    sum(other in twins for other in each) for each in (old, new)) > 1:
+            if any(len({_inputs(other) for other in each}) > 1 for each in twins):
                 preps = [prep for prep, _ in _inputs(one) if prep and prep != "None"]
                 text += f' ({", ".join(preps)})' if preps else " (no inputs)"
-            if len({other.unit for other in twins}) > 1:
+            if any(len({other.unit for other in each}) > 1 for each in twins):
                 text += f' in {one.unit or "the main file"}'
             shown[id(one)] = text
     return shown
@@ -288,6 +291,8 @@ def outline(node, depth=0):
         return ("verb", node.verb, tuple(str(param.prep) for param in node.params))
     if hasattr(node, "params") and hasattr(node, "name"):
         return ("value", node.name, tuple(str(param.prep) for param in node.params))
+    if isinstance(node, str) and "\x00" in node:
+        return re.sub(r"\d+", "#", node)
     if callable(node):
         return "steps"
     if node is None or isinstance(node, (str, int, bool)) or type(node).__name__ in ("Fraction", "date", "Decimal"):

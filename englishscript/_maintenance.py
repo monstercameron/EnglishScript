@@ -50,6 +50,14 @@ def _heading(line):
     return None
 
 
+def about_the_lists(line):
+    """"checkout" for "Change what an assistant maintaining checkout may do.", or None."""
+    words = words_of(line)
+    if words[:2] == ("change", "what") and words[4:5] == ("maintaining",) and words[-2:] == ("may", "do"):
+        return " ".join(words[5:-2]) or None
+    return None
+
+
 def ahead(sentence):
     return _heading(sentence.line) is not None
 

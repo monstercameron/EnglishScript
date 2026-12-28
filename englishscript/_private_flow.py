@@ -1,6 +1,7 @@
 """What happens only because of a private value is private too: reaction bodies, and whether a "Try:" fails."""
 
 from contextlib import contextmanager
+from copy import copy
 from itertools import count
 from types import SimpleNamespace
 
@@ -34,14 +35,20 @@ class Attempt:
 
     numbers = count(1)
 
-    def __init__(self, line, effects, what="the Try"):
+    def __init__(self, line, effects, what="the Try", question=None):
         self.what = what
+        self.question = question
+        self.outcome = None
         self.key = f"\0try:{next(self.numbers)}"
         self.line = line
         self.tried = effects
         self.tried_calls = []
         self.handler_calls = []
-        self.copied = []
+        self.used = []
+        self.supposed = []
+        self.supposed_calls = []
+        self.direct = frozenset()
+        self.early = {}
         self.read_private = None
         self.only_read = False
 
@@ -59,24 +66,129 @@ def related(c, one, other):
     return one == other or c.is_subkind(one, other) or c.is_subkind(other, one)
 
 
+@contextmanager
+def discarded(c):
+    """Nothing a "Suppose:" changes lasts, so those changes can't show whether a "Try:" around it failed.
+    They still count towards whether it can fail."""
+    keys = {attempt.key for attempt in c.attempts}
+    around = [(attempt, len(attempt.tried.changes), len(attempt.tried.called_procs))
+              for attempt in c.attempts if _open(c, attempt)]
+    sinks = len(c.privacy_global_sinks)
+    c.try_called_procs_stack.append([])
+    try:
+        yield
+    finally:
+        calls = c.try_called_procs_stack.pop()
+        for attempt, changes, called in around:
+            attempt.supposed += attempt.tried.changes[changes:]
+            attempt.supposed_calls += calls + [proc for proc, _ in attempt.tried.called_procs[called:]]
+            del attempt.tried.changes[changes:]
+            del attempt.tried.called_procs[called:]
+        for index in range(sinks, len(c.privacy_global_sinks)):
+            kind, line, span, target, gdeps, cdeps = c.privacy_global_sinks[index]
+            if kind == "store":
+                c.privacy_global_sinks[index] = (kind, line, span, target, gdeps - keys, cdeps)
+
+
 def note_failable(c, exprs):
     """An operation that can fail on a private value was read inside these "Try:"s."""
-    found = next((value for value in exprs if c.is_value_protected(value)), None)
+    found = next((value.protected_from for value in exprs if c.is_value_protected(value)), None)
     if found is None:
-        return
-    owner = c.workout or c.verb
-    if owner is not None:
-        owner.fails_on_private = True
+        private, found, _ = policy.current_pc_protected(c)
+        if not private:
+            return
+    for owner in _definitions(c):
+        owner.fails_on_private = (found or "a private value", c.line.number)
     for attempt in c.attempts:
-        if attempt.tried in c.open_tries:
-            attempt.read_private = (found.protected_from or "a private value", c.line.number)
+        if _open(c, attempt):
+            attempt.read_private = (found or "a private value", c.line.number)
 
 
-def choice(c, line, what, tried, bindings):
+def _definitions(c):
+    """What is being defined here: a verb, a worked-out value, or the effects of a definition or a reaction."""
+    return [owner for owner in (c.workout, c.verb, c.current_reaction_effects) if owner is not None]
+
+
+def _open(c, attempt):
+    return any(tried is attempt.tried for tried in c.open_tries)
+
+
+def note_used(c, used):
+    """A definition that can fail on private data passes that on to whatever uses it."""
+    for owner in _definitions(c):
+        if owner is not used:
+            owner.private_uses = [*getattr(owner, "private_uses", ()), used]
+    for attempt in c.attempts:
+        if _open(c, attempt):
+            attempt.used.append(used)
+
+
+def failing_use(items):
+    """The first of these, or of what they use, that can fail on private data."""
+    waiting, seen = list(items), set()
+    for item in waiting:
+        if id(item) not in seen:
+            seen.add(id(item))
+            if getattr(item, "fails_on_private", False):
+                return item
+            waiting += getattr(item, "private_uses", ())
+    return None
+
+
+def search(c, line, what):
     """What a search over tried steps picks tells which of them failed."""
-    attempt = Attempt(line, SimpleNamespace(changes=[], called_procs=[]), what)
-    attempt.copied = list(tried)
+    from .compiler import Effects
+
+    attempt = Attempt(line, Effects(), what)
     c.attempts.append(attempt)
+    return attempt
+
+
+@contextmanager
+def trying(c, attempt):
+    """Compile steps the search tries, noting what they change, run and can fail on."""
+    c.open_tries.append(attempt.tried)
+    c.try_called_procs_stack.append([])
+    try:
+        yield
+    finally:
+        called = c.try_called_procs_stack.pop()
+        attempt.tried_calls += called
+        c.open_tries.pop()
+        if c.try_called_procs_stack:
+            c.try_called_procs_stack[-1].extend(called)
+
+
+def sending(c, line, index):
+    """Note what a send written straight in a "Try:" comes after. Sends in loops, verbs and reactions
+    are left out: they may run again, or after a later step has already failed."""
+    attempt = next((a for a in reversed(c.attempts) if _open(c, a)), None)
+    if attempt is None or id(line) not in attempt.direct or attempt.key in c.pc_exit_deps[0]:
+        return
+    attempt.early[index] = (
+        len(attempt.tried.changes), len(attempt.tried.called_procs), len(c.try_called_procs_stack[-1]),
+        len(attempt.used), len(attempt.supposed), len(attempt.supposed_calls), attempt.read_private)
+
+
+def sent_early(c, index, key, tainted):
+    """A send that nothing able to fail on private data comes before is made in every run, so
+    how the "Try:" ends can't be told from it."""
+    attempt = next((a for a in c.attempts if a.key == key and index in a.early), None)
+    if attempt is None:
+        return False
+    changes, called, calls, used, supposed, supposed_calls, read_private = attempt.early[index]
+    before = copy(attempt)
+    before.tried = SimpleNamespace(changes=attempt.tried.changes[:changes],
+                                   called_procs=attempt.tried.called_procs[:called])
+    before.tried_calls = attempt.tried_calls[:calls]
+    before.used = attempt.used[:used]
+    before.supposed = attempt.supposed[:supposed]
+    before.supposed_calls = attempt.supposed_calls[:supposed_calls]
+    before.read_private = read_private
+    return cause(c, before, tainted) is None
+
+
+def choice(attempt, bindings):
     for binding in bindings:
         binding.global_deps = binding.global_deps | {attempt.key}
 
@@ -137,8 +249,8 @@ def can_break(c, key, kind, props, reads):
 
 def cause(c, attempt, tainted):
     """Why whether this "Try:" fails tells of private data, or None."""
-    calls = attempt.tried_calls + [proc for proc, _ in attempt.tried.called_procs]
-    changes, ran = reached(c, attempt.tried.changes + attempt.copied, calls)
+    calls = attempt.tried_calls + attempt.supposed_calls + [proc for proc, _ in attempt.tried.called_procs]
+    changes, ran = reached(c, attempt.tried.changes + attempt.supposed, calls)
     source = None
     for item in ran:
         verb = getattr(item, "verb", None)
@@ -155,15 +267,21 @@ def cause(c, attempt, tainted):
     if source is None:
         if attempt.read_private is not None:
             source = "private data ({}) used on line {}".format(*attempt.read_private)
+        elif attempt.outcome is not None and attempt.outcome.why is not None:
+            source = f"private data: {attempt.outcome.why}"
         else:
-            verb = next((item.verb for item in ran
-                         if hasattr(item, "verb") and getattr(item, "fails_on_private", False)), None)
-            if verb is not None:
-                source = f'private data that "{verb}" uses'
+            failing = failing_use([*ran, *attempt.used])
+            if failing is not None:
+                verb = getattr(failing, "verb", None)
+                source = (f'private data that "{verb}" uses' if verb and not verb.startswith("whenever")
+                          else "private data ({}) used on line {}".format(*failing.fails_on_private))
         attempt.only_read = source is not None
     if source is None:
         return None
-    return f"whether {attempt.what} on line {attempt.line.number} fails depends on {source}"
+    if attempt.question is not None:
+        attempt.only_read = False
+    question = attempt.question or f"whether {attempt.what} on line {attempt.line.number} fails"
+    return f"{question} depends on {source}"
 
 
 def taint_attempts(c, tainted):
@@ -196,7 +314,8 @@ def may_still_send(c):
 
 def would_reveal(c, kind, target, gdeps, src):
     """The message for a sentence refused because of a marked "Try:", or None when another reason applies."""
-    if not any(a.key in gdeps and c.privacy_global_tainted.get(a.key) == src for a in c.attempts):
+    keys = [a.key for a in c.attempts] + [key for m in c.timing.moments for key in (m.key, m.sent)]
+    if not any(key in gdeps and c.privacy_global_tainted.get(key) == src for key in keys):
         return None
     if kind == "sink":
         what = f"sending to {target}"
@@ -216,6 +335,7 @@ def refusals(c, tainted):
             sends = not attempt.only_read and any(getattr(item, "actual_effects", None) for item in ran)
             if sends or any(is_public(c, key) for key, _, _ in changes):
                 yield attempt.line, (
-                    f"This \"Try:\" changes public state or sends outside, but {why}, so the change would reveal it."
+                    f'This {"block" if attempt.question else chr(34) + "Try:" + chr(34)} changes public state or sends '
+                    f"outside, but {why}, so the change would reveal it."
                 )
                 break

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import hashlib
+import json
 import re
 
 from .lexer import EnglishError, read_source
@@ -139,6 +140,24 @@ def separate_rule_metadata(source):
     if source.endswith(("\n", "\r")):
         clean_source += "\n"
     return clean_source, metadata
+
+
+def read_with_reasons(source, unit=None):
+    """The sentences of a file as written, and {line number: what its recorded reason says}."""
+    clean, metadata = separate_rule_metadata(source)
+    said = {number: json.dumps({name: value for name, value in record.items() if name != "source_line"},
+                               ensure_ascii=False, sort_keys=True) for number, record in metadata.items()}
+    return read_source(clean, unit=unit), said
+
+
+def reasons_in(lines, said):
+    """The recorded reasons of these sentences and what is below them, in order."""
+    found = []
+    for line in lines:
+        if line.number in said:
+            found.append(f"REASON:{said[line.number]}")
+        found += reasons_in(line.children, said)
+    return found
 
 
 def resolve_recorded_transcript(folder, relative_path):

@@ -435,6 +435,9 @@ def statement(compiler, s):
                 binding.slot = compiler.slot(name, compiler.unit)
             compiler.scope.names[binding.slot] = binding
         compiler.end(s)
+        if not compiler.pc_imagined_stack:
+            from ._undo_syntax import cannot_be_taken_back
+            cannot_be_taken_back(compiler, s.line, "makes an obligation")
         for value in (debtor, creditor, subject):
             if value is not None:
                 if not compiler.is_subkind(value.type, '\0thing'):

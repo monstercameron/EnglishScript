@@ -9,7 +9,7 @@ from dataclasses import replace
 
 from . import (
     _amount_forms, _bounded_forms, _continuations, _derived_forms, _effect_bounds,
-    _expect_forms, _finish_with, _full_choices, _giving_forms, _group_loops, _grouped_rows,
+    _expect_forms, _finish_with, _full_choices, _group_loops, _grouped_rows,
     _position_forms, _question_forms, _queue_forms, _range_rows, _return_checks,
     _secondary_index, _total_tables,
 )
@@ -28,14 +28,16 @@ SHORT_EXIT = re.compile(r'^( *)If ((?:"(?:\\.|[^"\\])*"|[^"])+?), (stop\.|answer
 
 
 def is_structured(source):
-    """Is the first sentence, after any notes, the one that asks for structured English?"""
-    lines = (_strip_comment(line).strip() for line in source.splitlines())
-    first = next(filter(None, lines), "")
-    if first.startswith(HEADER):
-        return True
+    """Is the first sentence, after any notes, a version and what the file shares, the one that asks for structured English?"""
+    lines = filter(None, (_strip_comment(line).strip() for line in source.splitlines()))
+    first = next(lines, "")
     if VERSION_HEADER.fullmatch(first):
-        return next(filter(None, lines), "").startswith(HEADER)
-    return False
+        first = next(lines, "")
+    if first.startswith("This chapter shares "):
+        while first and not first.endswith("."):
+            first = next(lines, "")
+        first = next(lines, "")
+    return first.startswith(HEADER)
 
 
 def logical(source):
@@ -222,7 +224,6 @@ def lower(source, declarations, bounds=None, history_names=None, group_witnesses
     verbs = _expect_forms.declared_verbs(declarations + "\n" + source) | plain_verbs
     source = _finish_with.lower(source)
     source = _return_checks.lower(source)
-    source = _giving_forms.lower(source)
     if "Pause and save the rest in " in source:
         source = _continuations.lower(source, declarations)
     source = _position_forms.lower(source, declarations)

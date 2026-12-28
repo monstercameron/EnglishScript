@@ -1,7 +1,9 @@
 from dataclasses import dataclass
 
+from ._policy_syntax import check_pc_mutation, pop_pc_protected, push_pc_protected
+from ._private_flow import Attempt
 from ._supervision import Supervisor, Worker
-from .compiler import Env, Proc, Scope, SOpaque, _StopVerb, carry_out
+from .compiler import Effects, Env, Proc, Scope, SOpaque, _StopVerb, carry_out
 from .lexer import EnglishError
 from .runtime import Pause
 
@@ -62,8 +64,10 @@ def statement(c, s):
         if key in c.supervised_workers:
             s.fail(f'Worker "{key}" is supervised already.', teach='taken')
         c.supervised_workers.add(key)
-    workers = tuple((key, needs, strand_body(c, line, body)) for key, needs, body in headers)
-    on_run_out = run_out_steps(c, s, run_out)
+    attempt = Attempt(line, Effects(), question=f"whether a worker on line {line.number} fails")
+    with c.timing.outcome(attempt, True):
+        workers = tuple((key, needs, strand_body(c, line, body)) for key, needs, body in headers)
+    on_run_out = run_out_steps(c, s, run_out, attempt)
     plan = Plan(workers, allowance, window, delay, strategy, on_run_out, line)
 
     def step(env):
@@ -164,20 +168,31 @@ def strand_body(c, line, lines):
     saved = (c.loops, c.verb, c.strand_scope, c.present)
     c.loops, c.verb, c.strand_scope = [], Proc('supervise worker', [], line), scope
     try:
-        return c.block(lines, scope)
+        with c.timing.apart():
+            return c.block(lines, scope)
     finally:
         c.loops, c.verb, c.strand_scope, c.present = saved
         c.forget_after_verb()
 
 
-def run_out_steps(c, s, line):
+def run_out_steps(c, s, line, attempt):
     if line is None:
         return ()
     head = type(s)(line)
     head.i = len(RUN_OUT)
     c.needs_block(head, True)
     c.end(head)
-    return tuple(strand_body(c, line, line.children))
+    if attempt.saw is not None:
+        push_pc_protected(c, *attempt.saw)
+    c.pc_dep_stack.append(attempt.deps)
+    c.try_called_procs_stack.append(attempt.handler_calls)
+    try:
+        return tuple(strand_body(c, line, line.children))
+    finally:
+        c.try_called_procs_stack.pop()
+        c.pc_dep_stack.pop()
+        if attempt.saw is not None:
+            pop_pc_protected(c)
 
 
 def supervise(env, plan):
@@ -244,6 +259,8 @@ def control(c, s):
     key = worker_name(s, 'the worker')
     c.end(s)
     c.worker_mentions.append((key, name, s))
+    check_pc_mutation(c, s, False, f'worker "{key}"', verb_word='Pausing' if pausing else 'Resuming')
+    c.affects('set', ('library', 'workers'))
     c.record_wait(line)
     c.forget_after_verb()
 
