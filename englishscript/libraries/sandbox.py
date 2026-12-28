@@ -267,7 +267,10 @@ def value_bundled_wording(world, path):
     rel = str(path).replace("\\", "/").lstrip("/")
     if not rel or "\x00" in rel or ".." in rel.split("/"):
         return None
-    for base in (getattr(world, "folder", None), Path.cwd(), Path.cwd() / "site", _shelf_folder()):
+    bases = (getattr(world, "folder", None), Path.cwd(), Path.cwd() / "site", _shelf_folder())
+    if world.project:
+        bases, rel = (world.project.root,), world.project.resolve_read(rel)
+    for base in bases:
         if base is None:
             continue
         try:

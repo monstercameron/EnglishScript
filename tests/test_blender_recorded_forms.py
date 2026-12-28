@@ -1,6 +1,8 @@
 """What "may never depend on" follows: a form that has nothing to do with the rule is accepted, and one that reaches it is refused."""
 
+import tempfile
 import unittest
+from pathlib import Path
 
 from englishscript.compiler import compile_source
 from englishscript.lexer import EnglishError
@@ -502,6 +504,176 @@ class Providers(RecordedForms):
         self.reaches(self.SCALE.format("Crate's size") + "Set Oak's amount to Best's weight for 7.\n")
         self.reaches(self.SCALE.format("the sum") + "Set Oak's amount to Best's weight for Crate's size.\n")
         self.reaches(self.SCALE.format("1 / Crate's size") + "Say Best's weight for 7.\n" + AMOUNT)
+
+
+class ValuesGivenToValues(RecordedForms):
+    """What fails in a worked-out value can fail because of what it is given."""
+
+    ODD = 'To work out the odd (number) of a count (number):\n  If the count is 9:\n    Fail because "no".\n  The answer is 1.\n'
+    TWIN = "To work out the twin (number) of a count (number):\n  The answer is the count.\n"
+
+    def test_one_given_something_else(self):
+        self.assertEqual(self.runs(self.ODD + "Say the odd of 4.\n" + AMOUNT)[-1], "7")
+        self.assertEqual(self.runs(self.TWIN + "Say the twin of Crate's size.\n" + AMOUNT)[-1], "7")
+
+    def test_one_given_the_size(self):
+        for use in ("Say the odd of Crate's size.\n", "Let x be the odd of Crate's size.\n",
+                    "Let y be Crate's size.\nLet x be the odd of y.\n",
+                    "To look at a box:\n  Say the odd of the box's size.\nLook at Crate.\n"):
+            with self.subTest(use):
+                self.reaches(self.ODD + use + AMOUNT)
+        self.reaches(self.TWIN + "Set Oak's amount to the twin of (the twin of Crate's size).\n")
+
+    def test_one_read_as_a_property(self):
+        oddity = 'To work out the oddity (number) of a box:\n  If the box\'s {} is {}:\n    Fail because "no".\n  The answer is 1.\n'
+        self.reaches(oddity.format("size", "9") + "Say Crate's oddity.\n" + AMOUNT)
+        self.assertEqual(self.runs(oddity.format("price", "$9") + "Say Crate's oddity.\n" + AMOUNT)[-1], "7")
+
+
+class ReadAnotherWay(RecordedForms):
+    """Reading a value as another type, or finding where it stands, never fails."""
+
+    SIZE = "Crate's size"
+    FORMS = ("{} as text", "{} as money", 'the position of ({} as text) in "137"', "the position of {} in (a list of 1 and 3)")
+
+    def test_one_that_is_not_in_the_way(self):
+        for form in self.FORMS:
+            with self.subTest(form):
+                self.assertEqual(self.runs(f"Let e be {form.format(self.SIZE)}.\n" + AMOUNT)[-1], "7")
+
+    def test_one_that_reaches_the_amount(self):
+        for form in self.FORMS[2:]:
+            with self.subTest(form):
+                self.reaches(f"Set Oak's amount to {form.format(self.SIZE)} or else 0.\n")
+        self.reaches("Set Oak's amount to the length of (Crate's size as text).\n")
+        self.reaches("Let e be (1 / Crate's size) as text.\n" + AMOUNT)
+
+
+class Searches(RecordedForms):
+    """A "Find" stops the program where it reaches its step limit or has no finite best value."""
+
+    FIND = "Find n ∈ ℕ₀ where:\n  n ≤ 20.\n  n > {}.\n"
+
+    def test_one_about_something_else(self):
+        for low in ("4", "(the number of trays)"):
+            with self.subTest(low):
+                self.assertEqual(self.runs(self.FIND.format(low) + AMOUNT)[-1], "7")
+        self.assertEqual(self.runs(AMOUNT + self.FIND.format("Crate's size"))[-1], "7")
+
+    def test_one_that_reads_the_size(self):
+        find = self.FIND.format("Crate's size")
+        self.reaches(find + AMOUNT)
+        self.reaches("Try:\n  " + find.replace("\n  ", "\n    ") + "If that fails:\n  Set Oak's amount to 5.\n")
+
+
+class FailingReactions(RecordedForms):
+    """What a sentence sets off can fail, and then what comes after it is not reached."""
+
+    BELL = "A bell can be rung.\nA bell has a tone (number).\nThere is a bell called Chime whose tone is 0.\n"
+    HEARS = "Whenever a bell becomes rung:\n  Say 1 {} Crate's size.\n"
+    RING = "Now Chime is rung.\n"
+
+    def test_one_that_is_not_in_the_way(self):
+        fails = self.BELL + self.HEARS.format("/")
+        self.assertEqual(self.runs(self.BELL + self.HEARS.format("+") + self.RING + AMOUNT)[-1], "7")
+        for source in (AMOUNT, AMOUNT + self.RING, "Set Crate's price to $4.\n" + AMOUNT):
+            with self.subTest(source):
+                self.assertEqual(self.runs(fails + source)[-1], "7")
+
+    def test_one_that_is_set_off_first(self):
+        fails = self.BELL + self.HEARS.format("/")
+        for source in (self.RING + AMOUNT, "To go:\n  Now Chime is rung.\nGo.\n" + AMOUNT,
+                       "Repeat 2 times:\n  Set Oak's amount to 5.\n  Now Chime is rung.\n",
+                       "Try:\n  Set Oak's amount to 5.\n  Now Chime is rung.\nIf that fails:\n  Say 0.\n",
+                       "To go:\n  Now Chime is rung.\nLet v be the verb go.\nPerform v.\n" + AMOUNT):
+            with self.subTest(source):
+                self.reaches(fails + source)
+        self.reaches(self.BELL + "To go:\n  Now Chime is rung.\n  Set Oak's amount to 5.\n" + self.HEARS.format("/") + "Go.\n")
+
+    def test_one_that_sets_off_another(self):
+        self.reaches("A cup has a level (number).\nThere is a cup called Tin whose level is 0.\n" + self.BELL
+                     + "Whenever a bell becomes rung:\n  Set Tin's level to 4.\n"
+                     + "Whenever a cup's level changes:\n  Say 1 / Crate's size.\n" + self.RING + AMOUNT)
+
+
+class FromOutside(RecordedForms):
+    """A file and the sandbox library may hold what an earlier run put there, so what they give is never called
+    independent. What this program writes, and what can fail because of what it hands over, is followed."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.note = f"{folder.name}/note.txt"
+        Path(self.note).write_text("4")
+        self.read = f'Let z be the text of the file "{self.note}".\n'
+        self.write = 'Write "{}" to the file "' + self.note + '".\n'
+        self.size = self.write.format("{Crate's size}")
+
+    USE = "Set Oak's amount to (z as a number or else 0).\n"
+    SANDBOX = "Use the sandbox library.\n"
+
+    def untold(self, source):
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(SHOP + source)
+        self.assertIn("I can't tell whether", caught.exception.message)
+
+    def test_writing_something_else(self):
+        self.assertEqual(self.runs(self.write.format("8") + AMOUNT)[-1], "7")
+        self.assertEqual(self.runs(self.size + AMOUNT)[-1], "7")
+
+    def test_a_write_that_does_not_go_through(self):
+        once = "If Crate's size is 3:\n  "
+        for source in (once + self.write.format("8") + AMOUNT, self.write.format("{1 / Crate's size}") + AMOUNT,
+                       "To jot a box:\n  If the box's size is 3:\n    " + self.write.format("8") + "Jot Crate.\n" + AMOUNT,
+                       "Try:\n  " + once.replace("  ", "    ") + self.write.format("8")
+                       + "If that fails:\n  Set Oak's amount to 5.\n"):
+            with self.subTest(source):
+                self.reaches(source)
+        self.assertEqual(self.runs("Try:\n  " + self.size + "If that fails:\n  Set Oak's amount to 5.\n" + AMOUNT)[-1], "7")
+        self.assertEqual(self.runs("Try:\n  " + once.replace("  ", "    ") + self.write.format("8")
+                                   + "If that fails:\n  Say 0.\n" + AMOUNT)[-1], "7")
+
+    def test_what_a_file_holds(self):
+        self.untold(self.read + self.USE)
+        self.untold(self.write.format("8") + self.read + self.USE)
+        self.untold(f'For each line in the lines of the file "{self.note}":\n  Set Oak\'s amount to 5.\n')
+
+    def test_a_file_that_the_size_was_written_to(self):
+        for source in (self.size + self.read, "If Crate's size is 3:\n  " + self.write.format("8") + self.read,
+                       "To jot a box:\n  " + self.size.replace("Crate", "the box") + "Jot Crate.\n" + self.read,
+                       f'To work out the held (text):\n  The answer is the text of the file "{self.note}".\n' + self.size
+                       + "Let z be the held.\n"):
+            with self.subTest(source):
+                self.reaches(source + self.USE)
+
+    def test_a_file_that_the_size_names(self):
+        named = "{Crate's size}.txt"
+        for source in (f'Let z be the text of the file "{named}".\n' + self.USE,
+                       f'Let z be the text of the file "{named}".\n' + AMOUNT,
+                       f'Write "8" to the file "{named}".\n' + AMOUNT,
+                       f'For each line in the lines of the file "{named}":\n  Set Oak\'s amount to 5.\n'):
+            with self.subTest(source):
+                self.reaches(source)
+
+    def test_a_reaction_that_watches_a_file(self):
+        ready = ("A cup has a level (number).\nThere is a cup called Tin whose level is 0.\n"
+                 f'A cup is ready when the text of the file "{self.note}" is "3".\n'
+                 "Whenever a cup becomes ready:\n  Set Oak's amount to 5.\n")
+        self.reaches(ready + self.size)
+        self.reaches(ready + "To jot a box:\n  " + self.size.replace("Crate", "the box") + "Jot Crate.\n")
+
+    def test_what_the_sandbox_gives(self):
+        give = 'Let z be the run output of "Say {}.".\n'
+        self.untold(self.SANDBOX + give.format(1) + self.USE)
+        self.assertEqual(self.runs(self.SANDBOX + give.format(1) + AMOUNT)[-1], "7")
+        self.reaches(self.SANDBOX + give.format("{Crate's size}") + self.USE)
+        self.reaches(self.SANDBOX + "If Crate's size is 3:\n  Lend the shelf \"examples\".\n" + give.format(1) + self.USE)
+        self.reaches(self.SANDBOX + self.size + give.format(1) + self.USE)
+
+    def test_whether_the_sandbox_goes_through(self):
+        tries = 'Try:\n  Let z be the trial terms of "a" from "{}".\nIf that fails:\n  Set Oak\'s amount to 5.\n'
+        self.runs(self.SANDBOX + tries.format("b"))
+        self.reaches(self.SANDBOX + tries.format("{Crate's size}"))
 
 
 if __name__ == "__main__":

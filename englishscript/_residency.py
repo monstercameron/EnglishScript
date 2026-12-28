@@ -3,8 +3,12 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date
+from fractions import Fraction
 from math import isfinite
+import re
 from types import MappingProxyType
+
+_EXACT = re.compile(r"-?[0-9]{1,4000}/[1-9][0-9]{0,3999}")
 
 
 def _tokens(line):
@@ -377,6 +381,8 @@ def _matches_schema(value, schema):
                 return False
         return True
     if kind == "number":
+        if isinstance(value, str):
+            return bool(_EXACT.fullmatch(value)) and _within_bounds(Fraction(value), schema)
         if not isinstance(value, (int, float)) or isinstance(value, bool):
             return False
         try:
@@ -386,6 +392,8 @@ def _matches_schema(value, schema):
             return False
         return _within_bounds(value, schema)
     if kind == "integer":
+        if isinstance(value, str):
+            return bool(_EXACT.fullmatch(value)) and value.endswith("/1") and _within_bounds(Fraction(value), schema)
         return isinstance(value, int) and not isinstance(value, bool) and _within_bounds(value, schema)
     if kind == "boolean":
         return isinstance(value, bool)

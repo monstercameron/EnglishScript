@@ -29,7 +29,7 @@ Set the entry for €3 in entries to "x".
 Let back be (the json of entries) from json as (map from EUR to text).
 Say back.
 ''')
-        self.assertEqual(output, ["{3: x}"])
+        self.assertEqual(output, ["{€3: x}"])
 
     def test_keys_matching_a_text_pattern_are_read_and_checked(self):
         header = "A code pattern looks like 2 letters and 2 digits.\nA code is text matching a code pattern.\n"

@@ -336,6 +336,8 @@ RULES = {
     "try_within": ("grammar", 'A Try with a limit is written "Try within <time>:", "Try while <condition>:" or "Try '
                               'within <time> while <condition>:".', "8.5"),
     "timeout": ("running", 'A "Try within" is given up at its wait when its time is up.', "8.5"),
+    "place_values": ("meaning", "Each place carries out its own sentences. Values can be sent from one to another; "
+                                "things, maps and verbs can't.", "18"),
     "network_outage": ("running", "A crossing to another place could not be completed because of a network outage.", "18"),
     "interruption": ("running", 'A "Try while" is given up at its wait once its condition no longer holds.', "8.5"),
     "stuck": ("running", "Every strand that waits for a condition needs something left that could make it hold.",

@@ -393,6 +393,29 @@ def _fail_unsupported_web(message: str, line=None):
     raise _unsupported_web(message, line)
 
 
+def _sent_type(compiler, type_, name, line, *, reply=False):
+    """How the page reads a value of this type in the message of another place."""
+    from ._locations import _payloads, _plain_type
+    from .compiler import is_list, is_set, item_type, set_item_type
+
+    plain = _plain_type(compiler, type_)
+    if compiler.is_currency(plain) or compiler.is_measure_type(plain):
+        return "number"
+    if is_list(plain):
+        return "list of " + _sent_type(compiler, item_type(plain), name, line, reply=reply)
+    kind = compiler.kinds.get(plain)
+    if not reply and is_set(plain):
+        return _sent_type(compiler, set_item_type(plain), name, line)
+    if not reply and kind is not None and kind.is_record:
+        for held in kind.fields.values():
+            _sent_type(compiler, held, name, line)
+        return plain
+    if is_set(plain) or kind is not None or _payloads(compiler, plain):
+        _fail_unsupported_web(f'A page can\'t {"receive" if reply else "send"} {compiler.type_text(type_)} such as '
+                              f'"{name}" {"from" if reply else "to"} another place yet.', line)
+    return plain
+
+
 def _walk_sym(node, *, skip_proofs: bool = False):
     if node is None:
         return
@@ -1372,7 +1395,8 @@ def _capture_initial_world_data(world, compiler) -> dict:
         "named": named_map,
         "nextSerial": max(things_by_serial.keys(), default=0) + 1,
         "currencies": currencies,
-        "measureFields": getattr(getattr(compiler, "currencies", None), "measures", {}),
+        **{table: getattr(getattr(compiler, "currencies", None), table, {})
+           for table in ("records", "choices", "bases")},
         "containerLooks": container_looks,
     }
 
@@ -2308,10 +2332,12 @@ def _emit_sym_steps(
             meta = _cm[1] if _cm is not None and _cm[0] is step else None
             if meta is not None:
                 in_pairs = []
-                for in_name, in_slot, _ in meta["inputs"]:
+                for in_name, in_slot, in_type in meta["inputs"]:
+                    _sent_type(compiler, in_type, in_name, sline)
                     ref = env_map.get(str(in_slot), f"w.getVar({json.dumps(str(in_slot))})")
                     in_pairs.append(f"{json.dumps(in_name)}: {ref}")
-                out_types = {out_name: out_type for out_name, _, out_type in meta["outputs"]}
+                out_types = {out_name: _sent_type(compiler, out_type, out_name, sline, reply=True)
+                             for out_name, _, out_type in meta["outputs"]}
                 key_js = _emit_sym_val(meta["key_sym"], env_map, self_var, compiler=compiler, line=sline) if meta.get("key_sym") is not None else "void 0"
                 out.append(
                     f"{indent}const _cr = await w.crossPlace({json.dumps(meta['to_place'])}, "
@@ -2656,6 +2682,10 @@ function _gcd(a, b) {
     y = t;
   }
   return x === 0n ? 1n : x;
+}
+
+function _own(table, key) {
+  return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : void 0;
 }
 
 function _groupInt(digits) {
@@ -3041,7 +3071,9 @@ export class World {
     this.dirty = new Set();
     this.dirtyAll = true;
     this.currencies = data.currencies || {};
-    this.measureFields = data.measureFields || {};
+    this.records = data.records || {};
+    this.choices = data.choices || {};
+    this.bases = data.bases || {};
     this.nextSerial = data.nextSerial || 1;
     this.title = data.title || "";
     this.theme = data.theme || "system";
@@ -3055,6 +3087,7 @@ export class World {
     this.placePeers = Object.assign({}, PLACE_PEERS, (typeof globalThis !== "undefined" && globalThis.__PLACE_PEERS__) || {});
     this._tryStack = [];
     this._trySeq = 0;
+    this._runId = "";
 
     for (const item of data.things || []) {
       const t = {
@@ -3204,28 +3237,35 @@ export class World {
 
   fmt(v, kind = "") {
     if (v == void 0) return "nothing";
-    if (v instanceof Rat) return v.fmt(kind || "number", this.currencies);
+    const written = kind.endsWith("?") ? kind.slice(0, -1) : kind;
+    const type = _own(this.bases, written) || written;
+    if (v instanceof Rat) {
+      if (type === "time") return v.fmt("number", this.currencies) + (v.fmt("number", this.currencies) === "1" && v.d === 1n ? " second" : " seconds");
+      return v.fmt(type || "number", this.currencies);
+    }
     if (typeof v === _BOOL_KIND) return v ? "yes" : "no";
     if (typeof v === "object" && v.serial != void 0 && v.name != void 0) return v.name;
-    if (typeof v === "object" && v.__es === "tagged") {
-      if (!v.fields || v.fields.length === 0) return v.tag;
-      return v.tag + " (" + v.fields.map(([k, val]) => k + " is " + this.fmtHeld(val, this.measureFields[v.tag]?.[k])).join(", ") + ")";
+    if (typeof v === "object" && (v.__es === "tagged" || v.__es === "record")) {
+      if (v.__es === "tagged" && (!v.fields || v.fields.length === 0)) return v.tag;
+      const held = this.heldTypes(v, type);
+      return (v.__es === "tagged" ? v.tag : v.kind) + " (" + v.fields.map(([k, x]) => k + " is " + this.fmt(x, _own(held, k) || "")).join(", ") + ")";
     }
-    if (typeof v === "object" && v.__es === "record") {
-      return v.kind + " (" + v.fields.map(([k, val]) => k + " is " + this.fmtHeld(val, this.measureFields[v.kind]?.[k])).join(", ") + ")";
-    }
-    if (typeof v === "object" && v.__es === "set") return v.items.map(x => this.fmtHeld(x, kind.slice("set of ".length))).join(", ");
+    if (typeof v === "object" && v.__es === "set") return v.items.map(x => this.fmt(x, type.slice("set of ".length))).join(", ");
+    if (Array.isArray(v)) return "(" + v.map(x => this.fmt(x, type.slice("list of ".length))).join(", ") + ")";
     if (v instanceof Map) {
-      const [key, held] = kind.slice("map from ".length).split(String.fromCharCode(0) + "to" + String.fromCharCode(0));
-      return "{" + Array.from(v).map(([k, x]) => this.fmtHeld(k, key) + ": " + this.fmtHeld(x, held)).join(", ") + "}";
+      const [key, held] = type.slice("map from ".length).split(String.fromCharCode(0) + "to" + String.fromCharCode(0));
+      return "{" + Array.from(v).map(([k, x]) => this.fmt(k, key) + ": " + this.fmt(x, held)).join(", ") + "}";
     }
     return "" + v;
   }
 
-  fmtHeld(v, type = "") {
-    if (!type.includes("measure:")) return this.fmt(v);
-    if (type.startsWith("list of ") && Array.isArray(v)) return "(" + v.map(x => this.fmtHeld(x, type.slice("list of ".length))).join(", ") + ")";
-    return this.fmt(v, type.endsWith("?") ? type.slice(0, -1) : type);
+  heldTypes(v, type) {
+    if (v.__es === "record") return _own(this.records, v.kind) || {};
+    const tag = v.tag.toLowerCase();
+    const named = _own(_own(this.choices, type) || {}, tag);
+    if (named) return named;
+    const fits = Object.values(this.choices).map(tags => _own(tags, tag)).filter(held => held && v.fields.every(([k]) => _own(held, k)));
+    return fits.length && fits.every(held => JSON.stringify(held) === JSON.stringify(fits[0])) ? fits[0] : {};
   }
 
   contains(container, needle) {
@@ -3451,11 +3491,16 @@ export class World {
 
   _toWire(val) {
     if (val == void 0) return null;
-    if (val instanceof Rat) return val.d === 1n ? Number(val.n) : Number(val.n) / Number(val.d);
+    if (val instanceof Rat) {
+      const near = Number(val.n);
+      return val.d === 1n && Number.isSafeInteger(near) ? near : val.n + "/" + val.d;
+    }
     if (Array.isArray(val)) return val.map(v => this._toWire(v));
+    if (typeof val === "object" && val.__es === "set") return val.items.map(v => this._toWire(v));
     if (typeof val === "object" && val.__es === "record") {
       const out = {};
-      for (const [k, v] of Object.entries(val.fields || {})) out[k] = this._toWire(v);
+      const fields = val.fields || [];
+      for (const [k, v] of Array.isArray(fields) ? fields : Object.entries(fields)) out[k] = this._toWire(v);
       return out;
     }
     return val;
@@ -3467,6 +3512,7 @@ export class World {
     if (plain === "number" || plain === "money" || plain === "percent" || plain === "time") return Rat.from(val);
     if (plain === "yes or no") return !!val;
     if (plain === "text") return "" + val;
+    if (plain.startsWith("list of ")) return val.map(v => this._fromWire(v, plain.slice(8)));
     return val;
   }
 
@@ -3477,15 +3523,16 @@ export class World {
     const baseUrl = (peers[key] || peers[key.toLowerCase()] || peers[slug] || "").replace(/\/+$/, "");
     if (!baseUrl) throw new EsFailure("network outage", "No peer URL for " + place);
     let idemKey;
+    if (!this._runId) this._runId = Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(36)).join("-") + ":";
     if (explicitKey != void 0) {
       idemKey = crossingId + ":" + explicitKey;
     } else if (this._tryStack.length > 0) {
       const top = this._tryStack[this._tryStack.length - 1];
       top[1] += 1;
-      idemKey = "try:" + top[0] + ":" + crossingId + ":" + top[1];
+      idemKey = this._runId + "try:" + top[0] + ":" + crossingId + ":" + top[1];
     } else {
       this._trySeq += 1;
-      idemKey = "call:" + this._trySeq + ":" + crossingId;
+      idemKey = this._runId + "call:" + this._trySeq + ":" + crossingId;
     }
     const wireInputs = {};
     for (const [k, v] of Object.entries(inputs || {})) wireInputs[k] = this._toWire(v);

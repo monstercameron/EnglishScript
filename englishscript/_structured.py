@@ -447,7 +447,8 @@ class FrontEnd:
         if is_structured(source) or self.dated and " historical " in source:
             return True
         project = self.compiler.project
-        if not project or not project.glossary or path == project.glossary:
+        from ._project_inputs import is_same_file
+        if not project or not project.glossary or path is not None and is_same_file(path, project.glossary):
             return False
         return names_glossary_term(source, self.compiler.chapter_text(project.glossary))
 

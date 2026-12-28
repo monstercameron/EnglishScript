@@ -76,13 +76,15 @@ _ACTIVE_CURRENCIES = ContextVar("_ACTIVE_CURRENCIES", default=BUILTIN_CURRENCIES
 
 
 class Currencies(dict):
-    """The currencies a program knows, and which fields of its records and choices hold measures."""
+    """The currencies a program knows, and what type each field of its records and choices holds."""
 
-    measures = {}
+    records = {}
+    choices = {}
+    bases = {}
 
     def copy(self):
         other = Currencies(self)
-        other.measures = self.measures
+        other.records, other.choices, other.bases = self.records, self.choices, self.bases
         return other
 
 
@@ -918,7 +920,8 @@ class World:
         allowance_stack = list(self.allowance_stack)
         find_certificates = list(self.find_certificates)
         charges = dict(self.charges)
-        undo_steps = {name: (step, step.reversed_done) for name, step in getattr(self, "undo_steps", {}).items()}
+        undo_steps = {name: (step, step.reversed_done, step.reversed_log)
+                      for name, step in getattr(self, "undo_steps", {}).items()}
         from ._retention import expiry_state
         retention_expiry = expiry_state(self)
         replay_mark = self.replay_log.mark() if self.replay_log is not None else None
@@ -970,8 +973,8 @@ class World:
                 for k in list(cur_undo):
                     if k not in undo_steps and not _step_leaves_effects(cur_undo[k]):
                         del cur_undo[k]
-                for k, (step, reversed_done) in undo_steps.items():
-                    step.reversed_done = reversed_done
+                for k, (step, reversed_done, reversed_log) in undo_steps.items():
+                    step.reversed_done, step.reversed_log = reversed_done, reversed_log
                     if cur_undo.get(k) is None or not _step_leaves_effects(cur_undo[k]):
                         cur_undo[k] = step
             from ._retention import restore_expiry_state
@@ -1543,8 +1546,8 @@ class HeldChanges:
         world = self.world
         self.charges_seen = dict(world.charges)
         self.things = {kind: list(items) for kind, items in world.things.items()}
-        self.states = [(thing, dict(thing.fields), set(thing.marks), thing.removed)
-                       for items in world.things.values() for thing in items]
+        each_once = {id(thing): thing for items in world.things.values() for thing in items}
+        self.states = [(thing, dict(thing.fields), set(thing.marks), thing.removed) for thing in each_once.values()]
         self.vars = dict(world.globals.vars)
         self.past = dict(world.past)
         self.unique_index = {rule: dict(holders) for rule, holders in world.unique_index.items()}
@@ -1590,8 +1593,8 @@ class HeldChanges:
                 changes.append(("marks", thing, thing.marks - marks, marks - thing.marks))
             if thing.removed and not removed:
                 changes.append(("removed", thing))
-        for items in world.things.values():
-            changes += [("new", thing) for thing in items if id(thing) not in known]
+        for kind, items in world.things.items():
+            changes += [("new", thing, kind) for thing in items if id(thing) not in known]
         for slot, value in world.globals.vars.items():
             old = self.vars.get(slot)
             if slot not in self.vars or not _untouched(value, old):
@@ -1619,7 +1622,7 @@ class HeldChanges:
             if _held_state.apply(world, change):
                 continue
             if what == "new":
-                world.things.setdefault(change[1].kind, []).append(change[1])
+                world.things.setdefault(change[2], []).append(change[1])
             elif what == "field":
                 _, thing, name, how, value = change
                 if how == "add":
@@ -1634,8 +1637,9 @@ class HeldChanges:
                 change[1].marks = (change[1].marks | change[2]) - change[3]
             elif what == "removed":
                 thing = change[1]
-                if thing in world.things.get(thing.kind, ()):
-                    world.things[thing.kind].remove(thing)
+                for items in world.things.values():
+                    if thing in items:
+                        items.remove(thing)
                 thing.removed = True
             elif what == "past":
                 world.past[change[1]] = change[2]
@@ -2926,24 +2930,28 @@ def value_state(value, type_="", label=None):
         return "nothing"
     if isinstance(value, RecordValue):
         heading = label or value.kind
+        held = held_types(value, type_)
         lines = [heading]
-        lines += [f"{k}: {fmt(v, '')}" for k, v in value.fields]
+        lines += [f"{k}: {fmt(v, held.get(k, ''))}" for k, v in value.fields]
         return "\n".join(lines)
     if isinstance(value, TaggedValue):
         if not value.fields:
             return f"{label}: {value.tag}" if label else value.tag
         heading = f"{label}: {value.tag}" if label else value.tag
+        held = held_types(value, type_)
         lines = [heading]
-        lines += [f"{k}: {fmt(v, '')}" for k, v in value.fields]
+        lines += [f"{k}: {fmt(v, held.get(k, ''))}" for k, v in value.fields]
         return "\n".join(lines)
     if isinstance(value, ESMap):
         if not value.pairs:
             return "an empty map"
-        return "\n".join(f"{fmt(k, '')}: {fmt(v, '')}" for k, v in value.pairs)
+        key_type, value_type = map_part_types(type_)
+        return "\n".join(f"{fmt(k, key_type)}: {fmt(v, value_type)}" for k, v in value.pairs)
     if isinstance(value, ESSet):
         if not value.items:
             return "an empty set"
-        return ", ".join(fmt(item, "") for item in value.items)
+        item_type = type_.rstrip("?").removeprefix("set of ")
+        return ", ".join(fmt(item, item_type) for item in value.items)
     if isinstance(value, tuple):
         if not value:
             return "an empty list"
@@ -2975,6 +2983,7 @@ def fmt(value, type_):
     if _is_reality_set(value):
         return str(value)
     type_ = type_.rstrip("?")  # "money?" is money that turned out to be there
+    type_ = getattr(active_currencies(), "bases", {}).get(type_, type_)
     if type_.startswith("\0forecast:"):
         return value.field("breakdown")
     if type_.startswith("\0recommendation:"):
@@ -3019,22 +3028,25 @@ def fmt(value, type_):
     if isinstance(value, RecordValue):
         if value.kind == "\0explanation" and "summary" in value._map:
             return str(value._map["summary"])
-        held = active_currencies_measures(value.kind)
-        parts = [f"{k} is {_fmt_held(v, held.get(k, ''))}" for k, v in value.fields]
+        held = held_types(value, type_)
+        parts = [f"{k} is {fmt(v, held.get(k, ''))}" for k, v in value.fields]
         return f"{value.kind.rpartition(chr(0))[2]} ({', '.join(parts)})"
     if isinstance(value, TaggedValue):
         if not value.fields:
             return value.tag
-        held = active_currencies_measures(value.tag)
-        parts = [f"{k} is {_fmt_held(v, held.get(k, ''))}" for k, v in value.fields]
+        held = held_types(value, type_)
+        parts = [f"{k} is {fmt(v, held.get(k, ''))}" for k, v in value.fields]
         return f"{value.tag} ({', '.join(parts)})"
     if isinstance(value, ESMap):
-        key_type, _, value_type = type_.removeprefix("map from ").partition("\0to\0")
-        parts = [f"{_fmt_held(k, key_type)}: {_fmt_held(v, value_type)}" for k, v in value.pairs]
+        key_type, value_type = map_part_types(type_)
+        parts = [f"{fmt(k, key_type)}: {fmt(v, value_type)}" for k, v in value.pairs]
         return "{" + ", ".join(parts) + "}"
     if isinstance(value, ESSet):
         item_type = type_.removeprefix("set of ")
-        return ", ".join(_fmt_held(item, item_type) for item in value.items)
+        return ", ".join(fmt(item, item_type) for item in value.items)
+    if type(value) is tuple:
+        item_type = type_.removeprefix("list of ")
+        return "(" + ", ".join(fmt(item, item_type) for item in value) + ")"
     if isinstance(value, Thing):
         return value.name
     if getattr(type(value), "__str__", None) is Fraction.__str__ and (value * 10000).denominator == 1:
@@ -3042,18 +3054,22 @@ def fmt(value, type_):
     return str(value)
 
 
-def active_currencies_measures(owner):
-    """The fields of this kind of record, or of this choice, that hold measures."""
-    return getattr(active_currencies(), "measures", {}).get(owner, {})
+def held_types(value, type_):
+    """What type each field of this record or choice holds, so it is said as it is on its own."""
+    known = active_currencies()
+    if isinstance(value, RecordValue):
+        return getattr(known, "records", {}).get(value.kind, {})
+    tag, choices = value.tag.lower(), getattr(known, "choices", {})
+    if tag in choices.get(type_.rstrip("?"), {}):
+        return choices[type_.rstrip("?")][tag]
+    names = {name for name, _ in value.fields}
+    fits = [tags[tag] for tags in choices.values() if tag in tags and names <= tags[tag].keys()]
+    return fits[0] if fits and all(fields == fits[0] for fields in fits) else {}
 
 
-def _fmt_held(value, type_):
-    """A value in a record, choice, set or map. Only a measure needs its type there; the rest are said plainly."""
-    if "\0measure:" not in type_:
-        return fmt(value, "")
-    if type_.startswith("list of ") and isinstance(value, tuple):
-        return "(" + ", ".join(_fmt_held(item, type_.removeprefix("list of ")) for item in value) + ")"
-    return fmt(value, type_)
+def map_part_types(type_):
+    key, _, value = type_.rstrip("?").removeprefix("map from ").partition("\0to\0")
+    return key, value
 
 
 def scaled(value, places):

@@ -8,7 +8,7 @@ from fractions import Fraction
 from ._unasked import Limit
 from .compiler import Compiler, Program, _Answer, no_digit_limit
 from .lexer import EnglishError
-from .runtime import ESSet, Env, Thing, World, _EndProgram, _Signal, using_currencies
+from .runtime import ESMap, ESSet, Env, Thing, World, _EndProgram, _Signal, using_currencies
 
 SAMPLES = 400
 MOST_SENTENCES = 1_000_000
@@ -98,8 +98,10 @@ def shown(value, type_=None):
 
     if isinstance(value, Thing):
         return value.name
+    if isinstance(value, ESMap):
+        return "(" + ", ".join(f"{shown(key)}: {shown(item)}" for key, item in value.pairs) + ")" if value.pairs else "empty"
     if isinstance(value, (list, tuple, ESSet)):
-        return "(" + ", ".join(shown(item) for item in value) + ")"
+        return "(" + ", ".join(shown(item) for item in value) + ")" if len(value) else "empty"
     return str(_format_val(value, type_))
 
 

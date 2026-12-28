@@ -25,6 +25,7 @@ PROGRAM_STOPS = ("program stops",)
 CLOCK = ("clock",)
 ALL_SAID = ("everything said",)
 SPENDING = ("spending",)
+OUTSIDE = ("outside",)
 ASKS = frozenset(("SAsk", "SJudge", "SExtract"))
 
 RECORDED = frozenset("""
@@ -44,7 +45,7 @@ DECLARING = frozenset("a an the there use for every to whenever when whether no 
 DECLARED = frozenset(("rule", "unique_rule", "keep_list", "reaction", "settled", "example", "blank line",
                       "expected failure", "tried condition", "provider"))
 CAN_STOP = frozenset(("SItemAt", "SRefinementCheck", "SMustSucceed", "SConvert", "SReadAs", "SCollFirst", "SRealCall",
-                      "SAsk", "SJudge", "SExtract", "SDrawInt"))
+                      "SAsk", "SJudge", "SExtract", "SDrawInt", "SFind"))
 
 
 COUNTED = {"SLoop": (("count_expr", 0),), "SStrFirstLast": (("count", 0),), "SStrSlice": (("start", 1), ("end", 0))}
@@ -182,6 +183,8 @@ class Records:
         self.pauses = set()
         self.touching = []
         self.removals = 0
+        self.setting_off = {}
+        self.set_off_later = set()
 
     def edge(self, target, source, line, read_line=None):
         if target != source:
@@ -226,6 +229,25 @@ class Records:
         sentence notes that it reads."""
         from .prover import SUnknown
         return recorded(SUnknown(type_, reason), *read)
+
+    def by_library(self, summary, roles, line):
+        """A value that a library's own code works out. What it gives and whether it fails come from what it is
+        given and what was changed outside the program. As it isn't declared, `link` adds that its answer may come
+        from something else too."""
+        sources = (*(("param", summary, role) for role in roles), OUTSIDE)
+        self.rests_on(("fails", summary), (*sources, ("runs", summary)), line)
+        self.rests_on(("answer", summary), sources, line)
+
+    def may_not_go_through(self, c, part, line):
+        """This sentence can fail because of `part` of what it reads, and not because of the rest."""
+        frame, owner = c.flow.frame, c.verb or c.workout
+        if frame is None:
+            return
+        token = ("stops", self.key(line))
+        self.rests_on(token, part.marks.deps | c.flow.condition().deps, line)
+        frame.left |= depends_on(token)
+        if owner is not None and not self.inside and not c.flow.caught():
+            self.edge(("fails", owner.summary), token, line)
 
     def spends(self, summary, sources, line):
         """Doing this verb takes money, and is refused where too little is left."""
@@ -282,6 +304,45 @@ class Records:
             if fails is not None:
                 self.edge(fails, used, line)
 
+    def fails_when_set_off(self, c, effects, line):
+        """A reaction is defined here and runs later: what can go wrong in it counts where something sets it off. One
+        that a person sets off can run at any moment, so that goes on counting from here."""
+        frame = c.flow.frame
+        if effects.momentary_marks or frame is None:
+            return
+        fails = ("fails", effects.summary)
+        self.rests_on(fails, frame.left.deps | (frame.marks.deps if frame.may_fail else frozenset()), line)
+        self.touching.append((fails, frame.touched, line, None))
+        frame.left, frame.may_fail, frame.touched = _marks.CLEAN, False, frozenset()
+        self.set_off_later.add(effects.summary)
+
+    def may_set_off(self, c, frame, line, owner, fails, anything):
+        """What this sentence changes may set a reaction off, and that may fail."""
+        before = None if self.any_time(c) else len(self.reactions)
+        changed = [place for place in frame.writes if place[0] in STATE or place == OUTSIDE]
+        for place in (*changed, *([ANYWHERE] if anything else ())):
+            found = ("sets off", owner, place, before)
+            self.setting_off[found] = line
+            frame.left |= depends_on(found)
+            if fails is not None:
+                self.edge(fails, found, line)
+
+    def join_reactions(self):
+        for found, line in self.setting_off.items():
+            _, _, place, before = found
+            for effects, _ in self.reactions[:before]:
+                summary = effects.summary
+                if summary in self.set_off_later and self.may_start(place, summary):
+                    self.edge(found, ("fails", summary), line)
+
+    def may_start(self, place, reaction):
+        if place == ANYWHERE:
+            return True
+        if place[0] != "things":
+            return self.sets_off(self.recomputed((place[:3],)), reaction)
+        kinds = [each[1] for each in self.watched(("runs", reaction)) if each[0] != "var" and each != OUTSIDE]
+        return not kinds or any(kind in self.wider(place[1]) or place[1] in self.wider(kind) for kind in kinds)
+
     def join_removed(self):
         gone = [place for place in self.edges if place[0] == "gone"]
         for token, kinds, line, before in self.touching if gone else ():
@@ -312,7 +373,7 @@ class Records:
             place = waiting.pop()
             if place in seen:
                 continue
-            if place[0] not in ("fails", "ends", "stops", "strands", "used"):
+            if place[0] not in ("fails", "ends", "stops", "strands", "used", "sets off"):
                 return True
             seen.add(place)
             waiting.extend(self.edges.get(place, ()))
@@ -533,6 +594,8 @@ class Records:
                 self.edge(fails, token, line)
         if frame.touched and not frame.caught:
             self.touch(c, frame, line, getattr(owner, "summary", None), fails)
+        if c.reactive and not frame.caught:
+            self.may_set_off(c, frame, line, getattr(owner, "summary", None), fails, bool(doing))
         if doing or not frame.caught and (stops or writes):
             frame.superseded = frozenset(place for place in frame.marks.deps if place[0] == "stops")
             for earlier in frame.superseded:
@@ -631,6 +694,7 @@ class Records:
         self.join_strands()
         self.join_detached()
         self.join_removed()
+        self.join_reactions()
         self.rests_on(ALL_SAID, [place for place in self.edges if place[0] == "said"], None)
         _undecided.join(c)
         self.settle_leaning()
@@ -678,7 +742,7 @@ class Records:
             for target in self.created:
                 if target[1] in above or place[1] in self.wider(target[1]):
                     yield from self.edges[target].items()
-        if place[0] in STATE:
+        if place[0] in STATE or place == OUTSIDE:
             yield from ((source, where) for source, where in [(ANYWHERE, (None, None))] if ANYWHERE in self.edges)
 
     def turn(self, item):
@@ -752,13 +816,15 @@ class Records:
                 if source in seen:
                     continue
                 seen.add(source)
-                if source[0] in STATE:
+                if source[0] in STATE or source == OUTSIDE:
                     watched.append(source)
                 elif source[0] == "answer":
                     waiting.append(source)
         return watched
 
     def feeds(self, written, watched):
+        if OUTSIDE in watched and OUTSIDE in self.edges:
+            return True
         return any(self.same_stored(one, other) for one in watched for other in written)
 
     def recomputed(self, written):
@@ -827,8 +893,12 @@ class Records:
             return f"which {place[1]} things have been removed"
         if sort == "used":
             return f"whether a sentence uses a removed {place[2]}"
+        if sort == "sets off":
+            return "whether a reaction to a change goes through"
         if sort == "spending":
             return "how much of an allowance is left"
+        if sort == "outside":
+            return "what is in the files and folders outside the program"
         if sort == "clock":
             return "what time it is"
         if sort == "detached":

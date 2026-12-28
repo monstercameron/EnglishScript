@@ -10,6 +10,8 @@ from ._step_changes import _same
 # Seen only by the strand until its changes are applied: each entry is kept or dropped by itself.
 MAPS = ("named", "thing_parts", "component_slots", "kept_owners", "kept_order", "kept_lists", "beliefs",
         "assumptions", "provenance_log")
+# The maps whose values are tables or lists of things that others add to meanwhile, so each item is kept by itself.
+SHARED = ("kept_lists", "kept_owners", "thing_parts")
 LISTS = ("keepers", "formal_assumptions", "find_certificates")
 VALUES = ("today_override",)
 # Seen only by the strand, and handled by name here or in HeldChanges.
@@ -78,14 +80,17 @@ def taken(world):
         "lists": {name: list(getattr(world, name)) for name in LISTS},
         "values": {name: getattr(world, name) for name in VALUES},
         "provenance": dict(world.globals.provenance),
-        "undone": [(step, step.reversed_done) for step in getattr(world, "undo_steps", {}).values()],
+        "undone": [(step, (step.reversed_done, step.reversed_log))
+                   for step in getattr(world, "undo_steps", {}).values()],
     }
 
 
 def differences(before, world):
     """What has changed since `before` was taken, as changes `apply` can make again."""
     changes = []
-    for name in (*MAPS, "authorizations", "provenance"):
+    for name in SHARED:
+        changes += _shared_differences(name, before["maps"][name], getattr(world, name))
+    for name in (*(name for name in MAPS if name not in SHARED), "authorizations", "provenance"):
         was = before["maps"][name] if name in before["maps"] else before[name]
         now = world.globals.provenance if name == "provenance" else _entries(world, name)
         changes += [("entry", name, key, _copy(value)) for key, value in now.items()
@@ -96,8 +101,44 @@ def differences(before, world):
         changes += [("removed item", name, item) for item in was if all(item is not each for each in now)]
         changes += [("item", name, item) for item in now if all(item is not each for each in was)]
     changes += [("value", name, getattr(world, name)) for name in VALUES if getattr(world, name) != before["values"][name]]
-    changes += [("undone", step, step.reversed_done) for step, done in before["undone"] if step.reversed_done != done]
+    changes += [("undone", step, (step.reversed_done, step.reversed_log)) for step, was in before["undone"]
+                if (step.reversed_done, step.reversed_log) != was]
     return changes
+
+
+def _shared_differences(name, before, after):
+    changes = []
+    for key in {**before, **after}:
+        if name == "kept_lists":
+            was, now = before.get(key, {}), after.get(key, {})
+        else:
+            was, now = ({id(thing): thing for thing in table.get(key, ())} for table in (before, after))
+        changes += [("shared gone", name, key, inner, thing) for inner, thing in was.items()
+                    if now.get(inner) is not thing]
+        changes += [("shared", name, key, inner, thing) for inner, thing in now.items()
+                    if was.get(inner) is not thing]
+    return changes
+
+
+def _apply_shared(world, change):
+    what, name, key, inner, thing = change
+    table = getattr(world, name)
+    if name != "kept_lists":
+        things = [each for each in table.get(key, ()) if each is not thing]
+        table[key] = things + [thing] if what == "shared" and not thing.removed else things
+        return
+    kept = table.setdefault(key, {})
+    if what == "shared gone":
+        if kept.get(inner) is thing:
+            del kept[inner]
+        return
+    theirs = kept.get(inner)
+    if theirs is None or theirs.removed:
+        kept[inner] = thing
+    elif theirs is not thing:  # others have made the thing kept for the same item meanwhile
+        thing.removed = True
+        for items in world.things.values():
+            items[:] = [each for each in items if each is not thing]
 
 
 def apply(world, change):
@@ -117,6 +158,8 @@ def apply(world, change):
                 table[key] = _copy(change[3])
             else:
                 table.pop(key, None)
+    elif what in ("shared", "shared gone"):
+        _apply_shared(world, change)
     elif what == "item":
         getattr(world, change[1]).append(change[2])
     elif what == "removed item":
@@ -125,7 +168,7 @@ def apply(world, change):
     elif what == "value":
         setattr(world, change[1], change[2])
     elif what == "undone":
-        change[1].reversed_done = change[2]
+        change[1].reversed_done, change[1].reversed_log = change[2]
     else:
         return False
     return True
@@ -142,8 +185,8 @@ def put_back(world, before):
         setattr(world, name, value)
     world.globals.provenance.clear()
     world.globals.provenance.update(before["provenance"])
-    for step, done in before["undone"]:
-        step.reversed_done = done
+    for step, was in before["undone"]:
+        step.reversed_done, step.reversed_log = was
 
 
 def counted(world):

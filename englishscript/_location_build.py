@@ -14,6 +14,7 @@ import tempfile
 import threading
 import urllib.error
 import urllib.request
+import uuid
 
 from . import compile_source
 from ._locations import (
@@ -28,7 +29,7 @@ from ._residency import (
     _freeze_schema,
     _nested_kinds,
 )
-from .compiler import base, carry_out, is_list, is_opt, may_wait
+from .compiler import base, carry_out, is_list, is_opt, item_type, may_wait
 from .lexer import EnglishError, read_source
 from .runtime import Env, Pause, Strands, _Signal, fmt
 from .web_targets import BuildArtifact, build_web_app
@@ -77,36 +78,27 @@ def _article(word: str) -> str:
     return "an" if word[:1].lower() in "aeiou" else "a"
 
 
-def _default_literal_for_type(compiler, type_key: str) -> str:
+_PLACEHOLDERS = {"text": '""', "number": "0", "money": "$0", "percent": "0%", "yes or no": "no", "time": "0 seconds",
+                 "date": 'the date "2000-01-01"'}
+
+
+def _placeholder(compiler, name: str, type_key: str) -> str:
+    """The sentence that makes a variable whose value is always set before it is read."""
+    shown = compiler.type_text(type_key)
     if is_opt(type_key):
-        return "nothing"
-    plain = base(type_key)
-    ref = compiler.refinements.get(plain)
-    while ref is not None:
-        plain = ref.base_type
-        ref = compiler.refinements.get(plain)
-    if plain == "text":
-        return '""'
-    if plain == "number":
-        return "0"
-    if plain == "money":
-        return "$0"
-    if plain == "percent":
-        return "0%"
-    if plain == "yes or no":
-        return "no"
-    if plain == "time":
-        return "0 seconds"
-    if plain == "date":
-        return "2000-01-01"
-    if is_list(plain):
-        return "an empty list"
-    if plain in compiler.amounts:
-        return f"0 {compiler.amounts[plain]}"
-    if compiler.is_currency(plain):
-        sym = compiler.currencies.get(plain, (None, 2))[0]
-        return f"{sym}0" if sym else f"{plain} 0"
-    raise EnglishError(f'Cannot synthesize a zero default for crossing reply type "{compiler.type_text(type_key)}".')
+        value = "nothing"
+    elif type_key in _PLACEHOLDERS:
+        value = _PLACEHOLDERS[type_key]
+    elif is_list(type_key):
+        value = f"an empty {shown}"
+    elif compiler.is_measure_type(type_key):
+        value = f"0 {compiler.base_unit(type_key)}"
+    elif compiler.is_currency(type_key):
+        symbol = compiler.currencies.get(type_key, (None, 2))[0]
+        value = f"{symbol}0" if symbol else f"{type_key} 0"
+    else:
+        shown, value = f"{shown}, if any", "nothing"
+    return f"Let {name} ({shown}) be {value}."
 
 
 def _unfreeze(obj):
@@ -323,6 +315,13 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
         )
 
     top_lines = read_source(compiler.prepare_source(source, compiler.main), unit=compiler.main)
+    if any(unit.kind == "chapter" for unit in compiler.main.uses):
+        using = next(line for line in top_lines if re.match(r"use\s+the\b.*\bchapters?\b", line.text.strip(), re.I))
+        raise EnglishError(
+            "A program that uses chapters can't be built into a part for each place yet.", using,
+            hint="Put the sentences of its chapters in the program's own file to build it. "
+                 "Run as it is, the program plays every place itself.",
+            stage="compile", teach="place_values")
     kind_places, never_leave_by_kind = _line_spans_by_kind(compiler)
     verb_touches, workout_touches = _transitive_touches(compiler)
 
@@ -382,8 +381,7 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
         for out_name, _, out_type in frame.output_specs:
             rvar = f"crossing response {cwords} {out_name}"
             reply_vars[out_name] = rvar
-            default_lit = _default_literal_for_type(compiler, out_type)
-            target_lines.append(f"Let {rvar} ({compiler.type_text(out_type)}) be {default_lit}.")
+            target_lines.append(_placeholder(compiler, rvar, out_type))
 
         input_names = [name for name, _, _ in frame.input_specs]
         out_name_set = {name for name, _, _ in frame.output_specs}
@@ -411,8 +409,7 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
         in_name_set = set(input_names)
         for out_name, _, out_type in frame.output_specs:
             if out_name not in in_name_set:
-                default_lit = _default_literal_for_type(compiler, out_type)
-                target_lines.append(f"  Let {out_name} ({compiler.type_text(out_type)}) be {default_lit}.")
+                target_lines.append("  " + _placeholder(compiler, out_name, out_type))
 
         base_indent = min((ch.indent for ch in frame.body_lines), default=2)
         for child in frame.body_lines:
@@ -518,6 +515,7 @@ class HttpPlaces:
         self.timeout_seconds = float(timeout_seconds)
         self.log_path = Path(log_path) if log_path else None
         self.messages: list[dict] = []
+        self.run_id = f"{uuid.uuid4().hex}:"
 
     def _record(self, entry: dict):
         self.messages.append(entry)
@@ -664,8 +662,73 @@ class PlaceServerState:
             req_adapter = _adapter_from_schema(f"{cid}:request", spec["from"], spec["to"], spec["request_schema"])
             rep_adapter = _adapter_from_schema(f"{cid}:reply", spec["to"], spec["from"], spec["reply_schema"])
             self.crossings[cid] = (spec, proc, req_adapter, rep_adapter)
-        if self.state_path is not None and self.state_path.is_file():
+        if self.state_path is None:
+            return
+        self._refuse_what_a_state_file_loses()
+        self.kept_at_start = self._outside_the_state_file()
+        if self.state_path.is_file():
             self._load_state()
+
+    def _public_variables(self) -> dict:
+        return {binding: binding.name for binding in self.compiler.globals.names.values()
+                if not binding.fixed and not binding.name.startswith("crossing response ")}
+
+    def _a_state_file_holds(self, type_key: str) -> bool:
+        compiler = self.compiler
+        plain = base(type_key)
+        while (ref := compiler.refinements.get(plain)) is not None:
+            plain = base(ref.base_type)
+        if is_list(plain):
+            return self._a_state_file_holds(item_type(plain))
+        if plain in ("number", "money", "percent", "time", "yes or no", "text", "date"):
+            return True
+        if plain in compiler.choice_sets or compiler.is_currency(plain):
+            return True
+        kind = compiler.kinds.get(plain)
+        if kind is not None:
+            return kind.is_record and all(self._a_state_file_holds(each) for each in kind.fields.values())
+        return compiler.is_measure_type(plain) and not plain.startswith("approximate ")
+
+    def _refuse_what_a_state_file_loses(self):
+        """The file keeps the properties and stored adjectives of the things the program starts with."""
+        compiler = self.compiler
+        effects = [proc.effects for _, proc, _, _ in self.crossings.values()]
+        effects += [each for _, each in compiler.reaction_effects]
+        changed = {key for each in effects for key, _, _ in each.changes}
+        public = self._public_variables()
+        lost = sorted(f"make or remove {_article(compiler.kinds[key[1]].word)} {compiler.kinds[key[1]].word}"
+                      for key in changed if key[0] == "things" and key[1] in compiler.kinds)
+        lost += sorted(f"change the variable {public[key[1]]}" for key in changed
+                       if key[0] == "var" and key[1] in public)
+        unheld = sorted(
+            f"{_article(K.word)} {K.word}'s {name} ({compiler.type_text(type_key)})"
+            for K in (compiler.kinds.get(kind) for kind, items in self.world.things.items() if items)
+            if K is not None for name, type_key in K.fields.items() if not self._a_state_file_holds(type_key))
+        reasons = []
+        if lost:
+            reasons.append(f"while serving, it can {', '.join(lost)}")
+        if unheld:
+            reasons.append(f"the file can't hold {', '.join(unheld)}")
+        if reasons:
+            raise StateFileError(
+                f"--state-file can't be used with this program: {', and '.join(reasons)}. The file keeps only the "
+                f"properties and stored adjectives of the things the program starts with, so the server didn't start. "
+                f"Serve it without --state-file.")
+
+    def _outside_the_state_file(self) -> dict:
+        world = self.world
+        return {
+            "things made or removed": sorted((kind, thing.serial) for kind, items in world.things.items()
+                                             for thing in items if not thing.removed),
+            "public variables": {name: world.globals.vars.get(binding.slot)
+                                 for binding, name in self._public_variables().items()},
+            "records of events and obligations": {slot: value for slot, value in world.globals.vars.items()
+                                                  if isinstance(slot, str) and slot.startswith("\0")},
+            "authorizations": [dict(grant) for grant in world.authorizations],
+            "claims": dict(world.beliefs),
+            "assumptions": dict(world.assumptions),
+            "installed revisions": world.code_epoch,
+        }
 
     def _load_state(self):
         try:
@@ -782,6 +845,12 @@ class PlaceServerState:
     def _save_state(self):
         if self.state_path is None:
             return
+        now = self._outside_the_state_file()
+        lost = [what for what, value in self.kept_at_start.items() if now[what] != value]
+        if lost:
+            raise ValueError(
+                f"A --state-file can't keep a change to {' or to '.join(lost)}, so the request was refused and "
+                f"nothing was changed. Serve it without --state-file to allow it.")
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
         persisted_things = {}
         for kind_name, items in self.world.things.items():

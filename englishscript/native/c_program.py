@@ -59,6 +59,10 @@ def quoted(text):
     return '"' + "".join(out) + '"'
 
 
+def byte_string(letters):
+    return '"' + "".join(f"\\{ord(letter):03o}" for letter in letters) + '"'
+
+
 def identifier(text):
     return re.sub(r"[^a-z0-9]+", "_", str(text).lower()).strip("_") or "x"
 
@@ -257,23 +261,87 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
 
     def shown_as(self, type_, line=None):
         plain = self.need_type(type_, line)
+        record = plain in self.kind_ids and not self.is_thing(plain)
+        shape = self.shape(plain)
+        if not shape:
+            what = f"a {self.compiler.kinds[plain].word}" if record else self.compiler.describe(plain)
+            refuse(f"showing {what}", line)
+        if record:
+            return "u"
+        if len(shape) == 1:
+            return shape if shape.isascii() else f"\\{ord(shape):03o}"
+        shapes = self.composite_shapes()
+        if shape not in shapes and len(shapes) == 31:
+            refuse("showing more than 31 sorts of list, set and map", line)
+        return f"\\{shapes.setdefault(shape, len(shapes) + 1):03o}"
+
+    def composite_shapes(self):
+        return self.__dict__.setdefault("_composite_shapes", {})
+
+    def shape(self, type_, inside=()):
+        """How a value of this type is shown: a letter for what it is, after a letter for each list, set or map
+        it is held in. None where the built program can't show it."""
+        plain = self.compiler.runtime_type(type_).rstrip("?")
         if plain in SHOWN_AS:
             return SHOWN_AS[plain]
-        if plain in self.compiler.choice_sets:
-            for fields in self.compiler.choice_sets[plain].payloads.values():
-                for inner in fields.values():
-                    if "\0measure:" in self.compiler.runtime_type(inner) and not self.measure_letter(inner):
-                        refuse(f"showing {self.compiler.describe(plain)}", line)
-            return "t"
+        if is_list(plain) or is_set(plain):
+            item = self.shape(item_type(plain) if is_list(plain) else set_item_type(plain), inside)
+            return item and ("L" if is_list(plain) else "S") + item
+        if is_map(plain):
+            parts = [self.shape(part, inside) for part in map_types(plain)]
+            return "P" + "".join(parts) if all(parts) else None
         if plain == "nothing" or self.is_thing(plain):
             return "t"
-        if plain in self.kind_ids:
-            for inner in self.compiler.kinds[plain].fields.values():
-                if not (base(inner) in SHOWN_AS or base(inner) in self.compiler.choice_sets or self.is_thing(inner)
-                        or self.measure_letter(inner)):
-                    refuse(f"showing a {self.compiler.kinds[plain].word}", line)
-            return "u"
-        return self.other_type(plain) or refuse(f"showing {self.compiler.describe(plain)}", line)
+        if plain in self.compiler.choice_sets or plain in self.kind_ids:
+            number = plain in self.compiler.choice_sets and self.set_number(plain)
+            code = "C" + chr(number) if number else "t"
+            if plain in inside:
+                return code
+            fields = [held for _, owner, _, held in self.held() if owner == plain]
+            return code if all(self.shape(held, (*inside, plain)) for held in fields) else None
+        letter = self.other_type(plain)
+        return chr(0x80 + self._currency_slots()[plain]) if letter and plain in self.compiler.currencies else letter
+
+    def held(self):
+        """Each field of a record or choice: the word such a value begins with, its type, the field, what it holds."""
+        for kind in self.compiler.kinds.values():
+            if kind.is_record:
+                for field, type_ in kind.fields.items():
+                    yield kind.name, kind.name, field, self.compiler.runtime_type(type_)
+        for name, choices in self.compiler.choice_sets.items():
+            for tag, fields in choices.payloads.items():
+                word = (choices.displays or choices.choices)[choices.choices.index(tag)]
+                for field, type_ in fields.items():
+                    yield word, name, field, self.compiler.runtime_type(type_)
+
+    def shared_fields(self):
+        """The fields that values beginning with one word hold as different types."""
+        types = {}
+        for word, _, field, type_ in self.held():
+            types.setdefault((word, field), set()).add(type_)
+        return {place for place, held in types.items() if len(held) > 1}
+
+    def set_number(self, name):
+        """The number a choice set goes by where its tags alone don't say how to show it, and otherwise 0."""
+        shared = self.shared_fields()
+        if not any(owner == name and (word, field) in shared for word, owner, field, _ in self.held()):
+            return 0
+        number = list(self.compiler.choice_sets).index(name) + 1
+        return number if number < 255 else refuse(f"showing {self.compiler.describe(name)}")
+
+    def held_tables(self):
+        shared, entries = self.shared_fields(), {}
+        for word, owner, field, type_ in self.held():
+            shape = self.shape(type_)
+            if not shape or shape in ("t", "n", "b"):
+                continue
+            number = 0
+            if (word, field) in shared:
+                number = self.set_number(owner) if owner in self.compiler.choice_sets else 255
+            entries[f"    {{{quoted(word)}, {quoted(field)}, {number}, {byte_string(shape)}}},"] = None
+        shapes = [f"    {byte_string(shape)}," for shape in self.composite_shapes()]
+        return ["const es_held_field es_held_fields[] = {", *entries, "    {0}", "};",
+                "const char *const es_shapes[] = {", *shapes, "    0", "};"]
 
     def line_id(self, line):
         if line is None:

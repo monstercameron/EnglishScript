@@ -26,6 +26,7 @@ from .compiler import (
     item_type,
     map_types,
     prove_source,
+    set_item_type,
 )
 from ._contracts import actor_may_call, authority_rule_metadata, authority_rules_for
 from . import _choices, _placeholders, _undecided
@@ -105,6 +106,7 @@ from .prover import (
     rename_sym_roles,
 )
 from .runtime import (
+    ESMap,
     ESSet,
     Env,
     NumberTooLong,
@@ -1317,7 +1319,7 @@ def _type_to_json_schema(compiler, type_, *, for_public_response=True, seen_kind
             "type": "array",
             "uniqueItems": True,
             "items": _type_to_json_schema(
-                compiler, item_type(type_), for_public_response=for_public_response, seen_kinds=seen_kinds, actor_key=actor_key
+                compiler, set_item_type(type_), for_public_response=for_public_response, seen_kinds=seen_kinds, actor_key=actor_key
             ),
         }
     if is_map(type_):
@@ -1345,6 +1347,8 @@ def _type_to_json_schema(compiler, type_, *, for_public_response=True, seen_kind
     if type_ == "money" or type_ in compiler.currencies:
         code = "USD" if type_ == "money" else type_
         return {"type": "number", "x-currency": code}
+    if compiler.is_measure_type(type_):
+        return {"type": "number", "x-unit": compiler.base_unit(type_)}
     if is_verb_type(type_):
         return {"type": "string", "description": compiler.type_text(type_)}
     if type_ in compiler.refinements:
@@ -3333,8 +3337,12 @@ def _sample_value(compiler, type_, rng, depth=0):
         return _sample_value(compiler, ref.base_type, rng, depth + 1)
     if is_list(type_) or is_set(type_):
         n = rng.randint(0, 4) if depth < 2 else 0
-        items = [_sample_value(compiler, item_type(type_), rng, depth + 1) for _ in range(n)]
-        return items if is_list(type_) else ESSet(items)
+        inner = item_type(type_) if is_list(type_) else set_item_type(type_)
+        items = [_sample_value(compiler, inner, rng, depth + 1) for _ in range(n)]
+        return tuple(items) if is_list(type_) else ESSet(items)
+    if is_map(type_):
+        n = rng.randint(0, 4) if depth < 2 else 0
+        return ESMap([[_sample_value(compiler, of, rng, depth + 1) for of in map_types(type_)] for _ in range(n)])
     if type_ in compiler.kinds and depth < 6:
         K = compiler.kinds[type_]
         fields = {}

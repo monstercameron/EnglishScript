@@ -1,0 +1,32 @@
+# The loan desk of a seed library. The loan book is kept on the library's server; the tablet on the counter writes in it.
+#
+# This program is one file, so it can be built into a part for each place:
+#   python -m englishscript examples/seed_desk.english --build-places built
+#   python -m englishscript._location_build serve built --place "library server" --port 8080 --state-file loans.json
+#   python -m englishscript._location_build run built --place "counter tablet" --peer "library server=http://127.0.0.1:8080"
+#
+# Every run of the tablet adds its loans to the same book. While the server can't be reached, they are kept on paper slips.
+
+A gram is a unit of mass.
+A vigour is one of strong, fair or weak.
+A packet is a record with a crop (text), a weight (mass) and a vigour (vigour).
+
+A register has a lent (mass) and some loans (list of packets).
+A register lives on the library server.
+A register's lent may never decrease.
+There is a register called Loan Book whose lent is 0 grams.
+
+To record a packet (packet):
+  Let the outcome (text) be "kept on a paper slip".
+  On the counter tablet:
+    Try:
+      On the library server:
+        Add the packet's weight to Loan Book's lent.
+        Add the packet to Loan Book's loans.
+        Set the outcome to "written down, {Loan Book's lent shown in grams} lent so far".
+    If that fails because of a network outage:
+      Set the outcome to "kept on a paper slip".
+  Say "{the packet's weight shown in grams} of {the packet's crop}: {the outcome}.".
+
+Record (a packet whose crop is "Runner Bean" and whose weight is 40 grams and whose vigour is strong).
+Record (a packet whose crop is "Poppy" and whose weight is 2.5 grams and whose vigour is fair).

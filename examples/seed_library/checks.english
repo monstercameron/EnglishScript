@@ -1,0 +1,72 @@
+# Checks for the seed library. Each example starts with these four jars, before anything is lent.
+
+Use the seeds, people, keeping, counter and book chapters.
+
+There is a jar called Bean whose stock is 1 kilogram and whose age is 1 and whose sprouting is 9.
+There is a jar called Poppy whose stock is 30 grams and whose age is 2 and whose sprouting is 6.
+There is a jar called Leek whose stock is 60 grams and whose age is 4 and whose sprouting is 7.
+There is a jar called Dust whose stock is 5 grams and whose age is 9 and whose sprouting is 0.
+Now Dust is musty.
+
+# Weighing.
+
+Example "Dry seed is weighed without the musty jars":
+  Expect the total stock of all jars that are not musty to be 1090 grams.
+  Expect the number of jars that are not musty to be 3.
+
+Example "A packet says its weight":
+  Expect the label of (a packet whose crop is "Pea" and whose weight is 3 grams and whose vigour is weak) to be "Pea, 3 grams, weak".
+
+# Judging a jar. Where the two ways lead to the same word, nobody has to decide.
+
+Example "Both ways agree":
+  Expect the hope for Bean to be at least 8.
+  Expect the hope for Poppy to be at least 4 and less than 8.
+  Expect the hope for Dust to be less than 4.
+  Expect the number of jars that are waiting to be 0.
+
+Example "The two ways disagree, so the jar waits and nothing is lent":
+  Acting as Wren:
+    Lend 10 grams from Leek to Moss as Wren.
+  Expect Leek to be waiting.
+  Expect Leek's stock to be 60 grams.
+  Expect Moss's packets to be empty.
+
+# Lending and taking back.
+
+Example "A loan leaves the jar and reaches the visitor":
+  Acting as Wren:
+    Lend 40 grams from Bean to Fern as Wren.
+  Expect what is said to be "Wren hands Fern 40 grams of Bean.".
+  Expect Bean's stock to be 960 grams.
+  Expect the first of Fern's packets to be (a packet whose crop is "Bean" and whose weight is 40 grams and whose vigour is strong).
+
+Example "A jar can't lend more than it holds":
+  Acting as Wren:
+    Lend 6 grams from Dust to Moss as Wren.
+    Expect that to fail because "Dust holds only 5 grams".
+  Expect Dust's stock to be 5 grams.
+
+Example "Only a librarian takes a loan back":
+  Acting as Wren:
+    Do as a step called "a loan":
+      Lend 5 grams from Poppy to Moss as Wren.
+  Try:
+    Acting as Moss:
+      Undo the step called "a loan".
+  If that fails:
+    Say "Moss may not.".
+  Expect Poppy's stock to be 25 grams.
+  Acting as Wren:
+    Undo the step called "a loan".
+  Expect Poppy's stock to be 30 grams.
+  Expect Moss's packets to be empty.
+
+# The loan book.
+
+Example "The book adds up what is lent and keeps the largest loan":
+  Record (a packet whose crop is "Bean" and whose weight is 4 grams and whose vigour is strong).
+  Record (a packet whose crop is "Poppy" and whose weight is (5 grams / 2) and whose vigour is fair).
+  Expect Loan Book's lent in grams to be 6.5.
+  Expect Loan Book's largest loan to be 4 grams.
+  Expect the number of items in Loan Book's loans to be 2.

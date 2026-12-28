@@ -15,6 +15,55 @@ class SQuantifiedPair:
     line: object
 
 
+COUNT_BOUNDS = (("no more than", "at most "), ("at most", "at most "), ("at least", "at least "), ("exactly", ""),
+                ("more than", "more than "), ("fewer than", "less than "), ("less than", "less than "))
+COUNT_WORDS = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+
+
+def refuse_counted(c, s):
+    """"At most 1 dog is young" counts things, so say the sentence that does."""
+    found = next(((words.split(), bound) for words, bound in COUNT_BOUNDS if s.at_words(*words.split())), None)
+    if found is None or c.scope.find(s.peek().low) or c.match_words(s, c.names):
+        return
+    words, bound = found
+    number, start = s.peek(len(words)), len(words) + 1
+    if number.low in COUNT_WORDS:
+        count = str(COUNT_WORDS.index(number.low) + 1)
+    elif number.kind == "NUMBER" and number.text.isdigit():
+        count = number.text
+    else:
+        return
+    if (bound, count) == ("at least ", "1"):
+        return
+    if s.peek(start).is_word("of") and s.peek(start + 1).is_word("the"):
+        start += 2
+    noun = start
+    while s.peek(noun).kind == "WORD" and c.match_noun(s, offset=noun) is None:
+        noun += 1
+    matched = c.match_noun(s, offset=noun) if s.peek(noun).kind == "WORD" else None
+    if matched is None:
+        return
+    after = end = noun + matched[1]
+    if s.peek(after).text.startswith("'"):
+        return
+    while s.peek(end).kind != "END" and not s.peek(end).is_punct(",", ".", ":") and not s.peek(end).is_word("and", "or"):
+        end += 1
+
+    def written(first, last):
+        return s.line.text[s.peek(first).col:s.peek(last - 1).end] if last > first else ""
+
+    verb = next((at for at in range(end - 1, after - 1, -1) if s.peek(at).is_word("is", "are")), None)
+    group = " ".join(filter(None, (written(start, noun), c.plural_type(matched[2]))))
+    if verb is None:
+        mend = (f'To count them, say what is true of each after "where": '
+                f'"the number of {group} where ... is {bound}{count}".')
+    else:
+        kept = " ".join(filter(None, (group, written(after, verb), "that are", written(verb + 1, end))))
+        mend = f"Write: the number of {kept} is {bound}{count}"
+    s.fail(f'"{written(0, len(words) + 1)}" does not count things in a condition. {mend}', s.peek(),
+           teach="comparison")
+
+
 def parse_double_universal(compiler, sentence):
     Binding, Env, Expr, Scope, cap, is_list, is_set, set_item_type, item_type_of = _runtime_names()
     if sentence.at_word("forall") and getattr(sentence.line, "math_symbols", False):

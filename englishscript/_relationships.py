@@ -107,7 +107,7 @@ def _replace_counts(text, relationships):
                 continue
             verb_pattern = re.compile(
                 rf"\s+(?P<verb>{re.escape(verb)})(?=\s+(?:is|are|and|or|plus|minus|times|divided|"
-                rf"the number of|more than|less than|at least|at most)\b|[),.;:?}}]|$)",
+                rf"the number of|more than|less than|at least|at most|where|whose|that\s+is|that\s+are)\b|[),.;:?}}]|$)",
                 re.IGNORECASE,
             )
             for match in verb_pattern.finditer(text, prefix.end(), search_end):
@@ -129,6 +129,8 @@ def _replace_counts(text, relationships):
             )
         field, subject = next(iter(meanings))
         output.append(f'whose {field} is {subject}')
+        if re.match(r"\s+whose\b", text[nearest_end:], re.IGNORECASE):
+            output.append(" and")
         cursor = nearest_end
     output.append(text[cursor:])
     return "".join(output)
@@ -296,14 +298,18 @@ def reader(declarations: str):
             return ""
         for (target, verb), (field, subject_kind) in relationships.items():
             loop = re.fullmatch(
-                rf"(?P<indent> *)For each (?P<item>{re.escape(target)}) (?:that )?(?P<subject>.+?) {re.escape(verb)}:",
+                rf"(?P<indent> *)For each (?P<item>{re.escape(target)}) (?:that )?(?P<subject>.+?) {re.escape(verb)}"
+                rf"(?P<filter> +(?:that +(?:is|are)|where|whose) .+)?:",
                 line, re.IGNORECASE,
             )
             if loop:
                 subject = loop["subject"].strip()
                 if subject.casefold() in {"the " + subject_kind, "a " + subject_kind, "an " + subject_kind}:
                     subject = subject[subject.find(" ") + 1:]
-                line = f'{loop["indent"]}For each {loop["item"]} whose {field} is {subject}:'
+                kept = loop["filter"] or ""
+                if kept.lstrip().casefold().startswith("whose "):
+                    kept = " and" + kept
+                line = f'{loop["indent"]}For each {loop["item"]} whose {field} is {subject}{kept}:'
                 break
 
         def replace_code(text):

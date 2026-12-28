@@ -1937,6 +1937,7 @@ class Proc:
     summary: object = field(default_factory=_marks.Summary)
     unknown_performs: list = field(default_factory=list)
     waits_itself: bool = False  # by a sentence of its own, not only through a verb it is given
+    unforeseen: bool = False
     sure_effects: dict = field(default_factory=dict)
     sure_unmocked_effects: dict = field(default_factory=dict)
     assumed_effects: dict = field(default_factory=dict)
@@ -4756,6 +4757,8 @@ class Compiler:
         self.flow.changed()
         if key[0] == "things":
             policy_syntax.record_membership_change(self, key[1])
+        elif key[0] == "mark":
+            policy_syntax.record_state_change(self, policy_syntax.adjective_place(key[1], key[2]))
 
     def record_callable_ref(self, ref):
         if ref is None:
@@ -5201,13 +5204,36 @@ class Compiler:
                 gens = self.tensor_dim_generations = {}
             gens[what[1]] = gens.get(what[1], 0) + 1
 
-    def forget_after_verb(self):
+    def forget_after_verb(self, proc=None, args=None):
+        """Forget what may no longer be so after a verb. A plain call keeps what is known of the top-level variables
+        that it leaves alone; after anything else, nothing top-level is known, here or after a call of this verb."""
+        changed = None if proc is None else self.variables_changed_by(proc, args)
+        if changed is None:
+            changed = self.globals.names
+            if self.verb is not None:
+                self.verb.unforeseen = True
         self.present = frozenset(
             k for k in self.present
-            if (k[0] == "var" and k[1] not in self.globals.names)
+            if (k[0] == "var" and k[1] not in changed)
             or (k[-1] == CHANCE and k[1][1] not in self.globals.names)
-            or (k[0] in ("is_kind", "variant", "some") and k[1][0] == "var" and k[1][1] not in self.globals.names)
+            or (k[0] in ("is_kind", "variant", "some") and k[1][0] == "var" and k[1][1] not in changed)
         )
+
+    def variables_changed_by(self, proc, args):
+        """The top-level variables that a call may change, or None when its own changes don't tell."""
+        asked = getattr(self, "undecided", None)
+        if (proc.body is None or proc.effects is None or proc.unforeseen or proc.may_be_rewritten
+                or proc.unit is not None and proc.unit.kind == "library"
+                or self.when_called_waits(proc, args)
+                or asked is not None and any(question.until is not None for question in asked.questions)):
+            return None
+        changed = set()
+        for key, _, _ in proc.effects.changes:
+            if key[0] == "var":
+                if key[1] is None:
+                    return None
+                changed.add(key[1].slot)
+        return changed
 
     @staticmethod
     def chance_key(key):
@@ -5284,7 +5310,7 @@ class Compiler:
             prop = K.props.elsewhere(name)
             unit, shared = (prop.unit, name) if prop is not None else (K.unit, kind)
             if not self.can_see(unit, shared):
-                message, hint = self.unseen(name if prop is not None else kind, unit, shared)
+                message, hint = self.unseen(name if prop is not None else K.word, unit, shared)
                 if prop is None:
                     message = f'The properties of {self.describe(kind)} come with the kind. ' + message
                 s.fail(message, tok, hint=hint, teach="shared")
@@ -5480,6 +5506,8 @@ class Compiler:
                 expr.integrity = "unverified"
                 expr.integrity_from = f"{K.word}'s {name}"
                 expr.field_deps = frozenset(((K.name, name),))
+        elif name == "name" and name not in K.props:
+            expr.field_deps = frozenset(((K.name, name),))
         elif name in K.props:
             prop = K.props[name]
             expr.target = ("prop", prop)
@@ -6314,6 +6342,8 @@ class Compiler:
                 new = self.read_as_match(s, expr)
             elif s.at_word("as") and self.type_after_as(s):
                 new = self.read_as(s, expr)
+                if new.sym is None and new.type != "real":
+                    new.sym = self.dependencies.made_of(new.type, "a value read as another type", expr)
             elif s.at_words("days", "after") or s.at_words("days", "before") or s.at_words("day", "after") or s.at_words("day", "before"):
                 sign = 1 if s.peek(1).is_word("after") else -1
                 s.next()
@@ -6566,7 +6596,7 @@ class Compiler:
                     out.integrity, out.integrity_from, prop_used.integrity, prop_used.integrity_from or f"{K.word}'s {fname}"
                 )
                 out.field_deps = out.field_deps | prop_used.field_deps
-            if fname in K.fields and not K.is_record and not is_verified_type(ftype):
+            if (fname in K.fields or fname == "name") and not K.is_record and not is_verified_type(ftype):
                 out.field_deps = out.field_deps | frozenset(((K.name, fname),))
 
     def need_orderable(self, s, expr, item):
@@ -6932,10 +6962,12 @@ class Compiler:
     def primary(self, s, dangling_ok=False, keep=False):
         """A value. A row of a table with one answer column is read as that answer, and keeps the row
         for "the <column> of", "'s", "Let" and "Set"."""
-        value = self.written_value(s, dangling_ok, keep)
-        if keep or s.peek().kind == "POS" or base(value.type) not in self.one_column:
-            return value
-        return self.column_value(value)
+        with self.flow.value() as read:
+            value = self.written_value(s, dangling_ok, keep)
+            if not (keep or s.peek().kind == "POS" or base(value.type) not in self.one_column):
+                value = self.column_value(value)
+        value.marks = value.marks | read.marks
+        return value
 
     def column_value(self, row):
         out = self.member_expr(row, self.one_column[base(row.type)])
@@ -7980,6 +8012,13 @@ class Compiler:
                 if name.lower() not in ("count", "list") and after[1:2] == ["of"] and after[0] in self.member_names:
                     built = f"{built.removesuffix(' of')} {after[0]} of"
                 s.fail(f'There is no "the {name} of". Write "{built} ...".', s.peek(), teach="unknown_property")
+            form = {"remainder": "7 divided by 2", "larger": "5 and 8", "smaller": "5 and 8",
+                    "square root": "9", "absolute value": "-3"}.get(name.lower())
+            if form:
+                s.fail(f'I can\'t read what follows "the {name} of".', s.toks[j + 1],
+                       hint=f'It is written like this: "the {name} of {form}".\n'
+                            "Put brackets round a part that has to be worked out first, such as (10 - 2).",
+                       teach="value_order")
             if len(words) == 1:
                 self.misspelt(s, s.toks[j - 1], single, "unknown_property")
             s.fail(
@@ -8122,6 +8161,8 @@ class Compiler:
             args[param.name] = value
 
         if owner is not None:
+            if self.flow.frame is not None:
+                owner.marks = owner.marks | self.flow.frame.marks
             take(by_prep["of"], owner)
         while s.peek().kind == "WORD" and s.peek().low in by_prep and by_prep[s.peek().low].name not in args:
             ptok = s.next()
@@ -9295,21 +9336,32 @@ class Compiler:
             for _ in range(4):
                 s.next()
             self.record_read_external(s.line)
-            pf = self.file_name(s).fn
+            path = self.file_name(s)
+            pf = path.fn
             from .libraries import system as system_lib
-            return Expr("text", lambda env, pf=pf, reader=system_lib.read_file_base64: reader(project_read(env, pf(env))))
+            return self.from_file(path, Expr("text", lambda env, pf=pf, reader=system_lib.read_file_base64:
+                                             reader(project_read(env, pf(env)))))
         for word in ("text", "lines"):
             if s.at_words(word, "of", "the", "file") and s.peek(4).kind != "END":
                 for _ in range(4):
                     s.next()
                 self.record_read_external(s.line)
-                pf = self.file_name(s).fn
+                path = self.file_name(s)
+                pf = path.fn
                 if word == "text":
-                    return Expr("text", lambda env: read_file(project_read(env, pf(env))))
+                    return self.from_file(path, Expr("text", lambda env: read_file(project_read(env, pf(env)))))
                 lines = Expr(LIST + "text", lambda env: split_lines(read_file(project_read(env, pf(env)))))
                 lines.one_at_a_time = lambda env: read_lines(project_read(env, pf(env)))
-                return lines
+                return self.from_file(path, lines)
         return None
+
+    def from_file(self, path, found):
+        """What a file holds comes from which file it is, what this program wrote, and anything else that wrote to it."""
+        found.sym = self.dependencies.made_of(found.type, "what a file holds is only known when it is read", path)
+        self.flow.read(dependencies.depends_on(dependencies.OUTSIDE, self.dependencies.unknown(
+            self.line, "what a file holds, which this check can't follow")))
+        self.flow.may_fail()
+        return found
 
     def letters_phrase(self, s):
         """'the first <number> letters of <text>', and the same with "last"."""
@@ -9510,6 +9562,7 @@ class Compiler:
                         idx = hf(env).find(nf(env))
                         return None if idx < 0 else Fraction(idx + 1)
                     out = Expr("number?", find_text)
+                    out.sym = self.dependencies.made_of("number?", "where a text stands in another", needle, hay)
                     self.propagate_privacy(out, needle, hay)
                     return out
                 if is_list(hay.type):
@@ -9525,6 +9578,7 @@ class Compiler:
                                 return Fraction(idx)
                         return None
                     out = Expr("number?", find_list)
+                    out.sym = self.dependencies.made_of("number?", "where an item stands in a list", needle, hay)
                     self.propagate_privacy(out, needle, hay)
                     return out
                 s.fail_span(f'"the position of ... in ..." needs text or a list, not {self.describe(hay.type)}.',
@@ -9768,10 +9822,7 @@ class Compiler:
             which = s.peek().low
             s.next()
             s.next()
-            try:
-                items = self.primary(s)
-            except EnglishError:
-                items = None
+            items = self.listed_value(s)
             if items is not None and is_list(items.type):
                 self.need(s, items)
                 return self.extreme(s, which, self.scalar_list(s, items))
@@ -9787,13 +9838,24 @@ class Compiler:
         if j > s.i and s.toks[j].is_word("of") and s.toks[j + 1].is_word("each"):
             prop_name = " ".join(t.low for t in s.toks[s.i:j])
             k = j + 2
-            while k < len(s.toks) - 1 and s.toks[k].kind == "WORD" and not s.toks[k].is_word("in"):
+            while k < len(s.toks) - 1 and s.toks[k].kind == "WORD" and not s.toks[k].is_word("in", "where", "whose", "that"):
                 k += 1
-            if k > j + 2 and s.toks[k].is_word("in"):
-                each_noun = " ".join(t.low for t in s.toks[j + 2:k])
-                each_tok = s.toks[j + 2]
-                s.i = k + 1
-                items = self.primary(s)
+            listed = k > j + 2 and s.toks[k].is_word("in")
+            s.i = j + 2
+            if listed or (s.toks[k].kind != "POS"
+                          and self.match_noun(s, offset=self.adjectives_ahead(s), singular_only=True)):
+                each_noun = None
+                if listed:
+                    each_noun = " ".join(t.low for t in s.toks[j + 2:k])
+                    each_tok = s.toks[j + 2]
+                    s.i = k + 1
+                    items = self.primary(s)
+                else:
+                    at = s.peek().col
+                    items = self.stamp(s, self.listed(self.collection(s, plural=False)), at)
+                    if s.at_word("in"):
+                        s.fail('To go through some of a list, filter the list itself, in brackets, as in '
+                               '"of each stall in (lots where ...)".', s.peek(), teach="list")
                 self.need(s, items)
                 if not is_list(items.type) or item_type(items.type) not in self.kinds:
                     s.fail_span(f'"of each ... in ..." needs a list of things, not {self.describe(items.type)}.',
@@ -9801,7 +9863,7 @@ class Compiler:
                 kind = item_type(items.type)
                 K = self.kinds[kind]
                 anc_words = {self.kinds[a].word for a in self.ancestors(kind) if a in self.kinds} | {"item", "thing"}
-                if each_noun not in anc_words:
+                if each_noun is not None and each_noun not in anc_words:
                     s.fail(f'Each item in {items.text} is {article(K.word)}, not "{each_noun}".', each_tok,
                            hint=f'Write: "the {prop_name} of each {K.word} in {items.text}".', teach="fit")
                 if K.is_record:
@@ -9933,6 +9995,18 @@ class Compiler:
         self.propagate_privacy(out, items)
         return self.described(out, which, items.sym)
 
+    def listed_value(self, s):
+        """The value after "the total of" and the like, or None if it is not one. What is wrong inside brackets or a
+        group is said as it is, unless a "for each" further on may give its names a meaning."""
+        from . import _each_value
+        clear = (s.peek().is_punct("(") or self.group_head(s)) and not _each_value._header(s, s.i)
+        try:
+            return self.primary(s)
+        except EnglishError:
+            if clear:
+                raise
+            return None
+
     def list_phrase(self, s, the):
         """'the first of <list>', 'the last of <list>', 'the total of <list>'. Told from
         'the first 3 letters of', 'the total worth of' and a property or worked-out value
@@ -9943,13 +10017,7 @@ class Compiler:
         start, mark, word = s.i, len(self.notes), s.peek()
         s.next()
         s.next()
-        grouped = self.group_head(s)
-        try:
-            items = self.primary(s)
-        except EnglishError:
-            if grouped:
-                raise
-            items = None
+        items = self.listed_value(s)
         if items is None or not is_list(items.type):
             s.i = start
             del self.notes[mark:]
@@ -10259,6 +10327,7 @@ class Compiler:
         out = Expr(opt(kind), fn)
         self.flow.read(dependencies.group_read(self, kind))
         self.propagate_privacy(out, name)
+        out.field_deps |= {(kind, "name")}
         return self.described(out, "find by name", kind, name.sym)
 
     def template(self, s, tok, encode_url=False):
@@ -10340,6 +10409,7 @@ class Compiler:
             return "".join(p if isinstance(p, str) else fmt(p[0](env), p[1]) for p in rt_parts)
         out = Expr("text", fn, literal=len(parts) == 1)
         self.propagate_privacy(out, *[p for p in parts if not isinstance(p, str)])
+        out.field_deps |= {(base(p.type), "name") for p in parts if not isinstance(p, str) and base(p.type) in self.kinds}
         if len(parts) > 1:
             sym_parts = []
             for p in parts:
@@ -10398,7 +10468,7 @@ class Compiler:
         """'grumpy dragons', 'treasures of Smaug', 'its treasures', 'Smaug's treasures'."""
         start = s.peek().col
         named, self.group_item_name = self.group_item_name, None
-        own_where = ("where",) if self.group_keeps_where else ()
+        trailing = ("where",) if self.group_keeps_where else ()
         self.group_keeps_where = True
         owner = None
         tok = s.peek()
@@ -10462,7 +10532,7 @@ class Compiler:
                         )
                         if self.in_thing_whose:
                             return coll
-                        return self.where_on_group(s, coll, start, ("whose", *own_where), value_start, one=not plural,
+                        return self.where_on_group(s, coll, start, ("whose", *trailing), value_start, one=not plural,
                                                    named=named)
                     s.fail_span(
                         'This needs a group of things here, such as "all dragons" or "Smaug\'s treasures".',
@@ -10637,7 +10707,7 @@ class Compiler:
                       for t in adjectives), *filter_syms),
         )
         meta = self.last_coll_meta
-        kept = self.where_on_group(s, coll, start, own_where, value_start, one=not plural, named=named)
+        kept = self.where_on_group(s, coll, start, trailing, value_start, one=not plural, named=named)
         self.last_coll_meta = meta if kept is coll else (*meta[:3], True)
         return kept
 
@@ -10879,7 +10949,7 @@ class Compiler:
         if s.peek(offset).is_word("no"):
             return "no", 1
         if (s.peek(offset).is_word("at") and s.peek(offset + 1).is_word("least")
-                and s.peek(offset + 2).is_word("one")):
+                and s.peek(offset + 2).text.lower() in ("one", "1")):
             return "some", 3
         return None, 0
 
@@ -10929,7 +10999,7 @@ class Compiler:
         return coll, getattr(self, "last_coll_meta", ((), None, (), False))
 
     def quantified_condition(self, s):
-        from ._quantified import parse_double_universal
+        from ._quantified import parse_double_universal, refuse_counted
         double = parse_double_universal(self, s)
         if double is not None:
             return double
@@ -11041,6 +11111,7 @@ class Compiler:
                         )
                     return out
 
+        refuse_counted(self, s)
         q, qlen = self._peek_quantifier(s, 0)
         if q is None:
             return None
@@ -11230,11 +11301,8 @@ class Compiler:
                     negated = True
                 self.need_text(s, path_expr, "check")
                 pf = path_expr.fn
-                if is_folder:
-                    fn = (lambda env, pf=pf, neg=negated: (not Path(pf(env)).is_dir()) if neg else Path(pf(env)).is_dir())
-                else:
-                    fn = (lambda env, pf=pf, neg=negated: (not Path(pf(env)).is_file()) if neg else Path(pf(env)).is_file())
-                return Expr("truth", fn)
+                there = Path.is_dir if is_folder else Path.is_file
+                return Expr("truth", lambda env, pf=pf, neg=negated, there=there: there(Path(project_look(env, pf(env)))) != neg)
             s.i = mark[0]
             del self.notes[mark[1]:]
         first_error = None
@@ -11255,19 +11323,8 @@ class Compiler:
                 raise first_error from None
             raise
 
-    def measure_fields(self):
-        """For each kind of record and each choice that carries values, the fields that hold measures."""
-        owners = [(K.name, K.fields) for K in self.kinds.values() if K.is_record]
-        owners += [(tag, fields) for cset in self.choice_sets.values() for tag, fields in cset.payloads.items()]
-        shown = {}
-        for owner, fields in owners:
-            for name, type_ in fields.items():
-                shown.setdefault((owner, name), set()).add(self.runtime_type(type_))
-        found = {}
-        for (owner, name), types in shown.items():
-            if len(types) == 1 and "\0measure:" in (type_ := types.pop()):
-                found.setdefault(owner, {})[name] = type_
-        return found
+    def field_types(self, fields):
+        return {name: self.runtime_type(type_) for name, type_ in fields.items()}
 
     def comparison(self, s):
         return self.comparison_rest(s, self.expr(s))
@@ -13718,6 +13775,12 @@ class Compiler:
 
     def is_measure_type(self, type_):
         return isinstance(type_, str) and type_.startswith("\0measure:")
+
+    def base_unit(self, type_):
+        dimensions = _dimensions.dimensions_for_type(type_)
+        units = {unit.plural for registry in self.measure_registries.values() for unit in registry.units.values()
+                 if unit.dimensions == dimensions and unit.scale == 1 and not unit.offset}
+        return min(units) if units else self.measure_label(type_)
 
     def measure_label(self, type_):
         dimensions = _dimensions.dimensions_for_type(type_)
@@ -19977,12 +20040,12 @@ class Compiler:
             return items
         return self.narrowed(s, items)
 
-    def filters(self, s, value, sum_from=None, named=None, one=False):
+    def filters(self, s, value, sum_from=None, named=None, one=False, where=True):
         while True:
             kind = self.kind_listed_in(value)
             if kind and self.that_is_ahead(s, kind):
                 value = self.filter_that(s, value, kind, one)
-            elif s.at_word("where") or (s.at_word("whose") and kind):
+            elif (where and s.at_word("where")) or (s.at_word("whose") and kind):
                 value = self.filter_where(s, value, sum_from, named)
             else:
                 return value
@@ -20032,7 +20095,8 @@ class Compiler:
     def where_on_group(self, s, coll, col, words=("where",), sum_from=None, one=False, named=None):
         if not s.at_word(*words) and not self.that_is_ahead(s, coll.kind):
             return coll
-        kept = self.filters(s, self.stamp(s, self.listed(coll), col), sum_from, named=named, one=one)
+        kept = self.filters(s, self.stamp(s, self.listed(coll), col), sum_from, named=named, one=one,
+                            where="where" in words)
         kf = kept.fn
         return Coll(
             coll.kind,
@@ -20046,6 +20110,7 @@ class Compiler:
             integrity=kept.integrity,
             integrity_from=kept.integrity_from,
             field_deps=kept.field_deps,
+            chosen=kept.chosen or (),
         )
 
     def keep_where(self, s, source_expr, cond, slot):
@@ -21620,7 +21685,8 @@ class Compiler:
         source = f'stored for each {K.word}, set with "Now"'
         mark = self.slot(name, self.unit)  # what Thing.marks holds: another file may have its own "name"
         adj = K.adjectives[name] = Adj(name, lambda world, thing: mark in thing.marks, source, stored=True,
-                                     unit=self.unit, line=s.line, mark=mark)
+                                     unit=self.unit, line=s.line, mark=mark,
+                                     field_deps=frozenset((policy_syntax.adjective_place(K.name, mark),)))
         self.propagate_adjective(K, name, adj)
         self.declare("adjective", name, s.line, (atok.col, len(atok.text)), lambda: adj.used, of=K.word)
         self.adjective_names.add(name)
@@ -22448,6 +22514,7 @@ class Compiler:
         if outside:
             self.apply_library_effects(s, "values", w.name, w)
             w.body = [self.outside_value(s, w)]
+            self.dependencies.by_library(w.summary, [each.name for each in w.params], s.line)
             return
         if asks:
             w.asks = True
@@ -22805,6 +22872,7 @@ class Compiler:
         keep_eff.field_deps = cond.field_deps
         keep_eff.line = line
         keep_eff.changes.append((("mark", K.name, adj.name, None), "set", line))
+        policy_syntax.record_state_change(self, policy_syntax.adjective_place(K.name, adj.mark), cond)
         self.dependencies.kept.add(("mark", K.name, adj.name))
         self.keeper_effects.append(keep_eff)
         self.kept_sym.append((keep_eff, cond.sym if part_slot is None else None, line))
@@ -23448,6 +23516,7 @@ class Compiler:
                 body = self.block(s.line.children, scope)
         finally:
             self.current_reaction_effects = saved_rx
+        self.dependencies.fails_when_set_off(self, effects, s.line)
         effects.watched = assessment_syntax.watched_properties(triggers)
         effects.sets_off = _sets_off.watched_by(self, triggers)
         assessment_syntax.check_reassessment_cycles(effects, triggers)
@@ -24137,7 +24206,8 @@ class Compiler:
                 self.rule_metadata_by_unit[unit] = metadata
         from ._structured import is_structured
         structured = is_structured(source)
-        if unit is self.main and (unit.folder / "project.english").is_file():
+        if unit is self.main and ((unit.folder / "project.english").is_file()
+                                  or unit.path is not None and (unit.folder / unit.path.name).is_symlink()):
             from ._project_inputs import configure
             configure(self, structured or "  Read from " in source)
         if not structured and self.project and self.project.glossary and self.structured is None:
@@ -24669,6 +24739,7 @@ class Compiler:
                 s.fail_span(f"A name is text, but {name.text} is {self.describe(name.type)}.", name.span,
                             hint='Put a name in quotes: called "Puff".', teach="fit")
             self.check_store_privacy(s, name, False, "text", f"{article(K.word)}'s name")
+            policy_syntax.record_state_change(self, (kind, "name"), name)
             name_fn = name.fn
             if name.literal:
                 display = name.fn(None)
@@ -24725,6 +24796,7 @@ class Compiler:
                     tok, hint="Only an adjective made with \"can be\" can be given to a new thing.", teach="new_thing",
                 )
             marks.append(adj.mark)
+            policy_syntax.record_state_change(self, policy_syntax.adjective_place(K.name, adj.mark))
             adj_names.append(adj.name)
             adj.used = True
         self.last_thing_adj_names = tuple(adj_names)
@@ -27300,6 +27372,7 @@ class Compiler:
             tf, prop_name, line_now = thing.fn, klife.prop_name, s.line
             adj.used = True
             self.affects("set", ("field", K.name, prop_name, self.owner_tag(thing)))
+            policy_syntax.record_state_change(self, (K.name, prop_name))
             self.record_atomic_mutation(kind=K.name)
 
             def step(env, tf=tf, prop_name=prop_name, disp=disp, klife=klife, kword=K.word, ln=line_now):
@@ -28691,9 +28764,18 @@ class Compiler:
                     dest = env.world.project.resolve_write(dest)
                 if env.world.may_write("write files"):
                     writer(dest, encoded)
-            b64_step.sym = SMutate("file", None, None, None, tuple(x for x in (value.sym, path.sym) if x is not None), s.line)
+            b64_step.sym = self.into_file(value, path, s.line)
             return self.changing(b64_step)
         return self.file_write(s, value, append=False)
+
+    def into_file(self, value, path, line):
+        """What a write to a file does: it changes what is outside the program. Which file it is can stop it, and the
+        text can't."""
+        self.flow.wrote(dependencies.OUTSIDE)
+        self.dependencies.may_not_go_through(self, path, line)
+        return dependencies.recorded(
+            SMutate("file", None, None, None, tuple(x for x in (value.sym, path.sym) if x is not None), line),
+            value, path)
 
     def file_write(self, s, value, append):
         """The rest of "Write ... to the file <text>." or "Add ... to the file <text>."."""
@@ -28717,7 +28799,7 @@ class Compiler:
                 path = env.world.project.resolve_write(path)
             if env.world.may_write("write files"):  # --test writes no files
                 write_file(path, text, append)
-        step.sym = SMutate("file", None, None, None, tuple(x for x in (value.sym, path.sym) if x is not None), s.line)
+        step.sym = self.into_file(value, path, s.line)
         return self.changing(step)  # an adjective may be worked out from a file
 
     def example(self, s):
@@ -29770,7 +29852,7 @@ class Compiler:
         self.note(
             f'"{proc.verb}" → ' + ", ".join(f"{name} = {value.text}" for name, value in args.items())
         )
-        self.forget_after_verb()
+        self.forget_after_verb(proc, args)
         if ret_mode == "set" and ret_target is not None:
             rt = ret_target
             while rt.target[0] in ("entry", "item"):
@@ -32329,6 +32411,7 @@ class Compiler:
                 violated["hit"] = True
 
         world = World(out=lambda _t: None, ask=fake_ask, model=fake_model, judge=fake_judge)
+        world.project, world.offline_from_caller = self.permissions, True
         world.proving_check = check_hook
         for name in self.libraries:
             world.libraries[name] = {}
@@ -32454,6 +32537,11 @@ def project_read(env, path):
     return env.world.project.resolve_read(path) if env.world.project else path
 
 
+def project_look(env, path):
+    """A path that a sentence only asks about, which a grant to read or to write its folder allows."""
+    return env.world.project.resolve_look(path) if env.world.project else path
+
+
 class Program:
     def _bind_project(self, world, cli_args):
         from ._history import resolved_slots
@@ -32492,7 +32580,12 @@ class Program:
         self.notes = notes
         self.compiler = compiler
         self.intents = compiler.intents
-        compiler.currencies.measures = compiler.measure_fields()
+        compiler.currencies.records = {K.name: compiler.field_types(K.fields)
+                                       for K in compiler.kinds.values() if K.is_record}
+        compiler.currencies.choices = {
+            name: {tag: compiler.field_types(fields) for tag, fields in cset.payloads.items()}
+            for name, cset in compiler.choice_sets.items()}
+        compiler.currencies.bases = {name: R.base_type for name, R in compiler.refinements.items()}
 
     def _prepare_revisions(self, world, ledger, listeners):
         if any(getattr(listener, "__self__", None) is not None for listener in listeners):
@@ -32750,7 +32843,8 @@ class Program:
         """Make ready to run strands (section 12)."""
         keeps_going = self.compiler.keeps_going
         world.strands = Strands(world, simulated, keeps_going)
-        world.strands.shared = self.compiler.strands_started or keeps_going
+        clock_acts = getattr(self.compiler, "sets_deadlines", False)
+        world.strands.shared = self.compiler.strands_started or keeps_going or clock_acts
 
     def sentences(self, world):
         """The program's own sentences, as the strand that carries them out."""

@@ -97,6 +97,7 @@ def init_policy_state(c):
     c.try_saw_opinion_stack = []
     c.opinion_globals = {}
     c.opinion_fields = ByKind(lambda asked, stored: c.is_subkind(asked, stored) or c.is_subkind(stored, asked))
+    c.self_reported_fields = c.opinion_fields.copy()
     c.no_opinion_establish_rules = ByKind(c.is_subkind)
     c.establish_checks = []
     c.unverified_establish_sources = {}
@@ -431,7 +432,8 @@ def _register_kind_lifecycle_state(c, s, K, spec, state_word):
         def make_test(st_val):
             return lambda world, thing, st_val=st_val: thing.fields.get(spec.prop_name) == st_val
         adj = Adj(low, make_test(low), f"{K.word} lifecycle state {state_word}", stored=True, local=True,
-                  unit=K.unit, line=s.line, mark=f"\0lstate:{low}", owner_kind=K.name)
+                  unit=K.unit, line=s.line, mark=f"\0lstate:{low}", owner_kind=K.name,
+                  field_deps=frozenset(((K.name, spec.prop_name),)))
         K.adjectives[low] = adj
         c.adjective_names.add(low)
 
@@ -1586,17 +1588,32 @@ def record_opinion_write(c, target_kind, key, expr, line_num=0):
             c.opinion_globals.setdefault(key, (src or "a model", line_num))
         elif target_kind == "field":
             c.opinion_fields.setdefault(key, (src or "a model", line_num))
+    elif target_kind == "field":
+        if getattr(expr, "integrity", None) == "self-reported":
+            c.self_reported_fields.setdefault(key, (expr.integrity_from or "a self-report", line_num))
+        elif lvl == "self-reported":
+            c.self_reported_fields.setdefault(key, (f"{pc_src or 'a self-report'} (line {pc_ln})", line_num))
+
+
+def adjective_place(kind, mark):
+    """Where a stored adjective is kept, as an opinion or a report about it is followed."""
+    return kind, f"*is {mark}"
 
 
 def record_membership_change(c, kind):
     """Which things of a kind there are is stored like a property of it, so that a count can carry an opinion."""
+    record_state_change(c, (kind, "*things"))
+
+
+def record_state_change(c, key, value=None):
+    """Something that is stored for a kind, though it is no property of it, is changed here."""
     if not c.line:
         return
-    key = (kind, "*things")
-    level, source, source_line = current_pc_integrity(c)
-    if level == "opinion":
-        record_opinion_write(c, "field", key, f"{source or 'a model'} (line {source_line})", c.line.number)
+    record_opinion_write(c, "field", key, value, c.line.number)
     globals_, roles, calls, fields = current_pc_integrity_deps(c)
+    if value is not None:
+        globals_, roles = globals_ | value.global_deps, roles | value.role_deps
+        calls, fields = calls | value.call_deps, fields | value.field_deps
     if globals_ or fields or calls:
         c.field_write_deps.append((key, globals_, fields, calls, c.line.number))
     owner = c.workout or c.verb
@@ -1922,7 +1939,8 @@ def check_integrity_graph(c, linting=False):
     opinion_globals = dict(c.opinion_globals)
     opinion_fields = c.opinion_fields.copy()
     unverified_globals = {}
-    self_reported_globals = ByKind(c.opinion_fields.related)
+    self_reported_globals = ByKind(c.opinion_fields.related, {
+        ("field", key): found for key, found in c.self_reported_fields.items()})
     all_callables_by_id = c.callables_by_id()
     all_callables = list(all_callables_by_id.values())
 
@@ -2329,6 +2347,11 @@ def check_integrity_graph(c, linting=False):
                                     caller.opinion_role_info[r] = info
                                     changed = True
         for fkey, gdeps, fdeps, cdeps, ln in getattr(c, "field_write_deps", ()):
+            if not self_reported_globals.has(("field", fkey)):
+                report = _find_self_reported(gdeps, fdeps, cdeps)
+                if report is not None:
+                    self_reported_globals[("field", fkey)] = (report, ln)
+                    changed = True
             if opinion_fields.has(fkey):
                 continue
             found = None

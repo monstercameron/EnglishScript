@@ -136,5 +136,78 @@ class AListIsPrivateForWhatDecidedIt(unittest.TestCase):
                 self.assertIn('private', str(refused.exception), change + use)
 
 
+PETS = '''A pet has a private weight (number) and an age (number).
+A card is a record with a private secret (number) and a face (number).
+A lobby has a count (number).
+There is a lobby called Front whose count is 0.
+There is a pet called Rex whose weight is 9 and whose age is 3.
+There is a pet called Tom whose weight is 5 and whose age is 4.
+Let low be a card whose secret is 1 and whose face is 3.
+Let high be a card whose secret is 5 and whose face is 4.
+'''
+HEAVY = "If Rex's weight is more than 5:\n  "
+PICK = 'Let picked be low.\n' + HEAVY + 'Set picked to high.\n'
+FACE = "Set Front's count to D's top's face.\n"
+DESK = 'A desk has a top (card).\nThere is a desk called D whose top is low.\n'
+PLACE = "To place a choice (card):\n  Set D's top to the choice.\n"
+SHELF = ('A shelf has a rows (map from number to list of numbers).\n'
+         'There is a shelf called S whose rows is an empty map from number to list of numbers.\n'
+         "Let row be a list of 3.\nSet the entry for 1 in S's rows to row.\n")
+
+
+class WhatAPrivateCheckPickedIsNotReadBack(unittest.TestCase):
+    def refused(self, bodies):
+        for body in bodies:
+            with self.assertRaisesRegex(EnglishError, 'private', msg=body):
+                compile_source(PETS + body)
+
+    def test_a_record_picked_under_a_private_check_cannot_go_into_an_ordinary_property(self):
+        swap = 'To swap:\n  If Rex\'s weight is more than 5:\n    Set held to high.\n'
+        self.refused((
+            DESK + PICK + "Set D's top to picked.\n" + FACE,
+            'A desk has a top (card).\n' + PICK + 'There is a desk called D whose top is picked.\n' + FACE,
+            DESK + PLACE + PICK + 'Place picked.\n' + FACE,
+            DESK + PLACE + "To relay a selection (card):\n  Place the selection.\n" + PICK + 'Relay picked.\n' + FACE,
+            DESK + 'Let held be low.\nTo place:\n  Set D\'s top to held.\n' + swap + 'Swap.\nPlace.\n' + FACE,
+            'A desk has a deck (list of cards).\nThere is a desk called D whose deck is an empty list of cards.\n'
+            'Let held be an empty list of cards.\n' + HEAVY + "Add high to held.\nSet D's deck to held.\n",
+        ))
+
+    def test_a_record_that_no_private_check_picked_still_goes_in(self):
+        for body in (PLACE + 'Place high.\n', 'Let held be low.\nTo place:\n  Set D\'s top to held.\nPlace.\n',
+                     PLACE + 'To relay a selection (card):\n  Place the selection.\nRelay high.\n'):
+            compile_source(PETS + DESK + body + FACE, prove=False)
+
+    def test_a_list_or_map_changed_under_a_private_check(self):
+        box = ('Let box be an empty map from number to list of numbers.\nLet row be a list of 3.\n'
+               'Set the entry for 1 in box to row.\n')
+        count = "For each inner in (the values of box):\n  Add the number of items in inner to Front's count.\n"
+        self.refused((
+            box + HEAVY + 'Add 4 to the entry for 1 in box.\n' + count,
+            box + HEAVY + 'Remove 3 from the entry for 1 in box.\n' + count,
+            SHELF + HEAVY + "Add 4 to the entry for 1 in S's rows.\n",
+            SHELF + "Add 4 to the entry for Rex's weight in S's rows.\n",
+            SHELF + "Remove 3 from the entry for Rex's weight in S's rows.\n",
+        ))
+
+    def test_each_of_a_list_changed_under_a_private_check(self):
+        box = 'Let box be a list of Rex and Tom.\n' + HEAVY + 'Add Tom to box.\n'
+        self.refused(box + f"Set Front's count to the {whole} of (the age of each pet in box){stand_in}.\n"
+                     for whole, stand_in in (('total', ''), ('average', ' or else 0'), ('largest', ' or else 0')))
+
+    def test_a_set_property_changed_under_a_private_check(self):
+        shelf = 'A shelf has a box (set of pets).\nThere is a shelf called S whose box is a set of Rex and Tom.\n'
+        self.refused(shelf + HEAVY + change + '\n' for change in
+                     ("Remove Rex from S's box.", "Add Tom to S's box.", "Set S's box to a set of Tom."))
+
+    def test_the_refusal_of_a_public_total_says_what_works(self):
+        box = 'Let box be a list of Rex and Tom.\n'
+        with self.assertRaises(EnglishError) as refused:
+            compile_source(PETS + box + "Set Front's count to the total of (the age of each pet in box).\n")
+        self.assertIn('all pets where', refused.exception.hint)
+        compile_source(PETS + "Set Front's count to the total of (the age of each pet in all pets where "
+                       "each pet's age is more than 1).\n", prove=False)
+
+
 if __name__ == '__main__':
     unittest.main()

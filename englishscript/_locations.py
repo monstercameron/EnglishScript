@@ -14,7 +14,7 @@ from ._residency import (
     _nested_kinds,
 )
 from .lexer import EnglishError
-from .runtime import Env, Pause, RecordValue
+from .runtime import ESMap, ESSet, Env, Pause, RecordValue, TaggedValue
 
 
 def _tokens(line):
@@ -614,6 +614,15 @@ def _check_crossing_binding(c, binding, from_place: str, to_place: str, line, st
             )
 
 
+def _check_sendable(c, bindings, from_place: str, to_place: str, line):
+    for binding in bindings:
+        unsendable = _unsendable(c, binding.type)
+        if unsendable is not None:
+            what, instead = unsendable
+            raise EnglishError(f'"{binding.name}" can\'t go between the {from_place} and the {to_place}, because '
+                               f"{what} can't be sent.", line, hint=instead, teach="place_values")
+
+
 def _make_crossing_adapter(c, crossing_id: str, direction: str, from_place: str, to_place: str,
                            bindings: list, line, entry_state=None):
     from .describe import _type_to_json_schema
@@ -643,28 +652,75 @@ def _make_crossing_adapter(c, crossing_id: str, direction: str, from_place: str,
     return TransferAdapter(f"{crossing_id}:{direction}", from_place, to_place, _freeze_schema(schema))
 
 
-def to_wire_value(compiler, value, type_key: str):
-    """Convert an EnglishScript runtime value to a strict JSON-compatible wire value."""
-    from .compiler import base, is_list, item_type
+def _plain_type(compiler, type_key: str):
+    from .compiler import base
 
-    if value is None:
-        return None
     plain = base(type_key)
     ref = compiler.refinements.get(plain) if compiler is not None else None
     while ref is not None:
-        plain = ref.base_type
+        plain = base(ref.base_type)
         ref = compiler.refinements.get(plain)
+    return plain
+
+
+def _payloads(compiler, plain: str):
+    choices = compiler.choice_sets.get(plain) if compiler is not None else None
+    return choices.payloads if choices is not None else {}
+
+
+def _unsendable(c, type_key: str, seen=frozenset()):
+    """What in a value of this type can't be sent to another place: (what it is, what to do), or None."""
+    from .compiler import article, is_list, is_map, is_set, is_verb_type, item_type, set_item_type
+
+    plain = _plain_type(c, type_key)
+    if is_map(plain):
+        return "a map", "Send its entries as a list of records."
+    if is_verb_type(plain):
+        return "a verb", "Send the values it works on, and use the verb there."
+    if is_list(plain) or is_set(plain):
+        return _unsendable(c, item_type(plain) if is_list(plain) else set_item_type(plain), seen)
+    if plain in seen:
+        return None
+    inner = [type_ for fields in _payloads(c, plain).values() for type_ in fields.values()]
+    kind = c.kinds.get(plain)
+    if kind is not None:
+        if not kind.is_record:
+            return article(kind.word), "A thing stays where it is kept. Send the properties that are needed there."
+        inner = kind.fields.values()
+    return next(filter(None, (_unsendable(c, type_, seen | {plain}) for type_ in inner)), None)
+
+
+def to_wire_value(compiler, value, type_key: str):
+    """Convert an EnglishScript runtime value to a strict JSON-compatible wire value."""
+    from .compiler import is_list, is_map, is_set, item_type, map_types, set_item_type
+
+    if value is None:
+        return None
+    plain = _plain_type(compiler, type_key)
+    payloads = _payloads(compiler, plain)
     if isinstance(value, Fraction):
+        exact = f"{value.numerator}/{value.denominator}"
         if value.denominator == 1:
-            return int(value.numerator)
-        as_float = float(value)
-        if Fraction(str(as_float)) != value:
-            raise ValueError("Non-terminating rational cannot be encoded losslessly in JSON.")
-        return as_float
-    if isinstance(value, bool):
+            return value.numerator if abs(value.numerator) < 2 ** 53 else exact
+        try:
+            near = float(value)
+        except OverflowError:
+            return exact
+        return near if "e" not in str(near) and Fraction(str(near)) == value else exact
+    if isinstance(value, (bool, float)):
         return value
+    if isinstance(value, TaggedValue) or (payloads and isinstance(value, str)):
+        fields = value.fields if isinstance(value, TaggedValue) else ()
+        types = payloads.get(str(value).casefold(), {})
+        return {"variant": str(value)} | {name: to_wire_value(compiler, item, types[name]) for name, item in fields}
     if isinstance(value, str):
         return value
+    if is_set(plain):
+        return [to_wire_value(compiler, item, set_item_type(plain)) for item in value]
+    if is_map(plain):
+        key_type, value_type = map_types(plain)
+        return [[to_wire_value(compiler, key, key_type), to_wire_value(compiler, item, value_type)]
+                for key, item in value.pairs]
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, RecordValue):
@@ -682,15 +738,11 @@ def to_wire_value(compiler, value, type_key: str):
 
 def from_wire_value(compiler, value, type_key: str):
     """Convert a validated JSON wire value back to an EnglishScript runtime value."""
-    from .compiler import base, is_list, item_type
+    from .compiler import is_list, is_map, is_set, item_type, map_types, set_item_type
 
     if value is None:
         return None
-    plain = base(type_key)
-    ref = compiler.refinements.get(plain) if compiler is not None else None
-    while ref is not None:
-        plain = ref.base_type
-        ref = compiler.refinements.get(plain)
+    plain = _plain_type(compiler, type_key)
     if plain in ("number", "money", "percent", "time") or (
         compiler is not None and (compiler.is_currency(plain) or compiler.is_measure_type(plain))
     ):
@@ -710,6 +762,18 @@ def from_wire_value(compiler, value, type_key: str):
     if is_list(plain):
         inner = item_type(plain)
         return tuple(from_wire_value(compiler, item, inner) for item in value)
+    if is_set(plain):
+        return ESSet([from_wire_value(compiler, item, set_item_type(plain)) for item in value])
+    if is_map(plain):
+        key_type, value_type = map_types(plain)
+        return ESMap([(from_wire_value(compiler, key, key_type), from_wire_value(compiler, item, value_type))
+                      for key, item in value])
+    if isinstance(value, dict) and _payloads(compiler, plain):
+        types = compiler.choice_sets[plain].payloads.get(value["variant"].casefold(), {})
+        if not types:
+            return value["variant"]
+        return TaggedValue(value["variant"], tuple(
+            (name, from_wire_value(compiler, value.get(name), type_)) for name, type_ in types.items()))
     return value
 
 
@@ -778,14 +842,15 @@ def exit_try(world):
 def _next_idempotency_key(world, crossing_id: str, explicit_key: str | None) -> str:
     if explicit_key is not None:
         return f"{crossing_id}:{explicit_key}"
+    run = getattr(world.places, "run_id", "")
     stack = _try_stack_for(world)
     if stack:
         try_id, seq = stack[-1]
         seq += 1
         stack[-1][1] = seq
-        return f"try:{try_id}:{crossing_id}:{seq}"
+        return f"{run}try:{try_id}:{crossing_id}:{seq}"
     world.location_try_seq = getattr(world, "location_try_seq", 0) + 1
-    return f"call:{world.location_try_seq}:{crossing_id}"
+    return f"{run}call:{world.location_try_seq}:{crossing_id}"
 
 
 class SimulatedPlaces:
@@ -1075,6 +1140,7 @@ def _compile_on_block(c, s):
     frame.reply_adapter = _make_crossing_adapter(
         c, crossing_id, "reply", place, from_place, output_bindings, s.line
     )
+    _check_sendable(c, input_bindings + output_bindings, from_place, place, s.line)
     c.location_crossings.append(frame)
 
     key_fn = key_expr.fn if key_expr is not None else None
@@ -1256,6 +1322,7 @@ def _compile_cross_stmt(c, s):
     frame.reply_adapter = _make_crossing_adapter(
         c, crossing_id, "reply", place, from_place, recv_bindings, s.line
     )
+    _check_sendable(c, [*send_bindings, *recv_bindings], from_place, place, s.line)
     c.location_crossings.append(frame)
     key_fn = key_expr.fn if key_expr is not None else None
 

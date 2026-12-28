@@ -444,7 +444,7 @@ def statement(compiler, s):
                     s.fail_span('An obligation party or subject must be a thing.', value.span, teach='fit')
                 if value.protected:
                     s.fail_span('An obligation cannot expose a protected value.', value.span, teach='privacy')
-        compiler.timed = True
+        compiler.timed = compiler.sets_deadlines = True
         def step(env):
             world = env.world
             clock = world.strands.now() if world.strands is not None else 0
