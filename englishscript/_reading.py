@@ -5,12 +5,14 @@ import sys
 from pathlib import Path
 
 from ._diagnosis import revision
+from ._languages.base import LanguageSourceMap
 from ._observer import Observer, declaration, declared_binding, declared_role, observe, place
 from .compiler import KEYWORDS, pluralize, reserved_meaning
 
 FORMAT = "englishscript-reading"
 VERSION = 1
 MOST_ALTERNATIVES = 3
+REFUSED_WHOLE = "The whole program was refused, so none of its sentences was read"
 VAGUE = {"sentence_form", "value_needed", "value_order"}
 ARTICLES = {"the", "a", "an", "all"}
 
@@ -75,6 +77,7 @@ class Phrases:
         elif node.literal and node.error is None:
             self.add("literal", node.start, node.end, node.type)
         elif node.kind == "value" and node.error is None and node.children \
+                and (node.children[0].start, node.children[-1].end) != (node.start, node.end) \
                 and self.line.text[node.start:node.start + 1] in ('"', "\u201c"):
             self.add("text", node.start, node.end, node.type)
         inner = [child for child in node.children]
@@ -109,17 +112,24 @@ class Phrases:
                          declared_role(self.compiler, role.callee, role.param),
                          role=role.param.name)
 
-    def leftovers(self):
-        """The words no reader explained: the sentence's own grammar words, and the names it declares."""
+    def leftovers(self, lookups):
+        """The words no reader explained: the names the sentence declares, the names it looked up on
+        the way, and its own grammar words."""
         for what, name, of, line, col, width, more in self.compiler.defined:
             if line is self.line and col is not None and what != "reaction":
                 declared = declared_here(self.compiler, what, name, of, line, col, width, more)
                 self.add("declares", col, col + width, more["type"], declared)
-        taken = [(entry["start"], entry["end"]) for entry in self.found]
+        def taken(start, end):
+            return any(entry["start"] < end and start < entry["end"] for entry in self.found)
+
+        for (start, end), found in sorted(lookups.items(), key=lambda item: item[0][0] - item[0][1]):
+            if not taken(start, end):
+                declared = declaration(self.compiler, found)
+                self.add(found[0], start, end, declared and declared["type"], declared)
         for tok in self.line.tokens:
-            if tok.kind != "WORD" or any(a <= tok.col < b for a, b in taken):
-                continue
-            self.add("grammar" if tok.low in KEYWORDS else "not explained", tok.col, tok.end)
+            if tok.kind == "WORD" and not taken(tok.col, tok.end):
+                known = tok.low not in KEYWORDS and self.compiler.defined_word(tok.low)
+                self.add("not explained" if known else "grammar", tok.col, tok.end)
 
     def in_order(self):
         return sorted(self.found, key=lambda entry: (entry["start"], -entry["end"]))
@@ -159,7 +169,7 @@ def _refusal(compiler, line, attempt, error):
             found["expected"] = unit_of(attempt.misfit["expected"])
             found["supplied"] = unit_of(attempt.misfit["supplied"])
         found["blocked"] = [{**(written(line, tok.col, tok.end) or {"text": tok.text}),
-                             "why": f'"{tok.text}" {reserved_meaning(tok.low)}'
+                             "why": f'"{tok.text}" has a meaning already: {reserved_meaning(tok.low)}'
                              if tok.kind == "WORD" else f'"{tok.text}" is not a word'} for tok in attempt.blocked]
         found["candidates"] = [declared_binding(compiler, binding) for binding in attempt.candidates]
         if attempt.usage is not None:
@@ -169,14 +179,15 @@ def _refusal(compiler, line, attempt, error):
 
 def _alternatives(compiler, line, reading):
     """The other readings the compiler really tried, the one that got furthest first."""
-    seen = {reading.error.message} if reading.error is not None else set()
+    seen = {(None, reading.error.message)} if reading.error is not None else set()
+    seen |= {(attempt.usage, attempt.error.message) for attempt in reading.attempts if attempt.error is reading.error}
     tried = []
     for attempt in reading.attempts:
-        if attempt.error is reading.error or attempt.error.message in seen:
+        if attempt.error is reading.error or (attempt.usage, attempt.error.message) in seen:
             continue
         if attempt.usage is None and reading.error is None:
             continue
-        seen.add(attempt.error.message)
+        seen.add((attempt.usage, attempt.error.message))
         tried.append(attempt)
     tried.sort(key=lambda attempt: (-(attempt.error.col or 0), attempt.error.key in VAGUE, attempt.usage is None))
     shown = []
@@ -199,6 +210,9 @@ def lines_of(line):
     """The lines of the text, as written, that a sentence stands on."""
     if line.source_map is None:
         return set(range(int(line.number), max(int(line.number), line.end_number or 0) + 1))
+    if isinstance(line.source_map, LanguageSourceMap):
+        origins = (line.original_at(tok.col) for tok in line.tokens if tok.kind != "END")
+        return {origin.line for origin in origins if origin is not None}
     places = (place(line, tok.col, max(1, tok.end - tok.col)) for tok in line.tokens if tok.kind != "END")
     return {at[0] for at in places if at is not None}
 
@@ -219,13 +233,18 @@ def read_line(compiler, reading):
     for node in nodes:
         phrases.walk(node)
     if reading.error is None:
-        phrases.leftovers()
+        phrases.leftovers(reading.lookups)
+    roles = _role_rows(compiler, line, nodes)
+    for role in roles:
+        if not any(entry["end"] == role["end"] and entry["start"] >= role["start"] and entry["type"] == role["supplied"]
+                   for entry in phrases.found):
+            phrases.add("value", role["start"], role["end"], role["supplied"])
     found = phrases.in_order()
     if reading.error is not None and reading.error.col is not None:
         found = [entry for entry in found if entry["start"] < reading.error.col + max(1, reading.error.width)]
-    roles = _role_rows(compiler, line, nodes)
     for role in roles:
-        ends = [entry for entry in found if entry["end"] == role["end"] and entry["start"] >= role["start"]]
+        ends = [entry for entry in found if entry["end"] == role["end"] and entry["start"] >= role["start"]
+                and entry["type"] == role["supplied"]]
         if ends:
             ends[0]["role"] = role["role"]
     return {"status": "read" if reading.error is None else "refused", "phrases": _strip(found),
@@ -299,8 +318,9 @@ def read_at(source, line, column=None, folder=None, name=None, read=None, until=
             and (reading.entered or reading.nodes)]
     if not mine:
         own = next((p for p in problems if p.kind == "error" and p.file is None and p.line == line), None)
-        around = next((first for first in problems for lines in [compiler.lint.unchecked.get(id(first))]
-                       if lines is not None and lines[0] <= line <= lines[1]), None) if compiler.lint else None
+        later = [problem for problem, _ in compiler.lint.left_out] if compiler.lint is not None else []
+        around = next((first for first in [*problems, *later] for lines in [compiler.lint.unchecked.get(id(first))]
+                       if lines is not None and lines[0] <= line <= lines[1]), None)
         if own is not None:
             result.update(status="refused", refusal={
                 "message": own.message, "hint": own.hint, "code": own.code, "rule": own.rule,
@@ -311,7 +331,8 @@ def read_at(source, line, column=None, folder=None, name=None, read=None, until=
         elif around is not None:
             result["reason"] = f"The sentence on line {around.line} was refused, so its block was not read: {around.message}"
         elif not isinstance(stopped, str) and stopped is not None:
-            result["reason"] = f"The reading stopped before this line: {stopped.message}"
+            result["reason"] = (f"{REFUSED_WHOLE}: {stopped.message}" if not observer.order else
+                                f"The reading stopped before this line: {stopped.message}")
         else:
             result["reason"] = "No sentence reader reported on this line."
         return result
@@ -326,6 +347,11 @@ def read_at(source, line, column=None, folder=None, name=None, read=None, until=
         result["phrases"] = sorted(kept, key=lambda entry: entry["column"])
         result["roles"] = [role for part in parts for role in part["roles"]]
     result["blocks"] = _blocks(mine[0], observer)
+    if result["refusal"] is not None and compiler.lint is not None:
+        result["refusal"]["may_come_from"] = [
+            {"line": cause.line, "message": cause.message, "certainty": "likely" if sure else "tentative"}
+            for problem, causes in compiler.lint.left_out if problem.line == line and problem.file is None
+            for cause, how, sure, _ in causes if how != "same line"]
     if column is not None:
         inside = [(entry["width"], index) for index, entry in enumerate(result["phrases"])
                   if entry["line"] == line and entry["column"] <= column < entry["column"] + entry["width"]]
@@ -333,7 +359,7 @@ def read_at(source, line, column=None, folder=None, name=None, read=None, until=
     return result
 
 
-SAYS = {"verb": "calls", "literal": "is a value", "name": "is", "pronoun": "refers to", "property": "is",
+SAYS = {"verb": "calls", "literal": "is a value", "value": "is a value", "kind of problem": "names a kind of problem", "name": "is", "pronoun": "refers to", "property": "is",
         "worked-out value": "is worked out by", "result": "refers to this call", "kind": "names the kind",
         "adjective": "asks whether it is", "type": "names a type", "declares": "is declared here"}
 
@@ -379,6 +405,8 @@ def describe(result):
             lines.append(f"  expected {refusal['expected']}, supplied {refusal['supplied']}")
         lines += [f"  {item['why']}" for item in refusal["blocked"]]
         lines += [f"  could mean the {item['name']} ({_where(item)})" for item in refusal["candidates"]]
+        lines += [f"  {'This comes' if item['certainty'] == 'likely' else 'This may come'} from line {item['line']}: "
+                  f"{item['message']}" for item in refusal.get("may_come_from", ())]
     others = result["alternatives"]
     for item in others["shown"]:
         lines.append(f"Also tried {item['reading']}: {item['reason']}")

@@ -43,6 +43,20 @@ Programs written in Spanish, questions to a model, judges, the page and tensors 
 Native build error: The native build doesn't support asking a model on line 3 yet.
 ```
 
+## Checking before a build
+
+```bash
+python -m englishscript targets program.english --for interpreter,c11,llvm,web,static
+```
+
+This says which targets the source fits, and names each sentence that stops one, with the sentence that uses its chapter. It uses the same translation as the builds, and builds, runs and downloads nothing. It exits with 1 if a target is blocked, and `--json` gives the same report as data.
+
+- A missing C compiler is reported separately from a sentence that a target can't take.
+- A target without a check, such as `wasm`, is `unknown`.
+- With `--target TRIPLE` it still checks only the source. It never says that a program ran on that machine.
+- After a blocked sentence it sets that sentence and what depends on it aside and looks further. It says when others may still be hidden.
+- What a page shows is known only by running the program, so the build still checks it for private and hidden text.
+
 ## Building for another system
 
 With `ziglang`, no other tools are needed:

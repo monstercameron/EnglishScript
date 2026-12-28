@@ -2,6 +2,8 @@
 
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from itertools import count
+from operator import attrgetter
 
 from .lexer import EnglishError
 
@@ -36,7 +38,10 @@ IMAGINED = Marks(imagined=True)
 class Summary:
     """What the body of a verb, worked-out value or definition reads, for those who use it."""
 
+    numbers = count(1)
+
     def __init__(self):
+        self.number = next(self.numbers)
         self.marks = CLEAN
         self.opinion = frozenset()
         self.stands_for = []
@@ -85,7 +90,8 @@ def comes_from_imagined(marks, known):
 
 def imagined_cause(marks):
     """The imagined value that decided when a sentence is done or whether it fails, and which sentence, if one did."""
-    seen, waiting = set(), sorted(marks.via, key=id)
+    as_compiled = attrgetter("number")
+    seen, waiting = set(), sorted(marks.via, key=as_compiled)
     while waiting:
         summary = waiting.pop(0)
         if summary in seen:
@@ -96,7 +102,7 @@ def imagined_cause(marks):
             text = next((text for read, text in values if settled(read).imagined), None)
             if text is not None:
                 return f"{text} decides {what}"
-        waiting.extend(summary.marks.via)
+        waiting.extend(sorted(summary.marks.via, key=as_compiled))
     return None
 
 
@@ -125,6 +131,10 @@ class MarkedValue:
         self.marks = self.marks | IMAGINED if value else replace(self.marks, imagined=False, via=frozenset())
 
 
+def _without(marks, places):
+    return replace(marks, deps=marks.deps - places) if marks.deps & places else marks
+
+
 class Frame:
     """What one sentence, block or expression has read, changed and left."""
 
@@ -138,6 +148,8 @@ class Frame:
         self.confirmed = False
         self.line = None
         self.origin = {}
+        self.hooked = False
+        self.superseded = frozenset()
 
     def read(self, marks):
         if marks.deps and self.line is not None:
@@ -174,6 +186,9 @@ class MarkFlow:
         if self.frames:
             self.frames[-1].writes.add(place)
 
+    def within_a_recorded_body(self):
+        return any(frame.hooked for frame in self.frames)
+
     def condition(self):
         """Why the sentence being compiled runs at all, without what it reads itself."""
         return next((frame.pc for frame in reversed(self.frames) if frame.line is not None), CLEAN)
@@ -184,8 +199,8 @@ class MarkFlow:
 
     @contextmanager
     def under(self, marks):
-        """Compile a block that happens at all only because of `marks`."""
-        self.open(self.here | marks)
+        """Compile a block that happens at all only because of `marks`, which say why it runs."""
+        self.open(self.here | marks).hooked = True
         try:
             yield
         finally:
@@ -221,6 +236,9 @@ class MarkFlow:
             block.writes |= sentence.writes
         if leaves is not None:
             left = sentence.left | (sentence.pc if leaves else CLEAN)
+            if sentence.superseded:
+                block.left = _without(block.left, sentence.superseded)
+                block.marks = _without(block.marks, sentence.superseded)
             block.left = block.left | left
             block.read(left)
 
@@ -287,13 +305,14 @@ class MarkFlow:
                 if not any(problem.line == line.number for problem in lint.problems):
                     lint.add(error, "error")
 
-    def reaches_real_state(self, marks, line, does="changes real state"):
+    def reaches_real_state(self, marks, line, does="changes real state", value=None):
         """Refuse imagined information at a sentence that changes real state, now or once every body is compiled.
-        `does` says what else the sentence does in the real world, such as waiting."""
+        `does` says what else the sentence does in the real world, such as waiting, and `value` which one it is."""
         if not marks.may_be_imagined:
             return
+        named = f" ({value})" if value else ""
         error = EnglishError(
-            f"This sentence {does} because of an imagined value. Adapt it to reality first.",
+            f"This sentence {does} because of an imagined value{named}. Adapt it to reality first.",
             line, line.indent, max(1, len(line.text.strip())), teach="evidence",
         )
         if marks.imagined:

@@ -389,6 +389,7 @@ class World:
         self.supervisors = {}
         self.model_tainted = False
         self.in_test_mode = bool(testing)
+        self.offline_from_caller = False
         self.today_override = None
         self.assumptions = {}
         self.formal_assumptions = []
@@ -574,6 +575,10 @@ class World:
         self.pending_swaps.clear()
         from .native.jit import reconcile_world_jit
         reconcile_world_jit(self)
+
+    @property
+    def offline(self):
+        return self.testing is not None or self.in_test_mode or self.offline_from_caller
 
     def current_auth_date(self):
         if self.in_test_mode or (self.strands is not None and self.strands.simulated):
@@ -1117,6 +1122,8 @@ class World:
                     if reaction.becomes in (None, now) and reaction.watches() == key:
                         due.append((thing.serial, order, thing, reaction))
         due.sort(key=lambda entry: (entry[0], entry[1]))
+        if due and self.trace is not None and hasattr(self.trace, "queued"):
+            self.trace.queued([(thing, reaction) for _, _, thing, reaction in due])
         from ._live_upgrades import turn_pin_scope
         with turn_pin_scope(self):
             for _, _, thing, reaction in due:

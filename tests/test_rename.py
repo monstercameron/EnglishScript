@@ -346,10 +346,13 @@ class AnyAlphabet(unittest.TestCase):
 
     def test_refusals_know_the_letters_too(self):
         for old, new in (("Fáfnir", "été"), ("Fáfnir", "ÜBER"), ("Fáfnir", "naïve the"), ("Fáfnir", "a-b"),
-                         ("Fafnir", "Sköll"), ("uber", "mehr"), ("über", "Überzahl"), ("drağon", "größe wurm")):
+                         ("Fafnir", "Sköll"), ("uber", "mehr"), ("über", "Überzahl")):
             with self.subTest(old=old, new=new):
                 with self.assertRaises(RenameRefused):
                     rename(self.SAGA, old, new)
+        result = self.renamed("drağon", "größe wurm")
+        self.assertIn("A größe wurm has a länge (number).", result)
+        self.assertNotIn("drağon", result)
 
 
 class TheCompilersTable(unittest.TestCase):
@@ -472,9 +475,31 @@ class Refusals(unittest.TestCase):
         source = (EXAMPLES / "almanac.english").read_text(encoding="utf-8")
         self.refused(source, "year", "weekday", folder=EXAMPLES)
 
-    def test_a_kind_is_named_with_one_word(self):
-        self.refused(WORLD, "dragon", "great wyrm")
+    def test_a_name_of_one_word_can_become_a_name_of_several(self):
+        result = rename(WORLD, "dragon", "great wyrm")
+        self.assertIn("A great wyrm has an age (number).", result)
+        self.assertIn("To greet a great wyrm:", result)
+        self.assertIn('Say "There are {the number of great wyrms} dragons, {the number of ancient great wyrms}', result)
+        self.assertEqual(said(result), said(WORLD))
+        result = rename(WORLD, "greet", "warmly welcome")
+        self.assertIn("To warmly welcome a dragon:", result)
+        self.assertIn("Warmly welcome Smaug.", result)
+        self.assertEqual(said(result), said(WORLD))
         self.refused(WORLD, "greet", "say hello")
+
+    def test_a_new_name_that_would_read_two_ways_is_refused(self):
+        source = ("Let warmly be 3.\nTo wave a count (number):\n  Say count.\n"
+                  "To hail:\n  Say \"hail\".\nWave warmly.\nHail.\n")
+        self.assertIn("two ways", self.refused(source, "hail", "wave warmly"))
+        self.assertEqual(said(rename(source, "hail", "warmly wave")), said(source))
+
+    def test_the_plural_of_a_unit_follows_the_rule_for_kinds(self):
+        source = ("A unit is a unit of length.\nAn inch is 3 units.\nLet width be 2 inches.\n"
+                  "Say width in units.\n")
+        self.assertEqual(said(source), ["6"])
+        result = rename(source, "inch", "century")
+        self.assertIn("A century is 3 units.\nLet width be 2 centuries.", result)
+        self.assertEqual(said(result), said(source))
 
     def test_a_thing_found_by_its_name_in_quotes(self):
         source = WORLD + 'Let the found be the dragon called "smaug".\nSay the found.\n'

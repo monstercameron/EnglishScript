@@ -20,12 +20,13 @@ TEMPLATES = (
     "While 7 is 7", "Repeat 7 times", "Stop", "Stop repeating", "Skip this round", "End the program",
     "For example, 7 is 7", "The answer is 7", "There is a new {kind}", "To gadget",
     "To work out the gadget (number)", "To work out the gadget (number) of a {kind}", "A gadget has a size (number)",
-    "When {thing} changes", "Use the page library", "Multiply the {variable} by 7", "Divide the {variable} by 7",
+    "Now {thing} is {adjective}", "When {thing} changes", "Use the page library", "Multiply the {variable} by 7", "Divide the {variable} by 7",
     'Ask "a" and let the gadget (number) be the reply', "Remove {thing}", 'Fail because "a"', "Try",
     'Write 7 to the file "a"', 'Set the {variable} to "a"',
 )
 EXTENSIONS = (" of 7", " of {thing}", "'s {property}", ' of "a"')
-ENDINGS = (" of 7", ' of "a"', " of {thing}", " 7", ' "a"', " {thing}", " of {list}", "'s {property}", " is 7")
+ENDINGS = (" of 7", ' of "a"', " of {thing}", " 7", ' "a"', " {thing}", " of {list}", "'s {property}", " is 7",
+           " is {adjective}")
 OPENING = (lexer._BLOCK_OPENER_SINGLE | {first for first, _ in lexer._BLOCK_OPENER_PAIR}
            | {"there", "a", "an", "at", "when", "keep", "either", "consider", "on", "inside", "option", "do",
               "continuously", "look", "each", "adapt", "imagine"})
@@ -35,13 +36,15 @@ VOCABULARY = tuple(sorted(word for word in set(KEYWORDS) | set(BASE_TYPES) | set
                           | set(ROLE_WORDS) | set(VERB_LINKS) if word.isalpha()))
 MARKS = (",", "(", "+", "-", "*", "/", ")", ":")
 MAX_DEPTH = 8
-ROOT_TRIALS = 120
+ROOT_TRIALS = 60
+LATE_TRIALS = 24
 CHILDREN = 24
 EAGER = 6
 SKIPS = 20
 TRIALS = 4000
-FORK_FROM = 0.006
+FORK_FROM = 0.03
 _STRAIGHT = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
+_NAMED_AS = re.compile(r"\b(called |^Let the |^Let a |^Let an )[^\W\d_][\w-]*(?: [A-Z][\w-]*)*")
 _QUOTED = re.compile(r'"([A-Za-z]+)"')
 _PIECE = re.compile(r"\"(?:[^\"]|\"\")*\"|'s\b|[^\W\d_][\w-]*|[$€£]?\d[\d.,]*%?|\S")
 
@@ -243,15 +246,35 @@ class _Search:
             names.extend(outcome["names"])
         named.discard(PROBE)
         named.difference_update(prefix.lower().split())
+        reaches = reaches or self.begins_a_name(prefix, names)
         self.nodes[prefix] = {"words": words, "marks": marks, "named": named, "names": names, "reaches": reaches}
         return self.nodes[prefix]
+
+    @staticmethod
+    def begins_a_name(prefix, names):
+        """Do the last words begin a name of several words, or the whole of `prefix` a verb?"""
+        written = prefix.lower().split()
+        for entry in names:
+            words = entry["name"].lower().split()
+            if entry["what"] == "verb":
+                if written and words[:len(written)] == written and len(words) >= len(written):
+                    return True
+            elif any(written[-k:] == words[:k] for k in range(1, len(words))):
+                return True
+        return False
 
     def phrases(self, prefix, names):
         written = [word.lower() for word in re.findall(r"[^\W\d_][\w-]*", prefix)]
         found = {}
         for entry in names:
             what = entry["what"]
-            if what == "reaction" or (what == "verb" and prefix):
+            if what == "reaction":
+                continue
+            if what == "verb" and prefix:
+                words = entry["name"].split()
+                if [word.lower() for word in words[:len(written)]] == written and words[len(written):]:
+                    rest = " ".join(words[len(written):])
+                    found.setdefault(rest.lower(), (rest, what, None, entry))
                 continue
             forms = [(entry["name"], what, entry["type"])]
             if what == "kind":
@@ -272,6 +295,8 @@ class _Search:
             found.sort(key=lambda item: "property" not in item[1])
         elif last == "of":
             found.sort(key=lambda item: item[1] != "thing")
+        elif last in ("is", "not"):
+            found.sort(key=lambda item: item[1] not in ("adjective", "choice"))
         return found
 
     def of_name(self, prefix, item):
@@ -346,7 +371,7 @@ class _Search:
                     return text
             raise LookupError(wanted)
         try:
-            return re.sub(r"\{(variable|kind|thing|plural|list|property)\}", named, pattern)
+            return re.sub(r"\{(variable|kind|thing|plural|list|property|adjective)\}", named, pattern)
         except LookupError:
             return None
 
@@ -360,8 +385,11 @@ class _Search:
         def follows(text):
             return text and text.lower().startswith(low) and not text[len(low):len(low) + 1].isalnum()
 
-        tried = [row.split("#")[0].strip() for row in self.at.others]
-        tried = [text[:-1] for text in tried if text.endswith((".", ":")) and follows(text[:-1])][:2]
+        written = [row.split("#")[0].strip() for row in self.at.others]
+        written = [text[:-1] for text in written if text.endswith((".", ":"))]
+        renamed = [_NAMED_AS.sub(lambda found: found[1] + NEW_NAME, text) for text in written]
+        tried = [text for text in written if follows(text)][:2]
+        tried += [text for text, old in zip(renamed, written) if text != old and follows(text)][:2]
         tried += [text for text in (self.fill(template, names) for template in TEMPLATES) if follows(text)][:2]
         learned = sorted(self.endings.get(kind, {}), key=self.endings.get(kind, {}).get, reverse=True)
         if prefix in self.more:
@@ -378,6 +406,29 @@ class _Search:
             if lines is not None:
                 return lines
         return None
+
+    def follow_up(self, prefix, kind):
+        """A sentence that begins `prefix`, and the longer beginnings still worth trying.
+
+        Where the compiler says which word it wants next, that word is tried first: if the compiler then
+        refuses a word already written, nothing more is tried here."""
+        wanted = sorted(self.probe(prefix)["named"])[:3]
+        if not wanted:
+            return self.witness(prefix, kind, True), [prefix]
+        alive = []
+        for word in wanted:
+            child = self.join(prefix, word)
+            lines = self.accepts(child)
+            if lines is not None:
+                return lines, []
+            if self.probe(child)["reaches"]:
+                alive.append(child)
+        lines = self.accepts(prefix)
+        if lines is not None or not alive and kind != "word":
+            return lines, []
+        if not alive:
+            return self.witness(prefix, kind, False), []
+        return self.witness(prefix, kind, False), alive + [prefix]
 
     def learn(self, prefix, kind, lines):
         whole = lines[0][len(self.at.indent):-1]
@@ -427,11 +478,12 @@ class _Search:
             joined = self.join(prefix, text)
             what = extra.get("what")
             if self.probe(joined)["reaches"]:
-                lines = self.witness(joined, kind, True)
+                lines, onward = self.follow_up(joined, kind)
                 if lines is not None:
                     done(rank, joined, lines)
                 else:
-                    push(1, rank, 1, joined)
+                    for node in onward:
+                        push(1 if node == joined else 0, rank, 1 if node == joined else 2, node)
             if rank not in found:
                 if what in ("thing", "variable", "role", "kind"):
                     push(2, rank, 2, joined + "'s")
@@ -440,7 +492,7 @@ class _Search:
             spent[rank] = oracle.trials - began
         while queue and not self.late() and (self.enough is None or len(found) < self.enough):
             priority, _, rank, depth, node = heapq.heappop(queue)
-            if rank in found or spent.get(rank, 0) >= ROOT_TRIALS:
+            if rank in found or spent.get(rank, 0) >= (LATE_TRIALS if self.endings else ROOT_TRIALS):
                 continue
             began = oracle.trials
             kind = roots[rank][1]

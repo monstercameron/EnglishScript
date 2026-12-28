@@ -1465,7 +1465,8 @@ A comparison starts with an expression and continues in one of these ways. `are`
 - `between` is read this way only where it can't begin a name after `is`, and the `and` after its first value belongs to it: `If the row is between 26 and 29 and the column is 3:`. Where `between` is an adjective of the thing on the left, it is the adjective, as before; `If Gawain is between 2 and 5:` is then refused, with both readings.
 - Ends written the wrong way round are not swapped: `is between 29 and 26` is simply never so.
 - The linter suggests `between` for `is at least 26 and ... is less than 30` on one value, where both ends are whole numbers. It never mends it by itself, because for a fraction `less than 30` and `at most 29` differ.
-- `is one of` compares text exactly, including capitals, or compares values of the same named set of choices. The listed values have the same type as the value being tested.
+- `is one of` lists values of the same type as the value being tested: texts (compared exactly, capitals included), choices of one set, numbers, money, percentages, dates or `yes` and `no`. `If n is one of 1, 2 or 3:`.
+- `is 26 to 29` means `is between 26 and 29`. It is read where `to` cannot belong to the rest of the sentence: in `If`, `While`, `Otherwise if`, `Let`, `Say`, `Expect` and `Require`, with both ends written out.
 - Lists cannot be compared yet.
 - Comparisons are joined with `and` or with `or`. `and` and `or` stop as soon as the answer is known: after a false part of `and`, or a true part of `or`, the rest is not worked out (so it may rely on what the earlier parts checked, section 2).
 - **`and` and `or` cannot be mixed** in one condition unless brackets show which belong together.
@@ -1628,6 +1629,98 @@ For example Norbert is not ancient.
 For example, the hoard of Smaug is $1.
 ```
 
+#### Named examples, and one example over many cases
+
+```text
+Example "<title>":
+Example "<title>" for each <name> in <list> [and each <set of choices>]...:
+Example "<title>" for each <kind of record> in the file "<path>" [and each ...]...:
+  Record <number or amount>.
+  Record whether <condition>.
+  The model replies:
+  The judge replies:
+```
+
+- An `Example` runs only with `--test`. Each one starts the program again in a fresh world, and so does each of its cases. `Expect` and `For example` inside it are checked as they are elsewhere.
+- `for each` in the heading makes one case of every item, and `and each` pairs it with every item of another list or every choice of a set. A `For each` inside the block is an ordinary loop: its rounds share one world.
+- A file of cases is a JSON list of objects, one for each record. It is read only by `--test`, from the chapter's own folder. Every row is read and checked first. A missing, unknown or wrongly typed field, or a wrong currency, is refused with its file, row and line, and no case is run.
+- A case is called by the record's `id` if it has one, and otherwise by its place in the list. Two cases may not be called the same. An example may have at most 10,000 cases.
+- `Record` keeps a figure for the report. Numbers and amounts are added up exactly, and `Record whether` counts how often the condition is so. A case that never comes to the sentence is not applicable and is left out of the rate; with no applicable case there is no rate. A value of nothing is counted as missing, and a case that stopped first as not reached.
+- The report gives each case, then a summary for each choice and for all cases. `--json` gives the same results as data. A case that stops doesn't stop the others.
+- `--test --case A-2 --case strict` runs only the cases called by all of those names. The report says how many were left out.
+- `Record` and the replies below are refused outside an `Example`, and a case may not be called by private information.
+
+```englishscript
+A policy is one of strict or generous.
+A claim is a record with an id (text), an amount (USD), a day (number) and a deadline (number, if any).
+Let the samples be a list of a claim whose id is "early" and whose amount is $10 and whose day is 3 and whose deadline is 5, a claim whose id is "late" and whose amount is $7 and whose day is 40.
+To work out the refund (USD) of a claim (claim) under a policy (policy):
+  If the policy is strict and the claim's day is more than 30:
+    The answer is $0.
+  The answer is the claim's amount.
+
+Example "Refunds" for each request in the samples and each policy:
+  Expect the refund of the request under the policy to be at most the request's amount.
+  Record the refund of the request under the policy.
+  If the request's deadline is not nothing:
+    Record whether the request's day is at most the request's deadline.
+```
+
+`python -m englishscript claims.english --test` ends with:
+
+```text
+Summary: Refunds — policy strict: 2 cases, 2 passed; 0 of 2 expectations failed
+  the refund of the request under the policy: $10
+  the request's day is at most the request's deadline: 1/1 (1 not applicable)
+Summary: Refunds — policy generous: 2 cases, 2 passed; 0 of 2 expectations failed
+  the refund of the request under the policy: $17
+  the request's day is at most the request's deadline: 1/1 (1 not applicable)
+Summary: Refunds — all cases: 4 cases, 4 passed; 0 of 4 expectations failed
+  the refund of the request under the policy: $27
+  the request's day is at most the request's deadline: 2/2 (2 not applicable)
+```
+
+**Replies for the model and the judge.** An `Example` can list what the model or the judge (section 7.8) replies, one line for each call, in order. No real model is ever asked.
+
+| Line | What the call gets |
+|---|---|
+| a text | that reply, read and checked as a model's is |
+| `Nothing.` | no reply |
+| `A timeout.` | the listener took too long to answer |
+| `No model.` | nothing is listening |
+| `40%.` (judge) | that chance; `140%.` or a text is a malformed one |
+| `80% calm and 20% angry.` (judge) | a chance for each choice |
+
+```englishscript
+To count the days late, giving (text):
+  Try:
+    Ask the model "How many days late is it?" and let the days (number) be the reply.
+    The answer is "{the days} days".
+  If that fails:
+    The answer is "Someone will write to you.".
+
+Example "The second reply can be read":
+  The model replies:
+    "quite a few".
+    "3".
+  Count the days late and let notice be the result.
+  Expect notice to be "3 days".
+
+Example "The model does not answer":
+  The model replies:
+    A timeout.
+  Count the days late and let notice be the result.
+  Expect notice to be "Someone will write to you.".
+```
+
+The list says how many calls there are. One call more fails the example, even if the program recovers from the problem, and so does a reply that was never used. A question answered from the same run's earlier answer is not a call. If only one of the two is listed, a question to the other fails the example too. Two things done at once may not both use the list, because the order of their calls isn't settled.
+
+A reply may come from the case, as in `The request's reply.`
+
+```refused
+Record 5.
+```
+
 ### 7.5 Making and removing things
 
 ```text
@@ -1676,6 +1769,8 @@ Remove Smaug.
 ```
 
 ### 7.6 Asking
+
+A sentence that names what it gets back with `be the reply`, `be the decision` or `be the consensus` also reads `be the result`, the words a verb's result uses. The verdict, grade, chance and likelihood of a judgement keep their own names, which say which of them is meant.
 
 A short question names the expected answer directly. `Ask "Width?" for width (number).` and
 `Ask "Width?" and let width (number) be the reply.` perform the same checks. Add `as JSON`
@@ -1963,6 +2058,8 @@ Otherwise:
 
 Any number of `Otherwise if` parts may follow an `If`, and at most one plain `Otherwise`, which comes last. Only the first part whose condition holds is carried out.
 
+**One sentence after a comma.** A part with one thing to do may keep it on its own line: `If the score is 1, say "low".`, `Otherwise if the score is 2, stop.`, `Otherwise, say "high".` The rows of `Depending on` read the same way. The sentence after the comma is any ordinary sentence that doesn't open a block, so not another `If`, `For each` or `Try`. `answer 5` there is short for `the answer is 5`. Where the comma could also belong to the condition or to a list of cases, and both readings make sense, the line is refused and both are named.
+
 ```englishscript
 Let the score be 7.
 If the score is more than 9:
@@ -1986,8 +2083,9 @@ Depending on <subject>:
 EnglishScript reads the subject once. If it is text, use quoted cases with the exact spelling and capitalization. If it is a named choice, use members of its set. EnglishScript runs the block of the first case that holds, then continues after the whole statement. A final `Otherwise` block handles unmatched values. Without it, an unmatched value skips all the blocks.
 
 - **Several subjects.** `Depending on <value> and <value> [and <value>]:` reads each once. Each case writes one value for each subject, joined by `and`, in the same order. Where a list has more than one such case, each goes in brackets: `For (win and "Brock") or (win and "Misty"):`. Without them, `and` beside `or` could be heard more than one way, so the case is refused.
+- **One-line rows.** A case with one thing to do may keep it on its own line, after a comma (section 8.1): `For 2, 3 or 4, say "few".` and `Otherwise, stop.`
 - **`anything`** stands for any value of its subject. It is read this way only as a case's value; where `anything` is one of the subject's choices, it is that choice.
-- **Numbers.** A subject may be a number, money or a percentage. A case is one written out, `<number> to <number>` (both ends counted), or `more than`, `less than`, `at least` or `at most` and a number written out.
+- **Numbers.** A subject may be a number, money or a percentage. A case is one written out, `<number> to <number>` or `between <number> and <number>` (both ends counted), or `more than`, `less than`, `at least` or `at most` and a number written out.
 - **Patterns.** A text subject may be matched against a pattern (section 5.8): `For a placeholder:` holds when the whole text matches, and inside the block `the placeholder` is the match. A case names its match only when it has one pattern: `For a placeholder or a location:` names neither.
 - **A condition.** `, when <condition>` after a case's values adds a test: the case is taken only when its values match and its condition holds.
 - **Order.** Cases are tried from the top, and the first that holds is taken. A case that can never be taken is refused, naming the case above that takes it: the same values twice with no `when` between, values under an `anything` or a range above, the same pattern twice, or a text that a pattern above matches. Whether one pattern takes everything another would is not checked.
@@ -2231,6 +2329,7 @@ These problems can be recovered from. The text is what `the problem` holds, with
 | `a timeout` | the time of a `Try within` is up | `This took longer than ....` |
 | `an interruption` | the condition of a `Try while` no longer holds | `This stopped because "..." no longer held.` |
 | `a library problem` | a problem a library reports (section 9.4), unless it is one of the kinds above | the library's own words |
+| `an open question` | a sentence needs the answer to a question that is still undecided (section 8.7) | `It is undecided whether ....` |
 | `a failure` | `Fail because <text>.`, `or else fail because <text>`, and every kind the program names | the text |
 | a kind the program names, such as `a missing move` | `Fail because of a missing move, saying <text>.` | the text, or the kind's name |
 
@@ -2382,6 +2481,105 @@ Say BackRow's holder.                     #> Grace
 
 `causes FILE --event N --propose-repair` shows, without running anything again, which changes an undo would have to put back.
 
+### 8.7 Undecided questions
+
+A program can be written before every choice has been made. An **undecided question** is a yes-or-no with a name, which the program asks with an `If`, or a choice between named [ways of working something out](#two-or-more-ways-of-working-something-out). Only what needs the answer waits for it.
+
+```englishscript-standalone
+A request has an age (number).
+A request can be approved.
+A request can be refused.
+A request can be referred.
+
+It is undecided whether:
+  Weekends count toward the deadline.
+Until decided:
+  Now the request is referred.
+  Say "A person must decide.".
+
+To judge a request:
+  If the request's age is at most 30:
+    Now the request is approved.
+  Otherwise:
+    If weekends count toward the deadline:
+      Now the request is refused.
+    Otherwise:
+      Now the request is approved.
+
+Let early be a new request whose age is 10.
+Let late be a new request whose age is 31.
+Judge early.
+Judge late.                                 #> A person must decide.
+If late is referred and early is approved:
+  Say "Only the late one waits.".           #> Only the late one waits.
+```
+
+- **Declaring.** `It is undecided whether:` lists the questions, one sentence each, and `Until decided:` follows it straight away with what to do meanwhile.
+- **Asking.** `If <question>:` or `Otherwise if <question>:`. The question's own words are the whole condition: nothing is joined to it with `and`, `or` or `not`. Put one `If` inside another, and use `Otherwise:` for the answer no.
+- **Deciding.** Replace the question's line with `It is decided that weekends count toward the deadline.` or `It is decided that weekends do not count toward the deadline.` The `If` sentences stay as they are. A question can't be both undecided and decided, or decided twice.
+- **While it is open**, asking is a problem of the kind `an open question`. Everything the action changed is put back, and the problem goes up through verbs and worked-out values. A `Try:` can handle it. Otherwise it reaches the outermost sentence, one round of an outermost `For each`, or the outside event that began the work. That much is put back, the steps under `Until decided` are carried out, and the program goes on. Undecided is not a failure: a plain `If that fails:` lets it pass, and only `If that fails because of an open question:` catches it.
+- **Hypotheticals.** A question can't be asked inside `Suppose:`, `Imagine` or `Consider these possibilities:`, directly or through a verb. Nothing there is real, but the `Until decided` steps would be. Inside `Look ahead`, an option that needs the answer is not taken.
+- **The thing in view.** In `Until decided`, `the request` is the request in view where the question was asked. A sentence that asks with no such thing in view is refused.
+- **What can't be put back** comes after the question. A sentence that writes a file or contacts the web before it asks is refused, and so is a reaction that does either while a question is open. What `Say` has already printed stays printed.
+- **Names.** A sentence that may be put back can't be the one that makes a name with `Let`.
+- **Privacy.** A question asked only when something private holds would reveal it through `Until decided`, so it is refused.
+- **Proofs.** A promise is proved only if it holds whichever way each question is answered, and while it is open. A failure says which answer breaks it. `This verb never fails.` can't be proved of a verb that asks an open question.
+- **`--questions`** shows, for each open question, a case on which the two answers lead to different results, or says that none was found and how far it looked. A case it does not find may still exist.
+
+#### Two or more ways of working something out
+
+Sometimes the open point is how to work a value out. Write every way you are considering. The program tries them all, and waits only when they would lead it to do different things.
+
+```englishscript-standalone
+A return has a calendar count (number) and a working count (number).
+A return can be timely.
+A return can be late.
+A return can be referred.
+
+It is undecided how to work out the age (number) of a return:
+  By calendar days, use the return's calendar count.
+  By working days, use the return's working count.
+Until decided, if they disagree:
+  Now the return is referred.
+  Say "A reviewer must look at this one.".
+
+To judge a return:
+  If the age of the return is at most 30:
+    Now the return is timely.
+  Otherwise:
+    Now the return is late.
+
+Let near be a new return whose calendar count is 25 and whose working count is 19.
+Let close be a new return whose calendar count is 31 and whose working count is 23.
+Judge near.
+Judge close.                                #> A reviewer must look at this one.
+If near is timely and close is referred:
+  Say "Only the close one waits.".          #> Only the close one waits.
+```
+
+- **Declaring.** `It is undecided how to work out ...:` takes the head of a `To work out` (section 9.3), followed by two or more ways. Write each as `By <name>, use <value>.`, or as `By <name>:` with steps that end in `The answer is ...`. `Until decided, if they disagree:` follows straight away.
+- **Using it.** It is used like any worked-out value, as in `the age of the return`.
+- **Agreeing.** A condition is tried once for each way. If it holds under all of them, or under none, the program carries on: 25 and 19 are both at most 30. A value used anywhere else, such as in `Say` or `Let`, has to be the same under every way. A way that fails where another does not is a disagreement.
+- **Disagreeing** is an open question, treated as above. In `Until decided`, `the return` is the return the ways were working on. The steps may speak only of the roles in the heading.
+- **Deciding.** Add `It is decided that the age of a return is worked out by working days.` at the top level of the same file. The program then uses that way everywhere, and the `Until decided` steps may stay or go.
+- **No outside effects.** A way may not use a file, the web, a model or chance, and nor may a condition that uses one. Ways may not read private information, since whether they disagree would reveal it.
+- **Watching.** `Whenever` can't watch something that depends on an undecided way, because it could not tell when to react. Ask with an `If` inside an action.
+- **Proofs** know nothing about the result of a way, as with other worked-out values, so no promise rests on an undecided choice.
+- **Bound.** At most 64 combinations of open ways are compared for one condition. Past that, the case waits.
+
+#### Why a case waited
+
+`python -m englishscript returns.english --referrals referrals.json` runs the program and writes each case that went to `Until decided`: the question, the line, what it was about, the reason, and for ways, what each one gave. From Python, the same list is `world.referrals`.
+
+**Deliberate answers.** `--missing-guarantees` and `--unprotected-state` ask about things a program has not said. An author who means to leave one open can say so. These sentences change nothing when the program runs. `--certificate` lists them as choices, never as guarantees, and each is refused where it contradicts a rule.
+
+| Sentence | Where | Refused when |
+|---|---|---|
+| `Anyone may withdraw.` | top level | `Only ... may withdraw` or `Nobody may withdraw` is written |
+| `An account's balance may be less than $0.` | top level | a rule or a constrained type keeps the balance from going that low |
+| `An account's balance may be more than $100.` | top level | a rule or a constrained type keeps the balance from going that high |
+| `This verb works even when the account is frozen.`, or `This value works even when ...` | head of a verb, or of a `To work out` block | its `works only when` leaves no such case |
+
 ## 9. Verbs
 
 ### 9.1 Teaching a verb
@@ -2502,6 +2700,8 @@ Choose the answer by <subject>:
 ```
 
 The rows take the same cases as `Depending on`: several subjects, `anything`, numbers and ranges, patterns, and `, when <condition>` before `, use`. Text, numbers, money and percentages need a final `Otherwise` row. For named sets of choices, you can omit `Otherwise` when the rows without `when` cover every choice, or every combination of choices of several subjects.
+
+A row that needs more than one sentence takes a block, `For <case>:`, and every row then ends by giving its answer, with `The answer is <expression>.`
 
 EnglishScript reads the subject once and evaluates the answer on the matching row. If no case matches, it evaluates the `Otherwise` answer. Each answer must fit the declared result type and returns immediately, just like `The answer is`.
 
@@ -3178,6 +3378,47 @@ python -m englishscript my_program.english --trace
 - What happens in an event that a library brings in (section 9.4), such as a click, is traced in the same way.
 - `Program.run(out, ask, trace=fn)` gives a library, a page or a tool the same thing as data: `fn(depth, file, line, sentence, cause)` before each sentence, where `file` is `None` for the program's own file and `cause` is `None` except as above. Without a trace, a run does nothing extra.
 
+### Stepping through a run
+
+```text
+python -m englishscript debug desk.english --example "Duplicate charge"
+
+> Stop when Ada's balance changes.
+> Continue.
+> Step into the next reaction.
+> Back one sentence.
+> Continue to the next failed expectation.
+```
+
+- The program runs once from start to end, as `--test` runs it, and is recorded. Every command then looks at the recording, so stepping changes nothing, and going back undoes nothing and asks no model again. `Help.` lists the commands.
+- `Stop at line 12.`, `Stop when credit is used.` and `Stop when the account's balance changes.` set stops. The last one stops after the sentence that made the change, and shows the reactions it queued. What a reaction changes is shown as the reaction's own.
+- A change inside a `Try` is `tentative` until the block ends. A change that a failure takes back is shown again as `put back`, and one made in a `Suppose` or a search as `only imagined`. `Show the state.` keeps the three apart.
+- `Watch Ada's balance is more than 5.` reads a stored property or a variable of the whole program, and may compare it with one value. A watch that would need to run part of the program is refused.
+- `--replay FILE` gives the recorded answers of a model or judge. Without it, no model is listening.
+- The recording ends early, and says why, at a question with no recorded answer, at an effect outside the program, or after `--history` sentences (20,000).
+- If a program holds private data, its private properties, variables, output and answers are shown as `(hidden)`. `--show-private` shows them on this screen only: a file written by `--export` never has them.
+- Programs that wait, do several things at once or rewrite their own verbs are refused for now.
+- With `--json`, each command is answered by one line of JSON, for an editor.
+
+### Making a failing program smaller
+
+```text
+python -m englishscript reduce desk.english --output repro
+python -m englishscript reduce desk.english --example "Duplicate charge" --output repro
+python -m englishscript reduce desk.english --prints "Total: 0" --keep 14 --output repro
+python -m englishscript reduce desk.english --crash --output repro
+python -m englishscript reduce --replay-folder repro
+```
+
+- Looks for a failure as `--check` does, then as `--test` does, then in a run. `--phase` looks in one place only, `--list` shows what was found, and `--line` or `--example` chooses one. `--capture selected.json` writes the choice down, and `--failure selected.json` reduces it later.
+- It then takes out sentences, blocks and chapters, and shortens numbers and texts. A smaller program counts only when it fails in the same phase, with the same kind of problem, at the same original sentence, for the same reason.
+- A crash of the compiler itself is reduced only with `--crash`.
+- A wrong result can't show which sentence matters. So with a failed example or `--prints`, every sentence that names what the result shows is kept. `--keep LINE` keeps another, and `--drop-related` tries removing those too.
+- Each trial runs in a temporary folder, with no network, no live model and no writes outside it. A program that asks a model needs `--replay FILE`, or `--reply TEXT` for one fixed answer.
+- A failure that changes from run to run is refused before anything is removed. `--seed` steadies random choices.
+- After `--limit` trials (150), it stops with the best program found so far, marked `incomplete`.
+- The new folder holds the program, `failure.json` and `reduction.json`. The second lists the files it needs, the files it could not find, and the original line of each line. `--redact TEXT` hides a text in all of them, as is done for anything that looks like a key, and the failure is then checked again.
+
 ### The linter
 
 The compiler stops at the first sentence it can't read. The linter reads on, and reports every problem in the program at once:
@@ -3852,6 +4093,7 @@ A | An <unit> [(plural <word>)] is <number> <units>.
 ```
 
 - The first form names a **measure**, which becomes a type, and its first unit. The second form defines a further unit of the same measure.
+- A unit's plural is formed by the rule for kinds (section 3): `inch` gives `inches` and `century` gives `centuries`. State any other plural: `A foot (plural feet)`.
 - Values of one measure can be added and subtracted with each other, multiplied and divided by a plain number, divided by each other to give a plain number, and combined by multiplication or division into compound units such as `square metres`, `cubic metres`, `metres per second`, or `$20 per hour`.
 - **Different measures never mix** in addition or subtraction, and different currencies require explicit `converted to ... at ...` (section 18.6).
 - `money`, written `$`, is built in. So is `time` (section 12.1).
@@ -4069,6 +4311,9 @@ To inspect every promise and every proved `never` or `always` rule without runni
 ```text
 python -m englishscript my_program.english --prove
 python -m englishscript my_program.english --prove --write-case case.txt
+python -m englishscript my_program.english --prove --cases-json failures.json
+python -m englishscript my_program.english --recheck-cases failures.json
+python -m englishscript my_program.english --recheck-cases failures.json --as-examples
 python -m englishscript my_program.english --prove --prover auto
 python -m englishscript my_program.english --prove --prover lean --model SPEC
 python -m englishscript my_program.english --emit-lean my_program.lean
@@ -4076,8 +4321,45 @@ python -m englishscript my_program.english --certificate --format markdown
 ```
 
 - `--write-case` saves the first failing case: a replayable transcript for `Judge` failures (usable with `--model replay:case.txt`) or plain-English case notes for verb and value failures.
+- `--cases-json` saves every promise that failed or couldn't be decided, in order. Each case has the promise, where it stands, the typed inputs and starting values that break it, any recorded judge or model answers, and what was seen when it was run. Fractions, currencies and missing values are kept exactly. `assumed` lists the inputs the proof left open, which are filled with plain values. The case's `status` is `reproduced` when running it broke the promise, `symbolic only` when it couldn't be run or didn't break it, `inconclusive` when the prover couldn't tell, and then no inputs are given, or `private` when it would show private data, which is left out.
+- `--recheck-cases` runs those cases against the program as it is now, with nothing asked, sent or written. A case `still fails`, `holds`, is `unmatched` because its promise, verb or roles are gone or different, is `skipped` with a reason, or is `inconclusive` because it didn't finish. A case that holds is one input, not a proof. The exit status is 0 when every case holds, 1 when any still fails, 2 when the program or the file of cases can't be read, and 3 when none fails but some couldn't be judged. Add `--json` for data.
+- `--recheck-cases FILE --as-examples` prints each reproduced case about a verb or a value as an `Example` (section 7.4) to review and add to the program. It changes no file. The exit status is 0 when it printed any.
 - `--prover {simplex,lean,auto}` selects the built-in simplex prover (default), Lean 4, or automatic Lean 4 escalation for obligations the built-in prover cannot settle. `--emit-lean FILE` writes a self-contained core Lean 4 module for the program's definitions and promises. With `--prover lean` or `--prover auto`, `--model SPEC` lets a model suggest proof steps that Lean could not find; Lean checks every suggestion, and steps outside a fixed list of proof words never reach Lean.
 - `--certificate` emits a tiered Guarantee Certificate (with `--format markdown`, `json`, `openapi`, or `mcp-tools`). Add `--strict-guarantees` (with `--prove` or `--certificate`) to exit non-zero if any guarantee relies on an assumption or declassification, and `--allow-assumptions [FILE]` to allow all assumptions or only those listed in `FILE`.
+
+**Trying one verb.** `try-verb` calls one verb that gives an answer, or one worked-out value, on inputs from a file. The program's own sentences are not carried out:
+
+```text
+python -m englishscript try-verb desk.english --verb budget --inputs boundaries.json [--json]
+python -m englishscript try-verb desk.english --verb budget --inputs boundaries.json --draft 4 --expect '$13'
+python -m englishscript try-verb desk.english --verb budget --inputs boundaries.json --draft 4 --expect '$13' --accept REVIEW
+```
+
+- The file is a JSON list with an object for each try, naming every role: `[{"surplus": "-$1"}, {"surplus": "$14"}]`. Roles may be numbers, money, percents, text, yes or no, and plain choices.
+- Each row says `answered`, `invalid input`, `precondition not met`, `unsupported`, `failed` or `unfinished`. An answer comes with the sentence that gave it and the heading it stands under. One wrong row doesn't stop the others.
+- A verb that says, asks, writes, judges or changes anything is refused. A row that needs something made when the program starts, such as a variable or a thing, says what it needs. A value written out once for good (`Let the cap always be $13.`) is used.
+- An answer is about one input. How the verb's own promises were proved is reported apart from the rows.
+- `--draft ROW` shows that row as an `Example`, as a change to the program, and writes nothing. Give the answer you worked out for yourself with `--expect`. Without it the answer is copied from the run and the example is named `(unreviewed)`. `--accept` with the code shown adds the example, unless the program, the row or the expected answer has changed since.
+- The exit status is 0 when every row answered, 1 when one didn't, and 2 when nothing could be tried.
+
+**Checking the checks.** `--check-tests` makes small mistakes in a copy held in memory, one at a time, and says whether the promises and examples would notice:
+
+```text
+python -m englishscript counter.english --check-tests --max-changes 20 --json
+python -m englishscript counter.english --check-tests --change-id 8f14350777ca
+```
+
+- Every promise and example must pass first. The changes are to the bodies of verbs and worked-out values in the program's own file: an amount one larger, a comparison one step off or turned round, `and` for `or`, and a step left out. Promises, conditions for working, examples and test data are never changed. No file is written, nothing is sent and no model is asked.
+- `caught by a promise`, `caught by a rule` and `caught by an example` name the line that noticed. `same behavior` means a proof shows the answer is the same for every input the verb accepts. `survived` means an example reached the line and nothing differed. `unreached` means no example reached it. `invalid edit` was refused by the compiler. `timeout` and `unknown` say nothing either way.
+- Each change has an id made from the exact program. `--change-id` tries it again, and says so when the program has changed. The same `--seed` chooses the same changes.
+- Work stops after `--max-seconds` (60 unless given). The exit status is 0 when every change tried was caught or harmless, 1 when one survived or was unreached, 2 when there is no passing program to start from, and 3 when none was missed but some were not settled, or none was caught.
+
+What to do about a change that survived:
+
+- **Add a stronger promise** when the change breaks something that must be true for every input, such as a maximum. A promise covers the inputs nobody thought of.
+- **Add an example** when the right answer at that point is a decision, such as which side of $13 a boundary falls on. Use an input at the boundary, and work out the answer yourself instead of copying it.
+- **Change nothing** when both versions are acceptable, such as the wording of a note or the order of two independent steps. If a line can be changed freely, also ask whether it is needed.
+- For `unreached`, first add an example that gets there.
 
 ### 15.1 Promises at a point
 
@@ -4615,7 +4897,7 @@ Set Badge One's code to "B-2".
 - **Capability and effect declarations:** At the head of a verb block, declare an allow-list (`This verb may ask a judge.`, `This verb may ask a model.`, `This verb may contact the web.`, `This verb may write files.`, `This verb may talk to the user.`) and/or explicit denials (`This verb uses no network.`, `This verb asks no judge.`, `This verb asks no model.`, `This verb asks no judge or model.`, `This verb writes no files.`, `This verb produces no external effects.`). When any `This verb may ...` line is present, only the listed categories are permitted. Violations are caught statically across the full call graph and triggered `Whenever` reactions.
 - **Constrained model generation (`where`):** `Ask the model <question> [about <state>] and let [the] <name> (<type>) be the reply where <condition>.` checks `<condition>` deterministically in System 0 (retrying up to 2 more times with a plain-English complaint on mismatch, or raising `a bad reply`), refuses protected data inside `<condition>`, and assumes `<condition>` in System 3 immediately afterwards.
 - **Data disclosure boundaries (`private` / `confidential`):** Marking a stored property, record field, or tagged-union payload `private` or `confidential` (exact synonyms) tracks protected values statically through expressions, local variables, loops, verbs, and worked-out values. Non-private properties on the same thing remain readable (`customer's full title`), while protected values are statically refused at external disclosure sinks (`Judge`, `Ask the model`, `Ask the web`, `Send`, file writes, `the json of`, `Fail because`, and non-private storage).
-- **What happens only because of private data:** Whether something happens can tell as much as a value, so it counts as private too. A reaction to a private change, to an adjective worked out from private data, or to private knowledge expiring, may change only private data. `Keep` can't store a private condition in an adjective. A `never` or `always` rule about a private property, and `No two ... may have the same` private property, make it private whether a change succeeds. So does a step that can fail on private data, such as dividing by it, wherever it is written: in the block, or in a verb, a worked-out value, an adjective, a reaction or a `Continuously` sentence that the block uses. A `Try:` that could fail that way may not change public data or send anything, in its block or in `If that fails:`, and what `Look ahead` picks among options that could is private. Two things are still allowed, because every run does the same whatever the private data is. A change inside a `Suppose:` never lasts. A send written directly in the `Try:`, before anything that can fail on private data, is always made; this does not hold in a loop, or when the `Try:` is repeated or has a time limit or condition.
+- **What happens only because of private data:** Whether something happens can tell as much as a value, so it counts as private too. A reaction to a private change, to an adjective worked out from private data, or to private knowledge expiring, may change only private data. `Keep` can't store a private condition in an adjective. A `never` or `always` rule about a private property, and `No two ... may have the same` private property, make it private whether a change succeeds. So does a step that can fail on private data, such as dividing by it, wherever it is written: in the block, or in a verb, a worked-out value, an adjective, a reaction or a `Continuously` sentence that the block uses. A `Try:` that could fail that way may not change public data or send anything, in its block or in `If that fails:`, and what `Look ahead` picks among options that could is private. Two things are still allowed, because every run does the same whatever the private data is. A change inside a `Suppose:` never lasts. A send written directly in the `Try:`, before anything that can fail on private data, is always made; this does not hold in a loop, or when the `Try:` is repeated or has a time limit or condition. One limit remains: a failure with no `Try:` stops the program, so the sends that would have followed do not happen. Someone who sees them missing can tell that it failed.
 - **Atomic blocks (`Together as one change:`):** Snapshots mutable world state (things, properties, adjectives, collections, uniqueness indices, component parts, variables, and PRNG state) on entry and atomically rolls back every change if any recoverable problem arises inside the block, whether or not an enclosing `Try:` catches it. External effects, waiting, and concurrency are statically refused inside `Together as one change:` (directly or transitively).
 
 ```englishscript
@@ -4753,7 +5035,8 @@ There is a pass called Pass B whose code is "X-1".
 
 - **Parameterized generic records and choice sets:** Define templates with `A <name> of any <param> type is a record with:` or `is one of:` (and `of any <p1> type and any <p2> type` for multiple placeholders). Single-placeholder templates may refer to the placeholder as `(that type)` or `a <field> of that type`. Instantiate with `(result of text)`, `(page of product)`, `(pair of text and number)`, or nested `(result of (page of product))` and `(result of (text, if any))`.
 - **Behavioral contracts:** Declare required abilities with `A <contract> must know how to:` and optional behavioral promises (preconditions, effects, frame, totality, postconditions) with `A <contract> must promise that:` (before any provider implements or uses `<contract>`). Implement inline (`<Name> is a <contract>:`) or via a chapter alias (`<Alias> is a <contract>.`), and invoke through `In <provider>, ...` or `<provider>'s <value>`. Conformance statically checks signatures, effects, frames, precondition weakening, totality, and postconditions.
-- **Declarative filtering (`where`):** Filter groups, lists, and sets with `all <plural> where <cond>`, `<coll> where <cond>` (binding `it`/`its`), or `<coll> where each <word> <cond>` (binding `<word>`). Unbracketed `where` stands as the whole value of `Let`, `Set`, `The answer is`, `For each`, or inside `(...)`.
+- **Declarative filtering (`where`):** Filter groups, lists, and sets with `all <plural> where <cond>`, `<coll> where <cond>` (binding `it`/`its`), or `<coll> where each <word> <cond>` (binding `<word>`). Unbracketed `where` stands as the whole value of `Let`, `Set`, `The answer is`, `For each`, or inside `(...)`, and after the group in `the number of ...` and `the total <property> of ...`. A list or set of things takes `whose` as a group does, with one meaning: `the queue whose status is "late"` is `the queue where its status is "late"`.
+- **The word that stands for each item:** in `every <word> in <list>`, `no <word> in ...` and `at least one <word> in ...` (and after `for`), `<word>` is a plain word of the writer's. `number` may stand for the items of a list of numbers, `text` for a list of texts, and `name` for a list of plain values. Where the items are things, or the word already means something, write `item`.
 - **A value for each item:** Write `the set of <value> for each <item> in <collection>`, or start it with `the list of`, `the total of` or `the product of`. Add `where <cond>` to leave items out. The item's name can be several words, such as `for each defending type in the types`. The collection can be a list, a set or a group of things. An empty total is zero and an empty product is one. Put an inner `for each` in brackets. The value and the condition cannot ask a model or a judge. A product accepts numbers only.
 - **Effect-safe first-class verbs and transforms:** Form first-class values with `the verb <name>` or `the worked-out value <name>`, typed as `(verb taking (<t1>) [, (<t2>)]... [, giving (<ret>)] [<effect-bound>])` or `(pure verb taking ..., giving (<ret>))`. Run with `Perform <fn> [with ...]`, evaluate pure verbs inline with `the result of <fn> [with ...]`, and transform or filter collections with `<list> transformed by <pure-verb>` and `<list-or-set> kept by <pure-predicate>`.
 
@@ -4859,7 +5142,8 @@ The following forms are part of EnglishScript itself and need no header. The hea
 | `the only one of the xs, if any` | `item 1 of xs`, failing if the list has more than one; not in `While`, `Otherwise if` or a definition |
 | `Change only the thing's field.` | `This verb changes only ...` |
 | `Finish with:`, `On return:` | Planned updates and checks before a verb ends |
-| `If X, stop.`, `If X, answer Y.`, `If X, finish with:` | A one-sentence exit |
+| `If X, stop.`, `If X, answer Y.`, `If X, say Y.` | One sentence after a comma (section 8.1), with `Otherwise` and `Otherwise if` alike |
+| `If X, finish with:` | An exit with a block of last steps |
 | `To ..., giving a result (T):`, `Set the result to v.` | A returning verb; `Stop.` and the end of the verb give the result |
 | `Do a thing, giving the total.` | `Do a thing and let the total be the result.` |
 | `Tin's area`, `its area` | The worked-out value `the area of` that thing, when no property has the name |
@@ -4887,7 +5171,7 @@ Require "a fishing permit".
 #> a fishing permit
 ```
 
-`Example "name":`, amount types, relationship sentences and history events still need the header.
+Amount types, relationship sentences and history events still need the header.
 
 The examples below cover related patterns. Each block is a small program with its own declarations, so it can be read on its own.
 
@@ -5666,6 +5950,40 @@ Say "x = {x}, y = {y}".
 
 The exact solution is `x = 20, y = 30`. The solver can handle the supported linear constraints and objectives. It refuses nonlinear expressions such as multiplying two unknown decision values. A mathematically valid optimum only meets the model that was written.
 
+#### Limits that hold only sometimes
+
+Inside `Find ... where:`, `When <condition>:` holds the limits under it only where the condition is true. Every other limit still applies. A plan that includes a courtesy credit must fit the ordinary limit, but any plan may use the emergency limit.
+
+```englishscript-standalone
+Let ordinary limit be $7.
+Let emergency limit be $12.
+Find a shipment (whole number between 0 and 1) and a credit (whole number between 0 and 1) where:
+  $8 * shipment + $5 * credit is at most emergency limit.
+  When credit is 1:
+    $8 * shipment + $5 * credit is at most ordinary limit.
+Maximize 14 * shipment + 4 * credit.
+If none exists:
+  Fail because "No affordable plan.".
+Say "Shipments: {shipment}, credits: {credit}".  #> Shipments: 1, credits: 0
+```
+
+The limits work in one direction. Meeting the ordinary limit does not make the plan include a credit. A van takes ten crates, or only six when it also carries the lift.
+
+```englishscript-standalone
+Find a crate count (whole number between 0 and 10) and a lift count (whole number between 0 and 1) where:
+  When lift count is 1:
+    crate count is at most 6.
+Maximize crate count + 3 * lift count.
+Say "Crates: {crate count}, lifts: {lift count}".  #> Crates: 10, lifts: 0
+```
+
+- The condition can use the values being found, or only values that are already known. It must be linear and change nothing, like any other limit.
+- `When` can hold `For each` and another `When`, and can stand inside either, or inside a priority that must hold. It can't hold `are all different`.
+- When a limit uses a continuous range, such as a `number between 0 and 10`, the condition must say that a whole number is at the lowest or highest end of its range, such as `When lift count is 1:` above. The limit must be linear, and its values must have a lowest and a highest value.
+- The answer is checked against each `When` as written. The run's record of the search says, for each `When`, whether it applied.
+
+This `When` belongs to `Find`. It is not a reaction. That is `Whenever` (section 9.5).
+
 #### Name hard limits and weighted priorities
 
 Inside a `Find` block, name hard limits with `Priority <name> (must hold):` and goals with `Priority <name> (weighted):`. All hard limits apply before any weighted goal, regardless of their position. Weighted priorities are considered in their written order: a later priority cannot worsen the best score of an earlier one. Names must be distinct.
@@ -5700,7 +6018,7 @@ Say planned budget.  #> $7
 Say budget.          #> $4
 ```
 
-List proposals before requirements. Values in a wish can have different units. A weight sets the cost of one unit of change in that proposal. A dollar and a minute can each have a cost, but you cannot add a dollar to a minute. Each requirement must be a closed linear condition with compatible types. Exact numbers, money, percentages and time are supported. Plain percentages can exceed 100% or be negative. Bounded whole-number refinements retain their bounds and integrality. Other refinements and optional values are refused. Each stored value can appear in only one proposal, including through aliases.
+List proposals before requirements. Values in a wish can have different units. A weight sets the cost of one unit of change in that proposal. A dollar and a minute can each have a cost, but you cannot add a dollar to a minute. Each requirement must be a closed linear condition with compatible types. It can read a stored property, such as `Require planned budget is at most Acme's budget.`, as a limit in `Find` can. Exact numbers, money, percentages and time are supported. Plain percentages can exceed 100% or be negative. Bounded whole-number refinements retain their bounds and integrality. Other refinements and optional values are refused. Each stored value can appear in only one proposal, including through aliases.
 
 An impossible wish raises a recoverable problem that `Try` can handle. The solver checks whether removing each requirement would resolve the conflict. If the search runs out of time or checks, the report can include extra requirements. A proposal leaves the original value alone. Each later write needs its usual permissions.
 
@@ -5780,6 +6098,19 @@ The claim holds under one named assumption, `provider limits`: every model provi
 #### Distinguish a report from verified evidence
 
 In `Ask "What is your ID?" and let claim (self-reported evidence of text) be the reply.`, the variable `claim` holds what the person told you. Copying it or returning it from a helper supplies no additional evidence. A helper called only because the claim matched cannot use that match to establish a verified identity. A format check can confirm how an ID is written. It cannot confirm whose ID it is.
+
+#### Keep a customer notice to the decision
+
+A notice that fits the word limit can still say the opposite of the decision, or say money was sent when it was only recommended. Sentences you already have keep the two together. [`examples/refund_notice.english`](../examples/refund_notice.english) shows all of them:
+
+- **The model picks, and does not write.** Make the openings a set of choices, ask for a reply of that kind, and write the words for each choice yourself. A reply that is not one of them is a problem, so a `Try:` sets the opening to use instead.
+- **The statement comes from the decision.** Work it out with `Depending on` its status, and head the block with `The answer depends only on ...`, naming the fields it may use.
+- **A wording that needs a value asks for one.** Give the sent wording its own worked-out value with a role such as `with a reference (text)`. A reference that may be nothing is then refused until it is checked. Written straight into a text, it would read `nothing`.
+- **Opinions stay out.** `A refund's status must never depend on an unconfirmed opinion.` and the same sentence about the amount, the reference and the notice's statement refuse any sentence that would let a model or a judge supply them.
+- **Private values stay out.** A private property can't be written into a public one, and a page can't show it. A page writes text as text, so markup in a value is not carried out.
+- **One version of the decision.** Work the statement out where you use it, not with `Keep`: a kept property changes at the end of the turn, so inside a verb it can still hold the old words. Before sending a prepared notice, check that its statement `is` what would be worked out now.
+
+The compiler checks which values reach the statement and who may see them. It does not check that the words you wrote are true. `--decision <verb>` lists the values a verb reads, with a digest of the source.
 
 #### Ask for a decision and read it later
 
@@ -6122,7 +6453,25 @@ Say Lunch's charge.
 
 Each requirement is an exact condition and becomes an `On success` promise. A condition under `must never` has to be false when the verb succeeds and when it fails; a state that comes and goes in between is not checked. `fail`, `use the network`, `contact the web`, `ask a judge`, `ask a model`, `write files` and `change anything` become the promises of those names. Any other forbidden action, such as `sell unavailable stock`, is a note for a person, and so is a requirement that starts with `a person should check that`. The certificate lists these notes under Empirical Properties and `--questions` asks who checks them. They are never shown as proved. A condition that cannot be read is an error, not a note.
 
-A verb whose steps are not written yet says `Implement this to satisfy its purpose.` The program is refused when it is run, and `--prove` answers that it cannot tell. The goals of a verb taught in more than one shape are refused, and the lists belong in the file that teaches the verb.
+A verb or worked-out value whose steps are not written yet says `Implement this to satisfy its purpose.` The program is refused when it is run, tested or built, and `--prove` answers that it cannot tell. The goals of a verb taught in more than one shape are refused, and the lists belong in the file that teaches the verb.
+
+**Two people can work at once.** They agree on the heading, the promises and the purpose, in a chapter:
+
+```text
+To work out the freight (money) for a weight (number):
+  This value works only when the weight is at least 0.
+  This value never fails.
+  By the end, the answer is at least $0.
+  Implement this to satisfy its purpose.
+
+The purpose of the freight is to quote a delivery charge.
+```
+
+- **One writes what uses it** and runs `python -m englishscript main.english --check --partial`, or `python -m englishscript check PROJECT --partial`. The report names each unwritten step with its file, line, roles, what it gives, its promises and everything that uses it, directly or through another. Each result is one of: holds on its own; holds only if the unwritten steps keep their promises; can't be settled from those promises; or does not hold. `--json` gives the same report as data.
+- **The other writes the steps.** Put them in `body.english`, indented like the line they replace, and run `python -m englishscript --synthesize freight.english --target freight --candidate body.english`. Only the steps are replaced, so the heading and promises stay as agreed. A body that gives another sort of value, breaks a promise, adds an effect the promises rule out, adds a promise or assumption, or is still unwritten is refused. Other unwritten steps may stay open. `--write` puts an accepted body into the chapter.
+- **Then prove it all** with `python -m englishscript main.english --prove`. When nothing is left unwritten and every check holds, `--check --partial` says it is complete.
+
+`--check --partial` ends with status 0 when everything is written and holds, 3 when nothing is wrong but something is unwritten, and 1 when a check fails or can't be settled. An unwritten verb may change what its `This verb changes only ...` sentence lists, and anything at all if it has no such sentence. A caller can't promise to change only certain things while it calls a verb of the second sort. A certificate lists whatever rests on an unwritten step as conditional.
 
 Save the counter example as `counter.english`. Put `  The answer is 1 + the count.` in `body.english` with the same indentation as the original body. Run `python -m englishscript --synthesize counter.english --target increment --candidate body.english`. The checker accepts the reversed addition and rejects a body that adds two or always fails. Both files stay unchanged. Add `--write` to put a body that passes into the file, for you to review before you commit it.
 
@@ -6227,7 +6576,7 @@ With `pricing_v1.english` defining a 10% discount for every nonnegative order, t
 A change file says what may differ between two versions. It uses the program's own names.
 
 ```text
-Change how the refund is worked out:
+Change how to work out the refund:
   If the customer's membership is at least 3, the answer is the old answer + 5% of the purchase.
   Keep everything else the same.
   In particular:
@@ -6245,7 +6594,16 @@ python -m englishscript --diff old.english new.english --baseline-pin sha256:...
 
 Every other sentence of the program has to stay the same, in the same order. New examples are allowed, and so is a new worked-out value that only the changed one uses. Removing or rewording a promise, a rule, a permission, a privacy marking or an example is refused, even when the new steps still keep it. So is refusing or accepting other inputs than before.
 
-The report lists each requirement with how it was established: `proved`, `checked statically`, `tested on N samples`, a counterexample that was run through both versions, `needs a person` or `unestablished`. Samples are not proof, so a requirement that was only sampled leaves the change unaccepted. The results of a verb that changes things can't be compared yet, so new steps for one are not accepted either. The exit status is 0 only when the change is accepted. Add `--json` for a tool. The pin is required; without it the command says what the pin of the earlier version is now.
+The report lists each requirement with how it was established: `proved`, `checked statically`, `tested on N samples`, a counterexample that was run through both versions, `needs a person` or `unestablished`. Samples are not proof, so a requirement that was only sampled leaves the change unaccepted. The results of a verb that changes things can't be compared yet, so new steps for one are not accepted either. If a sentence in the change file can't be checked, the report suggests up to three sentences that can. A rule that names a recorded incident is listed with it.
+
+| Exit status | Meaning |
+| --- | --- |
+| 0 | The change is accepted. |
+| 1 | It is rejected, or a file could not be read. |
+| 3 | Something is not settled. |
+| 4 | Only a person's check is missing. |
+
+With status 4, the report gives a code. When a person has checked the points it lists, run the command again with `--reviewed CODE`. Any later change to a file makes the code out of date. The code doesn't say who checked. Add `--json` for a tool. The pin is required; without it the command says what the pin of the earlier version is now.
 
 A program can also limit whoever maintains it:
 
@@ -6256,7 +6614,7 @@ To work out the discount (USD) of a price (USD):
   The answer is 10% of the price.
 
 An assistant maintaining checkout may:
-  change how the discount is worked out.
+  change how to work out the discount.
   add examples.
 It may never:
   remove an existing promise.
@@ -6267,7 +6625,62 @@ Say the discount of $50.
 #> $5
 ```
 
-The lists are read only from the earlier version, so a new version can't loosen them for itself. What isn't listed under `may` isn't allowed. The word after `maintaining` is a label, and the lists cover the whole program. `change who may <verb>` can also be forbidden. A sentence that can't be checked allows nothing under `may`, and is a note for a person under `may never`.
+The lists are read only from the earlier version, so a new version can't loosen them for itself. What isn't listed under `may` isn't allowed. The word after `maintaining` is a label, and the lists cover the whole program. Add `--maintaining checkout` to refuse an earlier version that has no such list. `change who may <verb>` can also be forbidden. A sentence that can't be checked allows nothing under `may`, and is a note for a person under `may never`.
+
+Without `--change`, `--diff` ends by saying whether the versions are equivalent, changed or not settled, and lists what it did not compare. They are equivalent when they are identical apart from comments and spacing, or when everything in them was proved to give the same results. Samples are not enough for that, and a verb that changes things is not compared. The exit status is 0 only when they are equivalent.
+
+#### Check two changes before they are merged
+
+Two changes can each keep every promise and still break one together. Suppose one file gives premium customers 20% off, another gives 30% off in a sale, and the final price must stay at least 60% of the price:
+
+```bash
+python -m englishscript --check-merge base/shop.english left/shop.english right/shop.english --baseline-pin sha256:...
+```
+
+```text
+These changes conflict.
+
+Broken only when both changes are in (1):
+  By the end, the answer is at least 60% of the price.
+    These changes disagree when the customer's membership is "premium", the price is $100 and the season is "winter sale".
+      Base:       $100
+      Left only:  $80
+      Right only: $70
+      Both:       $56
+```
+
+The report also names the sentence each side changed. A promise that was already broken in the base, or that one change breaks alone, has its own heading. With three files, the command combines the text itself, in a temporary folder. If the text has been merged already, give the result as a fourth file. The promises and rules of the base still count when the merged version drops or changes them.
+
+Where both changes reach one answer and break nothing, a person has to decide whether the combined answer is right. Where both reach the steps of a verb or a reaction, the report says that a conflict can't be ruled out. Something seen while the program ran is marked `observed`, which is not a proof. The exit statuses are the same as for `--change`, and `--json` and `--reviewed` work the same way. No file and no Git state is changed, so an automatic check can run it on three checkouts. Only the base is pinned: the command can't tell whether the two sides really started from it. `tests/fixtures/merge` holds this example.
+
+#### Find the first thing two versions did differently
+
+The end of a run can hide what happened on the way, such as a notice that was sent before its cause was undone. Record a run of each version, then compare them:
+
+```bash
+python -m englishscript record-run old.english old.json
+python -m englishscript record-run new.english new.json
+python -m englishscript compare-runs old.json new.json --explain
+```
+
+```text
+The first difference:
+  The new run said "Launch notice for Freight.".
+    new.english, line 14: Say "Launch notice for {the shipment}.".
+    in a reaction, because Freight became staged: new.english, line 13: Whenever a shipment becomes staged:
+    set off by new.english, line 17: Now Freight is staged.
+  The old run didn't.
+  The old run never carried out that sentence.
+  It can't be taken back.
+
+At the end, everything shown is the same in both runs.
+```
+
+A record holds every change, message, question to a model, and failed attempt, in order. The comparison says whether a difference lasts to the end, is gone before the end, or can't be taken back. Differences from the same sentence are counted together, and `--json` lists every case. `--explain` shows where each group came from.
+
+This compares one run of each version. It says nothing about other inputs, so use `--diff` for what holds in every case. The exit status is 0 when nothing differed, 1 when something did or a file could not be read, and 3 when the runs can't be fully compared, because one was cut short or they were given different seeds or answers. `--limit N` sets how many sentences are recorded, and `--answers FILE` gives recorded answers of a model. A program that uses files, the web, the clock or a library can't be recorded.
+
+Private values are replaced with `(private)`. In a program that has any, the numbers and quoted words in its sentences are left out too, and so is every message that isn't written out in full. The record still shows which sentences ran, which can depend on something private.
 
 #### Keep exact ranges and shared dependencies (1.38)
 
@@ -6547,6 +6960,8 @@ A replay changes nothing and reaches nobody. Nothing it does is said, asked, spe
 
 Some things can't be replayed yet and are refused: reactions, `Keep` sentences, kinds and chapters; a verb that another rewritable verb uses (replay that one instead); a program that waits or does things at once; kinds with properties that expire; calls answered by checked rules; and a call inside a step that was later undone. A measure or condition can't use private information or an opinion, or ask a model or a judge.
 
+A replayed verb takes no private or forgettable value. A report shows each call, and hiding the value would not be enough: whether the two versions differ, and so whether the revision is installed, can tell it too. Call the verb with values that are not private, do the private work in a verb that no replay names, or install without replaying.
+
 A total or an average can improve while one case gets worse. To refuse that, measure which cases are bad, and ask that each was bad before:
 
 ```text
@@ -6648,6 +7063,8 @@ Say "{Main's amount} and {Small's amount}".
 A property can't be removed without saying what happens to its values, or while a rule uses it. The upgrade reaches every thing or none: if one of them would break a rule, nothing changes. Going back is refused when it would drop values. A property whose history has a rule, such as `may never decrease`, can't be renamed.
 
 `Replace the pricing chapter with "pricing_v2.english".` replaces a whole chapter: its verbs, worked-out values, reactions, `Keep` sentences, rules and added properties change together, or not at all. The new file has to be in the program's folder, share everything the old one shared in the same form, and keep the program's protected rules. `Restore the pricing chapter to the original.` goes back. Chapters used inside the replaced chapter are not replaced with it.
+
+The new file may change what a verb does, but it can't break what a sentence of the running program relies on. If a step, a `Together as one change:` block, a `Suppose:` block or a pure role uses a verb that now talks to the user, waits or changes something, the replacement is refused: the message names the verb, what it now does and the sentence that relied on it, and the old version carries on. The chapter's variables, things and adjectives keep their values. A variable the new file adds starts with the value written there, and one written with `always` has the value of the version in use. The new file can't make a new top-level thing or change the type of a variable.
 
 These upgrades live in memory for the current run. A stored state file is not converted. To check a reaction replacement against an existing file before applying it, run `python -m englishscript check-upgrade current.english candidate.english --reaction 1 [--pin SHA256] [--json]`.
 
@@ -7344,6 +7761,8 @@ Not checked (outside program reach): files already written, replies already sent
 ```
 
 `the last erasure report` gives the newest one. The report counts what was erased without repeating it, and names what the program can't check. A copy given a new value of its own is kept. A copy expires no later than the value it came from. `Forget Alice's history, preserving only anonymous aggregate counts.` does the same thing and says in words that the counts in the report stay.
+
+`forgettable` and `expiring after` work with or without `Use structured English.`; the property is declared on one `A <kind> has ...` line.
 
 For automatic expiry, write `A code has a forgettable digest (text, if any), expiring after 5 minutes.` Replacing a live value starts a new five-minute interval on the program clock. If an ordinary `Try` rolls that change back at minute four, the original value still expires at minute five. A `Try` that holds changes across a wait cannot write an expiring field or create an entity with a nonempty expiring field.
 

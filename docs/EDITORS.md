@@ -16,8 +16,28 @@ The server has been run and tested on Windows and Linux with Python 3.12 by the 
 - **Rename.** Renames a name throughout the file, and refuses if the result would read any worse than what was there. See "The rename tool" below.
 - **Formatting.** Formats files that begin with a controlled-language header (`This program is written in controlled English.` or `Este programa está escrito en español.`). Ordinary files without that header are left unchanged.
 
-- **Project doctor, help and new projects.** Three requests share the command line's results. An editor extension has to call them; no standard menu does.
+- **Colours by meaning.** An editor that asks for semantic tokens gets every phrase coloured by what the compiler read it as. A name of several words is one piece. Text in quotes stays text, and its `{fill-ins}` are coloured as the names they are. The types are `function` (verbs and worked-out values), `parameter`, `variable`, `property`, `type`, `class`, `enum`, `enumMember`, `string`, `number`, `keyword` and `comment`. The modifiers are `declaration`, `modification` (the sentence changes it) and `readonly` (things, and variables made with `always`). In a refused sentence, only its texts, numbers and comment are coloured. In Spanish and controlled English programs, a word is coloured when the translation kept it and it stands once in its line.
+- **Roles as you type.** An editor that asks for signature help is shown the verb or worked-out value being written, with the role the cursor is in. A verb with several shapes shows only those that still fit. The help also names the active role in plain words. Nothing is shown inside plain quoted text or after a mistake in the sentence.
+- **Renaming a refused name.** Rename also works on a name whose own `Let` was refused because one of its words has a meaning already, such as `open to credit`. A quick fix, `Try the name “open credit” instead`, offers the name without those words. It is a guess at a name, so it is never part of `Mend all`.
+
+- **Inspecting a program.** Four requests share the command line's results. Each takes a `textDocument`. If its `version` is given and is not the current one, the request is refused with `-32801`. None of them runs the program or asks a model.
+
+  | Request | Command | What it gives |
+  |---|---|---|
+  | `englishscript/groupedProblems` | `--lint --group-causes [--json]` | the problems under the sentence they come from, and what each certain correction would resolve, leave and bring |
+  | `englishscript/readAt` with a `position` | `--read-at LINE[:COLUMN] [--json]` | what each phrase of a sentence was read as, or where its reading stopped and which other readings were tried |
+  | `englishscript/repairName` with a `position` and perhaps a `newName` | `--repair-name LINE [--new-name NAME] [--json]` | a checked plan to give a refused name another one |
+  | `englishscript/scopeAt` with a `position` | `--scope-at LINE[:COLUMN] [--json]` | the names in view, what is known about them, and what is refused there |
+
+  On the command line, lines and columns count characters from 1. The editor's answers add a `range` in UTF-16 beside each place in the document. Every answer has the `revision` of the text it was made for.
+
+  `--repair-name` writes nothing. Save its `--json` answer and pass it to `--apply-plan PLAN` to change the file. A plan is refused if the file has changed since, or if the plan is not marked `ready`.
+- **Project doctor, build targets, help and new projects.** These requests share the command line's results. An editor extension has to call them; no standard menu does.
+  - `englishscript/explainProof` takes an open `textDocument` and a `line`, counted from 1. It gives what `--prove --explain-proof LINE --json` gives, for the text in the editor.
+  - `englishscript/tryVerb` takes an open `textDocument`, a `verb` and `inputs`, a list with an object of roles for each row. It gives what `try-verb --json` gives for the text in the editor, with the roles, their kinds and choices for a form. Show the answers only beside the `documentVersion` they came with. Pass an earlier `source_sha256` and `earlier_answers_are_stale` says whether the text has changed since.
+  - `englishscript/draftExample` takes the same `verb`, one `input`, its `source_sha256`, and the `expected` answer if the person gave one. It gives the example, a `diff` and an `edit` to apply once the person agrees. It is refused when the text has changed since the row was tried.
   - `englishscript/doctor` takes a `textDocument` or a `path`, and otherwise uses the open folder. It gives what `python -m englishscript doctor --json` gives, reads open files from the editor, and says so. Pass a saved report as `report` and `mismatches` names a different compiler, version, interpreter or root.
+  - `englishscript/targets` takes a `textDocument` or a `path`, and otherwise uses the open folder. It gives what `python -m englishscript targets --json` gives, for the text in the editor. `targets` is a list of names, and `aiProxy` the address of a provider.
   - `englishscript/help` takes a `query` and a `textDocument` or `path`, and gives what `python -m englishscript help --json` gives.
   - `englishscript/newProject` takes a `folder` inside the open folder and an `example` (`minimal` or `service`). It only previews unless `preview` is `false`. The answer gives the locations of the first line to edit and of its test.
 
@@ -100,7 +120,7 @@ What it changes:
 
 What it refuses, changing nothing, with status 1 and the reason on standard error:
 
-- a name that is not defined in the file (if a chapter the file uses defines it, the message says which). A name counts as defined when the compiler read the sentence that defines it, so a name whose own sentence is refused cannot be renamed until that sentence is mended;
+- a name that is not defined in the file (if a chapter the file uses defines it, the message says which). A name counts as defined when the compiler read the sentence that defines it, so this command cannot rename a name whose own sentence is refused. `python -m englishscript FILE --repair-name LINE` can, for a `Let` whose name contains a word with a meaning already;
 - a new name that is a reserved word or contains one;
 - a new name that is already in use, in the file or in a chapter or library it uses;
 - a thing whose name is also looked for in quotes (`the dragon called "Smaug"`), because quoted text is never changed;
@@ -108,15 +128,31 @@ What it refuses, changing nothing, with status 1 and the reason on standard erro
 
 A word that is both a verb and something else (the language allows a verb to share its word with a name) is renamed as both. `--only verb` or `--only name` renames one of them. The editor's rename picks by where the cursor is. In the editor, a name that belongs to one block (a role with its own name, a loop's name, a variable made inside) is renamed in that block only; the command renames it in every block of the file.
 
+## The extract tool
+
+```bash
+python -m englishscript.extract order.english 5-6 price --role "units=a quantity" --role "unit cost=at a rate"
+python -m englishscript.extract order.english 5-6 price --write --expect SHA256
+```
+
+The first shows lines 5 and 6 as a verb called `price`, with the sentence that uses it, as a diff. It changes nothing. `--write` changes the file, and `--expect` refuses if the file is no longer the one that was previewed. `--json` gives the same as data. Leave out the verb or a role and a free name is chosen.
+
+- The sentences may only calculate: `Let` and `Set` on values of their own, without a division that could be by zero. A sentence that changes a property, says something, uses another verb, ends the verb around it or reads private data is refused by name.
+- One value may be used afterwards, and it becomes the answer. If there are more, the refusal lists them.
+- The compiler must read the new verb as the same operations on the same inputs, and every other sentence as before. The examples are run before and after, and 200 sample cases are compared.
+- **A promise must not be lost.** The prover goes by what a verb promises, not by its steps, so a selection that a promise depends on is refused.
+
+In an editor, a selection of such sentences offers `Extract the verb` as one undoable edit. `englishscript/extractVerb` takes a `textDocument`, a `range`, and optionally a `verb` and `roles`, and gives the preview with its `edit`, or the reason and a `suggestion`.
+
 ## What it does not do
 
-- **No colouring.** There is no grammar for syntax highlighting, for any editor.
+- **No colouring without the server.** There is no grammar file for syntax highlighting, for any editor. Colours come from the server, for editors that support semantic tokens.
 - **One file at a time.** A rename changes the file it is given. Renaming a word that a chapter shares does not change the files that use the chapter; they will be marked with problems until they are changed too.
 - **Checked by reading, not by running.** A rename is checked by the linter, which compiles and runs nothing. Quoted text is not changed, so a `Say` or a `For example` that spells the old name out in quotes will still say the old name.
 - **A name whose sentence is refused is not in the outline.** The outline, the definitions and the suggestions come from the compiler's own table of names, which holds what its readable sentences define. Three things the table leaves out are read from the text instead, by the form of the sentence: the name a loop gives its thing (`For each rival in dragons:`), `Whenever everything has settled:`, and the words of a library. If the compiler cannot give its table at all, everything is read from the text that way, and can then be wrong about a sentence the compiler refuses.
 - **Suggestions are not checked against types.** Every name that could be said at that place is offered, not only those that would fit.
 - **A chapter changed outside the editor is noticed late.** A chapter that is not open is read from the disk when a file that uses it is next changed or saved in the editor, not at the moment it changes.
 - **A library's words can be suggested and hovered, but not gone to.** They are defined inside the library's Python file, and the compiler's table of names does not list them.
-- **No formatting for ordinary files, and no find references, signature help, workspace symbols or semantic tokens.** Formatting runs only on files with a controlled-language header (controlled English or Spanish).
+- **No formatting for ordinary files, and no find references or workspace symbols.** Formatting runs only on files with a controlled-language header (controlled English or Spanish).
 - **The whole text is sent and linted on every change.** On the computer this was written on, linting any example in this repository took under a twentieth of a second, apart from the first use of a library, and the table of names behind the outline and the suggestions took as long again. Open files that use chapters are linted again when any other open file changes. The server does not wait for a pause in typing; that is left to the editor.
 - **Positions are counted in UTF-16**, which every editor supports; the server does not offer another encoding.

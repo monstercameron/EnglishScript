@@ -10,8 +10,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-from englishscript import EnglishError, _proof_cache, prove_source, prover
+from englishscript import EnglishError, _proof_cache, _proof_key, prove_source, prover
 from englishscript._proof_cache import Memory, Store, explained, kept_proofs, remembered_proofs
+from englishscript._recheck import Session, watch
+from englishscript.solver import SimplexSolver
 
 ROOT = Path(__file__).resolve().parent.parent
 MAIN = """Use the limits chapter.
@@ -71,6 +73,7 @@ EDITS = {
     "a comment": ("main", "To rank a word (text):", "# A comment.\n\nTo rank a word (text):"),
     "a rule": ("main", "size is never less than 0.", "size is never less than 2."),
     "a tighter rule": ("main", "size is never less than 0.", "size is never more than 3."),
+    "one more rule": ("main", "size is never less than 0.", "size is never less than 0.\nA box's size is never more than 3."),
     "a kind": ("main", "and a label (text).", "and a label (text) and a depth (number)."),
     "a choice of kind": ("main", "a size (number)", "a size (whole number)"),
     "a verb that breaks its own promise": ("main", "Let the grade be 5.", "Let the grade be 6."),
@@ -235,6 +238,19 @@ class ReuseTests(ProofCase):
         self.assertIn("edited", report.off)
         self.assertEqual(self.prove()[1].reused, [])
 
+    def test_names_that_the_compiler_makes_up_may_shift(self):
+        start = "A shelf has some prices (list of numbers).\n"
+        summing = ("To {0} a shelf:\n"
+                   "  Let the cost be the total of price * 2 for each price in the shelf's prices.\n"
+                   "  Let the size be 1.\n  In every case, the size is at most {1}.\n\n")
+        last = "There is a shelf called Oak.\nReckon Oak.\n"
+        self.project.write(start + summing.format("reckon", 1) + last)
+        self.prove()
+        self.project.write(start + summing.format("sum", 2) + summing.format("reckon", 1) + last + "Sum Oak.\n")
+        found, report, _ = self.prove()
+        self.assertEqual(found, self.project.verdicts())
+        self.assertIn("reckon", {name for _, name, _ in report.reused})
+
     def test_failures_and_doubts_are_never_kept(self):
         self.project.edit("a verb that breaks its own promise")
         self.prove()
@@ -253,6 +269,14 @@ class ReuseTests(ProofCase):
             _, report, _ = self.prove()
         self.assertEqual({what for what, _, _ in report.reused}, {"top level"})
 
+    def test_a_fault_while_making_a_key_only_turns_reuse_off(self):
+        cold = self.project.verdicts()
+        for name in ("part", "_read_world"):
+            with mock.patch.object(_proof_key.ProofKeys, name, side_effect=NameError("oops")):
+                found, report, _ = self.prove()
+            self.assertEqual(found, cold)
+            self.assertEqual(report.reused, [])
+
     def test_a_session_reuses_proofs_in_memory(self):
         memory = Memory()
         for name in (None, *EDITS):
@@ -261,6 +285,62 @@ class ReuseTests(ProofCase):
                 with remembered_proofs(memory):
                     found = self.project.verdicts()
                 self.assertEqual(found, self.project.verdicts())
+
+
+class MeasuredTests(ProofCase):
+    SOURCE = """A metre is a unit of length.
+A foot (plural feet) is 0.3 metres.
+A temper is one of calm, cross or wild.
+
+To check a span (length):
+  This verb works only when the span is at most 10 feet.
+  In every case, the span is at most 3 metres.
+
+To meet a mood (temper):
+  Let the worry be 3.
+  If the mood is calm:
+    Set the worry to 0.
+  If the mood is cross:
+    Set the worry to 1.
+  In every case, the worry is at most 3.
+
+Ask "Rate?" and let the live rate (number) be the reply.
+An assumption called rate floor is that the live rate is at least 1.
+Provided rate floor:
+  In every case, the live rate is at least 1.
+Check 2 feet.
+Meet calm.
+"""
+    CHANGES = (
+        ("is 0.3 metres.", "is 0.4 metres.", "fails"),
+        ("the live rate is at least 1.\nProvided", "the live rate is at least 0.\nProvided", "fails"),
+        ("calm, cross or wild", "calm, cross, bored or wild", None),
+        ("the worry is at most 3", "the worry is at most 1", "fails"),
+        ("Provided rate floor:\n  In every case, the live rate is at least 1.",
+         "In every case, the live rate is at least 1.", "fails"),
+    )
+
+    def test_units_choices_and_assumptions_are_part_of_what_a_proof_depends_on(self):
+        self.project.write(self.SOURCE)
+        self.prove()
+        plain = self.project.verdicts()
+        self.assertEqual({one[0] for one in plain[0]}, {"holds"})
+        for old, new, wanted in self.CHANGES:
+            with self.subTest(new):
+                self.assertIn(old, self.SOURCE)
+                self.project.write(self.SOURCE.replace(old, new, 1))
+                cold = self.project.verdicts()
+                self.assertEqual(self.prove()[0], cold)
+                if wanted:
+                    self.assertIn(wanted, [one[0] for one in cold[0]])
+                self.project.write(self.SOURCE)
+                self.assertEqual(self.prove()[0], plain)
+
+    def test_a_promise_that_rests_on_an_assumption_is_proved_every_time(self):
+        self.project.write(self.SOURCE)
+        self.prove()
+        _, report, _ = self.prove()
+        self.assertEqual([what for what, _, _ in report.proved], ["top level"])
 
 
 class MutationTests(ProofCase):
@@ -376,6 +456,15 @@ class TrustTests(ProofCase):
         for word in (b"zebra", b"Crate", b"packed", b"grade", b"box", b"limits"):
             self.assertNotIn(word, data)
 
+    def test_a_python_without_sqlite_proves_as_usual(self):
+        code = ("import sys; sys.modules['sqlite3'] = None; from englishscript.__main__ import main; "
+                "sys.exit(main([sys.argv[1], '--prove', '--proof-cache', sys.argv[2], '--explain-cache']))")
+        done = subprocess.run([sys.executable, "-c", code, str(self.project.folder / "main.english"), str(self.store)],
+                              cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("6 held, 0 did not hold", done.stdout)
+        self.assertIn("this Python has no SQLite", done.stdout)
+
     def test_many_runs_may_write_at_once(self):
         code = ("import sys; from englishscript.__main__ import main; "
                 "sys.exit(main([sys.argv[1], '--prove', '--proof-cache', sys.argv[2]]))")
@@ -400,6 +489,101 @@ class TrustTests(ProofCase):
             self.assertEqual(self.prove()[0], cold)
         self.prove()
         self.assertEqual(self.prove()[1].proved, [])
+
+
+class SessionTests(ProofCase):
+    def setUp(self):
+        super().setUp()
+        self.session = Session(self.project.folder, str(self.project.folder / "main.english"))
+
+    def check(self, name=None):
+        self.project.edit(name) if name else self.project.write()
+        return self.session.check(self.project.main)
+
+    def said(self, checked):
+        if checked.error is not None:
+            return "refused", checked.error.message, getattr(checked.error.line, "number", None), checked.error.hint
+        with mock.patch("tests.test_blender_fast_proofs.prove_source", lambda *_, **__: checked.proved):
+            return verdicts("", None, None)
+
+    def test_every_step_of_a_series_of_edits_agrees_with_a_clean_proof(self):
+        for name in (None, *EDITS, None):
+            with self.subTest(name):
+                checked = self.check(name)
+                self.assertEqual(self.said(checked), self.project.verdicts())
+
+    def test_an_edit_of_a_helper_that_nothing_uses_solves_nothing_for_the_rest(self):
+        self.check()
+        solved, active = [], []
+        verify, solver = prover.Verifier.verify_procedure, SimplexSolver.__init__
+
+        def verified(verifier, proc):
+            active.append(proc.verb)
+            try:
+                return verify(verifier, proc)
+            finally:
+                active.pop()
+
+        def made(self, *args, **options):
+            solved.append(active[-1] if active else None)
+            return solver(self, *args, **options)
+        with mock.patch.object(prover.Verifier, "verify_procedure", verified), \
+                mock.patch.object(SimplexSolver, "__init__", made):
+            checked = self.check("a verb that breaks its own promise")
+            self.assertLessEqual(set(solved), {"rank", None})
+            self.assertNotIn("store", {name for _, name, _ in checked.reuse.proved})
+            solved.clear()
+            again = self.check("what a called verb needs")
+        self.assertLessEqual({"store", "fill"}, {name for _, name, _ in again.reuse.proved})
+
+    def test_a_success_that_no_longer_holds_is_gone_at_once(self):
+        def status(checked):
+            return [one.status for one in checked.proved[0] if one.line.text.strip().startswith("In every case, the grade")]
+        self.assertEqual(status(self.check()), ["holds"])
+        self.assertEqual(status(self.check("a verb that breaks its own promise")), ["fails"])
+        self.assertEqual(status(self.check()), ["holds"])
+
+    def test_an_older_check_never_replaces_a_newer_one(self):
+        old = self.session.ask()
+        newer = self.check()
+        self.assertIsNone(self.session.check(MAIN.replace("grade be 5", "grade be 6"), version=old))
+        self.assertIs(self.session.latest, newer)
+
+        real = prove_source
+
+        def overtaken(*args):
+            found = real(*args)
+            self.session.ask()
+            return found
+        with mock.patch("englishscript.compiler.prove_source", overtaken):
+            self.assertIsNone(self.check())
+        self.assertIsNone(self.session.latest)
+
+    def test_counts_tell_what_was_checked_only_to_be_safe(self):
+        self.check()
+        self.assertEqual(self.check("a comment").counts["checked"], 0)
+        counts = self.check("one more rule").counts
+        self.assertGreater(counts["checked to be safe"], 0)
+        self.assertLessEqual(counts["checked to be safe"], counts["checked"])
+        self.assertGreater(self.check("a verb that keeps its own promise").counts["checked"], 0)
+
+    def test_watching_shows_each_change(self):
+        edits = iter(("a verb that breaks its own promise", "a comment"))
+
+        def wait(_stamps, folder):
+            name = next(edits, None)
+            if name is None:
+                return []
+            self.project.edit(name)
+            return [str(folder / "main.english")]
+        said = []
+        with mock.patch("builtins.print", lambda *words, **_: said.append(" ".join(map(str, words)))):
+            status = watch(self.project.folder / "main.english", explain=True, wait=wait, out=said.append)
+        self.assertEqual(status, 0)
+        text = "\n".join(said)
+        self.assertEqual(text.count("Changed: main.english."), 2)
+        self.assertEqual(text.count("DOES NOT HOLD"), 1)
+        self.assertIn("rank, line 16: proved again, because it changed.", text)
 
 
 class CommandTests(ProofCase):

@@ -6,10 +6,64 @@ from itertools import count
 from . import _marks
 from . import _policy_syntax as policy
 from . import _private_flow as private_flow
+from .lexer import EnglishError
 
 NOTHING = frozenset()
 PACE = "\0pace:"
 SENT = "\0sent:"
+NEVER_FAIL = ("say", "let", "if", "while", "for", "imagine", "adapt")
+EXACT = ("number", "money", "percent", "time")
+
+
+def cannot_fail(c, sym):
+    """Is this value only read, compared, joined or worked out in ways that always succeed?"""
+    from . import prover as p
+
+    waiting = [sym]
+    while waiting:
+        each = waiting.pop()
+        if isinstance(each, (p.SConst, p.SVar)):
+            continue
+        if isinstance(each, p.SField):
+            waiting.append(each.target)
+        elif isinstance(each, p.SAdj):
+            kind = c.kinds.get(each.kind)
+            adjective = kind.adjectives.get(each.adj) if kind is not None else None
+            if not getattr(adjective, "stored", False):
+                return False
+            waiting.append(each.target)
+        elif isinstance(each, p.SBin):
+            known = each.op in ("+", "-", "*") or (
+                each.op == "/" and isinstance(each.right, p.SConst) and bool(each.right.value))
+            if not known or each.type_ not in EXACT:
+                return False
+            waiting += (each.left, each.right)
+        elif isinstance(each, (p.SNeg, p.SAbs, p.SNot)):
+            waiting.append(each.inner)
+        elif isinstance(each, (p.SCmp, p.SMinMax)):
+            waiting += (each.left, each.right)
+        elif isinstance(each, p.SBetween):
+            waiting += (each.val, each.lo, each.hi)
+        elif isinstance(each, p.SBool):
+            waiting += each.parts
+        elif isinstance(each, (p.SIsNone, p.SIsKind)):
+            waiting.append(each.target)
+        elif isinstance(each, p.SStrConcat):
+            waiting += (part for part, _ in each.parts)
+        else:
+            return False
+    return True
+
+
+def never_fails(line):
+    """Can a sentence like this fail only where a value in it does?"""
+    words = line.tokens
+    if not words or not words[0].is_word(*NEVER_FAIL):
+        return False
+    if words[0].is_word("let"):
+        name = next((at for at, token in enumerate(words) if token.is_word("be")), len(words))
+        return not any(token.is_punct("(") for token in words[:name])
+    return True
 
 
 def waits(proc):
@@ -50,12 +104,15 @@ class Cause:
         self.roles |= roles
         self.calls |= calls
 
-    def found(self, tainted, callable_taint):
-        if self.who is None:
-            self.who = next((tainted[name] for name in self.names if name in tainted), None)
-        if self.who is None:
-            self.who = next((why for call in self.calls if (why := callable_taint(call)) is not None), None)
+    def found(self, tainted, callable_taint, in_order):
+        self.who = self.who or named(self.names, self.calls, tainted, callable_taint, in_order)
         return self.who
+
+
+def named(names, calls, tainted, callable_taint, in_order):
+    """The private value behind the first of these names, or else of these verbs, that has one."""
+    who = next((tainted[name] for name in in_order(names) if name in tainted), None)
+    return who or next((why for call in in_order(calls) if (why := callable_taint(call)) is not None), None)
 
 
 class Moment:
@@ -63,21 +120,22 @@ class Moment:
 
     numbers = count(1)
 
-    def __init__(self, timing, line, before):
+    def __init__(self, timing, line):
         number = next(self.numbers)
         self.key, self.sent = f"{PACE}{number}", f"{SENT}{number}"
         self.line = line
-        self.owner = timing.c.verb
-        self.before = [moment for moment in before if moment is not None]
+        self.before = []
         self.cause = None
         self.calls = []
-        self.watched, self.raced = timing.watched > 0, timing.raced > 0
+        self.owner, self.watched, self.raced = None, False, False
         self.why = None
         self.roles = set()
         self.own = _marks.CLEAN
         self.chain, self.summary = _marks.Summary(), _marks.Summary()
         self.chain.timing = self.summary.timing = True
-        timing.moments.append(self)
+
+    def comes_after(self, moments):
+        self.before.extend(each for each in moments if each is not None and each not in self.before)
 
     @property
     def waited(self):
@@ -103,7 +161,26 @@ class Timing:
         self.c = c
         self.now = None
         self.watched = self.raced = 0
-        self.records, self.moments, self.called_after, self.log = [], [], [], []
+        self.records, self.called_after, self.log = [], [], []
+        self.trying = []
+        self.made = {}
+
+    @property
+    def moments(self):
+        return self.made.values()
+
+    def reached(self, line, before, what="done"):
+        """The moment of this sentence: the same one each time a loop's block is compiled again."""
+        verb = self.c.verb
+        key = id(line), what, None if verb is None else verb.verb
+        moment = self.made.get(key)
+        if moment is None:
+            moment = self.made[key] = Moment(self, line)
+        moment.owner = verb
+        moment.watched = moment.watched or self.watched > 0
+        moment.raced = moment.raced or self.raced > 0
+        moment.comes_after(before)
+        return moment
 
     @property
     def deps(self):
@@ -125,6 +202,8 @@ class Timing:
         self.records.pop()
         if not done:
             return
+        if self.trying and not never_fails(record.line):
+            self.may_fail()
         before = [*record.ends, self.now] if record.ends else [self.now]
         if record.waits or record.calls:
             self.now = self.moment(record, before, frame.marks)
@@ -137,22 +216,42 @@ class Timing:
 
     def joined(self, line, before):
         found = list(dict.fromkeys(moment for moment in before if moment is not None))
-        return found[0] if len(found) == 1 else Moment(self, line, found) if found else None
+        return found[0] if len(found) == 1 else self.reached(line, found, "joined") if found else None
 
     def moment(self, record, before, marks):
-        moment = Moment(self, record.line, before)
+        moment = self.reached(record.line, before)
         moment.calls = record.calls
         if record.waits and not (record.calls and not record.line.children):
             moment.cause = Cause(self.c, record.reads)
-        moment.own = marks
+        moment.own |= marks
         moment.chain.said = (self.log[record.mark:], f"when {quoted(record.line)} is done")
         return moment
 
     def read(self, value):
         if self.records:
             self.records[-1].reads.append(value)
-        if value.marks.may_be_imagined:
+        apart = self.trying and len(self.c.counterfactual_stack) > self.trying[-1].worlds
+        if value.marks.may_be_imagined and not apart:
             self.log.append((value.marks, value.text))
+        if self.trying and not cannot_fail(self.c, value.sym):
+            self.may_fail()
+
+    def imagined_read(self):
+        """The imagined value this sentence, or the nearest one round it, has read."""
+        return next((value.text for record in reversed(self.records) for value in record.reads
+                     if value.text and value.marks.imagined), None)
+
+    def may_fail(self):
+        """Something here can fail on what this expression or sentence has read, or on whether it is reached.
+        That an "Imagine" inside the block has no answer, or that "Adapt" refuses one, is a real outcome."""
+        if any(record.line.tokens and record.line.tokens[0].is_word("adapt") for record in self.records):
+            return
+        frames = self.c.flow.frames
+        for attempt in self.trying:
+            if len(self.c.counterfactual_stack) > attempt.worlds:
+                continue
+            for frame in frames[attempt.depth:]:
+                attempt.failing |= frame.marks
 
     def waiting(self):
         if self.records:
@@ -204,12 +303,12 @@ class Timing:
     def round(self, line, together):
         """The start of any round of a loop, which comes after every round before it."""
         record = self.records[-1] if self.records else None
-        moment = Moment(self, line, [self.now])
+        moment = self.reached(line, [self.now], "round")
         if together:
             moment.raced = True
         if record is not None and record.waits:
             moment.cause = Cause(self.c, record.reads)
-            moment.own = self.c.flow.here
+            moment.own |= self.c.flow.here
             moment.chain.said = (self.log[record.mark:], f"when {quoted(record.line)} is done")
         return moment
 
@@ -226,6 +325,9 @@ class Timing:
         attempt.summary = _marks.Summary()
         attempt.summary.timing = True
         attempt.mark = len(self.log)
+        attempt.depth, attempt.failing = len(self.c.flow.frames), _marks.CLEAN
+        attempt.worlds = len(self.c.counterfactual_stack)
+        self.trying = [each for each in self.trying if each.depth < attempt.depth] + [attempt]
         self.c.flow.read(_marks.used(attempt.summary))
 
     def pauses(self):
@@ -235,14 +337,15 @@ class Timing:
     def closes(self, attempt, timed, raced=False):
         """The block's outcome is known: note what it was decided by."""
         record = self.records[-1]
-        attempt.summary.marks = self.c.flow.frame.seen
+        self.trying = [each for each in self.trying if each.depth < attempt.depth]
+        attempt.summary.marks = attempt.failing
         attempt.summary.said = (self.log[attempt.mark:], attempt.question or f"whether {quoted(attempt.line)} fails")
         if timed:
             before = record.ends if raced else [self.now]
-            outcome = Moment(self, attempt.line, before)
+            outcome = self.reached(attempt.line, before, "outcome")
             outcome.watched = True
             outcome.cause = Cause(self.c, record.reads)
-            outcome.own = self.c.flow.frame.marks
+            outcome.own |= self.c.flow.frame.marks
             outcome.chain.said = attempt.summary.said
             attempt.outcome = outcome
             attempt.summary.marks |= _marks.used(outcome.chain)
@@ -305,6 +408,27 @@ class Timing:
             if self.shown(moment):
                 moment.summary.marks = _marks.used(moment.chain)
 
+    def check_imagined_sends(self):
+        """Refuse what strands started together send after an imagined wait: the order they send in shows it."""
+        known, raced = {}, {moment.sent: moment for moment in self.moments if moment.holds_for("raced")}
+        sent = [(line, name) for kind, line, _, _, names, _ in self.c.privacy_global_sinks if kind == "sink"
+                for name in names & raced.keys()]
+        sent += [(line, moment.sent) for proc, moment, line in self.called_after
+                 if moment.sent in raced and getattr(proc, "actual_effects", None)]
+        for line, name in sent:
+            marks = _marks.used(raced[name].chain)
+            if not _marks.comes_from_imagined(marks, known):
+                continue
+            cause = _marks.imagined_cause(marks)
+            error = EnglishError(
+                "This sentence sends outside in an order that depends on an imagined value"
+                f"{': ' + cause if cause else ''}. Adapt it to reality first.",
+                line, line.indent, max(1, len(line.text.strip())), teach="evidence",
+            )
+            if self.c.lint is None:
+                raise error
+            self.c.lint.add(error, "error")
+
     def settle(self, tainted, callable_taint):
         """Mark the moments private values decided; True when anything more was marked."""
         changed = False
@@ -315,23 +439,22 @@ class Timing:
                 roles |= earlier.roles
             when = f"decides when {quoted(moment.line)} is done"
             if moment.cause is not None:
-                who = moment.cause.found(tainted, callable_taint)
+                who = moment.cause.found(tainted, callable_taint, self.c.program_order)
                 why = why or who and f"{who} {when}"
                 roles |= moment.cause.roles
             for proc, args, cause in moment.calls:
                 if not waits(proc):
                     continue
-                who = cause.found(tainted, callable_taint)
+                who = cause.found(tainted, callable_taint, self.c.program_order)
                 why = why or who and f"{who} {when}"
                 roles |= cause.roles
                 end = getattr(proc, "timing_end", None)
                 if end is None:
                     continue
                 why = why or end.why
-                for role in end.roles & set(args):
+                for role in (role for role in args if role in end.roles):
                     private, source, given, _, names, calls = args[role]
-                    who = source if private else next((tainted[name] for name in names if name in tainted), None)
-                    who = who or next((said for call in calls if (said := callable_taint(call)) is not None), None)
+                    who = source if private and source else named(names, calls, tainted, callable_taint, self.c.program_order)
                     why = why or who and f"{who} {when}"
                     roles |= given
             if why != moment.why or roles != moment.roles:

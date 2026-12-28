@@ -82,7 +82,8 @@ In every case, f(3) is 8.
   The answer is $5.
 In every case, the fee of $3 is $5.
 """
-        self.assertEqual(statuses(source), ["fails"])
+        self.assertEqual(statuses(source), ["unknown"])
+        self.assertEqual(statuses(source.replace("$3 is $5", "$3 is $6")), ["fails"])
 
 
 PURCHASE = """A purchase has a refunded (number) and a note (text).

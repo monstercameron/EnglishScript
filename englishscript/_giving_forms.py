@@ -46,6 +46,7 @@ def _answer(line):
 def _body(lines, kind):
     changed = []
     for line in lines:
+        line = _split(line)
         words = line.tokens[:-1]
         if line.terminator == "." and not line.children:
             if (len(words) > 4 and words[0].is_word("set") and words[1].is_word("the")
@@ -59,3 +60,16 @@ def _body(lines, kind):
             line.children = _body(line.children, kind)
         changed.append(line)
     return changed
+
+
+def _split(line):
+    """"If c, stop." and "If c, set the result to v." as blocks, so the result is given or set in them."""
+    words = line.tokens[:-1]
+    if line.terminator != "." or line.children or not words or not words[0].is_word("if", "otherwise"):
+        return line
+    for at in range(1, len(words) - 1):
+        rest = [word.low for word in words[at + 1:]]
+        if words[at].is_punct(",") and (rest == ["stop"] or rest[:4] == ["set", "the", "result", "to"]):
+            body = replace(sentence(line, [words[at + 1:]]), indent=line.indent + 2)
+            return sentence(line, [words[:at]], ":", [body])
+    return line

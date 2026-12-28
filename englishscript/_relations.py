@@ -264,6 +264,7 @@ def define(c, s):
 
     relation.test = test
     relation.summary.marks = read.marks
+    c.dependencies.defines(relation.summary, f"{relation.text}", read.marks.deps, s.line)
     relation.summary.said = (c.timing.log[log:], f'whether "{relation.text}" holds, on line {s.line.number}')
     relation.own_lasting = _reads_only_stored_facts(c, s.line)
     _settle_order(c, s)
@@ -482,8 +483,9 @@ def settle_privacy(c, tainted, callable_taint):
         if relation.key in tainted:
             continue
         why = (relation.protected_from or "a private value") if relation.protected else None
-        why = why or next((tainted[name] for name in relation.global_deps if name in tainted), None)
-        why = why or next((said for call in relation.call_deps if (said := callable_taint(call)) is not None), None)
+        why = why or next((tainted[name] for name in c.program_order(relation.global_deps) if name in tainted), None)
+        why = why or next((said for call in c.program_order(relation.call_deps)
+                           if (said := callable_taint(call)) is not None), None)
         if why is not None:
             tainted[relation.key] = why
             changed = True

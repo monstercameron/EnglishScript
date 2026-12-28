@@ -223,8 +223,21 @@ Install double only when, replaying the last 10 calls:
   Let given be the total of the answers.
   Given is at least the old given.
 '''
-        with self.assertRaisesRegex(EnglishError, "a replay report that shows each call"):
+        with self.assertRaisesRegex(EnglishError, "a replay report that shows each call") as caught:
             compile_source(source)
+        self.assertIn('install the revision without replaying, as "Install <revision>."', caught.exception.message)
+
+    def test_the_advice_for_private_data_works(self):
+        source = '''A patient has a private weight (number).
+There is a patient called Ann whose weight is 61.
+''' + self.PRICE + '''Price Ann's weight and let first be the result.
+Install double.
+Price Ann's weight and let second be the result.
+Say "done".
+'''
+        lines = []
+        compile_source(source).run(out=lines.append)
+        self.assertEqual(lines, ["done"])
 
 
 class AnswerNameTests(unittest.TestCase):

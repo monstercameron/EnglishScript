@@ -145,5 +145,44 @@ class OneLayerTests(unittest.TestCase):
         self.refused(box + "  Change only the b's count.\n  Add 1 to the b's total.\n" + end, "promises to change only")
 
 
+class ResultTests(unittest.TestCase):
+    def run_source(self, source):
+        out = []
+        compile_source(source).run(out.append, ask=lambda question: "Ada")
+        return out
+
+    def test_be_the_result_names_what_a_sentence_produces(self):
+        self.assertEqual(self.run_source('Ask "Who?" and let the label (text) be the result.\nSay the label.\n'), ["Ada"])
+
+    def test_letting_a_name_be_a_verb_says_how_to_fetch_its_result(self):
+        source = ('To greet a person (text), giving (text):\n  The answer is the person.\n'
+                  'Let x be greet "Ann".\nSay x.\n')
+        with self.assertRaisesRegex(EnglishError, "is something to do") as caught:
+            compile_source(source)
+        self.assertEqual(caught.exception.hint, 'Write: Greet "Ann" and let x be the result.')
+
+
+class NeighbouringFormsTests(unittest.TestCase):
+    both = OneLayerTests.both
+    refused = OneLayerTests.refused
+    PATIENT = "A patient has an age (number) and a nickname (text).\nTo work out the score (number) of a patient:\n"
+
+    def test_a_one_sentence_exit_may_say_the_answer_is(self):
+        self.both('To work out the size (text) of a count (number):\n  If the count is 1, the answer is "one".\n'
+                  '  The answer is "many".\nSay the size of 1.\n', ["one"])
+
+    def test_every_part_of_an_if_takes_a_one_sentence_exit(self):
+        self.both('To check a count (number):\n  If the count is 1, stop.\n  Otherwise if the count is 2, stop.\n'
+                  '  Otherwise, stop.\n  Say "never".\nCheck 1.\nCheck 3.\nSay "end".\n', ["end"])
+
+    def test_both_dependency_promises_read_articles_and_blocks_alike(self):
+        for promise in ("depends only on a patient's age", "depends only on:\n    a patient's age",
+                        "must never depend on:\n    a patient's nickname"):
+            self.both(self.PATIENT + f"  The answer {promise}.\n  The answer is the patient's age.\nSay 1.\n",
+                      ["1"])
+        self.refused(self.PATIENT + "  The answer depends only on:\n    the patient's nickname.\n"
+                     "  The answer is the patient's age.\n", "which is not listed")
+
+
 if __name__ == "__main__":
     unittest.main()

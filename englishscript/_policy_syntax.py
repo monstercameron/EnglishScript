@@ -6,6 +6,7 @@ from fractions import Fraction
 
 from .lexer import EnglishError
 from ._allowance import cannot_be_undone, record_charge
+from ._order import ProgramOrder
 from .runtime import ProviderValue, TaggedValue, Thing, alive, fmt, parse_date
 
 
@@ -333,8 +334,25 @@ def depends_only_ahead(s):
     return False
 
 
+def _allowed_inputs(s):
+    found = set()
+    while not s.at_end():
+        s.eat_word("the") or s.eat_word("a") or s.eat_word("an")
+        part_toks = []
+        while not s.at_end() and not s.peek().is_punct(",") and not s.at_word("and"):
+            part_toks.append(s.next())
+        if not part_toks:
+            s.fail('List the allowed inputs after "depends only on".', s.peek(), teach="privacy")
+        found.add(" ".join(t.low for t in part_toks).replace(" 's ", "'s "))
+        if s.eat_punct(","):
+            s.eat_word("and")
+            continue
+        if not s.eat_word("and"):
+            break
+    return found
+
+
 def parse_depends_only(c, s, owner, is_workout):
-    c.needs_block(s, False)
     target_kind = "answer"
     target_desc = "the answer"
     if s.at_words("the", "answer", "depends", "only", "on"):
@@ -348,24 +366,19 @@ def parse_depends_only(c, s, owner, is_workout):
         target_desc = " ".join(t.text for t in tgt_toks)
         for _ in range(3):
             s.next()
-    allowed = set()
-    while not s.at_end():
-        start = s.i
-        s.eat_word("the")
-        part_toks = []
-        while not s.at_end() and not s.peek().is_punct(",") and not s.at_word("and"):
-            part_toks.append(s.next())
-        if not part_toks:
-            s.fail('List the allowed inputs after "depends only on".', s.peek(), teach="privacy")
-        norm = " ".join(t.low for t in part_toks).replace(" 's ", "'s ")
-        allowed.add(norm)
-        if s.eat_punct(","):
-            s.eat_word("and")
-            continue
-        if s.eat_word("and"):
-            continue
-        break
-    c.end(s)
+    block = s.at_end() and s.line.terminator == ":"
+    c.needs_block(s, block)
+    allowed = _allowed_inputs(s)
+    if block:
+        from .compiler import Sentence
+        for child in s.line.children:
+            item = Sentence(child)
+            allowed |= _allowed_inputs(item)
+            c.end(item)
+    else:
+        c.end(s)
+    if not allowed:
+        s.fail('List the allowed inputs after "depends only on".', s.toks[0], teach="privacy")
     if not hasattr(owner, "depends_only_on"):
         owner.depends_only_on = []
     owner.depends_only_on.append((target_kind, target_desc, frozenset(allowed), s.line))
@@ -1864,6 +1877,7 @@ def record_perform_call(c, targets, arguments, result, field, line):
 
 def check_integrity_graph(c, linting=False):
     from .compiler import Proc, is_verified_type
+    in_order = c.program_order = ProgramOrder(c)
     opinion_globals = dict(c.opinion_globals)
     opinion_fields = dict(c.opinion_fields)
     unverified_globals = {}
@@ -1916,10 +1930,10 @@ def check_integrity_graph(c, linting=False):
                 return getattr(callee, "returns_integrity_from", None) or (
                     callee.verb if isinstance(callee, Proc) else f"the {callee.name}"
                 )
-            for dep in getattr(callee, "explain_global_deps", ()) | getattr(callee, "result_global_deps", ()):
+            for dep in in_order(getattr(callee, "explain_global_deps", set()) | getattr(callee, "result_global_deps", set())):
                 if dep in opinion_globals:
                     return opinion_globals[dep][0]
-            for fdep in getattr(callee, "explain_field_deps", ()) | getattr(callee, "result_field_deps", ()):
+            for fdep in in_order(getattr(callee, "explain_field_deps", set()) | getattr(callee, "result_field_deps", set())):
                 if fdep in opinion_fields:
                     return opinion_fields[fdep][0]
             return None
@@ -1930,10 +1944,10 @@ def check_integrity_graph(c, linting=False):
             return getattr(callee, "returns_integrity_from", None) or (
                 callee.verb if isinstance(callee, Proc) else f"the {callee.name}"
             )
-        for dep in getattr(callee, "result_global_deps", ()):
+        for dep in in_order(getattr(callee, "result_global_deps", ())):
             if dep in opinion_globals:
                 return opinion_globals[dep][0]
-        for fdep in getattr(callee, "result_field_deps", ()):
+        for fdep in in_order(getattr(callee, "result_field_deps", ())):
             if fdep in opinion_fields:
                 return opinion_fields[fdep][0]
         return None
@@ -1949,7 +1963,7 @@ def check_integrity_graph(c, linting=False):
             return getattr(callee, "returns_integrity_from", None) or (
                 callee.verb if isinstance(callee, Proc) else f"the {callee.name}"
             )
-        for dep in getattr(callee, "result_global_deps", ()):
+        for dep in in_order(getattr(callee, "result_global_deps", ())):
             if dep in unverified_globals:
                 return unverified_globals[dep]
         return None
@@ -1962,10 +1976,10 @@ def check_integrity_graph(c, linting=False):
             return getattr(callee, "returns_integrity_from", None) or (
                 callee.verb if isinstance(callee, Proc) else f"the {callee.name}"
             )
-        for dep in getattr(callee, "result_global_deps", ()):
+        for dep in in_order(getattr(callee, "result_global_deps", ())):
             if dep in self_reported_globals:
                 return self_reported_globals[dep][0]
-        for fdep in getattr(callee, "result_field_deps", ()):
+        for fdep in in_order(getattr(callee, "result_field_deps", ())):
             if ("field", fdep) in self_reported_globals:
                 return self_reported_globals[("field", fdep)][0]
         return None
@@ -1999,13 +2013,13 @@ def check_integrity_graph(c, linting=False):
         return None
 
     def _find_self_reported(gdeps, fdeps, cdeps):
-        for dep in gdeps:
+        for dep in in_order(gdeps):
             if dep in self_reported_globals:
                 return self_reported_globals[dep][0]
-        for fd in fdeps:
+        for fd in in_order(fdeps):
             if ("field", fd) in self_reported_globals:
                 return self_reported_globals[("field", fd)][0]
-        for cid in cdeps:
+        for cid in in_order(cdeps):
             found = _callable_self_reported(cid)
             if found is not None:
                 return found
@@ -2017,17 +2031,17 @@ def check_integrity_graph(c, linting=False):
         for slot, b in c.globals.names.items():
             if slot not in opinion_globals:
                 found = None
-                for dep in b.global_deps:
+                for dep in in_order(b.global_deps):
                     if dep in opinion_globals:
                         found = opinion_globals[dep][0]
                         break
                 if found is None:
-                    for fdep in getattr(b, "field_deps", ()):
+                    for fdep in in_order(getattr(b, "field_deps", ())):
                         if fdep in opinion_fields:
                             found = opinion_fields[fdep][0]
                             break
                 if found is None:
-                    for cid in b.call_deps:
+                    for cid in in_order(b.call_deps):
                         found = _callable_opinion(cid)
                         if found is not None:
                             break
@@ -2036,12 +2050,12 @@ def check_integrity_graph(c, linting=False):
                     changed = True
             if slot not in unverified_globals and slot not in opinion_globals:
                 ufound = None
-                for dep in b.global_deps:
+                for dep in in_order(b.global_deps):
                     if dep in unverified_globals:
                         ufound = unverified_globals[dep]
                         break
                 if ufound is None:
-                    for cid in b.call_deps:
+                    for cid in in_order(b.call_deps):
                         ufound = _callable_unverified(cid)
                         if ufound is not None:
                             break
@@ -2050,17 +2064,17 @@ def check_integrity_graph(c, linting=False):
                     changed = True
             if slot not in self_reported_globals:
                 reported = None
-                for dep in b.global_deps:
+                for dep in in_order(b.global_deps):
                     if dep in self_reported_globals:
                         reported = self_reported_globals[dep][0]
                         break
                 if reported is None:
-                    for fdep in getattr(b, "field_deps", ()):
+                    for fdep in in_order(getattr(b, "field_deps", ())):
                         if ("field", fdep) in self_reported_globals:
                             reported = self_reported_globals[("field", fdep)][0]
                             break
                 if reported is None:
-                    for cid in b.call_deps:
+                    for cid in in_order(b.call_deps):
                         reported = _callable_self_reported(cid)
                         if reported is not None:
                             break
@@ -2070,17 +2084,17 @@ def check_integrity_graph(c, linting=False):
         for caller in all_callables:
             if getattr(caller, "returns_integrity", "verified") != "opinion":
                 found = None
-                for dep in getattr(caller, "result_global_deps", ()):
+                for dep in in_order(getattr(caller, "result_global_deps", ())):
                     if dep in opinion_globals:
                         found = opinion_globals[dep][0]
                         break
                 if found is None:
-                    for fdep in getattr(caller, "result_field_deps", ()):
+                    for fdep in in_order(getattr(caller, "result_field_deps", ())):
                         if fdep in opinion_fields:
                             found = opinion_fields[fdep][0]
                             break
                 if found is None:
-                    for cid in getattr(caller, "result_call_deps", ()):
+                    for cid in in_order(getattr(caller, "result_call_deps", ())):
                         found = _callable_opinion(cid)
                         if found is not None:
                             break
@@ -2090,12 +2104,12 @@ def check_integrity_graph(c, linting=False):
                     changed = True
             if getattr(caller, "returns_integrity", "verified") == "verified":
                 ufound = None
-                for dep in getattr(caller, "result_global_deps", ()):
+                for dep in in_order(getattr(caller, "result_global_deps", ())):
                     if dep in unverified_globals:
                         ufound = unverified_globals[dep]
                         break
                 if ufound is None:
-                    for cid in getattr(caller, "result_call_deps", ()):
+                    for cid in in_order(getattr(caller, "result_call_deps", ())):
                         ufound = _callable_unverified(cid)
                         if ufound is not None:
                             break
@@ -2105,12 +2119,12 @@ def check_integrity_graph(c, linting=False):
                     changed = True
             if getattr(caller, "returns_integrity", "verified") not in ("opinion", "unverified", "self-reported"):
                 reported = None
-                for dep in getattr(caller, "result_global_deps", ()):
+                for dep in in_order(getattr(caller, "result_global_deps", ())):
                     if dep in self_reported_globals:
                         reported = self_reported_globals[dep][0]
                         break
                 if reported is None:
-                    for cid in getattr(caller, "result_call_deps", ()):
+                    for cid in in_order(getattr(caller, "result_call_deps", ())):
                         reported = _callable_self_reported(cid)
                         if reported is not None:
                             break
@@ -2132,9 +2146,8 @@ def check_integrity_graph(c, linting=False):
             callee_res_roles = getattr(callee, "result_depends_on_roles", ())
             returned_report = None
             returned_unverified = False
-            for result_role in callee_res_roles:
-                result_arg = arg_info.get(result_role)
-                if result_arg is None:
+            for result_role, result_arg in arg_info.items():
+                if result_role not in callee_res_roles:
                     continue
                 result_integrity, result_source, _, _, result_globals, result_fields, result_calls = result_arg
                 if result_integrity == "unverified":
@@ -2142,28 +2155,28 @@ def check_integrity_graph(c, linting=False):
                 elif result_integrity == "self-reported":
                     returned_report = result_source
                 if returned_report is None:
-                    returned_report = next((self_reported_globals[dep][0] for dep in result_globals if dep in self_reported_globals), None)
+                    returned_report = next((self_reported_globals[dep][0] for dep in in_order(result_globals) if dep in self_reported_globals), None)
                 if returned_report is None:
-                    returned_report = next((self_reported_globals[("field", dep)][0] for dep in result_fields if ("field", dep) in self_reported_globals), None)
+                    returned_report = next((self_reported_globals[("field", dep)][0] for dep in in_order(result_fields) if ("field", dep) in self_reported_globals), None)
                 if returned_report is None:
-                    returned_report = next((source for cid in result_calls if (source := _callable_self_reported(cid)) is not None), None)
+                    returned_report = next((source for cid in in_order(result_calls) if (source := _callable_self_reported(cid)) is not None), None)
             if getattr(callee, "may_fail_from_opinion", False) and caller is not None and not getattr(caller, "may_fail_from_opinion", False):
                 caller.may_fail_from_opinion = True
                 changed = True
             for pname, (aint, afrom, rdeps, _, gdeps, fdeps, cdeps) in arg_info.items():
                 arg_op = afrom if aint == "opinion" else None
                 if arg_op is None:
-                    for dep in gdeps:
+                    for dep in in_order(gdeps):
                         if dep in opinion_globals:
                             arg_op = opinion_globals[dep][0]
                             break
                 if arg_op is None:
-                    for fdep in fdeps:
+                    for fdep in in_order(fdeps):
                         if fdep in opinion_fields:
                             arg_op = opinion_fields[fdep][0]
                             break
                 if arg_op is None:
-                    for cid in cdeps:
+                    for cid in in_order(cdeps):
                         arg_op = _callable_opinion(cid)
                         if arg_op is not None:
                             break
@@ -2262,17 +2275,17 @@ def check_integrity_graph(c, linting=False):
             if fkey in opinion_fields:
                 continue
             found = None
-            for dep in gdeps:
+            for dep in in_order(gdeps):
                 if dep in opinion_globals:
                     found = opinion_globals[dep][0]
                     break
             if found is None:
-                for fd in fdeps:
+                for fd in in_order(fdeps):
                     if fd in opinion_fields:
                         found = opinion_fields[fd][0]
                         break
             if found is None:
-                for cid in cdeps:
+                for cid in in_order(cdeps):
                     found = _callable_opinion(cid)
                     if found is not None:
                         break
@@ -2292,17 +2305,17 @@ def check_integrity_graph(c, linting=False):
             for pname, (aint, afrom, rdeps, _, gdeps, fdeps, cdeps) in arg_info.items():
                 arg_op = afrom if aint == "opinion" else None
                 if arg_op is None:
-                    for dep in gdeps:
+                    for dep in in_order(gdeps):
                         if dep in opinion_globals:
                             arg_op = opinion_globals[dep][0]
                             break
                 if arg_op is None:
-                    for fd in fdeps:
+                    for fd in in_order(fdeps):
                         if fd in opinion_fields:
                             arg_op = opinion_fields[fd][0]
                             break
                 if arg_op is None:
-                    for cid in cdeps:
+                    for cid in in_order(cdeps):
                         arg_op = _callable_opinion(cid)
                         if arg_op is not None:
                             break
@@ -2344,23 +2357,23 @@ def check_integrity_graph(c, linting=False):
     errors = []
 
     def _find_opinion(gdeps, fdeps, cdeps):
-        for dep in gdeps:
+        for dep in in_order(gdeps):
             if dep in opinion_globals:
                 return opinion_globals[dep][0]
-        for fd in fdeps:
+        for fd in in_order(fdeps):
             if fd in opinion_fields:
                 return opinion_fields[fd][0]
-        for cid in cdeps:
+        for cid in in_order(cdeps):
             found = _callable_opinion(cid)
             if found is not None:
                 return found
         return None
 
     def _find_unverified(gdeps, cdeps):
-        for dep in gdeps:
+        for dep in in_order(gdeps):
             if dep in unverified_globals:
                 return unverified_globals[dep]
-        for cid in cdeps:
+        for cid in in_order(cdeps):
             found = _callable_unverified(cid)
             if found is not None:
                 return found
@@ -2556,7 +2569,7 @@ def check_integrity_graph(c, linting=False):
                     f'A reaction triggered by {op_trigger_src[0]} (an opinion) cannot establish {td} without ", confirmed by <actor>".',
                     eln, eln.indent, max(1, len(eln.text.strip())), teach="evidence",
                 ))
-        for fkey in rx_written:
+        for fkey in in_order(rx_written):
             if fkey in c.no_opinion_establish_rules:
                 rline = rx_eff.line
                 errors.append(EnglishError(

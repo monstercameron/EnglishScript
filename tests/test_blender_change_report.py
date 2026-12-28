@@ -17,7 +17,7 @@ OLD, CHANGE, CORRECT, INCORRECT = (
     (FIXTURES / f"{name}.english").read_text(encoding="utf-8") for name in ("old", "change", "correct", "incorrect"))
 STEPS = "  The answer is the purchase - the fee.\n"
 LISTS = '''An assistant maintaining checkout may:
-  change how the refund is worked out.
+  change how to work out the refund.
   add examples.
 It may never:
   remove an existing promise.
@@ -44,7 +44,7 @@ To work out the fee (number) of a size (number):
 Say "Paid {the payout}.".
 '''
 ANSWER = '{"kind":"ask","question":"Should this refund be paid?","state":null,"answer":"yes"}\n'
-FEE = "Change how the fee is worked out:\n  Keep everything else the same.\n"
+FEE = "Change how to work out the fee:\n  Keep everything else the same.\n"
 
 
 def pin_of(source, folder=None):
@@ -86,7 +86,7 @@ class Requests(unittest.TestCase):
         self.assertEqual(check(OLD, ruled_out)["verdict"], "rejected")
 
     def test_two_requests_that_contradict_each_other(self):
-        both = ("Change how the refund is worked out:\n"
+        both = ("Change how to work out the refund:\n"
                 "  If the customer's membership is at least 3, the answer is the old answer + $1.\n"
                 "  If the customer's membership is at least 4, the answer is the old answer + $2.\n")
         detail = self.broken(check(CORRECT, both))["Lines 2 and 3 can both be followed."]
@@ -100,7 +100,7 @@ class Requests(unittest.TestCase):
 
 class Wording(unittest.TestCase):
     def offers(self, sentence):
-        report = check(OLD, f"Change how the refund is worked out:\n  {sentence}\n")
+        report = check(OLD, f"Change how to work out the refund:\n  {sentence}\n")
         row = next(row for row in report["requirements"] if row["requirement"] == sentence)
         self.assertEqual(row["status"], "note")
         return re.findall(r'"([^"]+)"', row["detail"])
@@ -126,12 +126,12 @@ class Wording(unittest.TestCase):
     def test_an_offer_can_be_written_as_it_stands(self):
         for sentence in ("Existing customers must never receive less.", "Members under 2 years get $5 less."):
             offer, = self.offers(sentence)
-            report = check(OLD, f"Change how the refund is worked out:\n  {offer}\n")
+            report = check(OLD, f"Change how to work out the refund:\n  {offer}\n")
             self.assertNotIn("note", {row["status"] for row in report["requirements"]})
 
     def test_an_unreadable_condition_is_told_with_an_offer(self):
         with self.assertRaises(EnglishError) as caught:
-            check(OLD, "Change how the refund is worked out:\n  The refund must not be more than the purchase.\n")
+            check(OLD, "Change how to work out the refund:\n  The refund must not be more than the purchase.\n")
         self.assertIn('This can be checked: "The answer is at most the purchase."', caught.exception.hint)
 
 
@@ -165,7 +165,7 @@ class Maintainers(unittest.TestCase):
                          ["A person should decide about the list: add examples."])
         self.assertEqual(check(old, ask, old)["verdict"], "rejected")
         self.assertEqual(check(LISTS.replace("  add examples.\n", "") + CORRECT, ask, old)["verdict"], "rejected")
-        self.assertEqual(check(new, "Change how the refund is worked out:\n  Keep everything else the same.\n", old)
+        self.assertEqual(check(new, "Change how to work out the refund:\n  Keep everything else the same.\n", old)
                          ["verdict"], "rejected")
         with self.assertRaisesRegex(EnglishError, "checked by itself"):
             check(new, ask + CHANGE, old)
@@ -187,7 +187,7 @@ class Reports(unittest.TestCase):
         row = next(row for row in report["requirements"] if row["topic"] == "incident")
         self.assertEqual(row["evidence"], "replayed on 1 of 2 cases")
         self.assertIn('"two.jsonl" was not found', row["detail"])
-        self.assertEqual(check(OLD, "Change how the refund is worked out:\n  Keep everything else the same.\n")
+        self.assertEqual(check(OLD, "Change how to work out the refund:\n  Keep everything else the same.\n")
                          ["incidents"], {"recorded": 0, "replayed": 0})
 
     def test_a_review_holds_for_exactly_what_was_reviewed(self):

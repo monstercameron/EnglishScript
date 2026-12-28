@@ -238,6 +238,27 @@ def _clean_declaration(line):
     return f'{prefix[1]} {body}.'
 
 
+def without_header(compiler, source):
+    """Forgettable and expiring properties mean the same in a file without "Use structured English."."""
+    compiler.retention_sources.append(source)
+    seen = '\n'.join(compiler.retention_sources)
+    if not re.search(r'(?i)\bforgettable\b|\bexpiring after\b', seen) or not declarations(seen):
+        return None
+    from ._source_map import SourceMap
+    from ._structured import FrontEnd, _align_source_map
+
+    if compiler.structured is None:
+        compiler.structured = FrontEnd(compiler)
+    compiler.structured.forgettable_fields.update(forgettable_fields(seen))
+    compiler.structured.expiring_fields.update(expiring_fields(seen))
+    if compiler.structured.expiring_fields:
+        compiler.timed = True
+    lowered = lower(source, seen)
+    if lowered == source:
+        return None
+    return _align_source_map(source, lowered, SourceMap.identity(source))
+
+
 def lower(source, declarations_source=None):
     declaration_source = declarations_source if declarations_source is not None else source
     fields = declarations(declaration_source)

@@ -118,6 +118,7 @@ def check_running_program(world, chapter_key, data):
     from .compiler import compile_source
 
     compiler, live = world.revision_compiler, world.live_upgrades
+    _check_waits(compiler, live.chapters[chapter_key], data)
     texts = {path: unit.source for path, unit in compiler.chapters.items() if isinstance(unit.source, str)}
     folders = {}
     for key, chapter in live.chapters.items():
@@ -145,6 +146,20 @@ def check_running_program(world, chapter_key, data):
                            teach=error.key) from error
 
 
+def _check_waits(compiler, chapter, data):
+    """A sentence already read as one that never waits can't start waiting."""
+    from .compiler import may_wait, where
+
+    for key, before in chapter.revisions[1].procs.items():
+        after, line = data.procs.get(key), compiler.passed_verbs.used_outside.get(id(before))
+        if after is None or line is None or after.actual_waits is None or may_wait(before.body):
+            continue
+        raise EnglishError(
+            f'The {chapter.unit.name} chapter can\'t be replaced while this program runs: "{after.verb}" now waits '
+            f"(line {after.actual_waits[0].number} of the replacement). This sentence relied on the old version "
+            f'({where(line)}): "{line.text.strip()}"', line, stage="run", recoverable=True, teach="strands")
+
+
 def _chosen_revision(live, key, chapter, changing_key, data):
     if key == changing_key:
         return data
@@ -157,7 +172,7 @@ def _refusal(chapter, data, error):
     from .compiler import where
 
     name = chapter.unit.name
-    gained = _gained_effects(chapter.revisions[chapter.active_rev], data)
+    gained = list(_gained_effects(chapter.revisions[chapter.active_rev], data))
     told = [f'"{verb}" now {effect}' for verb, effect in gained if verb.casefold() in _words_near(error)]
     told = told or [f'"{verb}" now {effect}' for verb, effect in gained]
     relied = ""

@@ -36,7 +36,8 @@ def ahead(c, line):
     if words[:2] == ["anyone", "may"]:
         return "anyone" not in c.names
     return words[:1] in (["a"], ["an"]) and any(
-        words[at:at + 4] == ["may", "be", "less", "than"] for at in range(3, len(words)))
+        words[at:at + 4] in (["may", "be", "less", "than"], ["may", "be", "more", "than"])
+        for at in range(3, len(words)))
 
 
 def declaration(c, line):
@@ -67,7 +68,8 @@ def declaration(c, line):
         s.next()
     kind = noun[2]
     if s.peek().kind != "POS":
-        s.fail("Write \"An account's balance may be less than $0.\", naming one property.", s.peek(),
+        s.fail("Write \"An account's balance may be less than $0.\" or \"... may be more than $100.\", naming "
+               "one property.", s.peek(),
                teach="sentence_form")
     s.next()
     words = []
@@ -77,14 +79,34 @@ def declaration(c, line):
     type_ = property_type(c, kind, prop)
     if type_ is None:
         s.fail(f'{kind} has no property "{prop}".', s.toks[0], teach="unknown")
-    for _ in range(4):
-        s.next()
+    s.next()
+    s.next()
+    shape = "below" if s.next().low == "less" else "above"
+    s.next()
     bound = c.expr(s)
     c.need(s, bound)
     c.end(s)
     if not c.fits(bound.type, type_):
         s.fail_span(f"The {prop} is {c.describe(type_)}, not {c.describe(bound.type)}.", bound.span, teach="fit")
-    chosen(c).append(Choice("below", line, c.unit, kind=kind, prop=prop, condition=bound.text))
+    chosen(c).append(Choice(shape, line, c.unit, kind=kind, prop=prop, condition=bound.text))
+
+
+def capped(c, kind, prop, side):
+    from ._inventory import _bounds, rules_of
+
+    record = c.kinds[kind]
+    type_ = property_type(c, kind, prop)
+    refinement = c.refinements.get(type_)
+    if refinement is not None and (refinement.finite_values is not None or refinement.bounds is not None
+                                   and refinement.bounds[0 if side == "lower" else 2] is not None):
+        return "The type of the property"
+    said = ("never less than", "never negative", "at least") if side == "lower" else ("never more than", "at most")
+    for rule in rules_of(SimpleNamespace(compiler=c), record.name, prop):
+        found = set()
+        _bounds(getattr(rule, "sym", None), prop, True, found)
+        if side in found or any(words in rule.text.casefold() for words in said):
+            return "The rule" if rule.line is None else f"The rule on line {rule.line.number}"
+    return None
 
 
 def made(c):
@@ -93,8 +115,8 @@ def made(c):
     state = getattr(c, "undecided", None)
     for question in state.questions if state is not None else ():
         if question.decided:
-            found.append({"file": question.unit.file, "line": question.line.number,
-                          "sentence": question.line.text.strip()})
+            line = question.pick or question.line
+            found.append({"file": question.unit.file, "line": line.number, "sentence": line.text.strip()})
     return sorted(found, key=lambda item: (item["file"] or "", item["line"]))
 
 
@@ -148,9 +170,6 @@ def refuse(line, message, hint=None):
 
 def finish(c):
     from ._contracts import authority_rules_for
-    from ._inventory import bounded_below, rules_of
-
-    holder = SimpleNamespace(compiler=c)
     for choice in chosen(c):
         if choice.shape == "anyone":
             verb = choice.verb.verb
@@ -161,16 +180,18 @@ def finish(c):
                 where = f" on line {at.number}" if at is not None else ""
                 refuse(choice.line, f"The rule{where} limits who may {verb}, so not just anyone may.",
                        "Keep one of the two sentences.")
-        elif choice.shape == "below" and bounded_below(holder, choice.kind, choice.prop):
-            rule = next((r for r in rules_of(holder, choice.kind, choice.prop) if r.line is not None), None)
-            where = f"The rule on line {rule.line.number}" if rule is not None else "The type of the property"
-            refuse(choice.line, f"{where} keeps the {choice.prop} from going that low.",
-                   "Keep one of the two sentences.")
+        elif choice.shape in ("below", "above"):
+            side, far = ("lower", "low") if choice.shape == "below" else ("upper", "high")
+            where = capped(c, choice.kind, choice.prop, side)
+            if where is not None:
+                refuse(choice.line, f"{where} keeps the {choice.prop} from going that {far}.",
+                       "Keep one of the two sentences.")
 
 
 def check_excluded(c, source, folder, name, read):
     for choice in chosen(c):
         if choice.shape == "even" and choice.unit is c.main and getattr(choice.owner, "pre_clauses", ()):
             if excluded(source, folder, name, read, choice.line):
-                refuse(choice.line, f"The verb cannot work when {choice.condition}: its "
+                who = "verb" if hasattr(choice.owner, "verb") else "value"
+                refuse(choice.line, f"The {who} cannot work when {choice.condition}: its "
                                     '"works only when" leaves no such case.', "Keep one of the two sentences.")

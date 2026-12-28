@@ -14,7 +14,7 @@ class IRValidationError(ValueError):
 
 
 class UnsupportedSemanticsError(ValueError):
-    pass
+    line = None
 
 
 _I64_MIN = -(1 << 63)
@@ -3271,6 +3271,10 @@ class _Lowerer:
             self.current_line = own_line
         try:
             self._lower_sym_inner(sym, span, own_span)
+        except UnsupportedSemanticsError as error:
+            if error.line is None:
+                error.line = self.current_line
+            raise
         finally:
             self.current_line = prev_line
 
@@ -4295,7 +4299,9 @@ class _Lowerer:
             line = getattr(step, "line", None)
             span = _span(line, self.source)
             if sym is None:
-                raise UnsupportedSemanticsError(f"Compiled step has no symbolic form at {span.source}:{span.line}.")
+                error = UnsupportedSemanticsError(f"Compiled step has no symbolic form at {span.source}:{span.line}.")
+                error.line = line
+                raise error
             self.current_step_index = index
             self._current_raw_step = step
             self.current_line = line

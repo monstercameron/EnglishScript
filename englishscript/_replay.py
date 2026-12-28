@@ -60,7 +60,7 @@ def _present(world, excluded):
 def _difference(world, prior, adds, excluded):
     ops, state = [], dict(prior)
     present = _membership(world)
-    for thing in {*prior, *present}:
+    for thing in dict.fromkeys((*prior, *present)):
         before = prior.get(thing)
         keys = tuple(present.get(thing, ()))
         if not keys:
@@ -663,8 +663,8 @@ def report_program(program, filename, *, as_json=False, compare=False, seed=None
 def _excluded_fields(compiler):
     found = set()
     for name, kind in compiler.kinds.items():
-        for field in (*compiler.forgettable_fields(name), *compiler.expiring_fields(name)):
-            found.add((name, field))
+        for prop in (*compiler.forgettable_fields(name), *compiler.expiring_fields(name)):
+            found.add((name, prop))
     return frozenset(found)
 
 

@@ -29,6 +29,9 @@ To work out the recorded decision (text, if any) for a request id (text) is done
 
 
 def _store(world):
+    if world.offline:
+        raise EnglishError("A test run asks nobody for a decision and records none.", stage="run",
+                           recoverable=True)
     store = getattr(world, "decision_store", None)
     if store is None:
         raise EnglishError("Run this program with a host-configured decision store.", stage="run")
@@ -62,6 +65,7 @@ def value_current_approval_request_id(world):
 
 
 def verb_resolve_the_decision(world, request_id):
+    _store(world)
     try:
         choice = wait_for_decision(world, request_id)
     except DecisionError as error:

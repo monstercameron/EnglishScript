@@ -1,13 +1,17 @@
 """What the compiler's own readers did with each sentence, recorded while they read it.
 
 Only an ObservedCompiler records. The ordinary Compiler runs none of this."""
+import re
+
 from ._diagnosis import OutOfTime
+from ._languages.base import LanguageSourceMap
 from .compiler import Compiler, Sentence, base, is_opt
 from .lexer import EnglishError
 from .linter import _lint, chapter_file
 from .runtime import no_digit_limit
 
 MOST_ATTEMPTS = 60
+CALLS = ("verb", "worked-out value")
 
 
 class Enough(BaseException):
@@ -46,6 +50,7 @@ class Attempt:
     def __init__(self, node, error, usage=None, misfit=None, blocked=(), candidates=()):
         self.node, self.error, self.usage, self.misfit = node, error, usage, misfit
         self.outer = node
+        self.calls = [node] if node.kind in CALLS else []
         self.blocked, self.candidates = blocked, candidates
 
 
@@ -56,11 +61,14 @@ class Reading:
         self.attempts = []
         self.more_attempts = 0
         self.error = None
-        self.facts = None
+        self.lookups = {}
         self.entered = False
 
 
 class WatchedSentence(Sentence):
+    def __new__(cls, *args, **more):
+        return Sentence(*args, **more)
+
     @property
     def i(self):
         return self.__dict__["i"]
@@ -82,9 +90,10 @@ class Observer:
         self.order = []
         self.open = []
         self.sentences = []
-        self.misfit = None
+        self.misfit = self.describing = None
         self.origins = {}
         self.kept = []
+        self.facts, self.arms, self.done = {}, {}, None
 
     def reading(self, line):
         found = self.readings.get(id(line))
@@ -128,6 +137,8 @@ class Observer:
         for other in reading.attempts:
             if other.error is found.error:
                 other.outer = found.node
+                if found.node.kind in CALLS:
+                    other.calls.append(found.node)
                 return
         if len(reading.attempts) < MOST_ATTEMPTS:
             reading.attempts.append(found)
@@ -192,9 +203,12 @@ class ObservedCompiler(Compiler):
         line = lines[i]
         reading = observer.reading(line)
         reading.nodes, reading.error, reading.entered = [], None, True
-        reading.attempts, reading.more_attempts = [], 0
+        reading.attempts, reading.more_attempts, reading.lookups = [], 0, {}
         if observer.snapshot is not None:
+            self.trace_facts(line)
             observer.snapshot(self, line, reading)
+            observer.arms[id(line)] = lines[i + 1:]
+        facts = observer.facts
         root = Node("sentence", Sentence(line), line.indent)
         observer.open.append(root)
         observer.sentences.append(line)
@@ -211,6 +225,7 @@ class ObservedCompiler(Compiler):
         finally:
             observer.sentences.pop()
             observer.open.pop()
+            observer.done, observer.facts = line, facts
             self.credit(scope, line)
             for beside in lines[i + 1:after]:
                 observer.reading(beside)
@@ -218,6 +233,24 @@ class ObservedCompiler(Compiler):
                 found = observer.reading(node.line)
                 if node.line is line or not any(node is other for other in found.nodes):
                     found.nodes.append(node)
+
+    def trace_facts(self, line):
+        """Remember the sentence after which, or inside which, each fact of `present` began to hold."""
+        observer = self.observer
+        inside = observer.sentences[-1] if observer.sentences else None
+        beside = observer.done
+        if inside is not None and beside is not None and not any(
+                beside in arm.children and line in arm.children for arm in (inside, *observer.arms.get(id(inside), ()))):
+            beside = None
+        cause = beside if beside is not None else inside
+        if beside is None and inside is not None:
+            cause = next((arm for arm in observer.arms.get(id(inside), ())
+                          if line in arm.children and any(tok.is_word("if") for tok in arm.tokens)), inside)
+        observer.facts = {key: observer.facts.get(key, cause) for key in self.present}
+
+    def check_promises(self, steps, linting=False, check_rules=False):
+        """Nothing is proved: a proof says nothing about how a sentence was read."""
+        return []
 
     def block(self, lines, scope=None):
         if scope is not None and scope is not self.globals and self.observer.sentences:
@@ -259,6 +292,52 @@ class ObservedCompiler(Compiler):
         start = s.peek().col
         return self.reads("group", s, work)
 
+    def tail(self, s, left):
+        start = s.peek().col
+        found = super().tail(s, left)
+        self.adjectives_in(s, left.type, start)
+        return found
+
+    def found_words(self, s, offset, found, declaration):
+        """Remember that a lookup matched these words. It explains them only if the sentence is then read."""
+        observer = self.observer
+        if found and observer.open and observer.wants(s.line):
+            first, last = s.peek(offset), s.peek(offset + found[1] - 1)
+            observer.reading(s.line).lookups[first.col, last.end] = declaration
+
+    def described_by(self, kind, work):
+        before, self.observer.describing = self.observer.describing, kind
+        try:
+            return work()
+        finally:
+            self.observer.describing = before
+
+    def whose_parts(self, s, K, at):
+        return self.described_by(K, lambda: super(ObservedCompiler, self).whose_parts(s, K, at))
+
+    def read_record_whose(self, s, K, require_all=True):
+        return self.described_by(K, lambda: super(ObservedCompiler, self).read_record_whose(s, K, require_all))
+
+    def match_words(self, s, names, offset=0):
+        found = super().match_words(s, names, offset)
+        kind = self.observer.describing
+        if found and kind is not None and found[0] in kind.fields and s.i + offset > 0 \
+                and s.toks[s.i + offset - 1].text.lower() in ("whose", "and", ","):
+            self.found_words(s, offset, found, ("property", found[0], kind.name))
+        return found
+
+    def match_member(self, s, kind, offset=0):
+        found = super().match_member(s, kind, offset)
+        if found:
+            self.found_words(s, offset, found, ("property", found[0], base(kind)))
+        return found
+
+    def match_noun(self, s, offset=0, singular_only=False, plural_only=False):
+        found = super().match_noun(s, offset, singular_only=singular_only, plural_only=plural_only)
+        if found:
+            self.found_words(s, offset, found, ("kind", self.kinds[found[2]]))
+        return found
+
     def adjectives_in(self, s, kind, start):
         observer = self.observer
         kind = base(kind) if isinstance(kind, str) else None
@@ -289,9 +368,18 @@ class ObservedCompiler(Compiler):
         def work():
             value = super(ObservedCompiler, self).bare_name(s)
             key = value.key
-            if self.observer.open and isinstance(key, tuple) and len(key) == 2 and key[0] == "thing":
-                self.observer.open[-1].declaration = ("thing", key[1], base(value.type))
+            if self.observer.open:
+                top = self.observer.open[-1]
+                same = next((node for node in top.children if node.kind == "name" and node.start == top.start), None)
+                said = " ".join(tok.low for tok in s.toks[first:s.i])
+                if isinstance(key, tuple) and len(key) == 2 and key[0] == "thing":
+                    top.declaration = ("thing", key[1], base(value.type))
+                elif same is not None:
+                    top.declaration = same.declaration
+                elif said in self.choice_words:
+                    top.declaration = ("choice", said)
             return value
+        first = s.i
         return self.reads("name", s, work)
 
     def pronoun(self, s, tok):
@@ -402,10 +490,23 @@ class ObservedCompiler(Compiler):
         return line
 
 
+def _kept_word(line, col, width, span):
+    """Where words that a translated sentence kept stand in the author's own, if each has them exactly once."""
+    words = line.text[col:col + width]
+    author = line.source_map.line_text(span.line) or ""
+    pattern = re.compile(r"(?<!\w)" + re.escape(words) + r"(?!\w)")
+    there = list(pattern.finditer(author))
+    if not words.strip() or len(there) != 1 or len(pattern.findall(line.text)) != 1:
+        return None
+    return span.line, there[0].start(), width
+
+
 def place(line, col, width=1):
     """(line, column, width) of the text as written, or None for words the compiler was given in other words."""
     if line.source_map is not None:
         found = line.original_at(col, width)
+        if found is not None and found.synthetic and isinstance(line.source_map, LanguageSourceMap):
+            return _kept_word(line, col, width, found)
         return None if found is None or found.synthetic else (found.line, found.column, found.width)
     number, _, column, wide = line.physical_at(col, width)
     return int(number), column, wide
@@ -484,6 +585,10 @@ def declared_role(compiler, callee, param):
 def declared_binding(compiler, binding, line=None):
     line = line or compiler.origin(binding)
     entry = _defined(compiler, line, binding.name) if line is not None else None
+    if entry is None and line is not None:
+        inner = next((child for child in line.children if _defined(compiler, child, binding.name, ("variable",))), None)
+        if inner is not None:
+            line, entry = inner, _defined(compiler, inner, binding.name, ("variable",))
     what = entry[0] if entry else "variable" if binding.let or binding.fixed else "thing in view"
     col, width = (entry[3], entry[4]) if entry else _words_in(line, binding.name) if line is not None else (None, None)
     within = None
@@ -516,6 +621,11 @@ def declaration(compiler, found):
         if where is None:
             return _described("thing", name, None, None, None, type_=type_)
         return _described("thing", name, where[3], where[4], where[5], type_=type_)
+    if sort == "choice":
+        where = _anywhere(compiler, found[1], ("choice",))
+        if where is None:
+            return None
+        return _described("choice", where[1], where[3], where[4], where[5], of=where[2], type_=where[2])
     if sort in ("property", "adjective"):
         name = found[1] if sort == "property" else found[1].name
         kinds = [found[2], *compiler.ancestors(found[2])] if found[2] in compiler.kinds else []
@@ -536,14 +646,19 @@ def observe(source, folder=None, name=None, read=None, observer=None, stop=None,
     if stop is not None:
         original = compiler.sentence
 
+        reached = False
+
         def sentence(lines, i):
-            after, step = None, None
+            nonlocal reached
+            outermost = not compiler.observer.sentences and compiler.unit is compiler.main
+            if reached and outermost:
+                raise Enough
+            after = None
             try:
                 after, step = original(lines, i)
                 return after, step
             finally:
-                if not compiler.observer.sentences and compiler.unit is compiler.main and stop(lines, i, after):
-                    raise Enough
+                reached = reached or outermost and stop(lines, i, after)
         compiler.sentence = sentence
     try:
         with no_digit_limit():

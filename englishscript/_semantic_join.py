@@ -452,8 +452,8 @@ def _match_kind(left_kind, right_kind):
 
 
 def _private_reference(text, kind, compiler):
-    return next((field for field in compiler.kinds[kind].private_fields
-                 if re.search(r"(?<!\w)" + re.escape(field) + r"(?!\w)", text, re.IGNORECASE)), None)
+    return next((field for field in compiler.kinds[kind].fields
+                 if field in compiler.kinds[kind].private_fields and re.search(r"(?<!\w)" + re.escape(field) + r"(?!\w)", text, re.IGNORECASE)), None)
 
 
 def compile_semantic_match(compiler, sentence):

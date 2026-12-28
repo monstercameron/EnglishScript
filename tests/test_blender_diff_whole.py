@@ -153,6 +153,20 @@ class WholeDiffTests(unittest.TestCase):
         report = diff("To go:\n  Say 1.\n", "Say 1", "Say 2")
         self.assertEqual((report["verdict"], [item["name"] for item in report["not_compared"]]), ("not_settled", ["go"]))
 
+    def test_only_identical_programs_are_equivalent_when_something_was_not_compared(self):
+        source = FEE + """Let the count be 0.
+To bump a size (number):
+  Add the size to the count.
+Bump 3.
+"""
+        same = semantic_diff(source, "# A note\n" + source, samples=20)
+        self.assertEqual((same["verdict"], same["identical"], same["not_compared"]), ("equivalent", True, []))
+        other = diff(source, "  The answer is the size.\n", "  Let the last be the size.\n  The answer is the last.\n")
+        self.assertEqual((other["verdict"], other["identical"], [item["name"] for item in other["not_compared"]]),
+                         ("not_settled", False, ["bump"]))
+        alone = diff(FEE, "  The answer is the size.\n", "  Let the last be the size.\n  The answer is the last.\n")
+        self.assertEqual((alone["verdict"], alone["identical"]), ("equivalent", False))
+
     def test_a_definition_that_moved_to_a_chapter_is_told(self):
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, "paint.english").write_text(FEE, encoding="utf-8")

@@ -321,7 +321,7 @@ class Reducer:
         return Reduction(self.best, self.trials, "incomplete" if self.exhausted else "complete", (), self.opened)
 
 
-def gather(entry_path, options, package=None):
+def gather(entry_path, options, package=None, bench=None):
     entry_path = Path(os.path.abspath(entry_path))
     folder = entry_path.parent
     try:
@@ -336,7 +336,8 @@ def gather(entry_path, options, package=None):
         except OSError as error:
             raise ReductionError(f"I couldn't read the recorded answers: {error.strerror}.") from None
         options = replace(options, replay=path.name)
-    bench = Bench(entry_path.name, options, package)
+    bench = bench or Bench(entry_path.name, options, package)
+    bench.options = options
     try:
         opened = bench.clean(folder, writable=False, phase="check").get("opened", [])
         names = {entry_path.name}
@@ -587,9 +588,9 @@ def arguments():
 def find_failure(args, options, package):
     phases = [options.phase] if options.phase else ["run"] if args.prints is not None or args.sends is not None \
         else ["check", "test", "run"]
-    crashed = None
+    crashed = bench = None
     for phase in phases:
-        gathered = gather(args.file, replace(options, phase=phase), package)
+        gathered = gather(args.file, replace(options, phase=phase), package, bench)
         bench, result = gathered[0], gathered[3]
         found = observations(result)
         if result.get("stopped") == "timeout":
@@ -599,7 +600,7 @@ def find_failure(args, options, package):
         if chosen:
             return (*gathered, chosen)
         crashed = crashed or next((item for item in found if item["kind"] == "crash"), None)
-        bench.close()
+    bench.close()
     if crashed is not None and not args.crash:
         raise ReductionError(f"The compiler itself crashed: {described(crashed, Path(args.file).name)}. Add --crash to reduce that.")
     raise ReductionError("I found no such failure.")

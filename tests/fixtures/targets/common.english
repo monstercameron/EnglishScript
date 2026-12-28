@@ -1,0 +1,5 @@
+Let the price be 12.
+Let the total be the price * 3.
+If the total is more than 30:
+  Say "A large order.".
+Say the total.

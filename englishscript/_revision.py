@@ -528,10 +528,10 @@ def _runner_for(
 
             return [run_live]
 
-        h_proc.body = make_live_helper()
+        h_proc.body = [step for step in h_proc.body if getattr(step, "declared_charge", False)] + make_live_helper()
 
     currencies = dict(program.compiler.currencies)
-    frozen_body = tuple(owner.body)
+    frozen_body = tuple(step for step in owner.body if not getattr(step, "declared_charge", False))
     frozen_pre_fns = tuple(owner.pre_fns)
     frozen_params = tuple(owner.params)
     frozen_post_fns = _compile_runtime_post_checks(contract, type_prelude)

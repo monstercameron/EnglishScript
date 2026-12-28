@@ -117,7 +117,8 @@ class Dimensions:
         self._read(declarations)
 
     def _add_unit(self, name, plural, dimensions, scale, offset=Fraction(0), affine=False):
-        name, plural = _key(name), _key(plural or name + "s")
+        from .compiler import pluralize
+        name, plural = _key(name), _key(plural or pluralize(name))
         if scale <= 0:
             raise EnglishError("A unit scale must be greater than 0.")
         unit = Unit(name, plural, dimensions, scale, offset, affine)

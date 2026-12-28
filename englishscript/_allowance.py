@@ -153,6 +153,7 @@ def charged_body(c, proc):
 
     step.sym = SNoop()
     step.line = getattr(proc.body[0], "line", proc.line) if proc.body else proc.line
+    step.declared_charge = True
     return [step, *proc.body]
 
 

@@ -28,7 +28,7 @@ from .compiler import (
     prove_source,
 )
 from ._contracts import actor_may_call, authority_rule_metadata, authority_rules_for
-from . import _choices, _undecided
+from . import _choices, _placeholders, _undecided
 from . import _dynamics_syntax
 from ._role_views import confidential_shown
 from ._semantic_types import certificate_entries
@@ -723,10 +723,11 @@ def build_certificate(
                 "detail": "Empirical only. Agreement rules may be proved; model accuracy is not proved by this certificate.",
             })
 
+    resting_on, rules_rest_on = _placeholders.resting(compiler)
     for res in results:
         if res.status != "holds":
             continue
-        assumptions = sorted(str(a) for a in getattr(res, "assumptions", ()) or ())
+        assumptions = sorted(str(a) for a in getattr(res, "assumptions", ()) or ()) + resting_on(res.line)
         res_decls = sorted(str(d) for d in getattr(res, "declassifications", ()) or ())
         adaptations = sorted(str(a) for a in getattr(res, "adaptations", ()) or ())
         m9_assumptions = sorted(str(m) for m in getattr(res, "m9_assumptions", ()) or ())
@@ -776,7 +777,7 @@ def build_certificate(
         for rule in [*K.rules, *K.history_rules]:
             if rule.text in proved_set and rule.text not in recorded_rule_texts:
                 recorded_rule_texts.add(rule.text)
-                rule_assumptions = sorted(str(a) for a in getattr(rule, "assumptions", ()) or ())
+                rule_assumptions = sorted(str(a) for a in getattr(rule, "assumptions", ()) or ()) + rules_rest_on
                 rule_decls = sorted(str(d) for d in getattr(rule, "declassifications", ()) or ())
                 rule_adapt = sorted(str(a) for a in getattr(rule, "adaptations", ()) or ())
                 rule_m9 = sorted(str(m) for m in getattr(rule, "m9_assumptions", ()) or ())
@@ -3649,18 +3650,21 @@ def semantic_diff(old_source, new_source, *, old_folder=None, new_folder=None, o
 
 
 def _conclude(report):
-    """Equivalent is said only when every sentence is the same or was proved to come to the same."""
+    """Equivalent is said only when the programs are identical, or everything was proved to come to the same."""
     from ._regression import comparison_changed
 
-    not_compared = [{"name": item["shown"], "reason": item["note"]} for item in report["compared"]
-                    if item["status"] not in ("equivalent", "changed") and not item["same_sentences"]]
-    if comparison_changed(report):
+    changed = comparison_changed(report)
+    identical = report["identical_ast"] and not (changed or report["sentence_changes"] or report["moved"])
+    not_compared = [] if identical else [
+        {"name": item["shown"], "reason": item["note"]} for item in report["compared"]
+        if item["status"] not in ("equivalent", "changed")]
+    if changed:
         verdict = "changed"
     elif not_compared or report["sentence_changes"] or report["moved"]:
         verdict = "not_settled"
     else:
         verdict = "equivalent"
-    return {"verdict": verdict, "not_compared": not_compared}
+    return {"verdict": verdict, "identical": identical, "not_compared": not_compared}
 
 
 def _cond_mentions_slot(cond, slot):

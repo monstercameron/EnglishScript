@@ -67,7 +67,7 @@ class ExplanationToolTests(unittest.TestCase):
                 Path(folder, version).mkdir()
                 Path(folder, version, "keeping.english").write_text(body, encoding="utf-8")
                 Path(folder, version, "main.english").write_text('Use the keeping chapter.\nSay "ok".\n', encoding="utf-8")
-            for new, status, verdict in (("old", 0, "Equivalent"), ("new", 1, "Changed: sparing")):
+            for new, status, verdict in (("old", 0, "Conclusion: equivalent"), ("new", 1, "Changed: sparing")):
                 output = io.StringIO()
                 with contextlib.redirect_stdout(output):
                     got = main(["--diff", str(Path(folder, "old", "main.english")), str(Path(folder, new, "main.english"))])

@@ -62,14 +62,18 @@ def ahead(sentence):
     return _heading(sentence.line) is not None
 
 
-def changed_part(words):
-    """("value", name) for "change how the refund is worked out", ("verb", words) for "change how to check out"."""
+def changed_part(line):
+    """("value", name) for "change how to work out the refund", ("verb", words) for "change how to check out"."""
+    words = words_of(line)
     if words[:2] != ("change", "how"):
         return None
+    if words[2:6] == ("to", "work", "out", "the") and len(words) > 6:
+        return "value", " ".join(words[6:])
     if words[2:3] == ("to",) and len(words) > 3:
         return "verb", " ".join(words[3:])
     if words[2:3] == ("the",) and words[-3:] == ("is", "worked", "out") and len(words) > 6:
-        return "value", " ".join(words[3:-3])
+        raise EnglishError("A change to a worked-out value is written another way.", line, teach="intent",
+                           hint=f'Write: "{line.text.strip().split()[0]} how to work out the {" ".join(words[3:-3])}".')
     return None
 
 
@@ -77,7 +81,7 @@ def _entry(line, allowed):
     if line.children:
         raise EnglishError("Each thing in this list is one sentence.", line, teach="intent")
     words, text = words_of(line), line.text.strip().rstrip(".")
-    part = changed_part(words)
+    part = changed_part(line)
     if part is not None:
         return Entry(text, line, "change", part)
     if allowed:

@@ -1308,6 +1308,7 @@ class EnglishParser(BaseParser):
         if self.token.kind == "let":
             self.i += 1
             name = self.name()
+            self.one_word_name(name)
             key = key_of(name)
             if key in self.names:
                 self.fail(f"variable '{name}' is already defined", f"la variable '{name}' ya está definida", teach_key="taken")

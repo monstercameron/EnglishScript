@@ -71,9 +71,9 @@ def _even_when(inventory, action, *conditions):
                for choice in _choices(inventory, "even"))
 
 
-def _may_be_below(inventory, kind, prop):
+def _may_be(inventory, kind, prop, shape):
     names = [record.name for record in _ancestors(inventory, kind)]
-    return any(choice.kind in names and choice.prop == prop for choice in _choices(inventory, "below"))
+    return any(choice.kind in names and choice.prop == prop for choice in _choices(inventory, shape))
 
 
 def _sign_items(inventory, action):
@@ -110,7 +110,7 @@ def _floor_items(inventory, action):
         if not inv.is_numeric(compiler, type_) or inv.bounded_below(inventory, write.kind, write.name):
             continue
         floor = inv.zero(compiler, type_)
-        if _may_be_below(inventory, write.kind, write.name):
+        if _may_be(inventory, write.kind, write.name, "below"):
             continue
         word = record.word
         role = _role(action, write.kind, inventory)
@@ -395,7 +395,7 @@ def unprotected_state(source, *, folder=None, name=None, limit=CHECK_LIMIT):
     tried = 0
     entries = []
     for (scope, kind, prop), actions in sorted(changeable_state(inventory).items()):
-        if guards_on(inventory, scope, kind, prop) or scope == "field" and _may_be_below(inventory, kind, prop):
+        if guards_on(inventory, scope, kind, prop) or scope == "field" and _may_be(inventory, kind, prop, "below"):
             continue
         record = compiler.kinds.get(kind)
         label = f"{article(record.word)}'s {prop}" if record else f"the {prop}"
@@ -468,9 +468,9 @@ def candidates(inventory):
             continue
         stated = {rule.text.rstrip(".").casefold() for rule in inv.rules_of(inventory, kind, prop)}
         owner = f"{article(record.word).capitalize()}'s {prop}"
-        sentences = [] if _may_be_below(inventory, kind, prop) else [
+        sentences = [] if _may_be(inventory, kind, prop, "below") else [
             f"{owner} is never less than {inv.zero(compiler, type_)}."]
-        for value, _ in _constants(inventory, prop):
+        for value, _ in [] if _may_be(inventory, kind, prop, "above") else _constants(inventory, prop):
             written = _amount(compiler, value, type_) if hasattr(value, "denominator") else None
             if written and value > 0:
                 sentences.append(f"{owner} is never more than {written}.")

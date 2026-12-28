@@ -23,6 +23,8 @@ from ._undo_syntax import SUndoStep
 from ._reaction_reach import ReactionReach
 from ._refined_values import limit_fresh
 from ._satisfiable import KnownParts, can_hold, settle_equalities
+from ._proof_profile import current_profile
+from ._witness import Witness
 
 
 MAX_PATHS = 1024
@@ -190,6 +192,9 @@ class Variables(dict):
 
 
 class PathState:
+    trail = None
+    forgot = False
+
     def __init__(self, metas=None, lin=None, eqs=None, neqs=None, domains=None,
                  env=None, fields=None, adjs=None, old_env=None, old_fields=None,
                  written_env=None, written_fields=None, known_judges=None,
@@ -257,7 +262,7 @@ class PathState:
         }
 
     def copy(self):
-        return PathState(
+        copied = PathState(
             self.metas, self.lin, self.eqs, self.neqs, self.domains,
             self.env, self.fields, self.adjs, self.old_env, self.old_fields,
             self.written_env, self.written_fields, self.known_judges,
@@ -281,8 +286,11 @@ class PathState:
             known_parts=self.known_parts,
             open_world_kinds=self.open_world_kinds,
         )
+        copied.trail, copied.forgot = self.trail, self.forgot
+        return copied
 
     def _copy_from(self, other):
+        self.trail, self.forgot = other.trail, other.forgot
         self.metas = other.metas
         self.lin = other.lin
         self.eqs = other.eqs
@@ -430,7 +438,10 @@ class PathState:
 
     def can_hold(self):
         """Can everything known on this path be true at once?"""
-        return can_hold(self)
+        found, profile = can_hold(self), current_profile()
+        if profile is not None:
+            profile.solved(found)
+        return found
 
     def check_sat(self):
         return self._search_model() if self.can_hold() else (False, None)
@@ -1743,6 +1754,7 @@ class ProofResult:
     declassifications: frozenset = frozenset()
     uses_real: bool = False
     proof_condition: object = None
+    witness: object = field(default=None, repr=False, compare=False)
 
 
 def first_of(steps, line, reason):
@@ -2060,6 +2072,7 @@ class Verifier:
         self.removed_with = {}
         self.limits = {}
         self.repeats = None
+        self.profile = current_profile()
         self.active_dec = None
         self.caught_all_depth = 0
         self.caught_kinds_stack = []
@@ -6443,7 +6456,7 @@ class Verifier:
                 used_hint = hint if hint is not None else self._alias_hint(bad)
                 return ProofResult("fails", line, msg, hint=used_hint, counterexample=ce,
                                    transcript=transcript, teach=teach, is_top_level=self.in_top_level,
-                                   uses_real=uses_real)
+                                   uses_real=uses_real, witness=Witness(self.active_proc, bad, model))
         return ProofResult("holds", line, "holds", is_top_level=self.in_top_level,
                            uses_real=uses_real, proof_condition=cond)
 
@@ -6756,10 +6769,24 @@ class Verifier:
                 if len(cur) > self.path_budget:
                     raise _CantTell(f"there are more than {MAX_PATHS} paths through the sentences before this promise",
                                     getattr(step, "line", None))
-                cur = self._exec_one(step, cur, return_bucket, loop_stack, fail_bucket)
+                if self.profile is None:
+                    cur = self._exec_one(step, cur, return_bucket, loop_stack, fail_bucket)
+                else:
+                    cur = self._exec_measured(step, cur, return_bucket, loop_stack, fail_bucket)
             return cur
         finally:
             self.active_fail_bucket, self.carrying_out = saved_fb, saved_out
+
+    def _exec_measured(self, step, states, return_bucket, loop_stack, fail_bucket):
+        line = getattr(_followable(step), "line", None)
+        if not self.profile.enter(line, len(states)):
+            raise _CantTell(self.profile.stopped_because, line)
+        after = None
+        try:
+            after = self._exec_one(step, states, return_bucket, loop_stack, fail_bucket)
+            return after
+        finally:
+            self.profile.leave(None if after is None else len(after))
 
     def _patch_owners(self, fields):
         """The things that have been made, told by a stored property other than the name."""
@@ -9032,6 +9059,7 @@ class Verifier:
 
     def _havoc(self, state, vars_mod, fields_mod, adjs_mod, unknown_reason=None, beliefs_mod=False):
         nst = state.copy()
+        nst.forgot = nst.forgot or bool(vars_mod or fields_mod or adjs_mod)
         if beliefs_mod:
             nst.perspective_beliefs.clear()
             nst.perspective_complete = False
@@ -10649,7 +10677,7 @@ class Verifier:
                     "fails", nf_line,
                     f"{cap_owner} can fail{where_str}: {reason}. {res.message}",
                     hint=hint, counterexample=res.counterexample, transcript=res.transcript,
-                    teach="promise_broken",
+                    teach="promise_broken", witness=res.witness,
                 )
             if status == "fails":
                 _, bad_st, fail_line, reason, fail_cond = entry
@@ -10673,7 +10701,7 @@ class Verifier:
                     msg = self._describe_failure(bad_st, model, fail_cond, header=header, filter_inputs=True)
                     return ProofResult(
                         "fails", nf_line, msg, hint=hint, counterexample=ce, transcript=transcript,
-                        teach="promise_broken",
+                        teach="promise_broken", witness=Witness(self.active_proc, bad_st, model),
                     )
                 where_str = f" (line {fail_line.number})" if fail_line is not None else ""
                 return ProofResult("fails", nf_line, f"{cap_owner} can fail{where_str}: {reason}.", hint=hint, teach="promise_broken")
@@ -11651,7 +11679,8 @@ class Verifier:
 
     def verify_program(self, top_steps):
         with using_currencies(self.compiler.currencies):
-            return self._verify_program_inner(top_steps)
+            results = self._verify_program_inner(top_steps)
+        return results if self.profile is None else self.profile.without_advice(results)
 
     def _verify_group_loop_promises(self, top_steps):
         from ._group_loops import GroupLoopSpec
@@ -11863,7 +11892,10 @@ class Verifier:
 
     def _prove_part(self, what, name, line, roots, work):
         """Prove one part of the program, unless an earlier run already proved the same thing."""
-        if self.repeats is None:
+        if self.profile is not None:
+            with self.profile.part(what, name, line):
+                work()
+        elif self.repeats is None:
             work()
         else:
             self.repeats.prove(self, what, name, line, roots, work)

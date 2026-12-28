@@ -112,7 +112,7 @@ def compile_wish(compiler, lines, index):
     from . import _policy_syntax
     from .compiler import Binding, Expr, Scope, Sentence, base, is_opt
     from .lexer import EnglishError
-    from .prover import SBetween, SBin, SBool, SCmp, SConst, SField, SIsWhole, SNeg, SOpaque, SVar
+    from .prover import SBetween, SBool, SCmp, SConst, SField, SIsWhole, SOpaque, SVar
 
     line = lines[index]
     if not line.children:
@@ -123,13 +123,7 @@ def compile_wish(compiler, lines, index):
     requirement_seen = False
 
     def affine(node):
-        if isinstance(node, (SVar, SConst)):
-            return True
-        if isinstance(node, SNeg):
-            return affine(node.inner)
-        if isinstance(node, SBin):
-            return node.op in ('+', '-', '*', '/') and affine(node.left) and affine(node.right)
-        return False
+        return _find_syntax.linear_shape(node, {entry[2] for entry in changes})
 
     def condition_allowed(node):
         if isinstance(node, SCmp):

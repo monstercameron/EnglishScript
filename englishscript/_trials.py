@@ -12,14 +12,16 @@ from . import _layer_forms, _structured
 from ._defer import lower_lines
 from ._listening import PROBE, Heard, listen, plant
 from .compiler import Compiler, no_digit_limit
-from .lexer import EnglishError
+from .lexer import EnglishError, chapter_of
 from .linter import _table
 
 STAND_IN = 'Say "".'
 WAIT = 30.0
 _ORDINARY = {"say", "set", "add", "subtract", "multiply", "divide", "let", "if", "for", "repeat", "while", "try",
              "stop", "skip", "end", "now", "remove", "ask", "write", "fail", "the", "there", "wait", "send", "perform"}
-_JOINS_THE_ONE_BEFORE = ("if that fails", "if none ")
+_JOINS_THE_ONE_BEFORE = ("otherwise", "either way", "if that fails", "if none ", "carry out", "guided by")
+_HEADS_A_BLOCK = {"this", "at", "in", "each", "on", "by", "works", "changes", "never", "give", "gives", "takes",
+                  "uses", "needs", "decreases"}
 
 
 def _indent(text):
@@ -67,7 +69,7 @@ def _outcome(error=None):
         return {"ok": True, "col": None, "row": None, "message": "", "hint": ""}
     row = None
     line = error.line
-    if line is not None and not line.library and not getattr(line.unit, "file", None):
+    if line is not None and not line.library and chapter_of(line) is None:
         row = line.physical_at(0)[0]
     return {"ok": False, "col": error.col, "row": row, "message": error.message, "hint": error.hint or ""}
 
@@ -145,9 +147,13 @@ class Checkpoint(Recompile):
     def possible():
         return hasattr(os, "fork") and threading.active_count() == 1
 
+    def has_block(self):
+        rows = self.source.split("\n")
+        return self.line <= len(rows) and block_end(rows, self.line - 1) > self.line
+
     def session(self, search):
-        if not self.possible():
-            return search(self.full)
+        if not self.possible() or self.has_block():
+            return self.without(search)
         base = with_sentence(self.source, self.line, [self.place()], self.skipped)
         child = None
         found = []
@@ -207,7 +213,13 @@ class Checkpoint(Recompile):
                 os._exit(1)
         if found:
             return found[0]
-        return search(self.full)
+        return self.without(search)
+
+    def without(self, search):
+        found = search(self.full)
+        self.trials += self.full.trials
+        self.mode = self.full.mode
+        return found
 
     def place(self):
         rows = self.source.split("\n")
@@ -237,7 +249,12 @@ class Checkpoint(Recompile):
         low = text.lower()
         words = re.findall(r"[^\W\d_]+", low)
         first = words[0] if words else ""
-        if first not in _ORDINARY and first not in self.verbs or low.startswith(_JOINS_THE_ONE_BEFORE):
+        if low.startswith(_JOINS_THE_ONE_BEFORE) or first == PROBE and self.heads_block():
+            return False
+        if _indent(lines[0]):
+            if first in _HEADS_A_BLOCK and self.heads_block():
+                return False
+        elif first not in _ORDINARY and first not in self.verbs:
             return False
         if not _indent(lines[0]) and (len(lines) > 1 and "judge" in low or "because" in low):
             return False
@@ -248,6 +265,18 @@ class Checkpoint(Recompile):
         if _layer_forms._QUEUE.search(text) or first == "if" and _structured.SHORT_EXIT.fullmatch(text):
             return False
         return not any(row.strip().startswith(mark) for row in lines for mark in _layer_forms._BLOCK)
+
+    def heads_block(self):
+        rows = self.source.split("\n")
+        depth = _indent(self.place())
+        for text in reversed(rows[:self.line - 1]):
+            if not text.strip() or text.lstrip().startswith("#") or _indent(text) > depth:
+                continue
+            if _indent(text) < depth:
+                return True
+            if not text.split()[0].lower().rstrip(",") in _HEADS_A_BLOCK:
+                return False
+        return False
 
     def lex(self, lines):
         headers = self.ancestors()

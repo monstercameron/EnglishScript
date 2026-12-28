@@ -1,4 +1,5 @@
 """EnglishScript: a strict, compilable subset of English."""
+from . import _loaded
 from .compiler import KEYWORDS, SYNTAX_MAJOR, SYNTAX_MINOR, Program, compile_file, compile_source, prove_source
 from .lexer import CATEGORIES, RULES, EnglishError
 from .linter import Problem, lint, names

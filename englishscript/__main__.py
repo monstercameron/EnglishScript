@@ -9,6 +9,7 @@ import unicodedata
 from pathlib import Path
 
 from . import EnglishError, __version__, build_app_file, build_app_html, compile_source, explain, lint, prove_source
+from ._proof_profile import current_profile
 from .app_builder import DEFAULT_PYODIDE_URL
 from .linter import tally
 from .tour import tour
@@ -24,6 +25,12 @@ def main(argv=None):
     if raw_input and raw_input[0] == "causes":
         from ._cause_cli import main as causes_main
         return causes_main(raw_input[1:])
+    if raw_input and raw_input[0] == "record-run":
+        from ._run_record import main as record_main
+        return record_main(raw_input[1:])
+    if raw_input and raw_input[0] == "compare-runs":
+        from ._compare_runs import main as compare_main
+        return compare_main(raw_input[1:])
     if raw_input and raw_input[0] == "doctor":
         from ._doctor import main as doctor_main
         return doctor_main(raw_input[1:])
@@ -39,9 +46,18 @@ def main(argv=None):
     if raw_input and raw_input[0] == "migrate":
         from ._migrate_cli import main as migrate_main
         return migrate_main(raw_input[1:])
+    if raw_input and raw_input[0] == "try-verb":
+        from ._try_verb import main as try_main
+        return try_main(raw_input[1:])
     if raw_input and raw_input[0] == "reduce":
         from ._reduce import main as reduce_main
         return reduce_main(raw_input[1:])
+    if raw_input and raw_input[0] == "debug":
+        from ._debug import main as debug_main
+        return debug_main(raw_input[1:])
+    if raw_input and raw_input[0] == "targets":
+        from ._targets import main as targets_main
+        return targets_main(raw_input[1:])
     if raw_input and raw_input[0] == "native":
         from .native.cli import main as native_main
         return native_main(raw_input[1:])
@@ -124,9 +140,22 @@ def main(argv=None):
                         help="with --synthesize: put the body into the file once every promise is proved")
     parser.add_argument("--explain", action="store_true", help="show how each sentence was read; don't run it")
     parser.add_argument("--check", action="store_true", help="compile only; don't run it")
+    parser.add_argument("--partial", action="store_true",
+                        help="with --check: prove what can be proved while some steps are still to be written, and "
+                             "say what each result rests on; exit 3 when that is all that could be done; --json for tools")
     parser.add_argument("--continue-at", metavar="LINE[:COLUMN]",
                         help="say what may be written next there, each word checked by compiling; --json for tools")
     parser.add_argument("--complete", metavar="LINE[:COLUMN]", help="the same as --continue-at with --json")
+    parser.add_argument("--read-at", metavar="LINE[:COLUMN]",
+                        help="say how the sentence there was read, phrase by phrase, or where its reading stopped; --json for tools")
+    parser.add_argument("--scope-at", metavar="LINE[:COLUMN]",
+                        help="say what may be named there, what is known there and what is refused there; --json for tools")
+    parser.add_argument("--repair-name", metavar="LINE",
+                        help="plan another name for the refused name declared there, with every use that is certainly it; "
+                             "writes nothing")
+    parser.add_argument("--new-name", metavar="NAME", help="with --repair-name: the name you want")
+    parser.add_argument("--apply-plan", metavar="PLAN",
+                        help="make the changes of a plan saved from --repair-name --json, if the file is still the same")
     parser.add_argument("--outline", action="store_true", help="show files, sections, imports and action relationships as JSON without running")
     parser.add_argument("--pin", action="store_true",
                         help="print the content pin for a chapter file, ready for 'Use the ... chapter (pinned \"...\").'")
@@ -134,6 +163,12 @@ def main(argv=None):
     parser.add_argument("--proof-cache", metavar="DIR",
                         help="keep proofs in this folder and reuse those that still fit the program")
     parser.add_argument("--no-proof-cache", action="store_true", help="prove everything from the start")
+    parser.add_argument("--proof-profile", action="store_true",
+                        help="with --prove: say which sentences the proof spends its work on; --json for tools")
+    parser.add_argument("--proof-work-limit", type=int, metavar="N",
+                        help="with --proof-profile: stop after this much work; what is left counts as \"can't tell\"")
+    parser.add_argument("--watch", action="store_true",
+                        help="with --prove: prove again after each change to the files, but only what the change can affect")
     parser.add_argument("--explain-cache", action="store_true",
                         help="with --prove: say which proofs were reused, and why each other one was made again")
     parser.add_argument("--report-perf", action="store_true",
@@ -142,7 +177,21 @@ def main(argv=None):
                         help="with --prove or --certificate: choose built-in simplex, Lean 4, or auto escalation")
     parser.add_argument("--emit-lean", metavar="FILE",
                         help="compile and emit a core Lean 4 module for the program's definitions and promises")
+    parser.add_argument("--explain-proof", metavar="LINE",
+                        help="with --prove: show the branches that establish the promise at LINE, or where a needed fact was lost; "
+                             "name a chapter's line as rules.english:10")
     parser.add_argument("--write-case", metavar="FILE", help="with --prove: write the first failing counterexample transcript")
+    parser.add_argument("--cases-json", metavar="FILE",
+                        help="with --prove: write every failed or undecided promise to FILE, with typed inputs that can be run again")
+    parser.add_argument("--recheck-cases", metavar="FILE",
+                        help="run the cases --cases-json wrote against this program, and say which still fail; add --json for data")
+    parser.add_argument("--check-tests", action="store_true",
+                        help="make small wrong changes to a copy in memory, and say which ones the promises and examples notice")
+    parser.add_argument("--max-changes", type=int, metavar="N", help="with --check-tests: try at most N changes (default 20)")
+    parser.add_argument("--max-seconds", type=int, metavar="N", help="with --check-tests: stop after about N seconds (default 60)")
+    parser.add_argument("--change-id", metavar="ID", help="with --check-tests: try only this change again")
+    parser.add_argument("--as-examples", action="store_true",
+                        help="with --recheck-cases: print each case that was seen to fail as an Example to review and keep")
     parser.add_argument("--lint", action="store_true",
                         help="list every problem, with advice and warnings; don't run it")
     parser.add_argument("--group-causes", action="store_true",
@@ -157,6 +206,8 @@ def main(argv=None):
     parser.add_argument("--case", action="append", metavar="WORDS",
                         help="with --test: run only the cases with this id, choice or example title; give it again to narrow further")
     parser.add_argument("--trace", action="store_true", help="say each sentence as it is carried out")
+    parser.add_argument("--referrals", metavar="FILE",
+                        help="after a run, write as JSON each case an undecided question sent to \"Until decided\"")
     parser.add_argument("--seed", metavar="VALUE", help="seed for the random library (whole number or text)")
     parser.add_argument("--model", metavar="SPEC",
                         help="who answers 'Ask the model' and 'Judge' (see englishscript/models.py); "
@@ -203,15 +254,20 @@ def main(argv=None):
     parser.add_argument("--diff", nargs=2, metavar=("OLD", "NEW"),
                         help="compare the behavior and promises of two program versions")
     parser.add_argument("--baseline-pin", metavar="SHA256",
-                        help="with --diff: require OLD and its imported chapters to match this sha256 AST pin")
+                        help="with --diff or --check-merge: require OLD or BASE and its imported chapters to match this "
+                             "sha256 AST pin")
     parser.add_argument("--change", metavar="FILE",
                         help="with --diff and --baseline-pin: check NEW against what FILE says may differ")
     parser.add_argument("--maintaining", metavar="NAME",
                         help="with --change: require OLD to have the lists for an assistant maintaining NAME")
     parser.add_argument("--reviewed", metavar="CODE",
-                        help="with --change: a person has checked the points of the report that gave this code")
+                        help="with --change or --check-merge: a person has checked the points of the report that gave "
+                             "this code")
+    parser.add_argument("--check-merge", nargs="+", metavar="FILE",
+                        help="with --baseline-pin: check whether two changes still work together; give BASE LEFT RIGHT, "
+                             "and COMBINED if it is already merged")
     parser.add_argument("--samples", type=int, default=500,
-                        help="with --diff: empirical comparison samples (default: 500)")
+                        help="with --diff or --check-merge: empirical comparison samples (default: 500)")
     parser.add_argument("--questions", action="store_true",
                         help="audit the program for missing requirements and unresolved design questions")
     parser.add_argument("--critic", action="store_true",
@@ -262,6 +318,16 @@ def main(argv=None):
         program_args = raw_argv[sep + 1:]
         raw_argv = raw_argv[:sep]
     args = parser.parse_args(raw_argv)
+    if args.proof_profile or args.proof_work_limit is not None:
+        if current_profile() is None:
+            return _with_proof_profile(parser, args, argv)
+    if args.watch:
+        from ._recheck import watch
+        if not args.prove or not args.file:
+            parser.error("--watch needs --prove and a program file")
+        if args.proof_cache is not None or args.no_proof_cache or args.language or args.prover != "simplex":
+            parser.error("--watch keeps its proofs in memory and uses the built-in prover, for an English program")
+        return watch(args.file, explain=args.explain_cache)
     if args.proof_cache is not None or args.no_proof_cache or args.explain_cache:
         from ._proof_cache import is_chosen
         if not is_chosen():
@@ -270,6 +336,20 @@ def main(argv=None):
         from ._completion import cli as complete_cli
         return complete_cli(args.file, args.complete or args.continue_at,
                             as_json=args.json or args.complete is not None)
+    if args.read_at is not None:
+        from ._reading import cli as read_cli
+        return read_cli(args.file, args.read_at, args.json)
+    if args.scope_at is not None:
+        from ._scope_at import cli as scope_cli
+        return scope_cli(args.file, args.scope_at, args.json)
+    if args.new_name is not None and args.repair_name is None:
+        parser.error("--new-name goes with --repair-name LINE")
+    if args.repair_name is not None:
+        from ._name_repair import cli as repair_cli
+        return repair_cli(args.file, args.repair_name, args.new_name, args.json)
+    if args.apply_plan is not None:
+        from ._name_repair import apply_cli
+        return apply_cli(args.file, args.apply_plan)
     detected_header_language = None
     if not args.language and args.file and (args.translate_to or args.glossary):
         try:
@@ -413,10 +493,24 @@ def main(argv=None):
             parser.error(f"{replay_flag} needs a .english program file")
     if args.case and not args.test:
         parser.error("--case goes with --test")
-    if args.json and not (args.test or replay_flag or args.lint or args.diff or args.connect or args.questions or args.why or args.what_if_removed or args.eval or args.challenge):
-        parser.error("--json goes with --test, --lint, --diff, --connect, --questions, --why, --what-if-removed, --eval, or --challenge")
+    if args.partial and (not args.check or not args.file or args.prove or args.test or args.lint or args.language):
+        parser.error("--partial goes with --check and a program file, and not with --prove, --test, --lint or --language")
+    if args.json and not (args.partial or args.proof_profile or args.explain_proof is not None or args.test or args.recheck_cases or args.check_tests or replay_flag or args.lint or args.diff or args.check_merge or args.connect or args.questions or args.why or args.what_if_removed or args.eval or args.challenge):
+        parser.error("--json goes with --test, --explain-proof, --lint, --diff, --check-merge, --connect, --questions, --why, --what-if-removed, --eval, or --challenge")
     if args.write_case and not (args.prove or args.challenge):
         parser.error("--write-case goes with --prove or --challenge")
+    if args.cases_json and (not args.prove or args.explain_proof is not None or args.certificate):
+        parser.error("--cases-json goes with --prove, and not with --explain-proof or --certificate")
+    if args.recheck_cases and (not args.file or args.prove or args.test or args.lint):
+        parser.error("--recheck-cases needs a program file, and doesn't go with --prove, --test or --lint")
+    if args.check_tests and (not args.file or args.prove or args.test or args.lint or args.recheck_cases):
+        parser.error("--check-tests needs a program file, and doesn't go with --prove, --test, --lint or --recheck-cases")
+    if not args.check_tests and (args.max_changes is not None or args.max_seconds is not None or args.change_id is not None):
+        parser.error("--max-changes, --max-seconds and --change-id go with --check-tests")
+    if any(limit is not None and limit < 1 for limit in (args.max_changes, args.max_seconds)):
+        parser.error("--max-changes and --max-seconds need a whole number of at least 1")
+    if args.as_examples and (not args.recheck_cases or args.json):
+        parser.error("--as-examples goes with --recheck-cases, and not with --json")
     if args.prover != "simplex" and not (args.prove or args.certificate):
         parser.error("--prover goes with --prove or --certificate")
     if args.interactive_routes and not args.build_hybrid:
@@ -458,16 +552,22 @@ def main(argv=None):
         parser.error("--runs goes with --challenge")
     if args.max_depth != 12 and not args.challenge:
         parser.error("--max-depth goes with --challenge")
-    if args.samples != 500 and not args.diff:
-        parser.error("--samples goes with --diff")
-    if args.diff and args.samples < 1:
+    if args.check_merge is not None and len(args.check_merge) not in (3, 4):
+        parser.error("--check-merge needs BASE LEFT RIGHT, and COMBINED if it is already merged")
+    if args.check_merge is not None and args.diff:
+        parser.error("--check-merge and --diff are separate checks")
+    if args.samples != 500 and not (args.diff or args.check_merge):
+        parser.error("--samples goes with --diff or --check-merge")
+    if (args.diff or args.check_merge) and args.samples < 1:
         parser.error("--samples must be a positive whole number")
-    if args.baseline_pin is not None and not args.diff:
-        parser.error("--baseline-pin goes with --diff")
+    if args.baseline_pin is not None and not (args.diff or args.check_merge):
+        parser.error("--baseline-pin goes with --diff or --check-merge")
     if args.change is not None and not args.diff:
         parser.error("--change goes with --diff")
-    if (args.maintaining is not None or args.reviewed is not None) and args.change is None:
-        parser.error("--maintaining and --reviewed go with --change")
+    if args.maintaining is not None and args.change is None:
+        parser.error("--maintaining goes with --change")
+    if args.reviewed is not None and args.change is None and args.check_merge is None:
+        parser.error("--reviewed goes with --change or --check-merge")
     if args.group_causes and not args.lint:
         parser.error("--group-causes goes with --lint")
     if args.style and not args.lint:
@@ -534,6 +634,11 @@ def main(argv=None):
         return check_change_files(*args.diff, args.change, args.baseline_pin, as_json=args.json, samples=args.samples,
                                   seed=_integer_seed(args.seed, parser) if args.seed is not None else 0,
                                   maintaining=args.maintaining, reviewed=args.reviewed)
+
+    if args.check_merge is not None:
+        return check_merge_files(args.check_merge, args.baseline_pin, as_json=args.json, samples=args.samples,
+                                 seed=_integer_seed(args.seed, parser) if args.seed is not None else 0,
+                                 reviewed=args.reviewed)
 
     if args.diff:
         old_path, new_path = args.diff
@@ -811,13 +916,19 @@ def main(argv=None):
         bad_proofs = [r for r in results if r.rule_text is None and r.status in ("fails", "unknown")]
         if bad_proofs:
             for r in bad_proofs:
-                where = f"line {r.line.number}" if r.line is not None else args.file
+                where = _proof_place(r.line, args.file)
                 print(f"{where}: {r.message}", file=sys.stderr)
             rc = 1
         if args.strict_guarantees and _strict_guarantee_violation(comp, cert.conditional, args.allow_assumptions):
             print("Strict guarantees refused conditional claims or declassifications.", file=sys.stderr)
             return 1
         return rc
+    if args.explain_proof is not None:
+        if not args.prove or args.write_case or args.strict_guarantees or args.language:
+            parser.error("--explain-proof goes with --prove, and not with --write-case, --strict-guarantees or --language")
+        from ._proof_explain import cli as explain_proof_cli
+        return explain_proof_cli(source, args.explain_proof, folder, args.file, as_json=args.json,
+                                 prover=args.prover, proof_model=proof_helper)
     if args.prove:
         proved = None
         if args.language:
@@ -830,7 +941,23 @@ def main(argv=None):
                 return 1
         return prove_file(args.file, source, folder, args.write_case,
                           strict_guarantees=args.strict_guarantees, allow_assumptions=args.allow_assumptions,
-                          prover=args.prover, proved=proved, model=proof_helper)
+                          prover=args.prover, proved=proved, model=proof_helper, cases_json=args.cases_json)
+    if args.partial:
+        from . import _placeholders
+        report = _placeholders.check(source, folder, args.file)
+        print(json.dumps(report, ensure_ascii=False, indent=2) if args.json else _placeholders.written(report))
+        return _placeholders.EXITS[report["verdict"]]
+    if args.check_tests:
+        from ._check_tests import main as check_tests
+        return check_tests(source, args, folder)
+    if args.recheck_cases:
+        from ._cases import report as recheck_report
+        try:
+            return recheck_report(source, args.recheck_cases, folder=folder, name=args.file, as_json=args.json,
+                                  as_examples=args.as_examples)
+        except EnglishError as error:
+            print("\n" + error.render(args.file), file=sys.stderr)
+            return 2
     if args.report_perf:
         from .native._coaching import render_loop_report
         try:
@@ -1038,6 +1165,10 @@ def main(argv=None):
         if world.examples:
             noun = "example" if world.examples == 1 else "examples"
             print(f"\n({world.examples} {noun} checked.)", file=sys.stderr)
+        if args.referrals:
+            Path(args.referrals).write_text(
+                json.dumps({"referrals": getattr(world, "referrals", [])}, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8")
         return world.exit_status
     except EnglishError as error:
         sys.stdout.flush()
@@ -1100,7 +1231,30 @@ def _read_cli_source(path):
 def check_change_files(old_path, new_path, change_path, pin, *, as_json=False, samples=500, seed=0, maintaining=None,
                        reviewed=None):
     from ._change import EXITS, assess, format_assessment
-    paths = {"old": old_path, "new": new_path, "change": change_path}
+
+    def check(sources):
+        return assess(sources["old"], sources["new"], sources["change"], pin, samples=samples, seed=seed,
+                      old_folder=os.path.dirname(old_path) or ".", new_folder=os.path.dirname(new_path) or ".",
+                      old_name=os.path.basename(old_path), new_name=os.path.basename(new_path),
+                      maintaining=maintaining, reviewed=reviewed)
+
+    return _check_files({"old": old_path, "new": new_path, "change": change_path}, check, format_assessment, EXITS,
+                        as_json)
+
+
+def check_merge_files(files, pin, *, as_json=False, samples=500, seed=0, reviewed=None):
+    from ._merge_check import EXITS, Tree, check_merge, format_merge
+    paths = dict(zip(("base", "left", "right", "combined"), files))
+
+    def check(sources):
+        trees = {name: Tree(source, os.path.dirname(paths[name]) or ".", os.path.basename(paths[name]))
+                 for name, source in sources.items()}
+        return check_merge(**trees, pin=pin, samples=samples, seed=seed, reviewed=reviewed)
+
+    return _check_files(paths, check, format_merge, EXITS, as_json)
+
+
+def _check_files(paths, check, told, exits, as_json):
     sources = {}
     for origin, path in paths.items():
         try:
@@ -1110,12 +1264,9 @@ def check_change_files(old_path, new_path, change_path, pin, *, as_json=False, s
             print(f"I couldn't open {path}: {detail}.", file=sys.stderr)
             return 1
     try:
-        report = assess(sources["old"], sources["new"], sources["change"], pin, samples=samples, seed=seed,
-                        old_folder=os.path.dirname(old_path) or ".", new_folder=os.path.dirname(new_path) or ".",
-                        old_name=os.path.basename(old_path), new_name=os.path.basename(new_path),
-                        maintaining=maintaining, reviewed=reviewed)
+        report = check(sources)
     except EnglishError as error:
-        path = paths[getattr(error, "origin", "new")]
+        path = paths.get(getattr(error, "origin", "new"), "the combined version")
         if as_json:
             print(json.dumps({"verdict": "not checked", "file": path, "problem": error.message, "hint": error.hint,
                               "line": error.line.number if error.line is not None else None},
@@ -1123,8 +1274,8 @@ def check_change_files(old_path, new_path, change_path, pin, *, as_json=False, s
         else:
             print("\n" + error.render(path), file=sys.stderr)
         return 1
-    print(json.dumps(report, ensure_ascii=False, indent=2) if as_json else format_assessment(report))
-    return EXITS[report["verdict"]]
+    print(json.dumps(report, ensure_ascii=False, indent=2) if as_json else told(report))
+    return exits[report["verdict"]]
 
 
 def check_amendment_files(current_path, proposed_path, *, as_json=False):
@@ -1204,7 +1355,7 @@ def _diff_case(case):
 
 
 _DIFF_CONCLUSIONS = {
-    "equivalent": "equivalent. Every sentence is the same, or was proved to give the same results.",
+    "equivalent": "equivalent. Everything that differs was proved to give the same results.",
     "changed": "changed.",
     "not_settled": "not settled. No changed result was found, but the sentences below differ or were not compared.",
 }
@@ -1235,7 +1386,12 @@ def _print_diff_report(report):
     print(f"Old syntax hash: {report.get('old_ast_sha256', 'unavailable')}")
     print(f"New syntax hash: {report.get('new_ast_sha256', 'unavailable')}")
     print(f"Identical syntax: {'yes' if report.get('identical_ast') else 'no'}")
+    if report["identical"]:
+        print("Conclusion: equivalent. The two versions are identical, apart from any comments and spacing.")
+        return
     print("Conclusion: " + _DIFF_CONCLUSIONS[report["verdict"]])
+    if report["not_compared"]:
+        print("Not compared for every input: " + ", ".join(item["name"] for item in report["not_compared"]) + ".")
     for item in report.get("compared", []):
         status = item.get("status", "unknown")
         method = item.get("method", "unknown")
@@ -1521,7 +1677,16 @@ def proof_model(spec):
     return proof_writer(listen)
 
 
-def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=False, allow_assumptions=False, prover="simplex", proved=None, model=None):
+def _proof_place(line, filename):
+    """The line of a proof result, naming its chapter when it is not in the file that was asked about."""
+    from .lexer import chapter_of
+    if line is None:
+        return filename
+    chapter = chapter_of(line)
+    return f"line {line.number}" if chapter is None else f"{chapter.file}, line {line.number}"
+
+
+def prove_file(filename, source, folder,write_case=None, *, strict_guarantees=False, allow_assumptions=False, prover="simplex", proved=None, model=None, cases_json=None):
     try:
         if proved is not None:
             results, proved_rules, compiler = proved
@@ -1530,6 +1695,8 @@ def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=F
     except EnglishError as error:
         print("\n" + error.render(filename), file=sys.stderr)
         return 1
+    if current_profile() is not None:
+        current_profile().proved = results, proved_rules, compiler
     promises = [r for r in results if r.rule_text is None]
     held = [r for r in promises if r.status == "holds"]
     failed = [r for r in promises if r.status == "fails"]
@@ -1537,7 +1704,7 @@ def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=F
     rule_warns = [r for r in results if r.rule_text is not None]
     printed = False
     for r in promises:
-        where = f"line {r.line.number}" if r.line is not None else filename
+        where = _proof_place(r.line, filename)
         sentence = r.line.text.strip() if r.line is not None else ""
         tail = f": {sentence}" if sentence else ""
         printed = True
@@ -1559,7 +1726,7 @@ def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=F
             if r.hint:
                 print(f"    {r.hint}")
     for r in rule_warns:
-        where = f"line {r.line.number}" if r.line is not None else filename
+        where = _proof_place(r.line, filename)
         printed = True
         print(f"{where}: RULE MAY BREAK: {r.message}")
         if r.hint:
@@ -1571,6 +1738,14 @@ def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=F
     for text in unsettled:
         printed = True
         print(f'CAN\'T TELL for every change: "{text}"')
+    if cases_json:
+        from ._cases import write_file
+        try:
+            print(write_file(cases_json, source, promises, compiler, folder=folder, name=filename))
+        except OSError as error:
+            print(f"I couldn't write {cases_json}: {error.strerror}.", file=sys.stderr)
+            return 2
+        printed = True
     if write_case:
         target = next((r for r in failed if getattr(r, "replay_transcript", None) or r.transcript), None)
         if target is not None:
@@ -1582,7 +1757,7 @@ def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=F
             print(f"(Case written to {write_case}; run with --model replay:{write_case} to see it happen.)")
         elif failed and failed[0].counterexample:
             target = failed[0]
-            where = f"line {target.line.number}" if target.line is not None else filename
+            where = _proof_place(target.line, filename)
             lines_out = [f"# Counterexample for {filename}, {where}: {target.message}"]
             for label, val in target.counterexample.items():
                 lines_out.append(f"# {label}: {val}")
@@ -1607,6 +1782,9 @@ def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=F
             rule_parts.append(f"{len(rule_warns)} {noun} may break")
         summary += " " + ", ".join(rule_parts) + "."
     print(("\n" if printed else "") + summary)
+    if compiler.unfinished:
+        print("Some steps are still to be written, so this is not a release certificate. "
+              "--check --partial says which results rest on them.")
     decls = getattr(compiler, "declassifications", ())
     if decls:
         print("\nDeclassification Ledger:")
@@ -1713,6 +1891,30 @@ def _style_report_items(source, style):
     return found
 
 
+def _with_proof_profile(parser, args, argv):
+    """Prove the program from the start while counting the work, then show the counts after the usual answer."""
+    from contextlib import nullcontext, redirect_stdout
+    from io import StringIO
+    from ._proof_profile import profiling, render, report
+    if not args.proof_profile:
+        parser.error("--proof-work-limit needs --proof-profile")
+    if not args.prove or not args.file or args.watch or args.proof_cache is not None or args.explain_cache:
+        parser.error("--proof-profile needs --prove and a program file, and always proves from the start")
+    if args.proof_work_limit is not None and args.proof_work_limit < 1:
+        parser.error("--proof-work-limit needs a whole number of at least 1")
+    with profiling(args.proof_work_limit) as profile:
+        with redirect_stdout(StringIO()) if args.json else nullcontext():
+            status = main(argv)
+    if profile.proved is None:
+        return status
+    if profile.is_stopped:
+        status = status or 1
+    results, _, compiler = profile.proved
+    told = report(profile, results, compiler.unsettled_rules, args.file)
+    print(json.dumps(told, ensure_ascii=False, indent=2) if args.json else "\n" + render(told))
+    return status
+
+
 def _with_proof_cache(parser, args, argv):
     """Do the rest of the command with the chosen folder of proofs, or with none."""
     from ._proof_cache import chosen, explained
@@ -1730,7 +1932,9 @@ def _with_proof_cache(parser, args, argv):
 
 
 def command():
-    return main()
+    from ._proof_cache import kept_proofs
+    with kept_proofs():
+        return main()
 
 
 if __name__ == "__main__":

@@ -3,7 +3,9 @@ from pathlib import Path
 
 from . import EnglishError, compile_source
 
-EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "dragons.english"
+PACKAGE = Path(__file__).resolve().parent
+EXAMPLE = next((folder / "dragons.english" for folder in (PACKAGE / "_examples", PACKAGE.parent / "examples")
+                if (folder / "dragons.english").is_file()), PACKAGE.parent / "examples" / "dragons.english")
 STORY_MARKER = "# --- The story"
 
 # Sentences from the example whose reading is worth showing in section 3.

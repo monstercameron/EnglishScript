@@ -24,6 +24,18 @@ class Question:
     decided: bool = False
     slot: object = None
     until: object = None
+    how: bool = False
+    ways: tuple = ()
+    name: tuple = ()
+    roles: tuple = ()
+    chosen: int = None
+    pick: object = None
+    workout: object = None
+    run: object = None
+
+    @property
+    def title(self):
+        return ("how to work out " if self.how else "whether ") + self.said
 
 
 @dataclass(eq=False)
@@ -54,6 +66,12 @@ class State:
     startup: set = field(default_factory=set)
     tried: set = field(default_factory=set)
     asked_lines: set = field(default_factory=set)
+    hows: dict = field(default_factory=dict)
+    deciding: list = field(default_factory=list)
+    decisions: list = field(default_factory=list)
+    hypothetical: list = field(default_factory=list)
+    private_calls: list = field(default_factory=list)
+    shielded: set = field(default_factory=set)
 
 
 def words_of(tokens):
@@ -108,8 +126,12 @@ def state_of(c):
 
 
 def prepare(c, lines):
-    if any(line.text.strip() == HEADER or words_of(line.tokens)[:4] == DECIDED for line in lines):
-        state_of(c)
+    from . import _ways
+
+    if any(line.text.strip() == HEADER or words_of(line.tokens)[:4] == DECIDED or _ways.is_header(line)
+           for line in lines):
+        _ways.prepare(c, state_of(c), lines)
+        note_shielded(c.undecided, lines)
 
 
 def visible(c, question):
@@ -124,20 +146,29 @@ def starting(c, lines):
 
 def still_open(c):
     state = getattr(c, "undecided", None)
-    return [{"file": question.unit.file, "line": question.line.number, "question": question.said}
+    return [{"file": question.unit.file, "line": question.line.number,
+             "question": question.title if question.how else question.said}
             for question in (state.questions if state is not None else ()) if not question.decided]
 
 
 def declaration_ahead(line):
+    from . import _ways
+
     if not line.tokens or not line.tokens[0].is_word("it", "until"):
         return False
     text = line.text.strip()
-    return text == HEADER or text == UNTIL or words_of(line.tokens)[:4] == DECIDED
+    return (text in (HEADER, UNTIL, _ways.UNTIL) or words_of(line.tokens)[:4] == DECIDED
+            or _ways.is_header(line))
 
 
 def past(lines, i):
-    if lines[i].text.strip() == HEADER and i + 1 < len(lines) and lines[i + 1].text.strip() == UNTIL:
+    from . import _ways
+
+    after = lines[i + 1].text.strip() if i + 1 < len(lines) else ""
+    if lines[i].text.strip() == HEADER and after == UNTIL:
         return i + 2
+    if _ways.is_header(lines[i]):
+        return i + 2 if after == _ways.UNTIL else i + 1
     return None
 
 
@@ -149,11 +180,19 @@ def declaration(c, lines, i):
     line = lines[i]
     c.line = line
     text = line.text.strip()
+    from . import _ways
+
     if text == UNTIL:
         refuse(c, line, '"Until decided:" has to come straight after an "It is undecided whether:" block.')
+    if text == _ways.UNTIL:
+        refuse(c, line, f'"{text}" has to come straight after an "It is undecided how to ..." block.')
+    if _ways.is_header(line):
+        return _ways.declaration(c, state_of(c), lines, i)
     if c.scope is not c.globals:
         refuse(c, line, "A question is declared or decided at the top level.")
     state = state_of(c)
+    if _ways.is_pick(line) and any(q.pick is line for q in state.questions):
+        return i + 1
     if text != HEADER:
         decide(c, state, line)
         return i + 1
@@ -235,13 +274,20 @@ def kinds_spoken_of(c, lines):
             if kind and phrase not in taken and c.globals.find(phrase) is None]
 
 
-def compile_until(c, state, line):
+def compile_until(c, state, line, roles=None):
     from .compiler import Binding, Scope
 
     scope = Scope(c.globals)
     kinds = kinds_spoken_of(c, line.children)
-    for phrase, kind in kinds:
-        scope.names[phrase] = Binding(phrase, kind, focus=True)
+    if roles is None:
+        roles = kinds
+    else:
+        for phrase, _ in kinds:
+            if phrase not in [name for name, _ in roles]:
+                refuse(c, line, f"These steps speak of the {phrase}, but what is worked out is about "
+                                f"{' and '.join('the ' + name for name, _ in roles) or 'nothing in particular'}.")
+    for phrase, kind in roles:
+        scope.names[phrase] = Binding(phrase, kind, focus=kind in c.kinds)
     unit = Turn(line, until=True)
     state.owners[id(unit)] = unit
     state.units.append(unit)
@@ -261,7 +307,7 @@ def looks_bare(c, line):
         return
     words = words_of(line.tokens)
     for question in state.questions:
-        if not clashes(question.words, words) or not visible(c, question):
+        if question.how or not clashes(question.words, words) or not visible(c, question):
             continue
         said = line.text.strip()[:-1]
         said = said[0].lower() + said[1:]
@@ -277,7 +323,7 @@ def asking(c, s):
     if state is None:
         return None
     words = words_of(s.toks[s.i:])
-    seen = [q for q in state.questions if visible(c, q)]
+    seen = [q for q in state.questions if not q.how and visible(c, q)]
     found = None
     for question in seen:
         if question.words == words:
@@ -416,6 +462,33 @@ def owner(c, state):
     return c.verb or c.workout or c.current_reaction_effects or state.top
 
 
+def note_shielded(state, lines):
+    for at, line in enumerate(lines):
+        if words_of(line.tokens)[:1] != ("try",):
+            continue
+        for handler in lines[at + 1:]:
+            words = words_of(handler.tokens)
+            if words[:3] != ("if", "that", "fails") and words[:2] != ("either", "way"):
+                break
+            if "open" in words and "question" in words:
+                state.shielded.update(within(line))
+                break
+    for line in lines:
+        note_shielded(state, line.children)
+
+
+def within(line):
+    for child in line.children:
+        yield id(child)
+        yield from within(child)
+
+
+def catches(tests, error):
+    if tests is None:
+        return getattr(error, "problem", None) != KIND
+    return any(test(error) for test in tests)
+
+
 def note_tried(state, line, looking=False, inside=False):
     if inside:
         state.tried.add(id(line))
@@ -428,27 +501,52 @@ def note_tried(state, line, looking=False, inside=False):
 
 def record(c, state, table, item):
     found = owner(c, state)
-    if found is None or table is not state.effects and id(item[-1]) in state.tried:
+    if table is not state.effects and id(item[-1]) in state.tried:
+        return
+    if table is not state.effects and c.counterfactual_stack:
+        state.hypothetical.append((c.counterfactual_stack[-1], None if table is state.asks else item[1], item[-1]))
+    if found is None:
         return
     state.owners[id(found)] = found
     table.setdefault(id(found), []).append(item)
 
 
 def called(c, target, line):
+    c.calls_made.append((target, line))
     state = getattr(c, "undecided", None)
-    if state is not None:
-        record(c, state, state.calls, (line.number, target, line))
+    if state is None or line is None:
+        return
+    from . import _policy_syntax as policy
+
+    for decision in state.deciding:
+        decision.calls.append(target)
+    if policy.current_pc_protected(c)[0]:
+        state.private_calls.append((target, line))
+    record(c, state, state.calls, (line.number, target, line))
 
 
 def effect(c, category, line):
     state = getattr(c, "undecided", None)
-    if state is not None and category in OUTWARD:
+    if state is None:
+        return
+    for decision in state.deciding:
+        decision.effects.append(category)
+    if category in OUTWARD:
         record(c, state, state.effects, (line.number, 0, category, line))
+
+
+def reads(c, line):
+    state = getattr(c, "undecided", None)
+    if state is not None:
+        for decision in state.deciding:
+            decision.effects.append("outside information")
 
 
 def after_if(c, lines, step):
     state = getattr(c, "undecided", None)
     if state is None or step is None or not any(id(line) in state.asked_lines for line in lines):
+        return
+    if id(lines[0]) in state.shielded:
         return
     from .prover import SMayFail, SSeq
 
@@ -526,6 +624,21 @@ def sequence(steps):
     return SSeq(tuple(getattr(step, "sym", None) for step in steps))
 
 
+def referred(world, error, question, view):
+    from .runtime import Thing
+
+    record = {
+        "question": f"It is undecided {question.title}.",
+        "file": question.unit.file,
+        "declared_line": question.line.number,
+        "asked_line": error.line.number if error.line is not None else None,
+        "about": {name: value.name if isinstance(value, Thing) else str(value) for name, value in view.items()},
+        "reason": "the program asked",
+    }
+    record.update(getattr(error, "why", {}))
+    world.referrals = [*getattr(world, "referrals", ()), record]
+
+
 def put_back(world, env, restore, error):
     met = getattr(error, "undecided", None)
     if met is None:
@@ -539,10 +652,11 @@ def put_back(world, env, restore, error):
     for phrase, value in view.items():
         if isinstance(value, Thing) and not any(value is other for other in world.things.get(value.kind, ())):
             raise EnglishError(
-                f"It is undecided whether {question.said}, and the {phrase} it was asked about was made by the "
+                f"It is undecided {question.title}, and the {phrase} it was asked about was made by the "
                 "sentence that was put back, so there is none left to act on.", error.line, stage="run",
                 hint=f"Make the {phrase} in an earlier sentence.", teach="undecided")
         inner.vars[phrase] = value
+    referred(world, error, question, view)
     return until, inner
 
 
@@ -591,10 +705,14 @@ def targets(found):
     return (found, getattr(found, "version_of", found))
 
 
-def who_asks(c, state, said=None):
-    asking_ids = {key for key, items in state.asks.items() if said is None or any(item[2] == said for item in items)}
+def who_asks(c, state, said=None, among=None, shielding=False):
+    among = {said} if said is not None else among
+    asking_ids = {key for key, items in state.asks.items()
+                  if (among is None or any(item[2] in among for item in items))
+                  and not (shielding and all(id(item[-1]) in state.shielded for item in items))}
     edges = [(caller, callee) for caller, callee, _, _ in c.passed_verbs.settle(c)]
-    edges += [(state.owners[key], callee) for key, items in state.calls.items() for _, callee, _ in items]
+    edges += [(state.owners[key], callee) for key, items in state.calls.items() for _, callee, line in items
+              if not (shielding and id(line) in state.shielded)]
     changed = True
     while changed:
         changed = False
@@ -653,7 +771,13 @@ def finish(c):
     state = getattr(c, "undecided", None)
     if state is None or all(q.decided for q in state.questions):
         return
+    from . import _ways
+
+    _ways.finish(c, state)
     asking_ids = who_asks(c, state)
+    refuse_hypotheticals(c, state, asking_ids)
+    refuse_private(c, state, asking_ids)
+    refuse_never_fails(c, state)
     reactions = [effects for _, effects in c.reaction_effects] + list(c.keeper_effects) + list(c.settled_effects)
     reacting = any(id(effects) in asking_ids for effects in reactions)
     for unit in state.units:
@@ -693,6 +817,31 @@ def finish(c):
         object.__setattr__(unit.sym, "steps", (SIf(branch, (inside,), unit.line),))
 
 
+def refuse_hypotheticals(c, state, asking_ids):
+    for block, target, line in state.hypothetical:
+        if target is None or any(id(one) in asking_ids for one in targets(target)):
+            refuse(c, line, f'Inside "{block.kind_label}" nothing is real, but the steps for an open question would '
+                            "act on the real world, so this cannot wait for a decision there.",
+                   "Decide the question, or ask it outside the block.")
+
+
+def refuse_private(c, state, asking_ids):
+    for target, line in state.private_calls:
+        if any(id(one) in asking_ids for one in targets(target)):
+            refuse(c, line, "Whether this is used depends on private information, and the steps for an open question "
+                            "would reveal it.")
+
+
+def refuse_never_fails(c, state):
+    ids = who_asks(c, state, shielding=True)
+    for key in ids:
+        found = state.owners.get(key)
+        line = getattr(found, "never_fails_line", None)
+        if line is not None:
+            refuse(c, line, "This can meet an open question, so it cannot be promised never to fail.",
+                   'Decide the question, or catch it: "If that fails because of an open question:".')
+
+
 def outward_direct(effects):
     return [category for category in OUTWARD if category in getattr(effects, "direct_effects", {})]
 
@@ -701,8 +850,10 @@ def at_event(world, error):
     met = getattr(error, "undecided", None)
     if met is None:
         return False
-    _, until, view = met
+    question, until, view = met
     from .runtime import Env
+
+    referred(world, error, question, view)
 
     inner = Env(world.globals)
     inner.vars.update(view)
@@ -738,7 +889,7 @@ def explain(error, c, source, folder, name, read):
     if state is None or error.line is None:
         return
     notes = []
-    for question in [q for q in state.questions if not q.decided][:4]:
+    for question in [q for q in state.questions if not q.decided and not q.how][:4]:
         yes, no = (fails_with(source, folder, name, read, {question.words: answer}, error.line)
                    for answer in (True, False))
         if yes != no:

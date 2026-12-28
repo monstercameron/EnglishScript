@@ -90,6 +90,11 @@ def dispatch(argv, main):
             parser.add_argument('--program', default='main')
         if command == 'check':
             parser.add_argument('--strict-a11y', action='store_true')
+            parser.add_argument('--partial', action='store_true')
+            parser.add_argument('--json', action='store_true')
+        if command == 'prove':
+            parser.add_argument('--explain-proof', metavar='LINE')
+            parser.add_argument('--json', action='store_true')
     if command == 'run':
         project_path = rest.pop(0) if rest and not rest[0].startswith('-') else '.'
         selected = 'main'
@@ -255,8 +260,16 @@ def dispatch(argv, main):
             if args.revision_ledger is not None:
                 prefix.extend(['--revision-ledger', args.revision_ledger])
             return main([*prefix, '--', *program_args])
+        if command == 'check' and args.json and not args.partial:
+            parser.error('--json goes with --partial')
+        if command == 'check' and args.partial:
+            return main([selected, '--check', '--partial', *(['--json'] if args.json else [])])
         if command == 'check' and args.strict_a11y:
             return main([selected, '--strict-a11y', '--check'])
+        if command == 'prove' and (args.explain_proof is not None or args.json):
+            if args.explain_proof is None:
+                parser.error('--json goes with --explain-proof')
+            return main([selected, '--prove', '--explain-proof', args.explain_proof, *(['--json'] if args.json else [])])
         return main([selected, '--' + command])
     except (ProjectError, EnglishError, OSError) as error:
         print(f'Project error: {error}', file=sys.stderr)

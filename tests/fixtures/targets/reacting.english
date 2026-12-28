@@ -1,0 +1,6 @@
+An account has a balance (number).
+There is an account called Ada whose balance is 10.
+Whenever an account's balance changes:
+  Say "changed".
+Add 1 to Ada's balance.
+Use the system library.

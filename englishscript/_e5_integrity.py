@@ -1,20 +1,22 @@
 from __future__ import annotations
 
 from .lexer import EnglishError
+from ._order import ProgramOrder
 from ._policy_syntax import _collect_reachable_procs
 
 
 def _find_opinion(c, owner, deps, callables):
+    in_order = c.program_order
     globals_, roles, calls, fields = deps
-    for slot in globals_:
+    for slot in in_order(globals_):
         item = c.opinion_globals.get(slot)
         if item is not None:
             return item[0]
-    for key in fields:
+    for key in in_order(fields):
         item = c.opinion_fields.get(key)
         if item is not None:
             return item[0]
-    for cid in calls:
+    for cid in in_order(calls):
         if isinstance(cid, tuple) and len(cid) == 3 and cid[0] in ("contract", "contract-workout"):
             members = "verbs" if cid[0] == "contract" else "workouts"
             found = _find_opinion(c, owner, (frozenset(), frozenset(), tuple(
@@ -31,11 +33,11 @@ def _find_opinion(c, owner, deps, callables):
             continue
         if getattr(target, "returns_integrity", "verified") == "opinion":
             return getattr(target, "returns_integrity_from", None) or getattr(target, "verb", "an opinion")
-        for slot in getattr(target, "result_global_deps", ()):
+        for slot in in_order(getattr(target, "result_global_deps", ())):
             item = c.opinion_globals.get(slot)
             if item is not None:
                 return item[0]
-        for key in getattr(target, "result_field_deps", ()):
+        for key in in_order(getattr(target, "result_field_deps", ())):
             item = c.opinion_fields.get(key)
             if item is not None:
                 return item[0]
@@ -57,9 +59,8 @@ def _resolve_role_writes(c, callables):
             seen = {(id(owner), key, frozenset(roles)) for owner, key, roles, _ in writes}
             for owner, key, roles, line in writes:
                 for caller, arguments in incoming.get(id(owner), ()):
-                    for role in roles:
-                        arg = arguments.get(role)
-                        if arg is None:
+                    for role, arg in arguments.items():
+                        if role not in roles:
                             continue
                         source = _arg_opinion(c, caller, arg, callables)
                         if source is not None and key not in opinions:
@@ -143,6 +144,7 @@ def _propagate_failure_opinions(c, callables):
 
 
 def try_call_opinion(c, call_sites):
+    c.program_order = ProgramOrder(c)
     callables = c.callables_by_id()
     failure_roles = {}
     failure_sources = {}
@@ -175,9 +177,8 @@ def try_call_opinion(c, call_sites):
             return source
         if getattr(callee, "may_fail_from_opinion", False):
             return (getattr(callee, "verb", "a helper"), call_line.number if call_line else 0)
-        for pname in failure_roles.get(id(callee), ()):
-            arg = arg_info.get(pname)
-            if arg is None:
+        for pname, arg in arg_info.items():
+            if pname not in failure_roles.get(id(callee), ()):
                 continue
             source_name = _arg_opinion(c, caller, arg, callables)
             if source_name is not None:

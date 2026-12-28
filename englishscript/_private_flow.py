@@ -92,6 +92,7 @@ def discarded(c):
 
 def note_failable(c, exprs):
     """An operation that can fail on a private value was read inside these "Try:"s."""
+    c.timing.may_fail()
     found = next((value.protected_from for value in exprs if c.is_value_protected(value)), None)
     if found is None:
         private, found, _ = policy.current_pc_protected(c)

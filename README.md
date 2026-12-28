@@ -234,7 +234,7 @@ python -m englishscript examples/invoices.english
 | `--describe --role KIND` | Lists operations available to a role and shows public conditions without disclosing private details. Add `--ask "What may a customer do?"` to ask one question. |
 | `--decision NAME` | Prints an HTML page about one verb: its steps, limits, checks, reactions and failures, each with its line. |
 | `--certificate` | Prints what the program guarantees, sorted into proved, proved under an assumption, and only tested or judged. |
-| `--questions` | Lists what the program leaves open, such as a subtraction nobody checked. |
+| `--questions` | Lists what the program leaves open, such as a subtraction nobody checked, and gives each [undecided question](docs/SYNTAX.md) a case where the answer changes the result, when it finds one. |
 | `--missing-guarantees` | For each verb that changes something, asks what has not been said about it and prints the sentence that would settle it. See [docs/REPORTS.md](docs/REPORTS.md). |
 | `--unprotected-state` | Lists the properties and variables that change and that no rule speaks for, with who can change them. |
 | `--suggest-invariants` | Proposes `never` rules, and reports one as holding only when the prover proves it. |
@@ -249,6 +249,9 @@ python -m englishscript examples/invoices.english
 | `migrate UPGRADES DATA --to VERSION --output FILE` | Applies checked upgrades to a JSON file of records and writes a new file. |
 | `--build-app`, `--build-static`, `--build-web`, `--build-hybrid`, `--build-places` | Build a web page or site, or one program for each place that a program runs in. See [docs/WEB.md](docs/WEB.md). |
 | `--language en` or `--language es` | Reads the shared English and Spanish subset. Add `--glossary FILE.json` for project names or `--translate-to en` or `--translate-to es` to print a checked translation without running the program. |
+| `debug FILE [--example NAME]` | Records one run, as `--test` does it, and steps through it by sentence: into and out of verbs and reactions, forwards and back, with what changed, what was put back and what was only imagined. Private values stay hidden. |
+| `targets FILE [--for NAMES]` | Says whether the source fits the interpreter, native C11 and LLVM, a web app or a static site, and which sentences stop it. Builds and runs nothing. |
+| `reduce FILE --output FOLDER` | Finds a small program that still fails the same way, and writes it to a new folder with a map to the original lines. `--crash` reduces a crash of the compiler, and `--prints TEXT` a wrong line of output. Runs offline and changes no original file. |
 | `causes FILE [--event N] [--json]` | Runs a self-contained program and reports observed links between a change and the reactions it triggered. Omits state values. |
 | `check-upgrade CURRENT CANDIDATE --reaction N [--pin DIGEST] [--json]` | Checks a proposed change to one reaction body in isolation. Shows both chapter pins and the changed lines. Leaves files and live programs alone. |
 | `--revision-ledger PATH` | Saves verified verb changes between runs. Read the [ledger settings](docs/SYNTAX.md) before relying on a file supplied by someone else. |
@@ -258,7 +261,12 @@ python -m englishscript examples/invoices.english
 | `--test` | Carries the program out with nothing said, asked or written, and reports every `For example`, going on past one that does not hold. |
 | `--prove` | Checks every promise (`In every case`, `works only when`, `By the end`, `Each time round`) and every `never`/`always` rule before running, and prints a ledger of what held, failed or could not be told. A rule it can't settle is listed as `CAN'T TELL for every change` and is still checked while the program runs. |
 | `--prove --write-case FILE` | Also writes the first failing case to `FILE` (a replayable JSON transcript for `Judge` failures, or plain-English case notes for verb and value failures). |
+| `--prove --cases-json FILE` | Also writes every failed or undecided promise to `FILE`, with typed inputs that can be run again. |
+| `--recheck-cases FILE [--json \| --as-examples]` | Runs those cases against the program as it is now and says which still fail. `--as-examples` prints them as examples to review and keep. |
+| `--check-tests [--max-changes N] [--json]` | Makes small mistakes in a copy held in memory and says which ones the promises and examples notice. Changes no file. |
+| `try-verb FILE --verb NAME --inputs FILE [--json]` | Tries one verb or worked-out value on typed inputs without running the program. `--draft ROW` previews a row as an example to keep. |
 | `--trace` | Says each sentence as it is carried out, indented by depth, and what set off each reaction. |
+| `--referrals FILE` | After a run, writes as JSON each case an [undecided question](docs/SYNTAX.md) sent to `Until decided`, and why. |
 
 The [calculation and grammar examples](docs/SYNTAX.md#1813-measured-calculations-and-text-grammars) cover measured inputs, approximate slopes and structured text. The [decision examples](docs/SYNTAX.md#1814-policies-and-decisions) show how to vary a policy, compare conflicting reports and decide whether a question is worth its cost.
 

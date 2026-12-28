@@ -1,3 +1,5 @@
+import pathlib
+import tempfile
 import unittest
 
 from englishscript import EnglishError, compile_source
@@ -55,10 +57,18 @@ Say whether (Alice's note is nothing).
         with self.assertRaisesRegex(EnglishError, "Forgettable data cannot control a branch"):
             compile_source(source)
 
-    def test_expiring_without_the_header_names_the_header(self):
-        source = 'A code has a forgettable digest (text, if any), expiring after 5 minutes.\n'
-        with self.assertRaisesRegex(EnglishError, "Use structured English"):
-            compile_source(source)
+    def test_forgettable_and_expiring_mean_the_same_without_the_header(self):
+        declared = 'A code has a forgettable digest (text, if any), expiring after 5 seconds.\n'
+        made = 'There is a code called C whose digest is "x".\n'
+        world = compile_source(declared + made + "Wait 6 seconds.\n").run(out=lambda _: None, simulated=True)
+        self.assertIsNone(world.things["code"][0].fields["digest"])
+        with self.assertRaisesRegex(EnglishError, "Forgettable data cannot be shown"):
+            compile_source(declared + made + "Say C's digest.\n")
+        self.assertEqual(ran(declared + made + "Forget C's digest.\nSay \"ok\".\n"), ["ok"])
+
+    def test_a_forgettable_property_is_never_just_part_of_a_name(self):
+        with self.assertRaisesRegex(EnglishError, "declared on one line"):
+            compile_source("A code has:\n  A forgettable digest (text, if any).\n")
 
     def test_a_single_use_value_in_suppose_is_not_called_try(self):
         source = '''EnglishScript 1.41.
@@ -102,6 +112,29 @@ Restore the world to saved.
 '''
         with self.assertRaisesRegex(EnglishError, "history is never rewound"):
             ran(source)
+
+    def test_restoring_something_that_is_not_a_snapshot_asks_for_one(self):
+        with self.assertRaisesRegex(EnglishError, "needs a world snapshot, but P is a plain number") as caught:
+            compile_source("Let P be 3.\nRestore the world to P.\n")
+        self.assertIn("snapshot of the world", caught.exception.hint)
+
+    def test_a_private_name_of_another_file_is_shown_as_written(self):
+        chapter = ('This chapter shares only width.\nLet width be 2.\nA patient has a private illness (text).\n'
+                   'There is a patient called Ann whose illness is "flu".\nLet x be 0.\n'
+                   'If Ann\'s illness is "flu":\n  Set x to 1.\n')
+        with tempfile.TemporaryDirectory() as folder:
+            (pathlib.Path(folder) / "other.english").write_text(chapter)
+            with self.assertRaises(EnglishError) as caught:
+                compile_source("Use the other chapter.\nLet x be 5.\nSay x.\n", pathlib.Path(folder))
+        self.assertIn('Changing "x" runs only', caught.exception.message)
+
+    def test_a_sentence_that_only_names_its_result_says_so(self):
+        source = '''A tally has a gist (text).
+There is a tally called T whose gist is "".
+Summarize T's gist and set T's gist to the result.
+'''
+        with self.assertRaisesRegex(EnglishError, 'then write "Set T\'s gist to <name>."'):
+            compile_source(source)
 
 
 if __name__ == "__main__":

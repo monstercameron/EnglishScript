@@ -247,7 +247,7 @@ def _sym_nodes(value, seen=None):
     if value is None or id(value) in seen or isinstance(value, (str, int, float, bool, bytes)):
         return
     seen.add(id(value))
-    if hasattr(value, "number") and hasattr(value, "text"):
+    if hasattr(value, "number") and hasattr(value, "text") or type(value).__name__ == "Scope":
         return
     if type(value).__name__.startswith("S"):
         yield value
@@ -310,8 +310,8 @@ def _private_locals(compiler, proc):
             bindings[slot].append(node.expr if type(node).__name__ == "SAssign" else None)
     used = {node.slot for node in nodes if type(node).__name__ == "SVar"} - set(compiler.globals.names)
     private = used - {param.name for param in proc.params}
-    if not any(_expr_contains_private(compiler, node) or getattr(getattr(node, "proc", None), "returns_protected", False)
-               for node in nodes):
+    if not any(getattr(getattr(node, "proc", None), "returns_protected", False) for node in nodes) and not any(
+            _expr_contains_private(compiler, getattr(step, "sym", None)) for step in proc.body or ()):
         return frozenset()
     while True:
         public = {slot for slot in private if bindings.get(slot) and all(

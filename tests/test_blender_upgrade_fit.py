@@ -136,6 +136,32 @@ To relay a job (pure verb taking (number), giving (number)):
         self.assertEqual(world.globals.vars, before)
 
 
+class ReplacementRunsFullyTests(UpgradeCase):
+    def test_what_the_replacement_changes_sets_off_the_programs_reactions(self):
+        self.versions(SEATS.replace("Now the seat is taken", "Let spare be 1"), SEATS)
+        self.assertEqual(self.run_program(START + 'Whenever a seat becomes taken:\n  Say "fired".\n' + REPLACE
+                                          + "Book Front.\n"), ["fired"])
+
+    def test_what_the_program_changes_sets_off_the_replacements_reactions(self):
+        self.versions(SEATS, SEATS + 'Whenever a seat becomes taken:\n  Say "fired".\n')
+        self.assertEqual(self.run_program(START + REPLACE + "Now Front is taken.\n"), ["fired"])
+
+    def test_a_verb_that_waits_may_wait_in_its_replacement(self):
+        double = '''This chapter shares only double.
+To double a n (number), giving (number):
+{}  The answer is n * {}.
+'''
+        self.versions(double.format("  Wait 0.01 seconds.\n", 2), double.format("  Wait 0.02 seconds.\n", 3))
+        use = "Use the calc chapter.\n" + REPLACE + "Double 2 and let found be the result.\nSay found.\n"
+        self.assertEqual(self.run_program(use), ["6"])
+        self.write("calc", double.format("", 2))
+        self.refused(use, '"double" now waits', '(line 3): "Double 2')
+
+    def test_a_verb_no_one_uses_may_start_to_wait(self):
+        self.versions(SEATS, SEATS + "  Wait 0.01 seconds.\n")
+        self.assertEqual(self.run_program(START + REPLACE + CHECK), ["no"])
+
+
 class ValuesCarryOnTests(UpgradeCase):
     def test_a_private_variable_keeps_its_value(self):
         self.versions(BUMP.format("", 1), BUMP.format("", 10))

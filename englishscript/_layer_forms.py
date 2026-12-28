@@ -14,7 +14,6 @@ from .lexer import EnglishError, read_source
 
 
 _QUEUE = re.compile(r"\bqueue of\b|\bto the back of\b|^\s*Take the first of\b", re.IGNORECASE)
-_RANGE = re.compile(r"\bfrom -?\d+ through \d+\.$|\bof at least \d+\.$", re.IGNORECASE)
 _UNGUARDED = ("to", "a", "an", "while", "otherwise", "whenever")
 _BLOCK = ("Finish with:", "On return:", "Change only ", "Directly change only ")
 
@@ -98,7 +97,8 @@ class Expansion:
         if not inner or any(text.endswith("these lines:") for text in inner):
             return None
         text = _text(line)
-        if any(_structured.SHORT_EXIT.fullmatch(sentence) for sentence in inner):
+        finishes = any(sentence.startswith(_BLOCK) or sentence.endswith("finish with:") for sentence in inner)
+        if finishes and any(_structured.SHORT_EXIT.fullmatch(sentence) for sentence in inner):
             text = "\n".join(_structured.expand_exits(text.splitlines()))
             inner = [sentence.strip() for sentence in text.splitlines()[1:]]
         wanted = [mark for mark in _BLOCK if any(sentence.startswith(mark) for sentence in inner)]
@@ -118,9 +118,6 @@ class Expansion:
 
     def sentence_forms(self, line):
         text = line.text.strip()
-        first = line.tokens[0].low if line.tokens else ""
-        if not line.children and first == "if" and _structured.SHORT_EXIT.fullmatch(text):
-            return list(_structured.expand_exits([text]))
         if _QUEUE.search(text) and not self.generic_queue:
             changed = _queue_forms.lower(text, self.verbs, self.keep_back)
             if changed != text:
@@ -137,10 +134,6 @@ class Expansion:
             if group and group[2] != "is a record with":
                 entries = ["  " + child.text.strip() for child in line.children]
                 return _structured.unfold("\n".join([text, *entries])).splitlines()
-        if not line.children and _RANGE.search(text):
-            changed = _structured.refinements(text)
-            if changed != text:
-                return [changed]
         return None
 
     def expand(self, lines, top):

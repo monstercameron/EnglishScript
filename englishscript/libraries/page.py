@@ -2546,7 +2546,7 @@ def _sync_page_meta(world, state, backend):
         shown["route"] = route
         backend.set_route(route)
     font_urls = gvars.get("\0page:font_urls") or ()
-    if font_urls and shown.get("font_urls") != font_urls:
+    if font_urls and shown.get("font_urls") != font_urls and not world.offline:
         shown["font_urls"] = font_urls
         for url in font_urls:
             backend.add_font_url(url)
@@ -2583,9 +2583,9 @@ def _flush_actions(world, state, backend):
             backend.scroll_top()
         elif op == "scroll_anchor":
             backend.scroll_anchor(payload)
-        elif op == "copy":
+        elif op == "copy" and not world.offline:
             backend.copy_text(payload)
-        elif op == "download":
+        elif op == "download" and not world.offline:
             backend.download_file(payload[0], payload[1])
 
 
@@ -3012,15 +3012,28 @@ def _show_canvas(state, binding):
     entry["dirty"] = False
 
 
+def _rehearsed_memory(world):
+    return _state(world).setdefault("rehearsed_memory", {})
+
+
 def verb_remember(world, line, key):
-    _state(world)["backend"].keep(key, line)
+    if world.offline:
+        _rehearsed_memory(world)[key] = line
+    else:
+        _state(world)["backend"].keep(key, line)
 
 
 def verb_forget(world, key):
-    _state(world)["backend"].forget(str(key))
+    if world.offline:
+        _rehearsed_memory(world)[str(key)] = None
+    else:
+        _state(world)["backend"].forget(str(key))
 
 
 def value_memory(world, key):
+    rehearsed = _state(world).get("rehearsed_memory", {})
+    if key in rehearsed:
+        return rehearsed[key]
     return _state(world)["backend"].kept(key)
 
 
@@ -3206,7 +3219,7 @@ def verb_mount(world, source, target):
     mount = _mount_node_for(world, state, t)
     _MOUNT_STACK.append(mount)
     try:
-        sub_world = program.run(out=lambda *_: None, ask=lambda *_: None)
+        sub_world = program.run(out=lambda *_: None, ask=lambda *_: None, offline=world.offline)
     except EnglishError as error:
         raise EnglishError(error.render(), stage="run", recoverable=True) from None
     finally:

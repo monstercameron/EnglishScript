@@ -10,17 +10,17 @@ import hmac
 import json
 import os
 import secrets
-import sqlite3
 import stat
 import sys
 import tempfile
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-from ._proof_key import ProofKeys, Unrepeatable, Watched
+from ._loaded import LOADED_AT
+from ._proof_key import ProofKeys, Unrepeatable, Watched, settled_order
 
 FOLDER = "ENGLISHSCRIPT_PROOFS"
 SECRET = "ENGLISHSCRIPT_PROOF_SECRET"
@@ -33,6 +33,7 @@ _HELD = (
     ("holds (never reached)", "Earlier conditions rule out every path to this sentence."),
     ("holds (never fails)", None),
 )
+_KEPT = {"status", "line", "message", "hint", "is_top_level", "uses_real", "proof_condition"}
 _SHARED = {
     "assumptions": "an assumption", "contracts": "a contract", "lifecycles": "a lifecycle",
     "kind_lifecycles": "a lifecycle", "currencies": "a currency", "undo_compensators": "a way to undo",
@@ -43,15 +44,18 @@ _SHARED = {
 }
 _kept = ContextVar("kept_proofs", default=None)
 _is_chosen = ContextVar("proof_folder_is_chosen", default=False)
-_loaded_at = time.time_ns()
+_loaded_at = LOADED_AT
 
 
 @dataclass
 class Reuse:
-    """What a proof took from earlier runs, and what it worked out now, with the reason."""
+    """What a proof took from earlier runs, and what it worked out now, with the reason.
+
+    The cautious ones are proved again only because something changed that any part may depend on."""
 
     reused: list = field(default_factory=list)
     proved: list = field(default_factory=list)
+    cautious: list = field(default_factory=list)
     reasons: dict = field(default_factory=dict)
     off: str = None
 
@@ -200,6 +204,25 @@ def _signature(secret, *parts):
     return signature.digest()
 
 
+@contextmanager
+def _sqlite():
+    """The database library, which some systems lack. Its faults count as faults of the file."""
+    try:
+        import sqlite3
+    except ImportError:
+        raise OSError("this Python has no SQLite") from None
+    try:
+        yield sqlite3
+    except sqlite3.OperationalError as problem:
+        raise OSError(str(problem)) from None
+    except sqlite3.DatabaseError as problem:
+        raise DamagedStore(str(problem)) from None
+
+
+class DamagedStore(OSError):
+    """The file of proofs can't be read as one."""
+
+
 class Memory:
     """Entries for as long as one process lives."""
 
@@ -236,24 +259,23 @@ class Store:
         path = folder / "proofs.sqlite"
         try:
             self._open(path)
-        except sqlite3.OperationalError:
-            raise
-        except sqlite3.DatabaseError:
+        except DamagedStore:
             self._set_aside(path)
             self._open(path)
 
     def _open(self, path):
-        self.db = sqlite3.connect(path, timeout=0.5, isolation_level=None)
-        try:
-            os.chmod(path, 0o600)
-            if not _is_private(path):
-                raise OSError("someone else can change the file")
-            self.db.execute("CREATE TABLE IF NOT EXISTS proofs "
-                            "(name BLOB PRIMARY KEY, body BLOB, mark BLOB, used INTEGER) WITHOUT ROWID")
-            self.db.execute("SELECT name, body, mark, used FROM proofs LIMIT 1").fetchone()
-        except BaseException:
-            self.db.close()
-            raise
+        with _sqlite() as sqlite3:
+            self.db = sqlite3.connect(path, timeout=0.5, isolation_level=None)
+            try:
+                os.chmod(path, 0o600)
+                if not _is_private(path):
+                    raise OSError("someone else can change the file")
+                self.db.execute("CREATE TABLE IF NOT EXISTS proofs "
+                                "(name BLOB PRIMARY KEY, body BLOB, mark BLOB, used INTEGER) WITHOUT ROWID")
+                self.db.execute("SELECT name, body, mark, used FROM proofs LIMIT 1").fetchone()
+            except BaseException:
+                self.db.close()
+                raise
 
     @staticmethod
     def _set_aside(path):
@@ -266,7 +288,8 @@ class Store:
 
     def find(self, key):
         name = self.sign("name", key)
-        row = self.db.execute("SELECT body, mark FROM proofs WHERE name = ?", (name,)).fetchone()
+        with _sqlite():
+            row = self.db.execute("SELECT body, mark FROM proofs WHERE name = ?", (name,)).fetchone()
         if row is None or not all(isinstance(part, bytes) for part in row) or len(row[0]) > MAX_RECORD:
             return None
         return json.loads(row[0]) if hmac.compare_digest(self.sign("entry", name, row[0]), row[1]) else None
@@ -278,6 +301,10 @@ class Store:
             name, body = self.sign("name", key), json.dumps(entry, separators=(",", ":")).encode()
             if len(body) <= (MAX_RECORD if key.startswith("last ") else MAX_ENTRY):
                 rows.append((name, body, self.sign("entry", name, body), now))
+        with _sqlite():
+            self._write(rows)
+
+    def _write(self, rows):
         self.db.execute("BEGIN IMMEDIATE")
         try:
             self.db.executemany("INSERT OR REPLACE INTO proofs VALUES (?, ?, ?, ?)", rows)
@@ -320,16 +347,20 @@ class LastRun:
     def __init__(self, store, keys, program, settings):
         self.store = store
         self.name = f"last {program}"
-        self.shared = [(self._words(label), self._mark(label), reading.digest.hexdigest())
-                       for label, reading in keys.world]
+        self.shared, alike = [], {}
+        for label, reading in keys.world:
+            told = tuple(settled_order(str(part))[0] for part in label)
+            alike[told] = alike.get(told, 0) + 1
+            self.shared.append((self._words(label), self._mark((*told, alike[told])), reading.digest.hexdigest()))
         self.shared += [(words, self._mark((words,)), value) for words, value in settings]
         self.verbs = {}
         self.parts = {}
+        self.is_cautious = False
         try:
             before = store.find(self.name)
             self.before = before if isinstance(before, dict) and all(
                 isinstance(before.get(name), dict) for name in ("shared", "verbs", "parts")) else None
-        except (sqlite3.Error, ValueError):
+        except (OSError, ValueError):
             self.before = None
 
     def _mark(self, label):
@@ -350,6 +381,7 @@ class LastRun:
 
     def why_again(self, about, part, key):
         """Why is there nothing to reuse for this part?"""
+        self.is_cautious = False
         mark = self._mark(about[:2])
         if part is None:
             return "it uses something that can't be compared with an earlier run"
@@ -366,6 +398,7 @@ class LastRun:
         if own and earlier[1] != own:
             changed.insert(0, "it changed")
         if changed:
+            self.is_cautious = not any(words == "it changed" or words.startswith('"') for words in changed)
             more = len(changed) - 3
             return "; ".join(changed[:3]) + (f"; and {more} more" if more > 0 else "")
         if not earlier[2]:
@@ -430,7 +463,7 @@ class Repeats:
         about = what, name, getattr(line, "number", None)
         try:
             part = self.keys.part(what, roots)
-        except Unrepeatable:
+        except Exception:
             part = None
         key, places, troubled = None, {}, self._is_troubled(verifier)
         if part is not None:
@@ -449,6 +482,8 @@ class Repeats:
             return
         self.reuse.proved.append(about)
         self.reuse.reasons[about] = why
+        if self.last.is_cautious:
+            self.reuse.cautious.append(about)
         before = len(verifier.results)
         verifier.rule_checked.touched = {}
         with self.view.at_work():
@@ -470,8 +505,7 @@ class Repeats:
         kept = []
         for result in results:
             said = result.message, result.hint
-            plain = (result.counterexample, result.transcript, result.rule_text, result.teach, result.col,
-                     result.width) == (None,) * 6 and not result.assumptions and not result.declassifications
+            plain = all(getattr(result, spec.name) == spec.default for spec in fields(result) if spec.name not in _KEPT)
             place, cond = places.get(id(result.line)), result.proof_condition
             if (result.status != "holds" or said not in _HELD or not plain or place is None
                     or cond is not None and id(cond) not in places):
@@ -493,7 +527,7 @@ class Repeats:
                 results.append(ProofResult("holds", met[place], message, hint=hint, is_top_level=bool(top),
                                            uses_real=bool(real), proof_condition=None if cond is None else met[cond]))
             return results, [self.rules[mark] for mark in entry["rules"]]
-        except (sqlite3.Error, OSError, ValueError, LookupError, TypeError):
+        except (OSError, ValueError, LookupError, TypeError):
             return None
 
     def finish(self):
@@ -514,11 +548,12 @@ def _repeats(verifier, kept):
             return None, None, "The compiler was edited while it was running."
         store = kept.open_store()
         return store, Repeats(verifier, store, digest), None
-    except (sqlite3.Error, OSError, Unrepeatable) as problem:
+    except Exception as problem:
         verifier.compiler = compiler
         if store is not None:
             store.close()
-        return None, None, f"Proofs can't be kept here: {problem}."
+        why = problem if isinstance(problem, (OSError, Unrepeatable)) else f"a fault in the compiler ({problem!r})"
+        return None, None, f"Proofs can't be kept here: {why}."
 
 
 @contextmanager
@@ -537,7 +572,7 @@ def repeating(verifier):
         if repeats is not None:
             try:
                 repeats.finish()
-            except (sqlite3.Error, OSError):
+            except OSError:
                 pass
     finally:
         verifier.compiler = compiler

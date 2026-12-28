@@ -119,16 +119,17 @@ def group(source, folder=None, name=None, read=None, compiler=None):
         ids[id(problem)] = entry
         left_out.append(entry)
         causes[entry["id"]] = found
+    unchecked = {ids[problem]["id"]: {"from": lines[0], "to": lines[1]}
+                 for problem, lines in (collector.unchecked.items() if collector is not None else ()) if problem in ids}
     dependents = defaultdict(list)
     for entry in left_out:
         for root, certain, why in _roots(entry["id"], causes, ids):
-            dependents[root].append({"id": entry["id"], "certainty": "likely" if certain else "tentative", "why": why})
-    unchecked = collector.unchecked if collector is not None else {}
+            dependents[root].append({"id": entry["id"], "certainty": "likely" if certain else "tentative", "why": why,
+                                     "unchecked_lines": unchecked.get(entry["id"])})
     groups = []
-    for problem, entry in zip(problems, entries):
-        lines = unchecked.get(id(problem))
+    for entry in entries:
         groups.append({"root": entry["id"], "dependents": dependents[entry["id"]],
-                       "unchecked_lines": None if lines is None else {"from": lines[0], "to": lines[1]}})
+                       "unchecked_lines": unchecked.get(entry["id"])})
     groups.sort(key=lambda item: next(e["kind"] != "error" for e in entries if e["id"] == item["root"]))
     placed = {dependent["id"] for item in groups for dependent in item["dependents"]}
     return {"format": FORMAT, "version": VERSION, "file": name, "revision": revision(source), "problems": entries,

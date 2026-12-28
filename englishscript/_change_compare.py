@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 from dataclasses import dataclass, field
 from fractions import Fraction
+import re
 from types import SimpleNamespace
 
 from .compiler import base, compile_source, join_words, no_digit_limit, prove_source, using_currencies
@@ -323,7 +324,9 @@ def _possible(version, value):
 def _show(version, value, type_):
     if isinstance(value, Thing):
         return value.name
-    return str(_format_val(value, type_))
+    shown = str(_format_val(value, type_))
+    amount = isinstance(value, Fraction) and (base(type_) == "money" or base(type_) in version.compiler.currencies)
+    return re.sub(r"(\.\d)(?!\d)", r"\g<1>0", shown) if amount else shown
 
 
 def _shown_inputs(version, name, value, type_):

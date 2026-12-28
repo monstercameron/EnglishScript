@@ -213,6 +213,15 @@ class BaseParser:
         self.i += 1
         return tok
 
+    def one_word_name(self, name: str) -> None:
+        if self.token.kind == "word":
+            said = f"{name} {self.token.value}"
+            self.fail(
+                f"a name is one word, but '{said}' is two",
+                f"un nombre es una sola palabra, pero '{said}' son dos",
+                teach_key="names",
+            )
+
     def name(self) -> str:
         if self.token.kind != "word":
             self.fail(

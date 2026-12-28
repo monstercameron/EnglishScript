@@ -793,6 +793,7 @@ def _choices_for_pair(choices: ChoiceSet, left_name: str, right_name: str):
 
 
 def _unit_declarations_for(compiler, needed_dims) -> tuple[str, ...]:
+    from .compiler import pluralize
     registry = getattr(compiler, "measure_registry", None)
     if registry is None or not needed_dims:
         return ()
@@ -806,13 +807,13 @@ def _unit_declarations_for(compiler, needed_dims) -> tuple[str, ...]:
     lines = []
     for u in bases:
         dim_name = u.dimensions[0][0]
-        plural_part = f" (plural {u.plural})" if u.plural != u.name + "s" else ""
+        plural_part = f" (plural {u.plural})" if u.plural != pluralize(u.name) else ""
         lines.append(f"{_article(u.name).capitalize()} {u.name}{plural_part} is a unit of {dim_name}.")
     for u in derived:
         base_u = base_by_dim.get(u.dimensions)
         if base_u is None:
             continue
-        plural_part = f" (plural {u.plural})" if u.plural != u.name + "s" else ""
+        plural_part = f" (plural {u.plural})" if u.plural != pluralize(u.name) else ""
         scale_text = _format_decimal_or_int(u.scale)
         if scale_text is None:
             continue

@@ -457,6 +457,11 @@ def mark(category, where, sentence, col, width, message, hint, rule, see, fixed,
     return "\n".join(out)
 
 
+def as_written(said):
+    """A name as its author wrote it, without the mark that keeps one file's private name apart from another's."""
+    return re.sub("\0[0-9]*", "", said) if said else said
+
+
 class EnglishError(Exception):
     """A problem with a program, phrased for the person who wrote it.
 
@@ -469,6 +474,7 @@ class EnglishError(Exception):
 
     def __init__(self, message, line=None, col=None, width=1, hint=None, stage="compile", recoverable=False,
                  teach=None, fix=None, category=None, problem=None, own=None):
+        message, hint = as_written(message), as_written(hint)
         super().__init__(message)
         self.problem = problem  # the kind of problem, for "the problem is a ...", when not told by `teach`
         self.own = own
@@ -1330,7 +1336,7 @@ def _line_is_opener(line):
         return True
     if len(toks) > 1 and (first.low, toks[1].low) in _BLOCK_OPENER_PAIR:
         return True
-    if first.is_word("prefer") and len(toks) == 2:
+    if first.is_word("when") or first.is_word("prefer") and len(toks) == 2:
         return True
     if first.is_word("at") and len(toks) >= 2 and toks[1].kind == "STRING":
         return True

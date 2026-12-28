@@ -1,6 +1,8 @@
 import unittest
+import unittest.mock
 
 from englishscript import EnglishError, compile_source
+from englishscript.compiler import Compiler
 
 ANN = '''A patient has a private stay (time), a private illness (text) and a private dose (number).
 There is a patient called Ann whose stay is 2 seconds and whose illness is "flu" and whose dose is 2.
@@ -115,16 +117,54 @@ class StrandMarkTests(unittest.TestCase):
 
     def test_imagined_waits(self):
         self.imagined(DOCK + STAY + "Try within 1 second:\n  Wait stay.\nIf that fails:\n  Set East's load to 9.\n", "stay")
-        self.imagined(DOCK + GUESS + X + TICKER + "Wait until x is guess.\nSet East's load to x.\n", "guess", "Wait until")
-        self.imagined(DOCK + STAY + "Meanwhile:\n  Wait stay.\n  Set East's load to 9.\n", "stay", "Wait stay")
+        self.imagined(DOCK + GUESS + X + TICKER + "Wait until x is guess.\nSet East's load to x.\n", "guess")
+        self.imagined(DOCK + STAY + "Meanwhile:\n  Wait stay.\n  Set East's load to 9.\n", "stay")
         self.imagined(DOCK + STAY + "To fill:\n  Set East's load to 9.\nMeanwhile:\n  Wait stay.\n  Fill.\n", "stay")
+
+    def test_the_order_strands_send_in_after_an_imagined_wait(self):
+        rest = "To rest:\n  Wait stay.\n  " + ASK + "To tell:\n  Wait 1 second.\n  " + ASK
+        self.imagined(X + STAY + rest + "At the same time:\n  Rest.\n  Tell.\n", "stay")
+        self.imagined(DOCK + X + STAY + "For each dock at the same time:\n  Wait stay.\n  " + ASK, "stay")
+        with unittest.mock.patch.object(Compiler, "real_wait", lambda *_: None):
+            self.imagined(X + STAY + rest + "At the same time:\n  Rest.\n  Tell.\n", "stay", "sends", "Wait stay")
+
+    def test_every_pause_a_sentence_makes_is_a_real_wait(self):
+        self.imagined(STAY + "Try up to 2 times, waiting stay between attempts:\n  Fail because \"a\".\n"
+                      'If that fails:\n  Say "b".\n', "stay", "real wait")
+        self.imagined(STAY + 'Supervise worker "w" with up to 1 restart in 10 seconds, waiting stay between attempts:\n'
+                      '  Say "a".\n', "stay", "real wait")
+
+    def test_a_try_counts_only_what_can_fail_on_an_imagined_value(self):
+        handled = "If that fails:\n  Set East's load to 9.\nSay East's load.\n"
+        safe = ('Say "guess {guess}".', 'Say "{guess / 2}".', "Let m be guess * 2 + 1.",
+                "If guess is 2 and East's load is less than guess:\n    Say \"two\".")
+        for sentence in safe:
+            with self.subTest(sentence):
+                self.assertEqual(self.said(DOCK + GUESS + f"Try:\n  Set East's load to 5.\n  {sentence}\n" + handled)[-1], "5")
+        risky = ("Let m be 1 / guess.", 'Say "{1 / guess}".', 'If guess is 2:\n    Fail because "no".',
+                 "If guess is 2:\n    Let m be 1 / East's load.", "Repeat guess times:\n    Say \"a\".",
+                 "Check guess.", "Let tiny (size) be guess.", "Let m be the half of guess.", "If 1 / guess is 1:\n    Say \"a\".")
+        more = ('A size is a number between 0 and 1.\nTo check a count (number):\n  If the count is 2:\n    Fail because "no".\n'
+                "To work out the half (number) of a count (number):\n  The answer is 1 / the count.\n")
+        for sentence in risky:
+            with self.subTest(sentence):
+                self.imagined(DOCK + GUESS + more + f"Try:\n  {sentence}\n" + handled)
+
+    def test_a_try_round_a_whole_imagine_and_its_adapt(self):
+        imagine = "  Imagine best (number):\n    Set East's load to 4.\n    The answer is 8 / East's load.\n"
+        adapt = "  Adapt best to reality and let forecast be the result where:\n    Forecast is at least 0.\n"
+        handled = 'If that fails:\n  Set East\'s load to 9.\nSay East\'s load.\n'
+        self.assertEqual(self.said(DOCK + "Try:\n" + imagine + adapt + "  Set East's load to forecast.\n" + handled), ["2"])
+        self.assertEqual(self.said(DOCK + "Try:\n" + imagine + adapt.replace("least 0", "least 5 and forecast is at most 4")
+                                   + "  Set East's load to forecast.\n" + handled), ["9"])
+        self.imagined(DOCK + "Try:\n" + imagine + "  Let m be 1 / best.\n" + handled, "best")
 
     def test_an_imagined_race(self):
         self.imagined(DOCK + STAY + "To rest:\n  Wait stay.\nTo fill:\n  Wait 1 second.\n  Set East's load to 9.\n"
                       "Whichever finishes first:\n  Rest.\n  Fill.\n", "stay")
 
     def test_imagined_workers(self):
-        self.imagined(DOCK + GUESS + WORKER + "  If guess is 2:\n    Wait -1 seconds.\n"
+        self.imagined(DOCK + GUESS + WORKER + "  Wait 1 second.\n  If guess is 2:\n    Fail because \"no\".\n"
                       "  If the restarts run out:\n    Set East's load to 9.\n", "guess", "worker")
         self.imagined(DOCK + GUESS + X + WORKER + "  Wait 1 second.\nIf guess is 2:\n  Pause worker \"feed\".\n")
 
@@ -134,7 +174,6 @@ class StrandMarkTests(unittest.TestCase):
 
     def test_a_wait_nothing_else_can_see(self):
         self.assertEqual(self.said(ANN + X + "Wait Ann's stay.\nSet x to 1.\n" + ASK + "Say r.\n"), ["ok"])
-        self.assertEqual(self.said(DOCK + STAY + "Wait stay.\nSet East's load to 1.\nSay East's load.\n"), ["1"])
         self.assertEqual(self.said(ANN + X + "Every Ann's stay until x is 2:\n  Add 1 to x.\nSay x.\n"), ["2"])
         self.assertEqual(self.said(ANN + X + NOTE + "Note 1 with Ann's stay.\nSay x.\n"), ["1"])
         self.assertEqual(self.said(

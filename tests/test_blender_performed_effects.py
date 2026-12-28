@@ -131,6 +131,53 @@ To announce a seat:
             with self.subTest(block=block):
                 self.refused(source + block + "\n  Run job on Front.\nSet job to the verb shout.\n", "user")
 
+    def test_imagining_judges_the_verb_that_is_given(self):
+        passing = SEAT + RUN + '''To pass a task (verb taking (seat)) on a seat:
+  Run the task on the seat.
+To stall a seat:
+  Wait 1 second.
+To linger with a task (verb taking (seat)) on a seat:
+  Perform the task with the seat.
+  Wait 1 second.
+'''
+        imagined = "Suppose:\n  {} on Front.\n  " + CHECK + CHECK
+        for call in ("Run (the verb book)", "Pass (the verb book)"):
+            with self.subTest(call=call):
+                self.assertEqual(run(passing + imagined.format(call)), ["yes", "no"])
+        for call in ("Run (the verb stall)", "Pass (the verb stall)", "Linger with (the verb book)"):
+            with self.subTest(call=call):
+                self.refused(passing + imagined.format(call), 'Inside "Suppose:"')
+        self.refused(passing + '''Whenever a seat becomes taken:
+  Stall it.
+''' + imagined.format("Pass (the verb book)"), 'Inside "Suppose:"')
+        self.refused(passing + '''To guess with a task (verb taking (seat)):
+  Suppose:
+    Run the task on Front.
+Guess with (the verb book).
+''', 'Inside "Suppose:"')
+
+    def test_a_verb_that_calls_itself_is_judged_by_what_it_does_in_a_step(self):
+        step = 'Do as a step called "one":\n  {} 3.\nUndo the step called "one".\n' + CHECK
+        fill = '''To fill a n (number):
+  If the n is more than 0:
+    {}
+    Fill (the n - 1).
+'''
+        ping = '''To ping a n (number):
+  If the n is more than 0:
+    Pong (the n - 1).
+To pong a n (number):
+  {}
+  Ping the n.
+'''
+        for verb, source in (("Fill", fill), ("Ping", ping)):
+            with self.subTest(verb=verb):
+                self.assertEqual(run(SEAT + source.format("Now Front is taken.") + step.format(verb)), ["no"])
+                self.refused(SEAT + source.format("Wait 1 second.") + step.format(verb), "waits while running")
+        self.refused(SEAT + fill.format('Ask "Name?" and let q (number) be the reply.') + step.format("Fill"),
+                     "cannot wait or pause")
+        self.refused(SEAT + fill.format("End the program.") + step.format("Fill"), "ends the program")
+
     def test_a_role_that_is_not_known_is_refused_for_what_is_wrong_with_it(self):
         self.refused(SEAT + RUN + '''To bundle a task (verb taking (seat)) on a seat:
   Together as one change:

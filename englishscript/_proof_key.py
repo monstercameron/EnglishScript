@@ -139,6 +139,11 @@ def _raw(name):
     return repr(name).replace("\\x00", "\0")
 
 
+def settled_order(name):
+    """Sorts names alike however the numbers in the ones that the compiler made up have shifted."""
+    return (_DIGITS.sub("", name) if "\0" in name else name), name
+
+
 class Reading:
     """One pass over a part of the program. It remembers the lines and conditions it met, in order."""
 
@@ -157,10 +162,17 @@ class Reading:
             self.digest.update(data)
 
     def _plain(self, word):
-        """A name that the compiler made up holds a zero character and a number that an edit elsewhere can shift.
+        """A name that the compiler made up holds a zero character and then a number that an edit elsewhere can shift.
 
-        Each number is written as its place among those met here. `ProofKeys.part` adds which places are the same."""
-        return _DIGITS.sub(lambda found: f"#{self.place_of(found[0])}", word) if "\0" in word else word
+        Each such number is written as its place among those met here, told apart by the words before it.
+        `ProofKeys.part` adds which places are the same."""
+        if "\0" not in word:
+            return word
+        said, *made_up = word.split("\0")
+        for name in made_up:
+            said += "\0" + _DIGITS.sub(
+                lambda found: f"#{self.place_of((_DIGITS.sub('', name[:found.start()]), found[0]))}", name)
+        return said
 
     def place_of(self, number):
         return self.hidden.setdefault(number, len(self.hidden))
@@ -376,7 +388,9 @@ class ProofKeys:
                 if callee not in seen:
                     seen.add(callee)
                     waiting.append(callee)
-        return sorted(found)
+        reading = Reading(self)
+        reading.say(*sorted(found, key=settled_order))
+        return reading
 
     def _name_of(self, place):
         if place not in self.known:
@@ -395,9 +409,10 @@ class ProofKeys:
                 reached[id(verb)] = verb
                 waiting.extend(self._verb(verb).verbs.values())
         verbs = [(self.known[id(verb)], self._verb(verb))
-                 for verb in sorted(reached.values(), key=lambda verb: self.known[id(verb)])]
-        places, said = {}, [*self.settings, *self._calls_from(reached)]
-        for each in (*(reading for _, reading in self.world), own, *(reading for _, reading in verbs)):
+                 for verb in sorted(reached.values(), key=lambda verb: settled_order(self.known[id(verb)][1]))]
+        places, said = {}, list(self.settings)
+        for each in (*(reading for _, reading in self.world), own, self._calls_from(reached),
+                     *(reading for _, reading in verbs)):
             said.append(each.digest.hexdigest())
             said.append(" ".join(str(places.setdefault(number, len(places))) for number in each.hidden))
         met = list(own.met)

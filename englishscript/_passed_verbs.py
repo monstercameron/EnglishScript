@@ -31,6 +31,7 @@ class PassedVerbs:
         self.callees = {}
         self.edges = []
         self.performed = {}
+        self.used_outside = {}
         self._own_edges = {}
         self._versions = {}
         self._by_verbs = {}
@@ -39,6 +40,8 @@ class PassedVerbs:
         self.roles[id(binding)] = binding
 
     def note_call(self, proc, given, line):
+        if getattr(line, "unit", None) is not proc.unit:
+            self.used_outside.setdefault(id(proc), line)
         if given:
             self.calls.setdefault((id(proc), id(line)), []).append((proc, line, given))
 

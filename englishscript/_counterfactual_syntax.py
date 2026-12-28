@@ -353,8 +353,18 @@ def is_if_none_fits_line(line):
     )
 
 
+def _waits_on_value(c, proc, seen):
+    """Whether this verb, or one it calls, waits for a time or condition that isn't written out."""
+    if id(proc) in seen:
+        return False
+    seen.add(id(proc))
+    return getattr(proc, "waits_on_value", False) or any(
+        _waits_on_value(c, callee, seen) for caller, callee, *_ in c.call_edges if caller is proc)
+
+
 def check_imagined_effect_calls(c, linting=False):
     """Reject imagined arguments at calls whose resolved effect graph changes reality."""
+    from ._timing import waits
     errors = []
     known = {}
     for proc, marked_args, line in getattr(c, "imagined_call_sites", ()):
@@ -374,14 +384,18 @@ def check_imagined_effect_calls(c, linting=False):
                 continue
             changes_world = True
             break
-        if not changes_world:
-            continue
         text, span, marks = imagined_args[0]
+        does = "changes real state"
+        if not changes_world:
+            conditional = text == "an imagined condition"
+            if not (waits(proc) if conditional else _waits_on_value(c, proc, set())):
+                continue
+            does = "decides a real wait"
         cause = _marks.imagined_cause(marks) if text == "an imagined condition" else None
         errors.append(EnglishError(
-            f'An imagined value ({text}) cannot be passed to "{proc.verb}" because it changes real state. Adapt it to reality first.'
+            f'An imagined value ({text}) cannot be passed to "{proc.verb}" because it {does}. Adapt it to reality first.'
             if cause is None else
-            f'"{proc.verb}" changes real state here because of an imagined value: {cause}. Adapt it to reality first.',
+            f'"{proc.verb}" {does} here because of an imagined value: {cause}. Adapt it to reality first.',
             line, span[0], max(1, span[1] - span[0]), teach="evidence",
         ))
     if errors:
@@ -531,7 +545,7 @@ def stmt_suppose(c, s):
     want_type = None
     if s.at_word("imagine"):
         s.next()
-        s.eat_word("a", "an")
+        s.eat_word("a", "an", "the")
         bind_toks = []
         while s.peek().kind == "WORD" and not s.peek().is_punct("("):
             bind_toks.append(s.next())

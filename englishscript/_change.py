@@ -86,15 +86,14 @@ def read_request(source, old_compiler):
             raise EnglishError("The earlier version has no such list.", lines[0], teach="intent")
         return Request([], [], lines[0])
     for line in lines:
-        words = _maintenance.words_of(line)
         if _retired(line):
             retired.append(line)
             continue
-        target = _maintenance.changed_part(words)
+        target = _maintenance.changed_part(line)
         if target is None or line.terminator != ":":
             raise EnglishError(
                 "A change file says what may differ.", line, teach="intent",
-                hint='Start with "Change how the refund is worked out:" or "Change how to check out:", '
+                hint='Start with "Change how to work out the refund:" or "Change how to check out:", '
                      "using the program's own names.")
         if any(part.target == target for part in parts):
             raise EnglishError("This change is already described above.", line, teach="intent",
@@ -102,7 +101,7 @@ def read_request(source, old_compiler):
         parts.append(_read_part(line, target, old_compiler))
     if not parts:
         raise EnglishError("This change file asks for nothing.", lines[0] if lines else None, teach="intent",
-                           hint='Start with "Change how the <value> is worked out:".')
+                           hint='Start with "Change how to work out the <value>:".')
     return Request(parts, retired)
 
 

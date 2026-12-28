@@ -31,14 +31,14 @@ def _shelf_folder():
     return cwd
 
 
-def _run_text(source, prove=True):
+def _run_text(source, prove=True, offline=False):
     said = []
     refusal = None
     saved_store = dict(page_lib.STORE)
     page_lib._HEADLESS_DEPTH += 1
     try:
         program = compile_source(str(source), folder=_shelf_folder(), prove=prove)
-        program.run(out=lambda text="": said.append(str(text)), ask=lambda *_: None)
+        program.run(out=lambda text="": said.append(str(text)), ask=lambda *_: None, offline=offline)
     except EnglishError as error:
         refusal = error.render()
     finally:
@@ -54,18 +54,18 @@ def _run_text(source, prove=True):
 
 
 def value_run_output(world, source):
-    _, output = _run_text(source)
+    _, output = _run_text(source, offline=world.offline)
     return output
 
 
 def value_unproved_output(world, source):
     """What the program says, without proving its rules first. They are still checked while it runs."""
-    _, output = _run_text(source, prove=False)
+    _, output = _run_text(source, prove=False, offline=world.offline)
     return output
 
 
 def value_run_status(world, source):
-    status, _ = _run_text(source)
+    status, _ = _run_text(source, offline=world.offline)
     return status
 
 

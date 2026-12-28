@@ -1,0 +1,6 @@
+Let the letter be "My invoice is wrong.".
+Ask the model "Say what this letter wants." about the letter and let the gist (text) be the reply.
+Say the gist.
+Let the total be 3.
+Ask the model "Say it shorter." about the gist and let the short gist (text) be the reply.
+Say the short gist.

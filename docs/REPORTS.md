@@ -55,6 +55,17 @@ Questions about frozen, closed or cancelled things are asked only when the kind 
 
 `--limit N` sets how many sentences are compiled, 40 unless given. The rest are marked as not tried, and `--limit 0` asks the questions without compiling any sentence. Each one is a full compile, so large programs take a while: proving `apps/support/desk.english` alone takes minutes.
 
+When the answer is that nothing needs to change, say so in the program and the question is closed:
+
+| Meant on purpose | Sentence |
+|---|---|
+| Anyone may do it | `Anyone may withdraw.` |
+| The amount may go below zero | `An account's balance may be less than $0.` |
+| There is no ceiling at an amount | `An account's balance may be more than $100.` |
+| The case that looks wrong is allowed | `This verb works even when the account is frozen.` |
+
+These sentences change nothing when the program runs. One that contradicts a rule is refused, and the certificate lists them under the choices made on purpose. [Section 8.7 of the syntax guide](SYNTAX.md) covers them, and the questions that have not been answered yet.
+
 ## `--unprotected-state`
 
 Lists each stored property or top-level variable that a verb changes and that no rule, constrained type or life cycle limits, the verbs that change it, and those that anyone may use. For an amount it suggests a rule and says whether the prover proves it. Top-level variables cannot have rules; a verb's promise has to speak for them.
@@ -72,3 +83,34 @@ Lists every verb and worked-out value with the sentences said about it and the e
 Proves both versions and reports each guarantee of the new one, what it was before, what it is now, and why the change could or could not affect it. A change can affect a block that shares a declared name with a changed block, directly or through other blocks. Guarantees that are gone or reworded are listed, so deleting a rule does not pass unnoticed. The exit status is 1 if a guarantee fails or got worse.
 
 Nothing is skipped: every guarantee is proved again, and the report says so. The explanation of what a change affects is a reading of shared names and is not used to leave out any proof.
+
+## Fast rechecks
+
+| Command | What it does |
+|---|---|
+| `python -m englishscript FILE --prove --proof-cache DIR` | Reuses the proofs kept in `DIR` that still fit the program, and keeps the new ones there. |
+| `python -m englishscript FILE --prove --no-proof-cache` | Proves everything from the start. |
+| `python -m englishscript FILE --prove --explain-cache` | Also says which proofs were reused, and why each other one was made again. |
+| `python -m englishscript FILE --prove --watch` | Proves again after each change to the files, with proofs kept in memory only. Add `--explain-cache` for the reasons. |
+
+A program is proved in parts: the top level, each verb, each worked-out value, and the reactions together. Every run reads and compiles the whole project. A part is reused only if everything that its verdict can depend on is the same: its sentences, the bodies and promises of all it calls, every kind, rule, unit, assumption and reaction of the program, the prover's limits, the version of Python and the source of the compiler itself. Notes, blank lines and line numbers make no difference.
+
+**What is kept.** Only that every promise in a part held. A failure, a "can't tell", a promise that rests on an assumption, a result with its own wording (such as one about a lifecycle) and a proof by Lean are always worked out again. So are programs with promises about pages or about groups.
+
+**What it relies on.** A kept proof isn't checked step by step when it is reused. It is trusted because it is signed with a secret that only your user account can read, and because its key was made from the same inputs. The secret stays in your own cache folder, never in `DIR`, so a shared or committed `DIR` can't vouch for anything on another computer. To share `DIR` between jobs that trust each other, give each the same `ENGLISHSCRIPT_PROOF_SECRET`, of at least 32 characters. Anyone who has the secret can make an entry that passes. An entry that is damaged, copied or unsigned counts as missing.
+
+**What is stored.** One SQLite file with signed digests and positions. It holds no words or values of the program, and at most 20,000 entries. If `DIR` can't be written or others can change it, the program is proved as usual and `--explain-cache` says why nothing was kept.
+
+## `--proof-profile`
+
+`python -m englishscript FILE --prove --proof-profile` prints the usual answer, then where the work went. One unit of work is one sentence visited with one possible state. Each `If` that doesn't depend on the last one can double the number of states:
+
+```text
+"sort", tree.english line 1: 23 units, at most 8 states at once.
+
+The largest increase, from 4 to 8 states, comes from line 7: If the third is more than 1:
+```
+
+Counts belong to the sentence and to the part of the proof that visited it, so the units of all parts add up to the total. What is inside a block is counted separately from the block's first line. With `--json` the same report is data. Everything but its `timing` is the same on every run and computer.
+
+`--proof-work-limit N` stops after `N` units. The report says where it stopped and which promises are left, each of those counts as "can't tell", and the exit status is 1. Profiling always proves from the start and keeps nothing.

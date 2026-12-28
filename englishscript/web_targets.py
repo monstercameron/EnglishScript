@@ -12,7 +12,7 @@ from typing import Iterable
 
 from . import _hybrid, app_builder, compile_source, prover
 from . import _omission
-from .lexer import EnglishError
+from .lexer import EnglishError, Line
 from .libraries import _web_style as web_style
 from .libraries import page as page_lib
 
@@ -376,10 +376,10 @@ _PROOF_ONLY_FIELDS = frozenset({
 })
 
 
-def _fail_unsupported_web(message: str, line=None):
+def _unsupported_web(message: str, line=None):
     col = line.indent if line is not None else 0
     width = max(1, len(line.text.strip())) if line is not None else 1
-    raise EnglishError(
+    return EnglishError(
         message,
         line,
         col,
@@ -387,6 +387,10 @@ def _fail_unsupported_web(message: str, line=None):
         stage="compile",
         hint="Use --build-hybrid or --build-app instead of --build-web.",
     )
+
+
+def _fail_unsupported_web(message: str, line=None):
+    raise _unsupported_web(message, line)
 
 
 def _walk_sym(node, *, skip_proofs: bool = False):
@@ -439,6 +443,52 @@ def _first_matching_line(texts: list[tuple[str, str]], pattern: re.Pattern) -> i
             if pattern.match(line):
                 return idx
     return None
+
+
+def _sentence_line(program, texts, pattern):
+    for file, content in texts:
+        for number, text in enumerate(content.splitlines(), 1):
+            if pattern.match(text):
+                unit = next((unit for unit in program.compiler.chapters.values() if unit.file == file), program.compiler.main)
+                return Line(number, text, len(text) - len(text.lstrip()), unit=unit)
+    return None
+
+
+def _library_line(program, name):
+    compiler = program.compiler
+    return next((unit.used["library", name] for unit in (compiler.main, *compiler.chapters.values())
+                 if ("library", name) in unit.used), None)
+
+
+def _line_around(program, wanted):
+    compiler = program.compiler
+
+    def search(node, line):
+        if node is wanted:
+            return line
+        if isinstance(node, (list, tuple)):
+            parts = node
+        elif hasattr(node, "__dataclass_fields__"):
+            line = getattr(node, "line", None) or line
+            parts = [getattr(node, name, None) for name in node.__dataclass_fields__ if name not in _PROOF_ONLY_FIELDS]
+        else:
+            return None
+        return next((found for part in parts if (found := search(part, line)) is not None), None)
+    places = [(getattr(step, "sym", None), getattr(step, "line", None)) for step in program.steps]
+    places += [(getattr(item, "sym_body", None), getattr(item, "line", None))
+               for item in (*compiler.procs.values(), *compiler.workouts.values())]
+    places += [(entry[1], entry[2]) for entry in getattr(compiler, "reactions_sym", ()) or () if len(entry) >= 3]
+    places += [(entry[3], entry[-1]) for entry in getattr(compiler, "keepers_sym", ()) or () if len(entry) >= 7]
+    places += [(entry[0], entry[1]) for entry in getattr(compiler, "settled_sym", ()) or () if len(entry) >= 2]
+    return next((found for sym, line in places if (found := search(sym, line)) is not None), None)
+
+
+def _ai_line(program, texts):
+    for sym in _all_program_syms(program):
+        if isinstance(sym, prover.SJudge) or isinstance(sym, prover.SAsk) and getattr(sym, "source", "") == "model":
+            if getattr(sym, "line", None) is not None:
+                return sym.line
+    return _sentence_line(program, texts, _AI_LINE_RE)
 
 
 def _route_table(program):
@@ -927,26 +977,29 @@ def _render_html_document(
     )
 
 
-def _check_static_eligibility(program, texts: list[tuple[str, str]]):
+def static_blockers(program, texts: list[tuple[str, str]]):
     compiler = program.compiler
     if "system" in compiler.libraries:
-        raise EnglishError(
+        yield EnglishError(
             'The "system" library accesses local files and cannot be built as a static site.',
+            _library_line(program, "system"),
             stage="compile",
             hint='Remove "Use the system library." or run this program with python -m englishscript.',
             teach="library",
         )
     if "sandbox" in compiler.libraries:
-        raise EnglishError(
+        yield EnglishError(
             'This program uses the "sandbox" library, which needs a live browser runtime. Use --build-hybrid or --build-app instead of --build-static.',
+            _library_line(program, "sandbox"),
             stage="compile",
             teach="library",
         )
     if compiler.uses_web() or "web" in compiler.libraries:
         line_no = _first_matching_line(texts, _ASK_WEB_RE)
         where = f" (line {line_no})" if line_no else ""
-        raise EnglishError(
+        yield EnglishError(
             f'This program uses "Ask the web"{where}, which needs a browser script. Use --build-web or --build-app instead of --build-static.',
+            _sentence_line(program, texts, _ASK_WEB_RE),
             stage="compile",
             teach="library",
         )
@@ -962,29 +1015,38 @@ def _check_static_eligibility(program, texts: list[tuple[str, str]]):
         if line_no is None:
             line_no = _first_matching_line(texts, _WHENEVER_RE)
         where = f" (line {line_no})" if line_no else ""
-        raise EnglishError(
+        yield EnglishError(
             f'This program uses "Whenever"{where}, which needs a browser script. Use --build-web or --build-app instead of --build-static.',
+            _sentence_line(program, texts, _WHENEVER_RE),
             stage="compile",
         )
     has_ai, ai_kind, ai_line = _has_ai_calls(program, texts)
     if has_ai:
         where = f" (line {ai_line})" if ai_line else ""
-        raise EnglishError(
+        yield EnglishError(
             f'This program uses "{ai_kind}"{where}, which needs a browser script. Use --build-web or --build-app instead of --build-static.',
+            _ai_line(program, texts),
             stage="compile",
         )
     if getattr(compiler, "asks", False):
         line_no = _first_matching_line(texts, _ASK_PERSON_RE)
         where = f" (line {line_no})" if line_no else ""
-        raise EnglishError(
+        yield EnglishError(
             f'This program uses "Ask"{where}, which needs a browser script. Use --build-web or --build-app instead of --build-static.',
+            _sentence_line(program, texts, _ASK_PERSON_RE),
             stage="compile",
         )
     if getattr(compiler, "timed", False):
-        raise EnglishError(
+        yield EnglishError(
             "This program uses timed actions, which need a browser script. Use --build-web or --build-app instead of --build-static.",
+            _sentence_line(program, texts, _TIMED_RE),
             stage="compile",
         )
+
+
+def _check_static_eligibility(program, texts: list[tuple[str, str]]):
+    for blocker in static_blockers(program, texts):
+        raise blocker
 
 
 def build_static_site(source: str, *, folder=None, name=None) -> BuildArtifact:
@@ -1039,49 +1101,56 @@ def build_static_site(source: str, *, folder=None, name=None) -> BuildArtifact:
     )
 
 
-def _check_web_app_eligibility(program, texts: list[tuple[str, str]], ai_proxy: str | None, *, allow_place_crossings: bool = False):
+def web_app_blockers(program, texts: list[tuple[str, str]], ai_proxy: str | None, *, allow_place_crossings: bool = False):
     compiler = program.compiler
     if "system" in compiler.libraries:
-        raise EnglishError(
+        yield EnglishError(
             'The "system" library accesses local files and arguments and cannot run in a web app. Use --build-app or run with python -m englishscript.',
+            _library_line(program, "system"),
             stage="compile",
             teach="library",
         )
     if "sandbox" in compiler.libraries:
-        raise EnglishError(
+        yield EnglishError(
             'The "sandbox" library compiles EnglishScript live in the browser and needs --build-hybrid or --build-app instead of --build-web.',
+            _library_line(program, "sandbox"),
             stage="compile",
             teach="library",
         )
     if "vulkan" in compiler.libraries:
-        raise EnglishError(
+        yield EnglishError(
             'The "vulkan" library needs a native graphics card and cannot run in a web app.',
+            _library_line(program, "vulkan"),
             stage="compile",
             teach="library",
         )
     if compiler.uses_web() or "web" in compiler.libraries or _first_matching_line(texts, _ASK_WEB_RE) is not None:
-        raise EnglishError(
+        yield EnglishError(
             'Web requests ("Ask the web" and "Send") are not supported in --build-web. Use --build-hybrid or --build-app instead.',
+            _sentence_line(program, texts, _ASK_WEB_RE) or _library_line(program, "web"),
             stage="compile",
             teach="library",
         )
     for lib_name in compiler.libraries:
-        if lib_name != "page":
-            raise EnglishError(
+        if lib_name not in ("page", "system", "sandbox", "vulkan", "web"):
+            yield EnglishError(
                 f'The "{lib_name}" library is not supported in --build-web. Use --build-hybrid or --build-app instead.',
+                _library_line(program, lib_name),
                 stage="compile",
                 teach="library",
             )
     find_line = _first_matching_line(texts, _FIND_RE)
     if find_line is not None or getattr(compiler, "has_constraints", False):
-        raise EnglishError(
+        yield EnglishError(
             'Constraint solving with "Find" is not supported in --build-web. Use --build-hybrid or --build-app instead.',
+            _sentence_line(program, texts, _FIND_RE),
             stage="compile",
         )
     pgre_line = _first_matching_line(texts, _PGRE_RE)
     if pgre_line is not None or getattr(compiler, "has_hot_swaps", False):
-        raise EnglishError(
+        yield EnglishError(
             "Live verification rewrites and mounting need --build-hybrid or --build-app instead of --build-web.",
+            _sentence_line(program, texts, _PGRE_RE),
             stage="compile",
         )
     has_ai, _, _ = _has_ai_calls(program, texts)
@@ -1095,8 +1164,9 @@ def _check_web_app_eligibility(program, texts: list[tuple[str, str]], ai_proxy: 
         or _first_matching_line(texts, _TIMED_RE) is not None
         or ((getattr(compiler, "timed", False) or getattr(compiler, "strands_started", False)) and not has_ai and not only_place_waits)
     ):
-        raise EnglishError(
+        yield EnglishError(
             'Timed and concurrent blocks ("Wait", "Meanwhile", "Whichever finishes first", "At the same time", or "Every") are not supported in --build-web. Use --build-hybrid or --build-app instead.',
+            _sentence_line(program, texts, _TIMED_RE),
             stage="compile",
         )
     authority_rules = getattr(compiler, "authority_rules", None) or {}
@@ -1108,8 +1178,9 @@ def _check_web_app_eligibility(program, texts: list[tuple[str, str]], ai_proxy: 
         if check
     )
     if authority_rules or gated_authority_checks or _first_matching_line(texts, _AUTHORITY_RE) is not None:
-        raise EnglishError(
+        yield EnglishError(
             "Authority rules and actor scopes are not supported in --build-web. Use --build-hybrid or --build-app instead.",
+            _sentence_line(program, texts, _AUTHORITY_RE),
             stage="compile",
         )
     if (
@@ -1117,63 +1188,71 @@ def _check_web_app_eligibility(program, texts: list[tuple[str, str]], ai_proxy: 
         or bool(getattr(compiler, "effect_handlers", None))
         or bool(getattr(compiler, "using_handlers", None))
     ):
-        raise EnglishError(
+        yield EnglishError(
             'Scoped "Using ... as the ..." handlers are not supported in --build-web. Use --build-hybrid or --build-app instead.',
+            _sentence_line(program, texts, _USING_HANDLER_RE),
             stage="compile",
         )
     if has_ai and not ai_proxy:
-        raise EnglishError(
+        yield EnglishError(
             "Browser apps never hold model keys. Pass --ai-proxy /api/ai, or use --build-hybrid or --build-app.",
+            _ai_line(program, texts),
             stage="compile",
         )
     for sym in _all_program_syms(program, skip_proofs=True):
         if isinstance(sym, prover.SUnknown):
             reason = getattr(sym, "reason", "") or "this value"
-            _fail_unsupported_web(
+            yield _unsupported_web(
                 f"Cannot build a standalone browser app for {reason}. Use --build-hybrid or --build-app instead.",
+                _line_around(program, sym),
             )
         if isinstance(sym, prover.SAsk) and getattr(sym, "source", "") != "model":
-            _fail_unsupported_web(
+            yield _unsupported_web(
                 'Interactive "Ask" prompts are not supported in --build-web. Use --build-hybrid or --build-app instead.',
                 getattr(sym, "line", None),
             )
         if isinstance(sym, (prover.SDrawChance, prover.SDrawInt, prover.SPick, prover.SSeedRandom, prover.SShuffle)):
-            _fail_unsupported_web(
+            yield _unsupported_web(
                 "Random choices are not supported in --build-web. Use --build-hybrid or --build-app instead.",
                 getattr(sym, "line", None),
             )
         if isinstance(sym, prover.SIndirectCall):
-            _fail_unsupported_web(
+            yield _unsupported_web(
                 "Indirect calls are not supported in --build-web. Use --build-hybrid or --build-app instead.",
                 getattr(sym, "line", None),
             )
         if isinstance(sym, prover.SMutate) and sym.kind not in ("library", "var"):
-            _fail_unsupported_web(
+            yield _unsupported_web(
                 "This change is not supported in --build-web. Use --build-hybrid or --build-app instead.",
                 getattr(sym, "line", None),
             )
         if isinstance(sym, prover.SQuant):
-            _fail_unsupported_web(
+            yield _unsupported_web(
                 "Quantified checks are not supported in --build-web. Use --build-hybrid or --build-app instead.",
                 getattr(sym, "line", None),
             )
         if isinstance(sym, prover.SOpaque):
             reason = getattr(sym, "reason", "") or "This step"
             if reason != "the page library" and not (allow_place_crossings and reason == "place_crossing"):
-                _fail_unsupported_web(
+                yield _unsupported_web(
                     f"{reason} is not supported in --build-web. Use --build-hybrid or --build-app instead.",
                     getattr(sym, "line", None),
                 )
         if isinstance(sym, prover.SAssign) and sym.expr is None:
-            _fail_unsupported_web(
+            yield _unsupported_web(
                 "A value in this assignment is not supported in --build-web. Use --build-hybrid or --build-app instead.",
                 getattr(sym, "line", None),
             )
         if isinstance(sym, prover.SAugAssign) and sym.expr is None:
-            _fail_unsupported_web(
+            yield _unsupported_web(
                 "A value in this change is not supported in --build-web. Use --build-hybrid or --build-app instead.",
                 getattr(sym, "line", None),
             )
+
+
+def _check_web_app_eligibility(program, texts: list[tuple[str, str]], ai_proxy: str | None, *, allow_place_crossings: bool = False):
+    for blocker in web_app_blockers(program, texts, ai_proxy, allow_place_crossings=allow_place_crossings):
+        raise blocker
 
 
 def _js_ident(raw: str) -> str:

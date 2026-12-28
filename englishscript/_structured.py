@@ -146,42 +146,6 @@ def examples(source):
     return "\n".join(clean) + "\n", cases
 
 
-def refinements(source):
-    rules = (
-        (re.compile(r"(?m)^(An? [\w ]+ is a whole number) from (-?\d+) through (\d+)\.$"),
-         r"\1 between \2 and \3."),
-        (re.compile(r"(?m)^(An? [\w ]+ is a whole number) of at least (\d+)\.$"),
-         r"\1 that is at least \2."),
-    )
-    pieces = []
-    start = 0
-    quoted = False
-    escaped = False
-    for index, char in enumerate(source):
-        if quoted:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                quoted = False
-                pieces.append(source[start:index + 1])
-                start = index + 1
-        elif char == '"':
-            code = source[start:index]
-            for pattern, replacement in rules:
-                code = pattern.sub(replacement, code)
-            pieces.append(code)
-            start = index
-            quoted = True
-    tail = source[start:]
-    if not quoted:
-        for pattern, replacement in rules:
-            tail = pattern.sub(replacement, tail)
-    pieces.append(tail)
-    return "".join(pieces)
-
-
 def _locate_sentence(error, source, unit):
     sentence = getattr(error, "sentence", None)
     if error.line is not None or not sentence:
@@ -233,7 +197,7 @@ def lower(source, declarations, bounds=None, history_names=None, group_witnesses
     source = _queue_forms.lower(source, frozenset() if queues else verbs, not queues and "back (" in declarations)
     source = _derived_forms.lower(source, declarations)
     source = _amount_forms.lower(source, declarations)
-    return examples(refinements(source))
+    return examples(source)
 
 
 def lower_with_map(source, declarations, bounds=None, history_names=None, group_witnesses=None, group_namespace="",

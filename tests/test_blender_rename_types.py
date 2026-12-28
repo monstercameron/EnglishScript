@@ -73,8 +73,34 @@ class RenamingKindsOfValueTests(unittest.TestCase):
         source = 'A sales figure is a whole number between 0 and 100.\nLet share (sales figure) be 5.\nSay share.\n'
         renamed = rename(source, "sales figure", "market share")
         self.assertIn("Let share (market share) be 5.", renamed)
+        self.assertEqual(rename('A paper is a record with a title (text).\n', "paper", "lined paper"),
+                         'A lined paper is a record with a title (text).\n')
         with self.assertRaises(RenameRefused):
-            rename('A paper is a record with a title (text).\n', "paper", "lined paper")
+            rename('A chest is heavy when its weight is more than 2.\n', "heavy", "very heavy")
+
+    def test_kinds_and_sets_of_choices_of_several_words_are_renamed_whole(self):
+        source = ('A chest has a weight (number).\nA treasure chest has a lid (text).\n'
+                  'To open a treasure chest:\n  Say the treasure chest\'s lid.\n'
+                  'Let c be a new chest whose weight is 1.\n'
+                  'Let d be a new treasure chest whose lid is "oak".\nOpen d.\n'
+                  'Say the number of chests.\nSay the number of treasure chests.\n')
+        renamed = rename(source, "treasure chest", "coffer")
+        self.assertIn("A chest has a weight (number).\nA coffer has a lid (text).", renamed)
+        self.assertIn("Say the number of chests.\nSay the number of coffers.", renamed)
+        self.assertEqual(said(renamed), said(source))
+        renamed = rename(source, "chest", "crate")
+        self.assertIn("A crate has a weight (number).\nA treasure chest has a lid (text).", renamed)
+        self.assertEqual(said(renamed), said(source))
+        stated = ('A child prodigy (plural wonder children) has an age (number).\n'
+                  'Let p be a new child prodigy whose age is 7.\nSay the number of wonder children.\n')
+        renamed = rename(stated, "child prodigy", "virtuoso")
+        self.assertIn("A virtuoso (plural wonder children) has an age (number).", renamed)
+        self.assertEqual(said(renamed), said(stated))
+        moods = ('A mood is one of calm or wild.\nA hot mood is one of mild or sharp.\n'
+                 'Let m be mild.\nSay m.\n')
+        renamed = rename(moods, "hot mood", "temper")
+        self.assertIn("A mood is one of calm or wild.\nA temper is one of mild or sharp.", renamed)
+        self.assertEqual(said(renamed), said(moods))
 
 
 if __name__ == "__main__":

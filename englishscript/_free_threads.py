@@ -695,6 +695,7 @@ def _build_shard_env(parent_env, shard_world, frac_cls, thing_map, rev_map):
 def _build_shard_world(parent_world, frac_cls, thing_map, rev_map, cloned_rules, reads_world_things):
     shard = World(out=lambda _: None, testing=parent_world.in_test_mode, seed=0)
     shard._fraction_cls = frac_cls
+    shard.offline_from_caller = parent_world.offline
     shard.currencies = dict(parent_world.currencies)
     shard.superkinds = dict(parent_world.superkinds)
     shard.rules = cloned_rules

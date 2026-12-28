@@ -252,7 +252,7 @@ FROM_COMPILER = {
     "value type": "kind", "plural of a value type": "plural", "contract": "kind", "fact table": "table",
     "grammar": "pattern", "provider": "variable", "scale": "scale",
 }
-ONE_WORD = ("kind", "plural", "adjective", "verb")  # section 3: these are named with one word
+ONE_WORD = ("plural", "adjective")
 
 
 class Reading:
@@ -393,55 +393,59 @@ class Reading:
             if kind is not None and [low(kind[4] + k) for k in range(5)] == ["is", "a", "kind", "of", "problem"]:
                 self._add(line, kind, "problem")
                 return
-            if kind is None or kind[4] != 2:
+            if kind is None:
                 return
+            j, called = kind[4], " ".join(kind[0])
             # "A person (plural people) has ...": a plural stated in brackets after the kind (section 4.1).
-            stated = (len(code) > 6 and code[2].text == "(" and low(3) == "plural" and code[4].kind == "word"
-                      and code[5].text == ")" and low(6) == "has")
-            if [low(2), low(3), low(4)] == ["is", "a", "record"]:
+            close = next((n for n in range(j + 2, len(code)) if code[n].text == ")"), None) \
+                if j < len(code) and code[j].text == "(" and low(j + 1) == "plural" else None
+            stated = (close is not None and close > j + 2 and all(t.kind == "word" for t in code[j + 2:close])
+                      and low(close + 1) == "has")
+            if [low(j), low(j + 1), low(j + 2)] == ["is", "a", "record"]:
                 self._add(line, kind, "kind")
-            elif low(2) == "has" or stated:
+            elif low(j) == "has" or stated:
                 self._add(line, kind, "kind")
                 if stated:
-                    plural = code[4]
-                    self._add(line, ((plural.low,), plural.text, plural.start, plural.end, 5), "plural",
-                              owner=kind[0][0])
-                    self.plurals[kind[0][0]] = plural.text
-                k = 7 if stated else 3
+                    words = code[j + 2:close]
+                    plural = " ".join(t.text for t in words)
+                    self._add(line, (tuple(t.low for t in words), plural, words[0].start, words[-1].end, close),
+                              "plural", owner=called)
+                    self.plurals[called] = plural
+                k = close + 2 if stated else j + 1
                 while k < len(code):
                     if code[k].text == "(":
                         k = self._bracket(line, k)[1]
                     elif low(k) in ("a", "an") and self._run(code, k + 1):
                         run = self._run(code, k + 1)
                         type_, k = self._bracket(line, run[4])
-                        self._add(line, run, "property", owner=kind[0][0], type=type_)
+                        self._add(line, run, "property", owner=called, type=type_)
                     else:
                         k += 1
-            elif low(2) == "is" and low(3) == "one" and low(4) == "of":
+            elif low(j) == "is" and low(j + 1) == "one" and low(j + 2) == "of":
                 # "A mood is one of sleepy, grumpy or very cross." (section 4.6)
                 self._add(line, kind, "choices")
-                k = 5
+                k = j + 3
                 while k < len(code):
                     run = self._run(code, k)
                     if run:
-                        self._add(line, run, "choice", owner=kind[0][0])
+                        self._add(line, run, "choice", owner=called)
                     k = run[4] if run else k + 1
-            elif low(2) == "is" and low(4) == "when" and self._run(code, 3):
-                self._add(line, self._run(code, 3), "adjective", owner=kind[0][0])
-            elif low(2) == "can" and low(3) == "be" and self._run(code, 4):
-                self._add(line, self._run(code, 4), "adjective", owner=kind[0][0])
+            elif low(j) == "is" and low(j + 2) == "when" and self._run(code, j + 1):
+                self._add(line, self._run(code, j + 1), "adjective", owner=called)
+            elif low(j) == "can" and low(j + 1) == "be" and self._run(code, j + 2):
+                self._add(line, self._run(code, j + 2), "adjective", owner=called)
         elif first == "the" and top:
             run = self._run(code, 1)
             if run and low(run[4]) == "of" and low(run[4] + 1) in ("a", "an") and low(run[4] + 3) == "is":
                 kind = self._run(code, run[4] + 2)
-                if kind and kind[4] == run[4] + 3:
-                    self._add(line, run, "property", owner=kind[0][0], worked=True)
+                if kind and low(kind[4]) == "is":
+                    self._add(line, run, "property", owner=" ".join(kind[0]), worked=True)
         elif first == "there" and low(1) == "is" and low(2) in ("a", "an") and low(3) != "new" and top:
             for k in range(4, len(code)):
                 if low(k) == "called":
                     run = self._run(code, k + 1)
                     if run:
-                        self._add(line, run, "thing", owner=low(k - 1))
+                        self._add(line, run, "thing", owner=" ".join(t.low for t in code[3:k]))
                     break
         elif first == "to" and top:
             scope = (line.number, line.last)
@@ -454,9 +458,13 @@ class Reading:
             else:
                 run = self._run(code, 1)
                 if run:
-                    run = (run[0][:1], code[1].text, code[1].start, code[1].end, 2)  # a verb is one word
-                    name = self._add(line, run, "verb")
-                    name.pattern = self._roles(line, 2, scope)
+                    j = run[4]
+                    while low(j) == "the" and self._run(code, j + 1):
+                        j = self._run(code, j + 1)[4]
+                    words = code[1:j]
+                    name = self._add(line, (tuple(t.low for t in words), " ".join(t.text for t in words),
+                                            words[0].start, words[-1].end, j), "verb")
+                    name.pattern = self._roles(line, j, scope)
         elif first == "let":
             self._let(line, 1)
         elif first == "ask":
@@ -604,10 +612,10 @@ class Reading:
         for name in self.names:
             found.setdefault(name.words, name)
         for name in self.names:
-            if name.what == "kind" and name.words[0] not in self.plurals:
-                found.setdefault((pluralize(name.text).lower(),), name)
+            if name.what == "kind" and " ".join(name.words) not in self.plurals:
+                found.setdefault(tuple(pluralize(name.text).lower().split()), name)
             elif name.what == "unit" and not self._stated_plural(name):
-                found.setdefault(name.words[:-1] + (name.words[-1] + "s",), name)
+                found.setdefault(tuple(pluralize(name.text).lower().split()), name)
             elif name.what == "pattern":
                 found.setdefault(name.words[:-1] + (pluralize(name.words[-1]),), name)
         return found
@@ -621,7 +629,7 @@ class Reading:
         every = {words: name for words, name in self.vocabulary().items() if name.top}
         if self.shares is None:
             return every
-        kinds = {name.words[0] for name in self.names if name.what == "kind" and name.words in self.shares}
+        kinds = {" ".join(name.words) for name in self.names if name.what == "kind" and name.words in self.shares}
         return {words: name for words, name in every.items()
                 if name.words in self.shares or (name.what in ("property", "plural") and name.owner in kinds)}
 
@@ -928,6 +936,37 @@ def _subsets(items, most=4):
 MOST_QUESTIONS = 60  # how often one rename may ask the linter
 
 
+def refuse_reserved(words, said, reserved):
+    for word in words:
+        if word.lower() in reserved:
+            raise RenameRefused(f'The word "{word}" already has a meaning in EnglishScript, so it can\'t be '
+                                f'part of a name (section 3 of the reference). "{said}" was not used.')
+
+
+def whole_vocabulary(reading, others):
+    """{words: (the Name, where it is from: None for this text)} of a text and what it uses."""
+    vocabulary = {}
+    for words, found in reading.vocabulary().items():
+        vocabulary[words] = (found, None)
+    for _, label, _, other in others:
+        for words, found in other.vocabulary().items():
+            if found.top:
+                vocabulary.setdefault(words, (found, label))
+    return vocabulary
+
+
+def refuse_taken(words, said, vocabulary):
+    if words in vocabulary:
+        found, where = vocabulary[words]
+        if found.words == words:
+            what = f"{WHAT[found.what]}"
+        else:
+            what = f'the plural of the kind "{found.text}"'
+        place = f"line {found.line + 1}" if where is None else f"{where}, line {found.line + 1}"
+        raise RenameRefused(f'"{said}" is already in use: it is {what} ({place}). '
+                            "A name means one thing in the whole program.")
+
+
 def plan(source, old, new, folder=None, name=None, only=None, within=None, read=None):
     """The edits that rename `old` to `new` in `source`, or RenameRefused.
 
@@ -967,39 +1006,29 @@ def plan(source, old, new, folder=None, name=None, only=None, within=None, read=
     if new_key == old_key:
         raise RenameRefused(f'"{new_text}" is the same name as "{old_said}": capitals don\'t matter, '
                             "so there is nothing to rename.")
-    for word in new_words:
-        if word.lower() in reserved:
-            raise RenameRefused(f'The word "{word}" already has a meaning in EnglishScript, so it can\'t be '
-                                f'part of a name (section 3 of the reference). "{new_text}" was not used.')
+    refuse_reserved(new_words, new_text, reserved)
     for definition in definitions:
         if definition.what in ONE_WORD and len(new_words) > 1 and len(old_words) == 1:
             raise RenameRefused(f'"{old_said}" is {WHAT[definition.what]}, and {WHAT[definition.what]} is named '
                                 f'with one word. "{new_text}" has {len(new_words)}.')
     kind = next((n for n in definitions if n.what in ("kind", "unit")), None)
     with_plural = kind is not None and "name" in senses and (
-        kind.words[0] not in reading.plurals if kind.what == "kind" else not reading._stated_plural(kind))
-    plural_of = (lambda text: text + "s") if kind is not None and kind.what == "unit" else pluralize
-    old_plural = plural_of(kind.text) if with_plural else None
-    new_plural = plural_of(new_text) if with_plural else None
+        " ".join(kind.words) not in reading.plurals if kind.what == "kind" else not reading._stated_plural(kind))
+    old_plural = pluralize(kind.text) if with_plural else None
+    new_plural = pluralize(new_text) if with_plural else None
+    old_plural_key = tuple(old_plural.lower().split()) if with_plural else None
+    new_plural_key = tuple(new_plural.lower().split()) if with_plural else None
 
-    vocabulary = {}  # words -> (the Name, where it is from: None for this text)
-    for words, found in reading.vocabulary().items():
-        vocabulary[words] = (found, None)
-    for _, label, _, other in others:
-        for words, found in other.vocabulary().items():
-            if found.top:
-                vocabulary.setdefault(words, (found, label))
-    wanted = [(new_key, new_text)] + ([((new_plural.lower(),), new_plural)] if with_plural else [])
+    vocabulary = whole_vocabulary(reading, others)
+    wanted = [(new_key, new_text)] + ([(new_plural_key, new_plural)] if with_plural else [])
     for words, said in wanted:
-        if words in vocabulary:
-            found, where = vocabulary[words]
-            if found.words == words:
-                what = f"{WHAT[found.what]}"
-            else:
-                what = f'the plural of the kind "{found.text}"'
-            place = f"line {found.line + 1}" if where is None else f"{where}, line {found.line + 1}"
-            raise RenameRefused(f'"{said}" is already in use: it is {what} ({place}). '
-                                "A name means one thing in the whole program.")
+        refuse_taken(words, said, vocabulary)
+        if len(words) > 1:
+            for text, where in [(reading, "")] + [(other, f"{label}, ") for _, label, path, other in others if path]:
+                written = occurrences(text, {words: (said, said)}, set(vocabulary) | {words})
+                if written:
+                    raise RenameRefused(f'"{said}" would read two ways: {where}line {written[0].line + 1} already '
+                                        "writes those words for something else.")
 
     # 3. A thing found by its name in quotes would no longer be found.
     if any(n.what == "thing" for n in definitions):
@@ -1017,7 +1046,7 @@ def plan(source, old, new, folder=None, name=None, only=None, within=None, read=
     # 4. Where the name is written.
     targets = {old_key: (definitions[0].text, new_text)}
     if with_plural:
-        targets[(old_plural.lower(),)] = (old_plural, new_plural)
+        targets[old_plural_key] = (old_plural, new_plural)
     known = set(vocabulary) | set(targets)
     defining = {(n.line, n.start) for n in definitions}
     edits, fixed = [], set()
@@ -1042,7 +1071,7 @@ def plan(source, old, new, folder=None, name=None, only=None, within=None, read=
     #    if the text then reads as it did; "a" and "an" are put right as the linter says.
     phrases = [old_key, new_key]
     if with_plural:
-        phrases += [(old_plural.lower(),), (new_plural.lower(),)]
+        phrases += [old_plural_key, new_plural_key]
     judge = _Judge(source, folder, name, phrases, read)
     edits = _settle(source, edits, fixed, judge)
     return edits

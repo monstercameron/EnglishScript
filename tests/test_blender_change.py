@@ -30,7 +30,7 @@ NEW_STEPS = '''  If the customer's membership is at least 3:
     The answer is 50% of the purchase.
 '''
 NEW = OLD.replace(STEPS, NEW_STEPS)
-CHANGE = '''Change how the refund is worked out:
+CHANGE = '''Change how to work out the refund:
   If the customer's membership is at least 3, the answer is the old answer + 5% of the purchase.
   Keep everything else the same.
   In particular:
@@ -38,13 +38,13 @@ CHANGE = '''Change how the refund is worked out:
     The answer is at least the old answer.
     A person should check that the new rate is on the price list.
 '''
-SAME = "Change how the refund is worked out:\n  Keep everything else the same.\n"
+SAME = "Change how to work out the refund:\n  Keep everything else the same.\n"
 NUMBERS = '''To work out the score (number) of a level (number):
   The answer is the level * 2.
 Let the bonus be 5.
 Say the score of 3.
 '''
-SCORE = "Change how the score is worked out:\n  Keep everything else the same.\n"
+SCORE = "Change how to work out the score:\n  Keep everything else the same.\n"
 
 
 def pin_of(source):
@@ -85,7 +85,7 @@ class Changes(unittest.TestCase):
         self.assertIn("5% of the purchase", self.one(self.verdict("rejected", OLD), "broken")["requirement"])
 
     def test_the_sketch_in_plain_words_allows_nothing(self):
-        sketch = '''Change how the refund is worked out:
+        sketch = '''Change how to work out the refund:
   Customers who have been members for at least 3 years should receive an additional 5%.
   Keep everything else the same.
   In particular:
@@ -145,7 +145,7 @@ To work out the prize (number) of a level (number):
   The answer is 4.
 '''
         report = self.verdict("undecided", old.replace("The answer is 10.", "The answer is 20."),
-                              "Change how the cap is worked out:\n  The answer is 20.\n", old)
+                              "Change how to work out the cap:\n  The answer is 20.\n", old)
         self.assertIn('measured against "cap"', self.one(report, "undecided")["detail"])
 
     def test_a_verb_that_changes_things_is_not_called_the_same(self):
@@ -187,9 +187,9 @@ To work out the rest (USD) of a price (USD):
   The answer is the price - the cut of the price.
 '''
         new = old.replace("10%", "20%")
-        change = "Change how the cut is worked out:\n  The answer is 20% of the price.\n"
+        change = "Change how to work out the cut:\n  The answer is 20% of the price.\n"
         self.verdict("accepted", new, change, old)
-        asked = change + "Change how the rest is worked out:\n  If the price is more than $0, the answer is less than the old answer.\n"
+        asked = change + "Change how to work out the rest:\n  If the price is more than $0, the answer is less than the old answer.\n"
         self.verdict("accepted", new, asked, old)
         self.verdict("rejected", new, asked.replace("less than the old", "more than the old"), old)
 
@@ -207,7 +207,7 @@ To work out the fit (size) of a level (number):
     The answer is large.
   The answer is small.
 '''
-        change = "Change how the fit is worked out:\n  If the level is 10, the answer is large.\n"
+        change = "Change how to work out the fit:\n  If the level is 10, the answer is large.\n"
         self.verdict("accepted", old.replace("more than 10", "at least 10"), change, old)
         row = self.one(self.verdict("rejected", old.replace("more than 10", "at least 9"), change, old), "broken")
         self.assertEqual(row["requirement"], "Keep everything else the same.")
@@ -233,10 +233,10 @@ class Files(unittest.TestCase):
     def test_a_file_that_cannot_be_read(self):
         self.refused("", "asks for nothing")
         self.refused("Change how we calculate refunds:\n  Keep everything else the same.\n", "says what may differ", 1)
-        self.refused("Change how the fee is worked out:\n  Keep everything else the same.\n", '"the refund"', 1)
+        self.refused("Change how to work out the fee:\n  Keep everything else the same.\n", '"the refund"', 1)
         self.refused(SAME + SAME, "already described")
-        self.refused("Change how the refund is worked out:\n  The answer is at most the price.\n", "a person should check", 2)
-        self.refused("Change how the refund is worked out:\n  No refund may exceed the purchase.\n", "a person should check", 2)
+        self.refused("Change how to work out the refund:\n  The answer is at most the price.\n", "a person should check", 2)
+        self.refused("Change how to work out the refund:\n  No refund may exceed the purchase.\n", "a person should check", 2)
         self.refused(SAME + 'The example "the refund for Ann from $1 is $1" no longer applies.\n', "no such example", 3)
 
     def test_the_pin_is_needed_and_has_to_match(self):

@@ -1,6 +1,11 @@
+import contextlib
+import io
+import os
+import tempfile
 import unittest
 
 from englishscript import EnglishError, compile_source
+from englishscript.__main__ import main
 
 
 TILL = '''A till has a sum (money).
@@ -113,6 +118,96 @@ Acting as Helper:
 '''
         with self.assertRaisesRegex(EnglishError, r"only \$10 remaining"):
             ran(source, model=lambda *_: "ok")
+
+
+REWRITABLE = '''A till has a sum (money).
+There is a till called Main whose sum is $100.
+An allowance called Fund has a limit of $50.
+To buy from a till (till) with a total (money):
+  This verb may be rewritten.
+  This verb works only when the total is at least $0 and the till's sum is at least the total.
+  This verb changes only the till's sum.
+  This verb produces no external effects.
+  This verb never fails.
+  By the end, the till's sum is at least $0.
+  This verb spends the total.
+  Subtract the total from the till's sum.
+A revision called same for buy:
+  Subtract the total from the till's sum.
+'''
+
+CALLS = '''Within an allowance of $50 from Fund:
+  Buy from Main with $40.
+  If Main's sum is at least $5:
+    Buy from Main with $5.
+'''
+
+LEFT = 'Say Fund\'s remaining allowance.\nSay Main\'s sum.\n'
+
+
+class ARewritableVerbIsChargedOncePerCall(unittest.TestCase):
+    def test_with_and_without_a_revision_installed(self):
+        for install in ("", "Install same.\n"):
+            self.assertEqual(ran(REWRITABLE + install + CALLS + LEFT), ["$5", "$55"], install)
+
+    def test_the_run_a_trial_compares_against_is_not_charged(self):
+        source = REWRITABLE + "Install same for 99% of calls with seed 1.\n" + CALLS + \
+            "Let tried be the trial calls of buy.\nSay tried.\n" + LEFT
+        self.assertEqual(ran(source), ["2", "$5", "$55"])
+
+    def test_a_replayed_install_is_not_charged(self):
+        source = REWRITABLE + CALLS + '''Install same only when, replaying the last 10 calls:
+  No promise is broken.
+''' + LEFT
+        self.assertEqual(ran(source), ["$5", "$55"])
+
+    def test_replay_and_compare_from_the_command_line_are_not_charged(self):
+        source = REWRITABLE + CALLS + '''Install same only when, replaying the last 10 calls:
+  No promise is broken.
+Within an allowance of $5 from Fund:
+  If Main's sum is at least $5:
+    Buy from Main with $5.
+'''
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "till.english")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(source)
+            for flag in ("--replay", "--compare-revisions"):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    self.assertEqual(main([path, flag]), 0, out.getvalue())
+
+    def test_a_revision_cannot_declare_another_charge(self):
+        source = REWRITABLE.replace("A revision called same for buy:\n",
+                                    "A revision called same for buy:\n  This verb spends $1.\n")
+        with self.assertRaisesRegex(EnglishError, "A revision keeps the charge"):
+            compile_source(source)
+
+
+class ActionsTriedInEveryRealityAreNotCharged(unittest.TestCase):
+    def test_the_allowance_is_whole_afterwards(self):
+        source = '''Use structured English.
+A till has a sum (money).
+There is a till called Main whose sum is $100.
+To buy from a till (till) with a total (money):
+  This verb spends the total.
+  Subtract the total from the till's sum.
+Let before be a snapshot of the world.
+Let days be these realities:
+  "Today" uses before.
+Within an allowance of $50:
+  Let choices be the actions appropriate in every reality in days:
+    "Buy":
+      Buy from Main with $40.
+    Safe when Main's sum is at least $0.
+  If no single action fits every reality:
+    Say "none".
+  For each choice in choices:
+    Say choice.
+  Buy from Main with $50.
+Say Main's sum.
+'''
+        self.assertEqual(ran(source), ["Buy", "$50"])
 
 
 if __name__ == "__main__":

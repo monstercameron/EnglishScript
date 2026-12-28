@@ -1,0 +1,40 @@
+# "Duplicate charge" fails because a reaction to the balance resets it.
+Use structured English.
+Use the rates chapter.
+Use the notes chapter.
+
+An account has a balance (number).
+An account also has a tally (number).
+There is an account called Ada whose balance is 10 and whose tally is 0.
+There is an account called Bob whose balance is 250 and whose tally is 0.
+A dock has a load (number).
+There is a dock called East whose load is 1,234.
+Let area be 12 * 14.
+Say "The area is {area}.".
+
+Whenever an account's balance changes:
+  Add 1 to the account's tally.
+  If the account's tally is more than 1:
+    Set the account's balance to 0.
+
+To credit an account by an amount (number):
+  Add the amount to the account's balance.
+  Say "credited".
+
+To shout a word (text):
+  Say the word.
+
+To load a dock:
+  Add the base rate to the dock's load.
+
+Example "One charge":
+  Credit Ada by 5.
+  Expect Ada's balance to be 15.
+Example "Duplicate charge":
+  Load East.
+  Credit Ada by 5.
+  Credit Ada by 5.
+  Expect Ada's balance to be 20.
+Example "Loading":
+  Load East.
+  Expect East's load to be 1,241.

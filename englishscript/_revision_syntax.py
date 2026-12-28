@@ -276,6 +276,27 @@ def _checked_rule_action(compiler, s, operation):
     return _mutating_step(compiler, s, target, None, change)
 
 
+def _keeps_the_charge(compiler, s, target):
+    proc = compiler.procs.get(target)
+    if proc is None or proc.line is None:
+        return
+
+    def charges(line):
+        for child in line.children:
+            if child.text.strip().lower().startswith('this verb spends '):
+                yield child
+            yield from charges(child)
+
+    declared = {line.text.strip() for line in charges(proc.line)}
+    for line in charges(s.line):
+        if line.text.strip() not in declared:
+            raise EnglishError(
+                f'A revision keeps the charge "{target}" declares, because its callers rely on it. Change the '
+                'verb\'s own "This verb spends" sentence to change what a call costs.', line,
+                teach='promise_broken',
+            )
+
+
 def statement(compiler, s):
     if s.at_words('admit', 'the', 'checked', 'rule'):
         return _checked_rule_action(compiler, s, 'install')
@@ -403,6 +424,7 @@ def statement(compiler, s):
         source = _body(s.line.children)
         if not source:
             s.fail('Write the candidate body under this revision.', teach='sentence_form')
+        _keeps_the_charge(compiler, s, target)
         registry[name] = Candidate(name, target, source, s.line)
         return None
     if s.eat_word('install'):

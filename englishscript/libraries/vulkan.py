@@ -146,6 +146,8 @@ def _pixels(world, picture):
 
 def verb_save(world, picture, file):
     target, pixels = _pixels(world, picture)
+    if world.offline:
+        return
     try:
         with open(file, "wb") as handle:
             handle.write(_vk.png(target.width, target.height, pixels))

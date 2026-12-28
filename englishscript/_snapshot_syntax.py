@@ -108,7 +108,9 @@ def expression(compiler, sentence):
 def statement_ahead(compiler, sentence):
     if sentence.at_words("restore", "the", "world", "to"):
         binding = _matching_binding(compiler, sentence, 4, SNAPSHOT)
-        return binding is not None and _ends_after(sentence, 4 + binding[1], ())
+        if binding is None:
+            return "restore" not in compiler.procs
+        return _ends_after(sentence, 4 + binding[1], ())
     if sentence.at_word("apply"):
         binding = _matching_binding(compiler, sentence, 1, PATCH)
         if binding is None:
@@ -348,7 +350,10 @@ def _world_has_protected_data(compiler):
 
 def _need_type(compiler, sentence, value, expected):
     if value.type != expected:
-        sentence.fail(f'This sentence needs a {expected}, but {value.text} is {compiler.describe(value.type)}.')
+        made = ('Take one with "Let saved be a snapshot of the world."' if expected == SNAPSHOT else
+                'Make one with "Let patch be the differences from saved to the world."')
+        sentence.fail(f'This sentence needs a {expected.lstrip(chr(0))}, but {value.text} is '
+                      f'{compiler.describe(value.type)}.', hint=made)
 
 
 def _require_authority(compiler, sentence):

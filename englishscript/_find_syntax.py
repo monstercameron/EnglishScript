@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 import math
 
@@ -240,8 +240,24 @@ def _check_nonlinear_sym(node, slots, s, span, _seen_workouts=None):
             _check_nonlinear_sym(getattr(node, fn), slots, s, span, _seen_workouts)
 
 
+def linear_shape(node, slots):
+    """Whether a value is a sum of the values being found, each times something that is already known."""
+    from .prover import SAbs, SBin, SCollLen, SConst, SField, SMapGet, SMinMax, SNeg, SRound, SVar, SWorkout
+
+    if isinstance(node, (SVar, SConst)):
+        return True
+    if isinstance(node, SNeg):
+        return linear_shape(node.inner, slots)
+    if isinstance(node, SBin):
+        return node.op in ("+", "-", "*", "/") and linear_shape(node.left, slots) and linear_shape(node.right, slots)
+    known = (SAbs, SCollLen, SField, SMapGet, SMinMax, SRound, SWorkout)
+    return isinstance(node, known) and not _sym_mentions_any(node, slots)
+
+
 def _resolve_sym_val(node, env, c=None):
-    from .prover import SConst, SVar
+    from .prover import SConst, SField, SVar
+    if isinstance(node, SField):
+        return _read_field(node, env, c)
     if isinstance(node, SVar):
         try:
             return True, env.get(node.slot)
@@ -253,6 +269,21 @@ def _resolve_sym_val(node, env, c=None):
             if obj is not None:
                 return True, obj
         return True, node.value
+    return False, None
+
+
+def _read_field(node, env, c=None):
+    ok, obj = _resolve_sym_val(node.target, env, c)
+    if not ok or obj is None:
+        return False, None
+    if hasattr(obj, "fields") and node.prop in alive(obj).fields:
+        return True, alive(obj).fields[node.prop]
+    if hasattr(obj, "kind") and c is not None:
+        found = c.getter(obj.kind, node.prop)
+        if found is not None:
+            return True, found[1](env.world, alive(obj))
+    elif hasattr(obj, "field"):
+        return True, obj.field(node.prop)
     return False, None
 
 
@@ -272,19 +303,9 @@ def _eval_const_sym(node, env, c=None):
             return Fraction(val)
         return None
     if isinstance(node, SField):
-        ok, obj = _resolve_sym_val(node.target, env, c)
-        if ok and obj is not None:
-            val = None
-            if hasattr(obj, "fields") and node.prop in alive(obj).fields:
-                val = alive(obj).fields.get(node.prop)
-            elif hasattr(obj, "kind") and c is not None:
-                found = c.getter(obj.kind, node.prop)
-                if found is not None:
-                    val = found[1](env.world, alive(obj))
-            elif hasattr(obj, "field"):
-                val = obj.field(node.prop)
-            if isinstance(val, (int, Fraction)) and not isinstance(val, bool):
-                return Fraction(val)
+        _, val = _read_field(node, env, c)
+        if isinstance(val, (int, Fraction)) and not isinstance(val, bool):
+            return Fraction(val)
         return None
     if isinstance(node, SCollLen):
         ok, val = _resolve_sym_val(node.target, env, c)
@@ -491,6 +512,89 @@ def _extract_linear_constraints(node, scalar_slots, env, label="", c=None):
     return None
 
 
+def _bounds_of(coeffs, specs):
+    """The least and greatest value of a sum over the declared ranges; None where a range has no end."""
+    least = greatest = Fraction(0)
+    for name, factor in coeffs.items():
+        spec = specs[name]
+        lo, hi = (min(spec.domain), max(spec.domain)) if spec.domain else (spec.lo, spec.hi)
+        if factor < 0:
+            lo, hi = hi, lo
+        least = None if least is None or lo is None else least + factor * lo
+        greatest = None if greatest is None or hi is None else greatest + factor * hi
+    return least, greatest
+
+
+def _distance_from_true(guard, specs):
+    """A sum that is 0 where this guard holds and at least 1 where it doesn't, or None if there is no such sum.
+    A guard that never holds gives False."""
+    whole = {name for name, spec in specs.items() if spec.kind == "int"}
+    if not set(guard.coeffs) <= whole:
+        return None
+    differs = guard.op == "!="
+    tight = solver_mod._tighten_int_constraint(guard.coeffs, "=" if differs else guard.op, guard.rhs, whole)
+    if tight is None:
+        return ({}, Fraction(0)) if differs else False
+    coeffs, op, rhs = tight
+    if not coeffs:
+        holds = solver_mod._check_relation(Fraction(0), "!=" if differs else op, rhs)
+        return ({}, Fraction(0)) if holds else False
+    least, greatest = _bounds_of(coeffs, specs)
+    if least is None or greatest is None:
+        return None
+    outside = rhs < least or rhs > greatest
+    if differs:
+        if outside:
+            return {}, Fraction(0)
+        if rhs == greatest:
+            op, rhs = "<=", rhs - 1
+        elif rhs == least:
+            op, rhs = ">=", rhs + 1
+        else:
+            return None
+    elif op == "=":
+        if outside:
+            return False
+        if rhs not in (least, greatest):
+            return None
+        op = ">=" if rhs == greatest else "<="
+    if op == "<=":
+        if greatest <= rhs:
+            return {}, Fraction(0)
+        if least > rhs:
+            return False
+        return (dict(coeffs), -rhs) if rhs == least else None
+    if least >= rhs:
+        return {}, Fraction(0)
+    if greatest < rhs:
+        return False
+    return ({name: -factor for name, factor in coeffs.items()}, rhs) if rhs == greatest else None
+
+
+def _relaxed(rule, distance, specs):
+    """The linear rules that say `rule` holds where `distance` is 0, and that say nothing where it is 1 or more."""
+    if rule.op == "=":
+        sides = [replace(rule, op="<="), replace(rule, op=">=")]
+        done = [_relaxed(side, distance, specs) for side in sides]
+        return None if None in done else done[0] + done[1]
+    if rule.op not in ("<=", "<", ">=", ">"):
+        return None
+    if rule.op in (">=", ">"):
+        rule = replace(rule, coeffs={name: -factor for name, factor in rule.coeffs.items()},
+                       op="<=" if rule.op == ">=" else "<", rhs=-rule.rhs)
+    _, greatest = _bounds_of(rule.coeffs, specs)
+    if greatest is None:
+        return None
+    room = greatest - rule.rhs + (1 if rule.op == "<" else 0)
+    if room <= 0:
+        return []
+    coeffs = dict(rule.coeffs)
+    for name, factor in distance[0].items():
+        coeffs[name] = coeffs.get(name, Fraction(0)) - room * factor
+    return [replace(rule, coeffs={name: factor for name, factor in coeffs.items() if factor},
+                    rhs=rule.rhs + room * distance[1])]
+
+
 STATIC_SEARCH_STEPS = 20_000
 
 
@@ -515,11 +619,14 @@ def _fixed_before_running(node, slots):
     return False
 
 
+def _plain_rules(entries):
+    """Whether these are only rules, and rules under "When", with nothing to go through."""
+    return all(entry[0] == "cond" or entry[0] == "when" and _plain_rules(entry[2]) for entry in entries)
+
+
 def _statically_feasible_find(var_defs, entries, where_syms, objectives_spec, priority_specs, guidance_spec, solve):
     """Solve a search whose numbers are all written in the program, before it runs."""
-    if guidance_spec is not None or len(entries) != len(where_syms):
-        return False
-    if any(entry[0] != "cond" for entry in entries):
+    if guidance_spec is not None or len(entries) != len(where_syms) or not _plain_rules(entries):
         return False
     slots = {vd.slot for vd in var_defs}
     if any(vd.solver_kind not in ("int", "rat") or vd.domain_fn is not None for vd in var_defs):
@@ -1115,6 +1222,7 @@ def _is_imperative_line(line):
 
 def _compile_where_lines(c, lines, var_defs, scalar_slots, decision_slots, taint_acc, where_syms):
     from .compiler import Binding, Scope, is_list, is_set, item_type, set_item_type
+    from .prover import SBool, SNot
     all_diff_groups = []
     entries = []
     for child_line in lines:
@@ -1161,9 +1269,15 @@ def _compile_where_lines(c, lines, var_defs, scalar_slots, decision_slots, taint
                 child_line.tokens[0],
                 teach="working_out",
             )
-        c.needs_block(cs, False)
+        guards = cs.at_word("when")
+        c.needs_block(cs, guards)
         cs.toks = _expand_math_products(cs.toks, set(scalar_slots.values()))
-        ad = _try_parse_all_different(c, cs, var_defs)
+        if guards:
+            cs.next()
+            if not child_line.children:
+                cs.fail('After "When <condition>:", list the rules that hold then, indented underneath.',
+                        child_line.tokens[0], teach="sentence_form")
+        ad = None if guards else _try_parse_all_different(c, cs, var_defs)
         if ad is not None:
             all_diff_groups.append(ad)
             continue
@@ -1180,6 +1294,24 @@ def _compile_where_lines(c, lines, var_defs, scalar_slots, decision_slots, taint
             )
         _check_nonlinear_sym(cond.sym, decision_slots, cs, cond.span)
         taint_acc.append(cond)
+        if guards:
+            sub_syms = []
+            saved_present = c.present
+            c.present = c.merge_present(saved_present, cond.nt)
+            try:
+                sub_entries, sub_ad = _compile_where_lines(
+                    c, child_line.children, var_defs, scalar_slots, decision_slots, taint_acc, sub_syms
+                )
+            finally:
+                c.present = saved_present
+            c.line = child_line
+            if sub_ad:
+                cs.fail('"are all different" can\'t stand under "When". Compare the values there with "is not" instead.',
+                        child_line.tokens[0], teach="sentence_form")
+            if cond.sym is not None and len(sub_syms) == len(sub_entries):
+                where_syms.append(SBool("or", (SNot(cond.sym), SBool("and", tuple(sub_syms)))))
+            entries.append(("when", cond, sub_entries, child_line))
+            continue
         if cond.sym is not None:
             where_syms.append(cond.sym)
         entries.append(("cond", cond, child_line))
@@ -1271,6 +1403,12 @@ def _check_strict_on_rat_objective(entries, rat_slots, var_defs, all_diff_groups
             walk(entry[1].sym, entry[2], False)
         elif entry[0] in ("foreach", "foreach_dyn"):
             _check_strict_on_rat_objective(entry[3], rat_slots, (), (), find_line, c)
+        elif entry[0] == "when":
+            _check_strict_on_rat_objective(entry[2], rat_slots, (), (), find_line, c)
+
+
+class _NoExactForm(EnglishError):
+    """A rule under "When" that can be neither said as a linear rule nor checked on whole candidates."""
 
 
 class _LinearOnly(dict):
@@ -1709,22 +1847,132 @@ def find_chain(c, lines, i):
         linear_list = list(extra_linear)
         preds = list(extra_preds)
 
-        def _eval_dyn_entries(ent_list, cur_ev):
+        def _eval_dyn_entries(ent_list, cur_ev, groups=None):
             for e in ent_list:
                 if e[0] in ("foreach", "foreach_dyn"):
                     _, ln2, sfn2, sub2, _ = e
                     for el in sfn2(cur_ev):
                         se = Env(cur_ev)
                         se.vars[ln2] = el
-                        if not _eval_dyn_entries(sub2, se):
+                        if not _eval_dyn_entries(sub2, se, groups):
                             return False
+                elif e[0] == "when":
+                    applies = bool(e[1].fn(cur_ev))
+                    if groups is not None:
+                        groups.append({"line": e[3].number, "guard": e[3].text.strip(), "applied": applies})
+                    if applies and not _eval_dyn_entries(e[2], cur_ev, groups):
+                        return False
                 elif e[0] == "cond":
                     if not bool(e[1].fn(cur_ev)):
                         return False
             return True
 
+        by_name = {spec.name: spec for spec in specs}
+
+        def has_groups(ent_list):
+            return any(e[0] == "when" or e[0] in ("foreach", "foreach_dyn") and has_groups(e[3]) for e in ent_list)
+
+        def groups_hold(assignment, groups):
+            """Check the answer against the rules under "When" as they are written, and note which applied."""
+            grouped = [e for e in entries if has_groups([e])]
+            return not grouped or _eval_dyn_entries(grouped, _bind_decision_env(env, var_defs, assignment), groups)
+
+        def reads_continuous(ent_list):
+            for e in ent_list:
+                if e[0] in ("cond", "when") and _sym_mentions_any(e[1].sym, rat_slots):
+                    return True
+                if e[0] == "when" and reads_continuous(e[2]):
+                    return True
+                if e[0] in ("foreach", "foreach_dyn") and reads_continuous(e[3]):
+                    return True
+            return False
+
+        def as_a_check(entry, cur_env, guards):
+            """Check this rule on each whole candidate, because it can't be said as a linear rule."""
+            if has_rat_vars and (reads_continuous([entry]) or any(_sym_mentions_any(guard.sym, rat_slots) for guard, _ in guards)):
+                raise _NoExactForm(
+                    'A rule under "When" that uses a continuous range needs a guard that says a whole number is at the '
+                    'lowest or highest end of its range, such as "When credit is 1:" for a credit between 0 and 1, '
+                    'and a linear rule whose values all have a lowest and a highest value.',
+                    entry[-1], stage="run", recoverable=True, teach="arith",
+                )
+
+            def check(asg):
+                ev = _bind_decision_env(cur_env, var_defs, asg, rat_slots, entry[-1])
+                for guard, guard_env in guards:
+                    if not guard.fn(_bind_decision_env(guard_env, var_defs, asg, rat_slots, entry[-1])):
+                        return True
+                return _eval_dyn_entries([entry], ev)
+
+            preds.append(check)
+
+        def distance_from(guard, cur_env):
+            parts = _extract_linear_constraints(guard.sym, scalar_slots, cur_env, c=c)
+            if parts is None:
+                return None
+            coeffs, const = {}, Fraction(0)
+            for part in parts:
+                found = _distance_from_true(part, by_name)
+                if not found:
+                    return found
+                for name, factor in found[0].items():
+                    coeffs[name] = coeffs.get(name, Fraction(0)) + factor
+                const += found[1]
+            return coeffs, const
+
+        def collect_guarded(ent_list, cur_env, guards, distance):
+            """Add rules that hold only where every one of these guards does: where `distance` is 0, if it is known."""
+            for entry in ent_list:
+                try:
+                    if entry[0] == "foreach":
+                        for elem in tuple(entry[2](cur_env)):
+                            sub_env = Env(cur_env)
+                            sub_env.vars[entry[1]] = elem
+                            collect_guarded(entry[3], sub_env, guards, distance)
+                        continue
+                    if entry[0] == "when":
+                        collect_when(entry, cur_env, guards, distance)
+                        continue
+                    rules = None
+                    if entry[0] == "cond" and distance is not None:
+                        rules = _extract_linear_constraints(
+                            entry[1].sym, scalar_slots, cur_env, label=entry[2].text.strip(), c=c)
+                    relaxed = [_relaxed(rule, distance, by_name) for rule in rules or ()]
+                except _NoExactForm:
+                    raise
+                except EnglishError:
+                    rules = None
+                if rules is None or None in relaxed:
+                    as_a_check(entry, cur_env, guards)
+                else:
+                    linear_list.extend(rule for each in relaxed for rule in each)
+
+        def collect_when(entry, cur_env, guards=(), distance=({}, Fraction(0))):
+            guard = entry[1]
+            if guard.sym is not None and not _sym_mentions_any(guard.sym, decision_slots):
+                if guard.fn(cur_env):
+                    if guards:
+                        collect_guarded(entry[2], cur_env, guards, distance)
+                    else:
+                        collect_entries(entry[2], cur_env)
+                return
+            more = distance_from(guard, cur_env)
+            if more is False:
+                return
+            if more is not None and distance is not None:
+                coeffs = dict(distance[0])
+                for name, factor in more[0].items():
+                    coeffs[name] = coeffs.get(name, Fraction(0)) + factor
+                more = (coeffs, distance[1] + more[1])
+            else:
+                more = None
+            collect_guarded(entry[2], cur_env, (*guards, (guard, cur_env)), more)
+
         def collect_entries(ent_list, cur_env):
             for entry in ent_list:
+                if entry[0] == "when":
+                    collect_when(entry, cur_env)
+                    continue
                 if entry[0] == "foreach":
                     _, lname, sfn, sub_entries, _ = entry
                     for elem in sfn(cur_env):
@@ -1733,19 +1981,11 @@ def find_chain(c, lines, i):
                         collect_entries(sub_entries, sub_env)
                 elif entry[0] == "foreach_dyn":
                     _, lname, sfn, sub_entries, fline = entry
-                    if has_rat_vars:
-                        def _sub_has_rat(el):
-                            for e in el:
-                                if e[0] == "cond" and _sym_mentions_any(e[1].sym, rat_slots):
-                                    return True
-                                if e[0] in ("foreach", "foreach_dyn") and _sub_has_rat(e[3]):
-                                    return True
-                            return False
-                        if _sub_has_rat(sub_entries):
-                            raise EnglishError(
-                                '"Find ... where:" supports only linear rules over continuous ranges.',
-                                fline, stage="run", recoverable=True, teach="arith",
-                            )
+                    if has_rat_vars and reads_continuous(sub_entries):
+                        raise EnglishError(
+                            '"Find ... where:" supports only linear rules over continuous ranges.',
+                            fline, stage="run", recoverable=True, teach="arith",
+                        )
                     captured = cur_env
 
                     def dyn_pred(asg, entry=entry, captured=captured, fline=fline):
@@ -1835,13 +2075,14 @@ def find_chain(c, lines, i):
         else:
             result = solver_mod.solve_model(model, **solve_options)
         if result.status in ("optimal", "feasible"):
-            if not solver_mod.verify_primal(model, result.assignment):
+            groups = []
+            if not solver_mod.verify_primal(model, result.assignment) or not groups_hold(result.assignment, groups):
                 return solver_mod.SolveResult(
                     "invalid", {}, (), result.steps_used, guidance_calls=result.guidance_calls,
                 )
             return solver_mod.SolveResult(
                 result.status, result.assignment, result.objective_values, result.steps_used,
-                primal_verified=True, guidance_calls=result.guidance_calls,
+                primal_verified=True, guidance_calls=result.guidance_calls, groups=tuple(groups),
             )
         return result
 
@@ -1905,6 +2146,7 @@ def find_chain(c, lines, i):
             "line": line.number,
             "search_status": result.status,
             "guidance": guidance,
+            "groups": list(result.groups),
         })
 
     def step(env):

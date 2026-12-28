@@ -114,6 +114,7 @@ def length_of_time(c, s, message):
     c.need(s, value)
     if c.base_prim(value.type) != 'time':
         s.fail_span(message, value.span, teach='time')
+    c.real_wait(s.line, value)
     return value
 
 

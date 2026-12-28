@@ -17,7 +17,7 @@ A sale's paid back is never more than its total.
 A sale is large when its total is more than $500.
 
 An assistant maintaining checkout may:
-  change how the discount is worked out.
+  change how to work out the discount.
   add examples.
 It may never:
   remove an existing promise.
@@ -43,7 +43,7 @@ There is a sale called Lunch whose total is $20 and whose paid back is $0 and wh
 For example, the discount of $100 is $10.
 For example, Lunch is not large.
 '''
-MORE = '''Change how the discount is worked out:
+MORE = '''Change how to work out the discount:
   The answer is 20% of the price.
 The example "the discount of $100 is $10" no longer applies.
 '''
@@ -140,14 +140,14 @@ class Boundaries(unittest.TestCase):
         self.assertIn('"the discount" stays.', self.rows(report, "broken"))
 
     def test_the_boundaries_are_read_from_the_earlier_version(self):
-        loose = ("  change how the discount is worked out.\n",
-                 "  change how the discount is worked out.\n  change how the final price is worked out.\n")
+        loose = ("  change how to work out the discount.\n",
+                 "  change how to work out the discount.\n  change how to work out the final price.\n")
         self.rejected("Maintenance may change how \"the final price\" works.", loose,
                       ("the price - the discount of the price", "the price"))
 
     def test_a_change_the_boundaries_do_not_list(self):
         report = check(edit(("The answer is the price - the discount of the price.", "The answer is the price.")),
-                       "Change how the final price is worked out:\n  The answer is the price.\n")
+                       "Change how to work out the final price:\n  The answer is the price.\n")
         self.assertEqual(report["verdict"], "rejected")
         self.assertEqual(self.rows(report, "broken"), {
             'Maintenance may change how "the final price" works.': "It isn't listed in what an assistant may do."})
@@ -191,7 +191,7 @@ class Boundaries(unittest.TestCase):
             Path(folder, "prices.english").write_text(SHOP[start:end], encoding="utf-8")
             new = SHOP[:start] + SHOP[end:]
             new = new.replace("Use structured English.\n", "Use structured English.\nUse the prices chapter.\n")
-            report = check(new, "Change how the discount is worked out:\n  Keep everything else the same.\n", folder=folder)
+            report = check(new, "Change how to work out the discount:\n  Keep everything else the same.\n", folder=folder)
             self.assertEqual(report["verdict"], "rejected")
             self.assertIn("By the end, the answer is at most 40% of the price.", self.rows(report, "broken"))
 
@@ -205,6 +205,17 @@ class Boundaries(unittest.TestCase):
 
 
 class Wording(unittest.TestCase):
+    def test_a_change_to_a_worked_out_value_has_one_spelling(self):
+        name = next(line for line in MORE.splitlines() if line.startswith("Change how to work out the ")).split(" the ")[1].rstrip(":")
+        new, old = f"how to work out the {name}", f"how the {name} is worked out"
+        lists = SHOP.replace(new, old)
+        self.assertNotEqual(lists, SHOP)
+        for source, change in ((SHOP, MORE.replace(new, old)), (lists, MORE)):
+            with self.assertRaises(EnglishError) as caught:
+                check(source, change, old=source)
+            self.assertIn("is written another way", caught.exception.message)
+            self.assertIn(f"ange {new}", caught.exception.hint)
+
     def refused(self, source, message):
         with self.assertRaises(EnglishError) as caught:
             compile_source(source)
@@ -215,7 +226,7 @@ class Wording(unittest.TestCase):
         self.refused("An assistant maintaining checkout may:\n  add examples.\n" * 2, "already written")
 
     def test_a_list_names_what_the_program_says(self):
-        self.refused("An assistant maintaining checkout may:\n  change how the discount is worked out.\n",
+        self.refused("An assistant maintaining checkout may:\n  change how to work out the discount.\n",
                      "doesn't say \"the discount\"")
 
 

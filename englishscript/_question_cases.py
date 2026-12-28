@@ -10,6 +10,8 @@ from .lexer import EnglishError
 from .runtime import ESSet, Env, Thing, World, _EndProgram, _Signal, using_currencies
 
 SAMPLES = 400
+OUTSIDE = {"web", "files"}
+CONTAINED = {"random", "calculus", "dynamics", "tensors"}
 
 
 def variant(source, folder, name, answers):
@@ -26,8 +28,14 @@ def bare_world(compiler):
     return world
 
 
+def self_contained(compiler):
+    return set(compiler.libraries) <= CONTAINED
+
+
 def prepared(compiler, program):
     said = []
+    if not self_contained(compiler) or OUTSIDE & set(compiler.replay_barriers):
+        return bare_world(compiler), said, False
     try:
         world = program.run(out=said.append, ask=lambda question: None, testing=True, simulated=True, seed=0)
         ran = True
@@ -186,6 +194,25 @@ class Trial:
                 outcomes.append(run_verb(compiler, world, proc, values))
         return outcomes
 
+    def smallest(self, seed, outcomes, matters):
+        given = self.given(seed)
+        for name, field in sorted(matters):
+            current = given[0][name].fields[field]
+            if not isinstance(current, Fraction):
+                continue
+            for value in self.pool:
+                if value >= current:
+                    break
+                trial = self.given(seed)
+                for side, earlier in zip(trial, given):
+                    side[name].fields.update(earlier[name].fields)
+                    side[name].fields[field] = Fraction(value)
+                if self.run(trial) == outcomes:
+                    for side in given:
+                        side[name].fields[field] = Fraction(value)
+                    break
+        return given[0]
+
     def matters(self, seed, outcomes):
         found = set()
         for name, value in self.given(seed)[0].items():
@@ -208,7 +235,8 @@ def verb_case(sides, askers, source, tried):
     for verb, line in askers:
         pair = [next((p for p in procs(compiler) if p.verb == verb and p.line.number == line), None)
                 for compiler, _ in sides]
-        if None in pair:
+        if None in pair or any(OUTSIDE & set(proc.actual_effects) or not self_contained(compiler)
+                               for proc, (compiler, _) in zip(pair, sides)):
             continue
         trial = Trial(sides, pair, pool, source)
         for seed in range(SAMPLES):
@@ -219,7 +247,7 @@ def verb_case(sides, askers, source, tried):
             tried[verb] = tried.get(verb, 0) + 1
             if yes != no:
                 matters = trial.matters(seed, outcomes)
-                described = facts(sides[0][0], pair[0], trial.given(seed)[0], matters)
+                described = facts(sides[0][0], pair[0], trial.smallest(seed, outcomes, matters), matters)
                 first = yes if yes is not None else ["it may not be used"]
                 second = no if no is not None else ["it may not be used"]
                 supposed = (f'Suppose "{verb}" is used on {described}.' if pair[0].params
@@ -250,7 +278,8 @@ def value_case(sides, askers, source):
             continue
         witness = found.get("witness") if found and found.get("status") == "changed" else None
         if witness:
-            given = " and ".join(f"the {name} is {value}" for name, value in (witness.get("inputs") or {}).items())
+            given = " and ".join(f"{'' if name.startswith('the ') else 'the '}{name} is {value}"
+                                 for name, value in (witness.get("inputs") or {}).items())
             return (f'Suppose {given or "nothing is given"} and "{key}" is worked out.',
                     [f"the answer is {witness.get('old_value')}"], [f"the answer is {witness.get('new_value')}"])
     return None
@@ -283,50 +312,75 @@ def open_question_reports(source, folder, name, compiler):
             "severity": "question",
             "file": question.unit.file,
             "line": question.line.number,
-            "question": f"It is undecided whether {question.said}.",
+            "question": f"It is undecided {question.title}.",
             "detail": detail,
             "source": "static",
+            **({"ways": list(question.ways)} if question.how else {}),
         })
     return reports
 
 
+def pairs_of(question):
+    if question.how:
+        return [((f"By {question.ways[0]}", 0), (f"By {way}", index))
+                for index, way in enumerate(question.ways) if index]
+    return [((f"If {question.said}", True), ("If not", False))]
+
+
+def how_to_decide(question):
+    if question.how:
+        from ._ways import verb_of
+
+        return (f'To decide it, add "It is decided that {question.said} {verb_of(question)} worked out by '
+                f'{question.ways[0]}.", or name another way.')
+    return f'To decide it, write "It is decided that {question.said}." in place of its line, or the opposite.'
+
+
 def case_for(source, folder, name, compiler, state, opened, question):
     changing, values, ids = askers_of(compiler, state, question.said)
-    if not ids:
-        return "Nothing asks this, so the answer cannot matter yet."
+    if not changing and not [item for item in values if item[0] == "verb" or not question.how]:
+        if not ids or question.how and all(item[1] == question.workout.name for item in values):
+            return ("Nothing uses this, so the choice cannot matter yet." if question.how
+                    else "Nothing asks this, so the answer cannot matter yet.")
     tried = {}
     others = [q for q in opened if q is not question]
-    decide = f'To decide it, write "It is decided that {question.said}." in place of its line, or the opposite.'
+    decide = how_to_decide(question)
     programs_compared = 0
-    for rest in ((False, True) if others else (False,)):
-        sides, outcomes = [], []
-        for answer in (True, False):
-            answers = {q.words: rest for q in others}
-            answers[question.words] = answer
-            try:
-                built, program = variant(source, folder, name, answers)
-            except EnglishError as error:
-                said = "yes" if answer else "no"
-                return f"With the answer {said} the program is refused: {error.message} {decide}"
-            world, said_lines, ran = prepared(built, program)
-            sides.append((built, world))
-            outcomes.append((said_lines, ran))
-        found = value_case(sides, values, source) or verb_case(sides, changing, source, tried)
-        if found:
-            supposed, yes, no = found
-            return (f"{supposed} If {question.said}: {'; '.join(yes) or 'nothing changes'}. "
-                    f"If not: {'; '.join(no) or 'nothing changes'}. Which should happen? {decide}")
-        if all(ran for _, ran in outcomes):
-            programs_compared += 1
-            if outcomes[0][0] != outcomes[1][0]:
-                first = next((pair for pair in zip(*(lines for lines, _ in outcomes)) if pair[0] != pair[1]), None)
-                if first:
-                    return (f'Running the program as written: if {question.said} it says "{first[0]}", and if not, '
-                            f'"{first[1]}". Which should happen? {decide}')
+    for pair in pairs_of(question):
+        for rest in ((False, True) if any(not q.how for q in others) else (False,)):
+            sides, outcomes = [], []
+            for label, answer in pair:
+                answers = {q.words: 0 if q.how else rest for q in others}
+                answers[question.words] = answer
+                try:
+                    built, program = variant(source, folder, name, answers)
+                except EnglishError as error:
+                    return f"{label}, the program is refused: {error.message} {decide}"
+                world, said_lines, ran = prepared(built, program)
+                sides.append((built, world))
+                outcomes.append((said_lines, ran))
+            first_label, second_label = pair[0][0], pair[1][0]
+            searches = [lambda: value_case(sides, values, source), lambda: verb_case(sides, changing, source, tried)]
+            if question.how:
+                searches.reverse()
+            for search in searches:
+                found = search()
+                if found:
+                    supposed, first, second = found
+                    return (f"{supposed} {first_label}: {'; '.join(first) or 'nothing changes'}. "
+                            f"{second_label}: {'; '.join(second) or 'nothing changes'}. Which should happen? {decide}")
+            if all(ran for _, ran in outcomes):
+                programs_compared += 1
+                if outcomes[0][0] != outcomes[1][0]:
+                    differing = next((two for two in zip(*(lines for lines, _ in outcomes)) if two[0] != two[1]), None)
+                    if differing:
+                        return (f'Running the program as written. {first_label}: it says "{differing[0]}". '
+                                f'{second_label}: "{differing[1]}". Which should happen? {decide}')
     looked = [f'{count} sample cases of "{verb}"' for verb, count in sorted(tried.items())]
     if values:
         looked.append(f"{len(values)} worked-out value{'s' if len(values) != 1 else ''} compared")
     if programs_compared:
         looked.append("the program as written")
     how = ", ".join(looked) if looked else "no case could be run"
-    return f"The answer may not matter: no difference was found ({how}). {decide}"
+    matter = "choice" if question.how else "answer"
+    return f"The {matter} may not matter: no difference was found ({how}). {decide}"

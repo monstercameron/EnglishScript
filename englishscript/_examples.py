@@ -17,7 +17,6 @@ VERSION = 1
 MOST_RUNS = 10_000
 CHANNELS = {"model": "The model replies:", "judge": "The judge replies:"}
 FAULTS = {("nothing",): "nothing", ("a", "timeout"): "timeout", ("no", "model"): "no model"}
-IDENTITY = ("id", "name")
 
 
 @dataclass(eq=False)
@@ -220,10 +219,7 @@ def _file_part(c, s, part, words, declared):
 
 
 def _identity(c, type_):
-    kind = c.kinds.get(type_)
-    if kind is None:
-        return None
-    return next((name for name in IDENTITY if name in kind.fields), None)
+    return "id" if type_ in c.kinds and "id" in c.kinds[type_].fields else None
 
 
 class _Doubled(ValueError):
@@ -556,7 +552,7 @@ def _rows(program, block, seed):
     return tables
 
 
-def _carry_out(program, block, chosen, seed):
+def carry_out(program, block, chosen, seed, watching=None):
     c = program.compiler
     labels = tuple((part.name, row[0]) for part, row in zip(block.parts, chosen))
     run = Run(block, labels)
@@ -564,6 +560,8 @@ def _carry_out(program, block, chosen, seed):
 
     def watch(env):
         held["world"] = env.world
+        if watching is not None:
+            watching(env.world)
 
     def begin(env):
         run.started = True
@@ -616,7 +614,7 @@ def run_block(program, block, seed=None, only=()):
         if any(word.casefold() not in names for word in only):
             skipped += 1
             continue
-        runs.append(_carry_out(program, block, chosen, seed))
+        runs.append(carry_out(program, block, chosen, seed))
     return runs, skipped
 
 

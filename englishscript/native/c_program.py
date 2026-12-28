@@ -47,7 +47,9 @@ class CProgramBuild:
 
 def refuse(what, line=None):
     where = f" on line {line.number}" if getattr(line, "number", None) else ""
-    raise UnsupportedSemanticsError(f"The native build doesn't support {what}{where} yet.")
+    error = UnsupportedSemanticsError(f"The native build doesn't support {what}{where} yet.")
+    error.line = line
+    raise error
 
 
 def quoted(text):

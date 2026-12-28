@@ -2,15 +2,33 @@
 
 A place is a tuple: ("field", kind, property), ("var", slot, name), ("mark", kind, adjective),
 ("things", kind), ("answer", summary), ("param", summary, role), ("runs", summary), ("fails", summary),
-("by", summary, place) for what one body writes, or ("imagined",) and ("opinion", whose)."""
+("by", summary, place) for what one body writes, ("imagined",), ("opinion", whose),
+("unknown", key, what) for what is not recorded, or ("anywhere",) for what such a thing may change, or ("stops", key) for whether a sentence goes through.
+
+The record is only trusted for what it lists. A sentence or value built from anything else is unknown,
+so a new form answers "I can't tell" until it is added here."""
 
 from collections import deque
+from dataclasses import fields as parts_of, is_dataclass
 
 from . import _marks
 from .lexer import EnglishError
 
 STATE = ("field", "var", "mark", "things")
 IMAGINED = ("imagined",)
+ANYWHERE = ("anywhere",)
+
+RECORDED = frozenset("""
+    SVar SConst SField SMaybeField SCmp SAssign SAugAssign SIf SFail SBin SBool SReturn SNot SCall SWorkout
+    SAsk SSeq SPaired SWhether SRecord SRecordCopy SStrConcat SStrTrim SStrLen SStrSlice SStrFirstLast
+    SWordCount STextTest SIsWhole SCreate SRemove SLoop SLoopCtrl SIn SInColl SCollLen SCollFirst SCollUpdate
+    SListLit SSetLit SOrElse SRound SSetAdj SAdj SIsNone SIsKind SRefinementCheck SMinMax SNeg SAbs STagged
+    SCond SBetween SMustSucceed SAtomic SMethodOrigin SHasOrigin SOutput STry SFilter SQuant SRowOf
+""".split())
+UNKNOWN_VALUES = frozenset(("SUnknown",))
+DECLARING = frozenset("a an the there use for every to whenever when whether no only each this it its chapter section example keep".split())
+DECLARED = frozenset(("rule", "unique_rule", "keep_list", "reaction", "settled", "example", "blank line"))
+CAN_STOP = frozenset(("SItemAt", "SRefinementCheck", "SMustSucceed", "SConvert", "SReadAs", "SCollFirst"))
 
 
 def depends_on(*places):
@@ -28,8 +46,20 @@ def place_of(key):
     return None
 
 
+def _children(node):
+    if isinstance(node, (tuple, list, frozenset)):
+        return node
+    if is_dataclass(node) and not isinstance(node, type):
+        return [getattr(node, each.name) for each in parts_of(node) if each.name not in ("line", "proc", "workout")]
+    return ()
+
+
 class Records:
     def __init__(self):
+        self.covered = {}
+        self.lines = {}
+        self.checks = []
+        self.opaque = set()
         self.edges = {}
         self.roles = {}
         self.named = {}
@@ -41,6 +71,15 @@ class Records:
         if target != source:
             self.edges.setdefault(target, {}).setdefault(source, (line, read_line))
 
+    def key(self, line):
+        if line is None:
+            return None
+        self.lines[id(line)] = line
+        return id(line)
+
+    def unknown(self, line, what):
+        return ("unknown", self.key(line), what)
+
     def declare(self, summary, name, roles):
         self.named[summary] = name
         self.roles[summary] = list(roles)
@@ -50,6 +89,88 @@ class Records:
         self.declare(summary, name, ())
         for source in sources:
             self.edge(("answer", summary), source, line)
+
+    def survey(self, c, node):
+        """What `node` is made of that isn't recorded: (a value nobody can follow, a sentence that may do anything,
+        whether it can stop)."""
+        if node is None or isinstance(node, (str, int, float, bool)):
+            return None, None, False
+        if id(node) in self.covered:
+            return self.covered[id(node)][1]
+        self.covered[id(node)] = (node, (None, "something that refers to itself, which this check can't follow", True))
+        value = doing = None
+        stops = False
+        name = type(node).__name__
+        if isinstance(node, (tuple, list, frozenset)) or not is_dataclass(node):
+            pass
+        elif name in UNKNOWN_VALUES:
+            detail = getattr(node, "detail", {})
+            if not (node.nested or "exact" in detail):
+                value = "a value this check can't follow"
+        elif name == "SOpaque" and node.reason.strip('"') == "Wait":
+            stops = True
+        elif name == "SNoop":
+            line = getattr(node, "line", None)
+            tag = getattr(node, "detail", {}).get("sentence")
+            said = (line or c.line).text.strip().lower()
+            if tag not in DECLARED and said.split(" ", 1)[0] not in DECLARING and not said.startswith("for example"):
+                doing = "a sentence this check does not record"
+        elif name not in RECORDED:
+            reason = getattr(node, "reason", None)
+            doing = reason if isinstance(reason, str) else f"{name[1:].lower()}, which is not recorded"
+        elif name == "SAdj":
+            K = c.kinds.get(node.kind)
+            adjective = K.adjectives.get(node.adj) if K is not None else None
+            if adjective is None or not (adjective.stored or getattr(adjective.effects, "summary", None) in self.named):
+                value = f'"{node.adj}", which is not recorded'
+        if name in CAN_STOP or (name == "SBin" and node.op in ("/", "%", "mod", "remainder")):
+            stops = True
+        for child in _children(node):
+            found = self.survey(c, child)
+            value, doing, stops = value or found[0], doing or found[1], stops or found[2]
+        found = (value, doing, stops)
+        self.covered[id(node)] = (node, found)
+        return found
+
+    def doubt(self, c, sym):
+        """Why the value a sentence reads can't be traced, or None."""
+        if sym is None:
+            return "a value this check can't follow"
+        value, doing, _ = self.survey(c, sym)
+        return doing or value
+
+    def guarded(self, summary, sources, line):
+        for source in sources:
+            self.edge(("runs", summary), source, line)
+            self.edge(("fails", summary), source, line)
+
+    def judge(self, c, frame, line, sym):
+        """Before what a sentence writes is recorded: say what about it isn't known."""
+        owner = c.verb or c.workout
+        value, doing, stops = self.survey(c, sym)
+        if sym is None:
+            doing = "a sentence this check does not record"
+        unrecorded = owner is not None and not c.flow.within_a_recorded_body()
+        if unrecorded:
+            value = value or "a block that runs for a reason this check does not record"
+        if value or doing:
+            unknown = self.unknown(line, doing or value)
+            c.flow.read(depends_on(unknown))
+        if doing:
+            self.opaque.add(getattr(owner, "summary", None))
+            for source in frame.marks.deps:
+                self.edge(ANYWHERE, source, line)
+        writes = [place for place in frame.writes if place[0] in ("field", "things")]
+        if stops or doing or writes:
+            token = ("stops", self.key(line))
+            frame.superseded = frozenset(place for place in frame.marks.deps if place[0] == "stops")
+            for earlier in frame.superseded:
+                self.edge(token, earlier, line)
+            frame.left |= depends_on(token)
+            if owner is not None:
+                self.edge(("fails", owner.summary), token, line)
+            self.checks.append((token, frozenset(place[1] for place in writes), frame.marks.deps, stops or bool(doing),
+                                line))
 
     def written(self, flow, frame, line, owner, sources):
         for place in frame.writes:
@@ -66,7 +187,7 @@ class Records:
 
     def call(self, caller, callee, arguments, pc, line):
         if caller is not None:
-            self.calls.setdefault(caller, set()).add(callee)
+            self.calls.setdefault(caller, {})[callee] = True
         self.roles.setdefault(callee, [role for role, _ in arguments])
         for role, sources in arguments:
             for source in (*sources, *pc):
@@ -87,14 +208,22 @@ class Records:
         for source in pc:
             self.edge(("indirect-runs",), source, line)
 
-    def link(self):
-        """Join what is only known once every body is compiled: providers, verbs as values, plain definitions."""
+    def link(self, c):
+        """Join what is only known once every body is compiled: providers, verbs as values, rules that stop."""
+        for token, kinds, sources, stops, line in self.checks:
+            checked = [kind for kind in kinds if any(
+                K.rules or K.history_rules for other, K in c.kinds.items()
+                if c.is_subkind(kind, other) or c.is_subkind(other, kind))]
+            checked += [rule.kind for rule in c.unique_rules if rule.kind in kinds]
+            if stops or checked:
+                for source in (*sources, *(("field", kind, "*") for kind in checked)):
+                    self.edge(token, source, line)
         for summary in list(self.roles):
             for impl in summary.stands_for:
                 self.edge(("answer", summary), ("answer", impl), None)
                 self.edge(("runs", impl), ("runs", summary), None)
                 self.edge(("fails", summary), ("fails", impl), None)
-                self.calls.setdefault(summary, set()).add(impl)
+                self.calls.setdefault(summary, {})[impl] = True
                 for role, other in zip(self.roles.get(summary, ()), self.roles.get(impl, ())):
                     self.edge(("param", impl, other), ("param", summary, role), None)
         for summary in self.taken:
@@ -102,20 +231,39 @@ class Records:
             self.edge(("runs", summary), ("indirect-runs",), None)
             for role in self.roles.get(summary, ()):
                 self.edge(("param", summary, role), ("indirect-argument",), None)
+        for place in {source for sources in self.edges.values() for source in sources}:
+            if place[0] in ("answer", "fails") and place[1] not in self.named and not place[1].stands_for:
+                if place[0] == "answer":
+                    self.edge(place, ("unknown", None, "a definition this check does not record"), None)
 
     def sources_of(self, place):
         yield from self.edges.get(place, {}).items()
         if place[0] == "field":
             yield from self.edges.get(("field-of", place[1]), {}).items()
+            if place[2] == "*":
+                for other, sources in self.edges.items():
+                    if other[0] == "field" and other[1] == place[1]:
+                        yield from sources.items()
+        if place[0] in STATE:
+            yield from ((source, where) for source, where in [(ANYWHERE, (None, None))] if ANYWHERE in self.edges)
 
-    def search(self, starts, wanted, through_state=True):
+    def turn(self, item):
+        """Where a source comes among those of one place: by what it is, then as the program declares it, then by line."""
+        source, (line, _) = item
+        owner = source[1] if len(source) > 1 else None
+        if source[0] in ("stops", "unknown"):
+            owner = self.lines.get(owner)
+        return (repr(source[:1] + source[2:]), getattr(owner, "number", 0), str(owner) if isinstance(owner, str) else "",
+                getattr(line, "number", 0))
+
+    def search(self, starts, wanted, through_state=True, avoid=()):
         """The shortest way from one of `starts` back to a place that is `wanted`, or None."""
         came_from = {start: None for start in starts}
         waiting = deque(starts)
         while waiting:
             place = waiting.popleft()
-            for source, where in sorted(self.sources_of(place), key=lambda item: repr(item[0][:1] + item[0][2:])):
-                if source in came_from:
+            for source, where in sorted(self.sources_of(place), key=self.turn):
+                if source in came_from or source[0] in avoid:
                     continue
                 came_from[source] = (place, where)
                 if wanted(source):
@@ -162,6 +310,15 @@ class Records:
             return f'whether "{self.named.get(place[1], "a verb")}" fails'
         if sort == "by":
             return self.describe(place[2])
+        if sort == "stops":
+            line = self.lines[place[1]]
+            if line.text.strip().lower().startswith("wait "):
+                return f"when the wait on line {line.number} is over"
+            return f"whether the sentence on line {line.number} goes through"
+        if sort == "anywhere":
+            return "what something not recorded may have changed"
+        if sort == "unknown":
+            return place[2]
         return "what a verb used as a value is given or answers"
 
     def path(self, steps, lines):
@@ -176,7 +333,32 @@ class Records:
         return "; ".join(told)
 
 
-def watched(c, triggers, summary, line):
+def group_read(c, kind, link=None):
+    """What gathering the things of a kind reads: which there are, and whose they are."""
+    family = _family(c, kind)
+    places = [("things", each) for each in family]
+    if link is not None:
+        places += [("field", each, link) for each in family]
+    return depends_on(*places)
+
+
+def mark_read(c, kind, adjective):
+    """What asking a stored adjective reads: nothing for one worked out, whose definition says."""
+    if not (adjective.stored or adjective.local):
+        return _marks.CLEAN
+    return depends_on(*(("mark", each, adjective.mark or adjective.name) for each in _family(c, kind)))
+
+
+def key_read(c, kind, name, worked):
+    """What putting things in order by a property reads."""
+    places = [("field", each, name) for each in _family(c, kind)]
+    summary = getattr(getattr(worked, "effects", worked), "summary", None)
+    if summary is not None:
+        places.append(("answer", summary))
+    return depends_on(*places)
+
+
+def watched(c, triggers, summary, line, timed):
     """Why a reaction runs at all: what its triggers watch."""
     records = c.dependencies
     records.declare(summary, line.text.strip().rstrip(":"), ())
@@ -189,6 +371,8 @@ def watched(c, triggers, summary, line):
             places = [("mark", each, adjective.name) for each in _family(c, K.name)]
         for place in places:
             records.edge(("runs", summary), place, line)
+    if timed:
+        records.edge(("runs", summary), records.unknown(line, "timing, which is not recorded"), line)
     return depends_on(("runs", summary))
 
 
@@ -292,6 +476,8 @@ def _subject_places(c, owner, subject, line):
         kind = _kind_named(c, _strip(words[1:at]))
         adjective = " ".join(words[at + 1:])
         if kind is not None:
+            stored = c.kinds[kind].adjectives.get(adjective)
+            adjective = getattr(stored, "mark", None) or adjective
             found = [("mark", each, adjective) for each in _family(c, kind) if ("mark", each, adjective) in records.edges]
             found += [("field", each, adjective) for each in _family(c, kind) if ("field", each, adjective) in records.edges]
             return found + _definition_places(c, adjective, records)
@@ -324,6 +510,18 @@ def _wanted(c, owner, thing):
     return lambda place: place in places
 
 
+def _named(thing):
+    return f"an {thing}" if thing in ("imagined outcome", "unconfirmed opinion") else f"the {thing}"
+
+
+def _why(records, unknown):
+    _, key, what = unknown
+    line = records.lines.get(key)
+    if line is None:
+        return f"it goes through {what}."
+    return f'line {line.number} "{line.text.strip()}" uses {what}.'
+
+
 def _problem(message, line):
     return EnglishError(message, line, line.indent, max(1, len(line.text.strip())), teach="privacy")
 
@@ -336,19 +534,27 @@ def never_depends_findings(c):
         if not starts and subject.split()[0] != "whether" and _property_places(c, subject, owner) is None:
             yield _problem(f'I don\'t know what "{said}" is here, so I can\'t check what it depends on.', line)
             continue
+        definite, doubtful = False, None
         for thing in forbidden:
             wanted = _wanted(c, owner, thing)
             if wanted is None:
+                definite = True
                 yield _problem(f'I don\'t know what "{thing}" is, so I can\'t check that {said} never depends on it.',
                                line)
                 continue
-            found = records.search(starts, wanted)
+            found = records.search(starts, wanted, avoid=("anywhere", "unknown"))
             if found is None:
+                doubtful = doubtful or thing
                 continue
+            definite = True
             source, steps = found
             yield _problem(
                 f'{said[0].upper()}{said[1:]} depends on {records.describe(source)}, which it "must never depend on": '
                 f"{records.path(steps, line)}.", line)
+        unknown = None if definite or doubtful is None else records.search(starts, lambda place: place[0] == "unknown")
+        if unknown is not None:
+            yield _problem(f"I can't tell whether {said.removeprefix('whether ')} depends on {_named(doubtful)}: "
+                           f"{_why(records, unknown[0])}", line)
 
 
 def only_depends_findings(c):
@@ -374,15 +580,28 @@ def only_depends_findings(c):
                 if role.name.lower() == thing and role.type in c.kinds:
                     whole.update(_family(c, role.type))
 
+        read = owner.read_sources if target_kind == "answer" else owner.target_write_sources.get(subject, ())
+        direct = {name.lower() for name in read}
+        for name in read:
+            permitted.update(_property_places(c, name.lower(), owner) or ())
+
         def unlisted(place):
             if place[0] not in STATE or place in permitted:
+                return False
+            if place[0] == "var" and place[2].lower() in direct:
                 return False
             if place[0] == "var":
                 return place[2].lower() not in names
             return place[1] not in whole
 
-        found = records.search(starts, unlisted, through_state=False)
-        if found:
+        found = records.search(starts, unlisted, through_state=False, avoid=("anywhere", "unknown"))
+        if not found:
+            unknown = records.search(starts, lambda place: place[0] == "unknown", through_state=False)
+            opaque = next((each for each in records.reached_by(owner.summary) if each in records.opaque), None)
+            if unknown is not None or opaque is not None:
+                why = _why(records, unknown[0]) if unknown else "something it does is not recorded."
+                yield _problem(f"I can't tell whether {target_desc} depends only on what is listed: {why}", line)
+        else:
             source, steps = found
             yield _problem(
                 f'{target_desc[0].upper()}{target_desc[1:]} also depends on {records.describe(source)}, which is not '
@@ -390,7 +609,9 @@ def only_depends_findings(c):
 
 
 def check(c, lint=None):
-    c.dependencies.link()
+    if not c.depends_only_rules and not c.dependencies.rules:
+        return
+    c.dependencies.link(c)
     findings = [*never_depends_findings(c)]
     if lint is None or not any("depends only on" in problem.message for problem in lint.problems):
         findings += only_depends_findings(c)
