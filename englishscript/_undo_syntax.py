@@ -5,6 +5,7 @@ import inspect
 
 from . import _policy_syntax, _retention, _snapshot_syntax, _step_changes
 from .lexer import EnglishError
+from ._allowance import charged_since, refund
 from .runtime import Env, Thing
 
 
@@ -59,23 +60,12 @@ class _StepRecord:
     reversed_log: tuple = ()
     compensated_log: list = field(default_factory=list)
     left_log: tuple = ()
-    spent: tuple = ()
+    spent: dict = field(default_factory=dict)
 
 
-def _limits_left(world):
-    return {grant["number"]: grant["remaining"] for grant in world.authorizations if grant["limit"] is not None}
-
-
-def _spent_since(world, earlier):
-    now = _limits_left(world)
-    return tuple((number, left - now[number]) for number, left in earlier.items() if number in now and now[number] != left)
-
-
-def _give_back(world, spent):
-    owed = dict(spent)
-    for grant in world.authorizations:
-        if grant["number"] in owed:
-            grant["remaining"] += owed[grant["number"]]
+def _give_back(world, record, stays):
+    """Return the step's declared charges: those for what has been put back, then those for what was compensated."""
+    refund(world, {entry: amount for entry, amount in record.spent.items() if entry[2] == stays})
 
 
 def _bucket(owner, attr, factory):
@@ -329,7 +319,7 @@ def compile_step(c, s):
         restore = world.snapshot(env)
         before, epoch = _step_changes.picture(world), _retention.epoch(world)
         granted = [grant["revoked"] for grant in world.authorizations]
-        limits = _limits_left(world)
+        charges = dict(world.charges)
         active = _ActiveStep(step_name)
         saved_out = world.out
 
@@ -366,7 +356,7 @@ def compile_step(c, s):
                 calls=tuple(active.calls),
                 uncompensated_effects=tuple(active.uncompensated_effects),
                 left_log=tuple(active.uncompensated_effects),
-                spent=_spent_since(world, limits),
+                spent=charged_since(world, charges),
             )
             if _retention.epoch(world) != epoch:
                 _forget(steps[step_name])
@@ -377,8 +367,10 @@ def compile_step(c, s):
 
 def _proc_call_graph(c):
     graph = {}
-    for caller, callee, _, _ in getattr(c, "call_edges", ()):
+    for caller, callee, _, _ in c.passed_verbs.settle(c):
         graph.setdefault(id(caller), []).append(callee)
+    for version in c.passed_verbs.versions():
+        graph.setdefault(id(version), []).append(version.version_of)
     return graph
 
 
@@ -632,7 +624,7 @@ def _restorable_targets(c, written, call_graph):
     if any(getattr(effects, "changes", None) for effects in changing):
         for _, effects in getattr(c, "reaction_effects", ()):
             changing.append(effects)
-            called = [proc for proc, _ in getattr(effects, "called_procs", ())]
+            called = c.passed_verbs.called_by(effects)
             changing.extend(getattr(proc, "effects", None) for proc in _reachable_procs(called, call_graph))
     changing.extend(getattr(c, "keeper_effects", ()))
     for effects in changing:
@@ -661,11 +653,12 @@ def _propagate_undo_effects(c, compensators, step_procs_by_name, all_step_procs,
                 if summary is None:
                     continue
                 label, payload = summary
-                if _merge_effects_into_proc(verb, label, *payload):
-                    changed = True
+                for undoing in (verb, *c.passed_verbs.versions(verb)):
+                    if _merge_effects_into_proc(undoing, label, *payload):
+                        changed = True
     while changed:
         changed = False
-        for caller, callee, _, _ in getattr(c, "call_edges", ()):
+        for caller, callee, _, _ in c.passed_verbs.settle(c):
             clabel = callee.verb.capitalize()
             if _merge_effects_into_proc(
                 caller,
@@ -700,7 +693,7 @@ def check_steps(c):
             if id(eff) in seen_check or getattr(eff, "answers_outside", False):
                 continue
             seen_check.add(id(eff))
-            for proc in _reachable_procs([p for p, _ in getattr(eff, "called_procs", ())], call_graph):
+            for proc in _reachable_procs(c.passed_verbs.called_by(eff), call_graph):
                 if id(proc) in undo_verbs:
                     rline = eff.line.number if getattr(eff, "line", None) is not None else undo_verbs[id(proc)].number
                     raise EnglishError(
@@ -748,7 +741,7 @@ def check_steps(c):
                 changed = True
                 if _collect_effect_mutations(c, eff, kinds, written_targets):
                     touches_global = True
-                for proc in _reachable_procs([p for p, _ in getattr(eff, "called_procs", ())], call_graph):
+                for proc in _reachable_procs(c.passed_verbs.called_by(eff), call_graph):
                     if _collect_effect_mutations(c, getattr(proc, "effects", None), kinds, written_targets):
                         touches_global = True
 
@@ -844,7 +837,7 @@ def check_steps(c):
                 settled_kinds = set()
                 settled_targets = set()
                 _collect_effect_mutations(c, seff, settled_kinds, settled_targets)
-                for proc in _reachable_procs([p for p, _ in getattr(seff, "called_procs", ())], call_graph):
+                for proc in _reachable_procs(c.passed_verbs.called_by(seff), call_graph):
                     _collect_effect_mutations(c, getattr(proc, "effects", None), settled_kinds, settled_targets)
                 if _targets_overlap(c, written_targets, settled_targets):
                     sline = seff.line.number if getattr(seff, "line", None) is not None else step_line.number
@@ -873,7 +866,7 @@ def check_steps(c):
             outside = dict(getattr(callee, "actual_effects", {}))
             if getattr(callee, "actual_asks_user", None) is not None:
                 outside.setdefault("user", callee.actual_asks_user)
-            if outside and id(callee) not in compensators:
+            if outside and id(getattr(callee, "version_of", callee)) not in compensators:
                 cat = next(iter(outside))
                 raise EnglishError(
                     f'Verb "{callee.verb}" has an outside effect ({cat}) and cannot be used inside a reversible step '
@@ -903,7 +896,7 @@ def _forget(record):
     record.reversed_log = ()
     record.left_log = ()
     record.compensated_log = []
-    record.spent = ()
+    record.spent = {}
     record.forgotten = True
 
 
@@ -1075,7 +1068,7 @@ def compile_undo(c, s):
             if world.replay_log is not None:
                 world.replay_log.undone(step_name)
         if not record.reversed_done:
-            _give_back(world, record.spent)
+            _give_back(world, record, stays=False)
         world.changed = True
         record.reversed_done = True
         return world, record
@@ -1092,6 +1085,11 @@ def compile_undo(c, s):
                     )
             record.compensated_count = next_count
             record.compensated_log.append(label)
+        compensated(world, record)
+
+    def compensated(world, record):
+        _give_back(world, record, stays=True)
+        record.spent = {entry: amount for entry, amount in record.spent.items() if not entry[2]}
 
     async def waiting(env):
         world, record = reverse_if_needed(env)
@@ -1099,6 +1097,7 @@ def compile_undo(c, s):
             await carry_out(comp.body, frame)
             record.compensated_count = next_count
             record.compensated_log.append(label)
+        compensated(world, record)
 
     if any(may_wait(comp.body) for comp in _bucket(c, "undo_compensators", dict).values()):
         execute.waits = waiting

@@ -124,6 +124,8 @@ def stmt_policy_derivation(c, s):
                       "post_clauses", "fail_sym", "fail_line", "fail_clauses", "decreases_sym",
                       "decreases_line", "decreases_role", "never_fails_line"):
         setattr(workout, attribute, getattr(base_workout, attribute, None))
+    _closed_policy.inherit_marks(workout, base_workout)
+    workout.effects.merge(base_workout.effects, s.line)
     c.workouts[target_name] = workout
     c.declare("value", target_name, s.line,
               (name_tokens[0].col, name_tokens[-1].end - name_tokens[0].col),

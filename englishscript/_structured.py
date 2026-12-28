@@ -11,7 +11,7 @@ from . import (
     _amount_forms, _bounded_forms, _continuations, _derived_forms, _effect_bounds,
     _expect_forms, _finish_with, _full_choices, _giving_forms, _group_loops, _grouped_rows,
     _position_forms, _question_forms, _queue_forms, _range_rows, _return_checks,
-    _secondary_index, _tally_forms, _total_tables,
+    _secondary_index, _total_tables,
 )
 from . import _retention
 from .lexer import EnglishError, Line, _strip_comment
@@ -223,14 +223,11 @@ def lower(source, declarations, bounds=None, history_names=None, group_witnesses
     source = _finish_with.lower(source)
     source = _return_checks.lower(source)
     source = _giving_forms.lower(source)
-    source = _expect_forms.lower(source, verbs)
     if "Pause and save the rest in " in source:
         source = _continuations.lower(source, declarations)
     source = _position_forms.lower(source, declarations)
     source = _group_loops.lower(source, declarations, group_witnesses, group_namespace)
     source = _bounded_forms.lower(source, bounds)
-    if "tally of " in source or "the count of " in source.lower():
-        source = _tally_forms.lower(source)
     queues = _queue_forms.declares_queues(declarations)
     source = _queue_forms.lower(source, frozenset() if queues else verbs, not queues and "back (" in declarations)
     source = _derived_forms.lower(source, declarations)

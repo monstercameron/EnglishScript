@@ -165,10 +165,70 @@ def charge(env, proc, in_usd):
     cost = proc.spends_expr.fn(env)
     if cost < 0:
         raise _exhausted(f'"{proc.verb}" declares a charge below $0.', proc.line)
-    reserve_cost(
+    for key in reserve_cost(
         world, cost, line=proc.line,
         message=lambda cost, left: f'"{proc.verb}" spends {_money(cost)}, but only {_money(left)} remains in its allowance.',
-    )
+    ):
+        record_charge(world, "allowance", key, _fraction(cost), cannot_be_undone(proc))
+
+
+def cannot_be_undone(proc):
+    """Whether what the verb does reaches outside the program, so that its charge stays when the rest is put back."""
+    from .compiler import outside_effects
+
+    return bool(outside_effects(getattr(proc, "actual_effects", None) or {})) \
+        or getattr(proc, "actual_asks_user", None) is not None
+
+
+def record_charge(world, what, key, amount, stays):
+    """Note a declared charge already taken from an allowance or a delegated limit, so that it can be given back."""
+    entry = (what, key, stays)
+    world.charges[entry] = world.charges.get(entry, 0) + amount
+
+
+def charged_since(world, mark):
+    return {entry: total - mark.get(entry, 0) for entry, total in world.charges.items() if total != mark.get(entry, 0)}
+
+
+def _take(world, what, key, amount):
+    if what == "allowance":
+        spent = world.external_spend.get(key, Fraction(0)) + amount
+        if spent:
+            world.external_spend[key] = spent
+        else:
+            world.external_spend.pop(key, None)
+        return
+    for grant in world.authorizations:
+        if grant["number"] == key:
+            grant["remaining"] -= amount
+
+
+def refund(world, amounts):
+    for (what, key, stays), amount in amounts.items():
+        _take(world, what, key, -amount)
+        record_charge(world, what, key, -amount, stays)
+
+
+def put_back_charges(world, mark):
+    """After the world is put back as it was at `mark`: give back the charges made since, except those that stay."""
+    for entry in {**mark, **world.charges}:
+        what, key, stays = entry
+        since = world.charges.get(entry, 0) - mark.get(entry, 0)
+        if not stays:
+            if what == "allowance":
+                _take(world, what, key, -since)
+            world.charges[entry] = mark.get(entry, 0)
+        elif what == "grant":
+            _take(world, what, key, since)
+
+
+def forget_charges(world, mark):
+    """After a simulated run has been put back: what stays in a real failure never happened in this one."""
+    for entry in {**mark, **world.charges}:
+        what, key, stays = entry
+        if stays:
+            _take(world, what, key, mark.get(entry, 0) - world.charges.get(entry, 0))
+            world.charges[entry] = mark.get(entry, 0)
 
 
 def init_allowance_state(c):

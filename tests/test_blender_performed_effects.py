@@ -14,6 +14,10 @@ SHOUT = '''To shout a seat:
   Say "taken".
 '''
 
+RUN = '''To run a task (verb taking (seat)) on a seat:
+  Perform the task with the seat.
+'''
+
 CHECK = "Say whether (Front is taken).\n"
 
 
@@ -72,13 +76,67 @@ Together as one change:
 Undo the step called "one".
 ''' + CHECK), ["no"])
 
-    def test_an_unbounded_role_is_refused_for_what_is_wrong_with_it(self):
-        source = SEAT + '''To run a task (verb taking (seat)) on a seat:
-  Perform the task with the seat.
-'''
+    def in_each_block(self, source, call, expected=None, words=None):
         for block in ('Do as a step called "one":', "Together as one change:"):
             with self.subTest(block=block):
-                self.refused(source + block + "\n  Run (the verb book) on Front.\n", "which has no effect bound")
+                program = f"{source}{block}\n  {call}\n{CHECK}"
+                if words is None:
+                    self.assertEqual(run(program), expected)
+                else:
+                    self.refused(program, words)
+
+    def test_a_role_has_the_effects_of_the_verb_it_is_given(self):
+        source = SEAT + SHOUT + RUN
+        self.in_each_block(source, "Run (the verb book) on Front.", ["yes"])
+        self.in_each_block(source, "Run (the verb shout) on Front.", words="user")
+        self.assertEqual(run(source + '''Do as a step called "one":
+  Run (the verb book) on Front.
+Undo the step called "one".
+''' + CHECK), ["no"])
+
+    def test_a_role_passed_on_or_renamed_keeps_its_effects(self):
+        for verb in ('''To pass a task (verb taking (seat)) on a seat:
+  Run the task on the seat.
+''', '''To pass a task (verb taking (seat)) on a seat:
+  Let job be the task.
+  Perform job with the seat.
+'''):
+            source = SEAT + SHOUT + RUN + verb
+            self.in_each_block(source, "Pass (the verb book) on Front.", ["yes"])
+            self.in_each_block(source, "Pass (the verb shout) on Front.", words="user")
+
+    def test_a_verb_that_chooses_what_to_pass_is_judged_by_its_choice(self):
+        source = SEAT + SHOUT + RUN + '''To hold a seat:
+  Run (the verb book) on the seat.
+To announce a seat:
+  Run (the verb shout) on the seat.
+'''
+        self.in_each_block(source, "Hold Front.", ["yes"])
+        self.in_each_block(source, "Announce Front.", words="user")
+
+    def test_what_a_higher_order_verb_does_itself_still_counts(self):
+        self.in_each_block(SEAT + '''To run a task (verb taking (seat)) on a seat:
+  Perform the task with the seat.
+  Say "done".
+''', "Run (the verb book) on Front.", words="user")
+
+    def test_a_reaction_to_the_given_verb_still_counts(self):
+        self.in_each_block(SEAT + RUN + '''Whenever a seat becomes taken:
+  Say "reacted".
+''', "Run (the verb book) on Front.", words="reaction")
+
+    def test_a_variable_given_another_verb_later_counts_as_both(self):
+        source = SEAT + SHOUT + RUN + "Let job be the verb book.\n"
+        for block in ('Do as a step called "one":', "Together as one change:"):
+            with self.subTest(block=block):
+                self.refused(source + block + "\n  Run job on Front.\nSet job to the verb shout.\n", "user")
+
+    def test_a_role_that_is_not_known_is_refused_for_what_is_wrong_with_it(self):
+        self.refused(SEAT + RUN + '''To bundle a task (verb taking (seat)) on a seat:
+  Together as one change:
+    Run the task on the seat.
+Bundle (the verb book) on Front.
+''', "which has no effect bound")
 
 
 if __name__ == "__main__":

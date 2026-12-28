@@ -10,11 +10,12 @@ GIVING_BLOCKS = ("if", "otherwise", "for", "while", "repeat")
 
 class PullStream:
     def __init__(self, proc, frame, world):
+        from ._live_upgrades import steps_in_use
         from .compiler import carry_out
 
         self.frame = frame
         self.world = world
-        self.work = carry_out(proc.body, frame)
+        self.work = carry_out(steps_in_use(world, proc, frame), frame)
         self.values = 0
         self.closed = False
 

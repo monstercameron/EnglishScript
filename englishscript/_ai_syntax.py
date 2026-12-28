@@ -479,11 +479,7 @@ def _kind_or_parent_has_private_rule(c, kind_name, global_tainted):
 def check_i4_tools_post(c, linting=False):
     from .compiler import EFFECT_LABELS
     global_tainted = getattr(c, "privacy_global_tainted", {})
-    all_callables_by_id = {}
-    for w in c.workouts.values():
-        all_callables_by_id[id(w)] = w
-    for p in c._all_procs():
-        all_callables_by_id[id(p)] = p
+    all_callables_by_id = c.callables_by_id()
     errors = []
     for kind, target, allow_changes, in_actor, caller_verb, line, tok in c.i4_tool_checks:
         label = f'"The {target.name}"' if kind == "workout" else f'"{target.verb.capitalize()}"'
@@ -820,6 +816,7 @@ def parse_ask_model_tools(c, s):
 
 
 def _validate_and_invoke_tool(compiler, env, tool_entry, raw_args, actor_obj, line):
+    from ._live_upgrades import steps_in_use
     from .compiler import CALL_LIMIT, ModelRequest, _Answer, _StopVerb, base, is_list, is_opt, item_type
     from . import _policy_syntax as policy_syntax
 
@@ -901,7 +898,7 @@ def _validate_and_invoke_tool(compiler, env, tool_entry, raw_args, actor_obj, li
             auth_rules = compiler.authority_rules.get(target.verb)
             if auth_rules:
                 policy_syntax.evaluate_authority_for_call(world, target, frame.vars, auth_rules, line)
-        for st in target.body:
+        for st in steps_in_use(world, target, frame):
             st(frame)
     except _Answer as ans:
         answered = True

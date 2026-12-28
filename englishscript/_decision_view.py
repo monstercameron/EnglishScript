@@ -745,7 +745,7 @@ def _repeated_limits(compiler, proc):
             look(adjective.sym, adjective.line, visible, lambda _: _expr_contains_private(compiler, adjective.sym))
         for rule in kind.rules:
             look(rule.sym, rule.line, True, lambda _: rule.has_private_dep)
-    for other in {id(other): other for other in compiler.procs.values()}.values():
+    for other in compiler._all_procs():
         if other is proc or any(other is shape for shape in getattr(proc, "shapes", ())):
             continue
         withheld = _private_source_line_ids(compiler, other, (), ())

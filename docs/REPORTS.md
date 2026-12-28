@@ -53,7 +53,7 @@ The command adds each suggested sentence to a copy of the program, compiles it, 
 
 Questions about frozen, closed or cancelled things are asked only when the kind has such a state. A record is not asked about when the verb already adds to a list, or makes or removes a thing. The questions come from the shape of the program, so some will not matter; a question is not a fault. The report also lists rules and promises that are written but not proved.
 
-`--limit N` sets how many sentences are compiled, 40 unless given. The rest are marked as not tried. Each one is a full compile, so large programs take a while.
+`--limit N` sets how many sentences are compiled, 40 unless given. The rest are marked as not tried, and `--limit 0` asks the questions without compiling any sentence. Each one is a full compile, so large programs take a while: proving `apps/support/desk.english` alone takes minutes.
 
 ## `--unprotected-state`
 

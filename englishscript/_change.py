@@ -12,15 +12,16 @@ import re
 from . import _maintenance
 from ._change_compare import Claim, Finding, answering, read_version, relate
 from ._intent import _goal_heading
-from ._walk import is_node, walk_statements
-from .describe import _dropped_promises, _params_signature, _serialize_lines, compute_ast_sha256
+from ._sections import (
+    divide, flat as _flat, outline as _outline, place as _place, project_files as _project_files,
+    promise_lines as _promise_lines, read_alike, written as _written,
+)
+from .describe import _dropped_promises, _params_signature, compute_ast_sha256
 from .lexer import EnglishError, read_source
-from .prover import SBool, SCmp, SPromise, SVar
+from .prover import SBool, SCmp, SVar
 
 SAME = "Keep everything else the same"
 SAME_WORDS = ("keep", "everything", "else", "the", "same")
-CONTRACT_STARTS = (("this", "verb"), ("this", "value"), ("by", "the", "end"), ("on", "success"), ("on", "failure"),
-                   ("each", "recursive", "call"))
 PRIVACY_WORDS = {"private", "confidential", "secret", "forgettable", "permanent", "reveal", "reveals", "depends"}
 HOST = re.compile(r"https?://([^/\s\"'?#]+)", re.IGNORECASE)
 CHECKED = "checked statically"
@@ -58,44 +59,6 @@ class Part:
 class Request:
     parts: list
     retired: list
-
-
-@dataclass
-class Definition:
-    key: tuple
-    kind: str
-    name: str
-    item: object
-    unit: str
-    line: object
-    text: tuple
-
-
-@dataclass
-class Sentence:
-    unit: str
-    line: object
-    text: tuple
-
-
-def _written(line):
-    """What a sentence and its block say. Capitals count, but not where a sentence starts."""
-    chunks = []
-    _serialize_lines([line], chunks)
-    chunks += [token.text for inner in _flat(line) for token in inner.tokens[1:] if token.kind == "WORD"]
-    return tuple(chunks)
-
-
-def _flat(line):
-    yield line
-    for child in line.children:
-        yield from _flat(child)
-
-
-def _place(line):
-    """The number, in the file as written, of a line the compiler read. It may have read a prepared copy."""
-    from ._languages import remap_line_from_source_map
-    return remap_line_from_source_map(line).number
 
 
 def _plain(line):
@@ -228,31 +191,8 @@ class Program:
     def __init__(self, version):
         self.version, compiler = version, version.compiler
         self.compiler = compiler
-        self.definitions, self.sentences = {}, []
-        self.taught = {}
-        for kind, item in _maintenance.own_items(compiler):
-            self.taught.setdefault((id(item.unit), _place(item.line)), []).append((kind, item))
+        self.definitions, self.sentences, _ = divide(compiler)
         self.obligations = self._obligations()
-        for unit in (compiler.main, *compiler.chapters.values(), *getattr(compiler, "constitutions", ())):
-            self._divide(unit)
-
-    def _divide(self, unit):
-        main = unit is self.compiler.main
-        label = "" if main else (unit.file or unit.name)
-        source = getattr(unit, "source", None)
-        if source is None:
-            raise EnglishError(f"I couldn't read {label or 'the program'} again to compare it.", teach="chapter")
-        for line in read_source(source, unit=unit):
-            taught = self.taught.get((id(unit), line.number), ())
-            if taught and _maintenance.words_of(line)[:1] in (("to",), ("the",)):
-                for kind, item in taught:
-                    name = item.name if kind == "value" else item.verb
-                    key = (kind, name, tuple(sorted(str(param.prep) for param in item.params)), label)
-                    while key in self.definitions:
-                        key = (*key, "again")
-                    self.definitions[key] = Definition(key, kind, name, item, label, line, _written(line))
-            else:
-                self.sentences.append(Sentence(label, line, _written(line)))
 
     def meanings(self):
         """What every sentence outside the definitions comes down to, with how often."""
@@ -318,52 +258,6 @@ def _unit_of(line):
     return "" if unit is None or unit.kind != "chapter" else (unit.file or unit.name)
 
 
-def _promise_lines(definition):
-    """The sentences of a definition that promise something, in order."""
-    marked = {_place(line) for clauses in (definition.item.pre_clauses, definition.item.post_clauses,
-                                          definition.item.fail_clauses) for _, line in clauses}
-
-    def visit(step):
-        if isinstance(step, SPromise) and step.line is not None:
-            marked.add(_place(step.line))
-
-    walk_statements(definition.item.sym_body, visit)
-    lines = []
-    for line in _flat(definition.line):
-        words = _maintenance.words_of(line)
-        top = line in definition.line.children
-        if line is definition.line or words[:2] == ("for", "example"):
-            continue
-        if line.number in marked or words[:1] in (("assume",),) or (
-                top and any(words[:len(start)] == start for start in CONTRACT_STARTS)):
-            lines.append(line)
-    return lines
-
-
-def _outline(node, depth=0):
-    """A sentence's meaning without where it was written, to see whether it is still read the same way."""
-    if depth > 60:
-        return "..."
-    if is_node(node):
-        return (type(node).__name__, *((name, _outline(getattr(node, name), depth + 1))
-                                       for name in node.__dataclass_fields__ if name not in ("line", "col", "at")))
-    if isinstance(node, (tuple, list)):
-        return tuple(_outline(item, depth + 1) for item in node)
-    if isinstance(node, dict):
-        return tuple((str(key), _outline(item, depth + 1)) for key, item in node.items())
-    if isinstance(node, (set, frozenset)):
-        return tuple(sorted(map(repr, (_outline(item, depth + 1) for item in node))))
-    if hasattr(node, "verb"):
-        return ("verb", node.verb, tuple(str(param.prep) for param in node.params))
-    if hasattr(node, "params") and hasattr(node, "name"):
-        return ("value", node.name, tuple(str(param.prep) for param in node.params))
-    if callable(node):
-        return "steps"
-    if node is None or isinstance(node, (str, int, bool)) or type(node).__name__ in ("Fraction", "date", "Decimal"):
-        return node
-    return type(node).__name__
-
-
 def _mentions(line, names):
     """Which of these names a sentence uses, by its words."""
     found = set()
@@ -403,9 +297,7 @@ class Assessment:
         raise EnglishError("I can't find the steps of what this file changes.", item.line, teach="intent")
 
     def _read_alike(self, key):
-        old, new = self.old.definitions[key].item, self.new.definitions[key].item
-        fields = ("sym_body", "pre_sym", "post_sym", "fail_sym")
-        return all(_outline(getattr(old, name)) == _outline(getattr(new, name)) for name in fields)
+        return read_alike(self.old.definitions[key], self.new.definitions[key])
 
     def _unmoved(self, key):
         return (key not in self.rewritten and key not in self.reread
@@ -907,14 +799,6 @@ def _releases(program):
     return [_normalize_declassification(entry, "") for entry in getattr(program.compiler, "declassifications", ())]
 
 
-def _project_files(compiler):
-    project = getattr(compiler, "project", None)
-    if project is None:
-        return None
-    files = {"project.english": project.root / "project.english", **project.resources}
-    return {name: path.read_bytes() if path.is_file() else None for name, path in files.items()}
-
-
 def _assumptions(program):
     return sorted({str(each) for result in program.version.results for each in result.assumptions})
 
@@ -928,10 +812,11 @@ def _from(origin, action, *args, **options):
         raise
 
 
-def assess(old_source, new_source, change_source, pin, *, old_folder=None, new_folder=None, samples=500, seed=0):
+def assess(old_source, new_source, change_source, pin, *, old_folder=None, new_folder=None, old_name=None,
+           new_name=None, samples=500, seed=0):
     from ._chapter_pin import parse_pin
 
-    old_version = _from("old", read_version, old_source, old_folder)
+    old_version = _from("old", read_version, old_source, old_folder, old_name)
     actual = "sha256:" + compute_ast_sha256(old_source, folder=old_folder, program=old_version.compiler)
     wanted = None if pin is None else parse_pin(pin)
     if wanted != actual:
@@ -943,7 +828,7 @@ def assess(old_source, new_source, change_source, pin, *, old_folder=None, new_f
         error.origin = "old"
         raise error
     request = _from("change", read_request, change_source, old_version.compiler)
-    new_version = _from("new", read_version, new_source, new_folder)
+    new_version = _from("new", read_version, new_source, new_folder, new_name)
     old, new = _from("old", Program, old_version), _from("new", Program, new_version)
     rows = _from("change", Assessment(old, new, request, samples, seed).run)
     counts = Counter(row.status for row in rows)

@@ -8,8 +8,9 @@ from types import SimpleNamespace
 
 from .compiler import base, compile_source, join_words, no_digit_limit, prove_source, using_currencies
 from .describe import (
-    SHARED_SOURCES, _SplitMixRng, _alias_role_values, _eval_sym_val_in_model, _eval_workout_concrete,
-    _has_loop_or_opaque, _merge_path_states, _only_answers, _params_signature, _remap_sym_val, _sample_value,
+    SAMPLE_STOPS, SHARED_SOURCES, _SplitMixRng, _Stopped, _alias_role_values, _eval_sym_val_in_model,
+    _eval_workout_concrete, _has_loop_or_opaque, _merge_path_states, _only_answers, _params_signature,
+    _remap_sym_val, _sample_value,
 )
 from .lexer import EnglishError
 from .prover import SUnknown, Verifier, _CantTell, _format_val
@@ -51,12 +52,12 @@ class Version:
         return all(result.status == "holds" for result in self.results)
 
 
-def read_version(source, folder):
+def read_version(source, folder, name=None):
     from ._memory import replay_safety_reason
 
-    results, proved_rules, compiler = prove_source(source, folder=folder)
+    results, proved_rules, compiler = prove_source(source, folder=folder, name=name)
     version = Version(source, folder, compiler, list(results), tuple(proved_rules or ()))
-    program = compile_source(source, folder=folder, prove=False)
+    program = compile_source(source, folder=folder, name=name, prove=False)
     problem = replay_safety_reason(program)
     if problem is None:
         try:
@@ -335,6 +336,7 @@ class _Trial:
     def __init__(self, old_version, new_version, old, new):
         self.versions = old_version, new_version
         self.old, self.new = old, new
+        self.stopped = 0
 
     def _run(self, version, item, args):
         with no_digit_limit(), using_currencies(version.world.currencies):
@@ -353,6 +355,9 @@ class _Trial:
         renamed = {new.name: args[old.name] for old, new in zip(self.old.params, self.new.params)}
         answered, before = self._run(old_version, self.old, args)
         answers, after = self._run(new_version, self.new, renamed)
+        if isinstance(before, _Stopped) or isinstance(after, _Stopped):
+            self.stopped += 1
+            return False, None, None
         refused = "outside precondition"
         inputs = {}
         for param in self.old.params:
@@ -427,7 +432,10 @@ def _settle(trial, claim, claims, samples, seed):
         reason = "the steps nest too deeply"
     constants = tuple(sorted({*old_version.constants, *new_version.constants}))
     compared = 0
+    stopped_before = trial.stopped
     for _ in range(samples):
+        if trial.stopped - stopped_before >= SAMPLE_STOPS:
+            break
         args = {param.name: _nudge(old_version, _sample_value(old_version.compiler, param.type, rng), param.type,
                                    constants, rng) for param in trial.old.params}
         comparable, failed, witness = trial(args, claims)

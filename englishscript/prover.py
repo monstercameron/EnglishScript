@@ -2059,6 +2059,7 @@ class Verifier:
         self.holders = {}
         self.removed_with = {}
         self.limits = {}
+        self.repeats = None
         self.active_dec = None
         self.caught_all_depth = 0
         self.caught_kinds_stack = []
@@ -11860,7 +11861,14 @@ class Verifier:
             return False
         return pure(step.expr)
 
-    def _verify_program_inner(self, top_steps):
+    def _prove_part(self, what, name, line, roots, work):
+        """Prove one part of the program, unless an earlier run already proved the same thing."""
+        if self.repeats is None:
+            work()
+        else:
+            self.repeats.prove(self, what, name, line, roots, work)
+
+    def _verify_top_level(self, top_steps):
         self.in_top_level = True
         self.active_proc = None
         self._group_loop_facts = self._verify_group_loop_promises(top_steps)
@@ -11883,16 +11891,22 @@ class Verifier:
                     is_top_level=True,
                 ))
         self.in_top_level = False
+
+    def _verify_program_inner(self, top_steps):
+        self._prove_part("top level", None, None, top_steps, lambda: self._verify_top_level(top_steps))
+        self.in_top_level = False
         seen_procs = set()
         for _, proc in self.compiler.procs.every():
             for shape in proc.shapes:
                 if id(shape) not in seen_procs and shape.unit is not None and not shape.line.library:
                     seen_procs.add(id(shape))
-                    self.verify_procedure(shape)
+                    self._prove_part("verb", shape.verb, shape.line, shape, lambda shape=shape: self.verify_procedure(shape))
         for _, w in self.compiler.workouts.every():
             if w.unit is not None and not w.line.library:
-                self.verify_workout(w)
-        self._verify_reactions_and_keeps()
+                self._prove_part("value", w.name, w.line, w, lambda w=w: self.verify_workout(w))
+        self._prove_part("reactions", None, None,
+                         [getattr(self.compiler, name, ()) for name in ("reactions_sym", "settled_sym", "keepers_sym")],
+                         self._verify_reactions_and_keeps)
         for pname, cname, member, impl, role_map, impl_line in getattr(self.compiler, "contract_verifications", ()):
             if getattr(impl, "sym_body", None):
                 self.verify_procedure(impl) if hasattr(impl, "verb") else self.verify_workout(impl)

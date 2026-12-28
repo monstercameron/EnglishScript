@@ -342,7 +342,8 @@ def _eval_const_sym(node, env, c=None):
                             f'"the {w.name}" works only when {pre_text}.',
                             stage="run", recoverable=True, teach="promise_precondition",
                         )
-                for st in w.body:
+                from ._live_upgrades import steps_in_use
+                for st in steps_in_use(world, w, frame):
                     st(frame)
             except _Answer as ans:
                 res = ans.value

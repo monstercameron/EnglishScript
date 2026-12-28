@@ -5,6 +5,7 @@ from datetime import date as _Date
 from fractions import Fraction
 
 from .lexer import EnglishError
+from ._allowance import cannot_be_undone, record_charge
 from .runtime import ProviderValue, TaggedValue, Thing, alive, fmt, parse_date
 
 
@@ -1296,6 +1297,7 @@ def evaluate_authority_for_call(world, proc, arg_map, rules, line):
 
     for grant, amount in grants_to_debit:
         grant["remaining"] -= amount
+        record_charge(world, "grant", grant["number"], amount, cannot_be_undone(proc))
 
 
 def assumption_ahead(s):
@@ -1638,6 +1640,8 @@ def stmt_establish(c, s):
                 confirmed_actor.span,
             ))
     c.end(s)
+    if confirmed_actor is not None:
+        c.flow.confirm()
 
     from .compiler import (
         base, is_opt, is_verified_type, unwrap_verified, is_self_reported_type,
@@ -1892,6 +1896,10 @@ def check_integrity_graph(c, linting=False):
                 self_reported_globals.setdefault(("field", fkey), (pc_src or "a self-report", call_line.number))
 
     def _callable_opinion(cid):
+        if isinstance(cid, tuple) and len(cid) == 3 and cid[0] == "contract":
+            return _provider_verb_opinion(cid[1], cid[2])
+        if isinstance(cid, tuple) and len(cid) == 3 and cid[0] == "contract-workout":
+            return _provider_workout_opinion(cid[1], cid[2])
         if isinstance(cid, tuple) and len(cid) == 2 and cid[0] == "explain":
             callee = all_callables_by_id.get(cid[1])
             if callee is None:

@@ -106,6 +106,67 @@ class ImplicitFlowTests(unittest.TestCase):
                   + "Try:\n  There is a new box whose code is 3 and whose size is 1.\n" + REFUSED + "Say x.\n")
         self.assertEqual(self.said(source), ["refused"])
 
+    def test_a_change_that_is_rolled_back_by_an_operation_on_private_data_is_refused(self):
+        secret = ('A patient has a private secret (number).\nThere is a patient called Ann whose secret is 0.\n' + X)
+        attempt = 'Try:\n  Set x to "yes".\n  FAILS\nIf that fails:\n  Say "bad".\n' + ASK
+        self.refused(secret + attempt.replace("FAILS", "Let y be 1 / Ann's secret."), "used on line 6")
+        self.refused(secret + "To share:\n  Let y be 1 / Ann's secret.\n" + attempt.replace("FAILS", "Share."),
+                     'private data that "share" uses')
+        by_argument = "To share a divisor (number):\n  Let y be 1 / the divisor.\n"
+        self.refused(secret + by_argument + attempt.replace("FAILS", "Share Ann's secret."), 'Changing "x"')
+
+    def test_comparing_which_thing_it_is_does_not_read_its_private_properties(self):
+        source = ('A client has a title (text) and a private card (number).\n'
+                  'A ticket has a sender (client), a buyer (client) and a claim (text).\n'
+                  'There is a client called Cara whose title is "Cara" and whose card is 0.\n'
+                  'There is a ticket called T whose sender is Cara and whose buyer is Cara and whose claim is "no".\n'
+                  "To read:\n  If T's buyer is T's sender:\n    Set T's claim to \"yes\".\n"
+                  'Try:\n  Read.\nIf that fails:\n  Say "bad".\nSay T\'s claim.\n')
+        self.assertEqual(self.said(source), ["yes"])
+
+    def test_a_private_property_that_is_read_still_counts(self):
+        source = ('A client has a title (text) and a private card (number).\n'
+                  'There is a client called Cara whose title is "Cara" and whose card is 0.\n' + X
+                  + "To read:\n  Let y be 1 / Cara's card.\n"
+                  + 'Try:\n  Set x to "yes".\n  Read.\nIf that fails:\n  Say "bad".\n' + ASK)
+        self.refused(source, 'private data that "read" uses')
+
+    def test_a_list_filtered_by_a_private_property_stays_private(self):
+        source = (PATIENT + X + 'Try:\n  Set x to "yes".\n'
+                  "  Let ill be all patients where the patient's illness is \"gout\".\n"
+                  '  Let y be 1 / the number of items in ill.\nIf that fails:\n  Say "bad".\n' + ASK)
+        self.refused(source, "patient's private illness")
+
+    def test_a_policy_that_follows_another_keeps_the_private_mark(self):
+        visitor = ('Use structured English.\nA visitor has a private condition (text) and an age (number).\n'
+                   'There is a visitor called Kim whose condition is "flu" and whose age is 20.\n')
+        private = '  If the visitor\'s condition is "flu", the answer is no.\n'
+        base = "Policy for whether entry allowed of a visitor:\n{}  Normally, the answer is yes.\n"
+        follows = "Policy for whether {} of a visitor follows {}, except that:\n  If the visitor's age is less than {}, the answer is no.\n"
+        night = follows.format("night entry allowed", "entry allowed", 18)
+        late = follows.format("late entry allowed", "night entry allowed", 30)
+        ask = 'Ask the model "{{the {} of Kim}}" and let r (text) be the reply.\n'
+        self.refused(visitor + base.format(private) + night + ask.format("night entry allowed"), "private condition")
+        self.refused(visitor + base.format(private) + night + late + ask.format("late entry allowed"), "private condition")
+        compile_source(visitor + base.format("") + night + ask.format("night entry allowed"))
+
+    def test_a_policy_cannot_refuse_because_of_private_data(self):
+        visitor = ('Use structured English.\nA visitor has a private condition (text) and an age (number).\n'
+                   'There is a visitor called Kim whose condition is "flu" and whose age is 20.\n')
+        policy = ('Policy for whether entry allowed of a visitor:\n  Refuse when {} because "Unwell".\n'
+                  "  Normally, the answer is yes.\n")
+        use = 'Try:\n  Let ok be the entry allowed of Kim.\nIf that fails:\n  Say "{the problem}".\n'
+        self.refused(visitor + policy.format('the visitor\'s condition is "flu"') + use, "private check")
+        self.assertEqual(self.said(visitor + policy.format("the visitor's age is more than 10") + use), ["Unwell."])
+        word = ('Policy for whether accepted of a word (text):\n  Refuse when the word is "flu" because "Unwell".\n'
+                "  Normally, the answer is yes.\nLet ok be the accepted of Kim's condition.\n")
+        self.refused(visitor + word, 'sends "word" to a failure')
+
+    def test_a_reaction_to_a_private_state_runs_under_a_private_condition(self):
+        mood = ('A mood is one of calm or angry.\nA patient has a private mood (mood).\n'
+                'There is a patient called Ann whose mood is calm.\n')
+        self.refused(mood + X + "Whenever a patient's mood becomes angry:\n  Set x to \"yes\".\n", "private check")
+
     def test_what_look_ahead_picks_is_private_when_a_private_rule_can_refuse_an_option(self):
         search = ('Look 1 steps ahead, giving the first action (text, if any) and the outcome (number, if any):\n'
                   '  Option "small":\n    Set D\'s dose to 2.\n  Option "big":\n    Set D\'s dose to 5.\n'

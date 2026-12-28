@@ -15,35 +15,14 @@ Since December 27, programs have been written to mix features in unusual ways, a
 
 Rounds 1 and 2 fixed 30 faults. Their 158 tests, in `tests/test_blender_*.py`, passed on December 28.
 
-The whole suite was run on the branch for the first time on December 28. It showed two problems to fix before merging:
+Round 3 found 20 more, numbered 31 to 50. Each is now refused or runs correctly, with a test. Half came from two causes, which were fixed at the root:
 
-- The support desk, `apps/support/desk.english`, no longer compiles. The prover now says it can't prove that a purchase's refunded amount never decreases across undoing a step.
-- The playground's copy of the compiler is out of date, so `tools/build_site.py` has to be run again. It stops on the support desk, so that comes first.
+- **Marks.** Whether a value is imagined was copied by hand from step to step. It now travels with the value (`englishscript/_marks.py`), so a feature that forgets about it refuses the program. Opinions and private values are to move to the same system.
+- **Charges.** Spending was checked only for direct calls. A verb now charges its allowance whenever it runs, including through `Perform` and `Whenever`.
 
-Round 3 found the 20 faults below. The fixers stopped before finishing, and none of these has a test yet. Some files may hold part of a fix, so reproduce each one first.
+Round 4 found 19 more, numbered 51 to 69. Work on them, and on round 5, is in progress on this branch.
 
-| Number | Fault |
-|---|---|
-| 31 | `from json as` gives nothing for a map whose keys are a restricted type, a currency or a text pattern |
-| 32 | An imagined value becomes real through a verb used as a value |
-| 33 | An imagined value becomes real through `Give the next value` |
-| 34 | An imagined value becomes real through `Keep` |
-| 35 | A verb run by `Perform` can get past a spending allowance |
-| 36 | A verb run by `Whenever` can get past a spending allowance |
-| 37 | An imagined value becomes real through `According to` |
-| 38 | An effective-dated `Set` of a private historical property is refused |
-| 39 | An imagined value becomes real through a historical property |
-| 40 | A single-use record used by `In <chapter>, ...` is not counted as used |
-| 41 | A structured chapter with a historical property can't be imported |
-| 42 | Reactions and `Keep` in a chapter used under another name are missed |
-| 43 | A choice from a chapter used under another name can't be made |
-| 44 | `--questions` crashes on some programs |
-| 45 | `--describe`, `--certificate`, `--why`, `--what-if-removed` and `--diff` fail on `{n ∈ tags \| ...}` |
-| 46 | An imagined value becomes real through `Look 30 days ahead for cash` |
-| 47 | An imagined value becomes real through `Look ahead` |
-| 48 | An imagined value becomes real through `Explain why` |
-| 49 | The prover rejects true claims about piecewise equations, with impossible counterexamples |
-| 50 | Record types and restricted types can't be renamed |
+The whole suite was run on December 28, on a tree slightly older than commit `d67bff8`. Of 626 modules, 17 failed. Eight fail on `main` too on the Mac that ran them, because of Windows-only linker flags and missing optional packages. (The message of `d67bff8` says seven.) Eight more were fixed since, were unfinished work, or came from the test setup. The last needs the site to be rebuilt with `tools/build_site.py`. Thirteen slow modules were skipped: eleven for the campaign, which passed on `d67bff8` afterwards, and `test_site` and `test_support_desk`, which are still to be run.
 
 ## Checks
 

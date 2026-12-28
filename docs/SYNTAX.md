@@ -4878,6 +4878,7 @@ Add "Ada" to the back of waiting.
 Take the first of waiting as person.
 Expect person to be "Ada".
 Require "a fishing permit".
+#> a fishing permit
 ```
 
 Tallies, `Example "name":`, `, giving a result`, worked-out values read with `'s`, amount types, relationship sentences and history events still need the header.
@@ -5712,6 +5713,36 @@ If Run AI's remaining allowance is $0.0498:
 ```
 
 With a test listener that reports 10 input tokens and 10 output tokens under its declared metering profile, the reply is `ok` and the remaining allowance is `$0.0498`. The recorded external spend survives a later `Try` rollback. The allowance enforces the declared ceiling against reported usage. It does not prove that the provider's billing statement matches its report.
+
+#### When a charge is given back
+
+`This verb spends <money>.` declares a charge. Each use takes it from the active allowance and from the delegated limit of an `Authorize ... up to` sentence.
+
+- A simulated run (`Suppose:`, `Imagine`, `Look ahead`, `Consider these possibilities:`, a replay, or the run a trial compares against) never touches the real allowance. It is still limited by what remains, so it can't afford what reality couldn't. The possibility that is carried out is charged.
+- A charge is given back when the work it paid for is put back, by `Undo` or by a failed `Try`.
+- If the verb also does something outside the program that can't be undone, such as asking a model, a failed `Try` keeps its charge. `Undo` gives it back only after the verb's compensation has run.
+- Money really spent outside, such as reported model usage, is never given back.
+
+```englishscript-standalone
+A till has a sum (money).
+There is a till called Main whose sum is $100.
+To buy a total (money):
+  This verb spends the total.
+  Subtract the total from Main's sum.
+Within an allowance of $50:
+  Suppose:
+    Buy $40.
+  Try:
+    Buy $40.
+    Fail because "The card was declined.".
+  If that fails:
+    Say the problem.                      #> The card was declined.
+  Do as a step called "first":
+    Buy $40.
+  Undo the step called "first".
+  Buy $50.
+Say Main's sum.                           #> $50
+```
 
 State the ceiling as a claim, and `--prove` checks it. Handle the case where a call does not fit with `Try`.
 

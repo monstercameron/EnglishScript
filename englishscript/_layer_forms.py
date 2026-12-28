@@ -8,13 +8,14 @@ import re
 
 from . import (
     _effect_bounds, _expect_forms, _finish_with, _outline, _position_forms, _queue_forms,
-    _return_checks, _structured,
+    _return_checks, _structured, _tally_forms,
 )
 from .lexer import EnglishError, read_source
 
 
 _QUEUE = re.compile(r"\bqueue of\b|\bto the back of\b|^\s*Take the first of\b", re.IGNORECASE)
 _RANGE = re.compile(r"\bfrom -?\d+ through \d+\.$|\bof at least \d+\.$", re.IGNORECASE)
+_UNGUARDED = ("to", "a", "an", "while", "otherwise", "whenever")
 _BLOCK = ("Finish with:", "On return:", "Change only ", "Directly change only ")
 
 
@@ -40,13 +41,15 @@ def _verbs(compiler, lines):
     return frozenset(words)
 
 
-class _Expansion:
+class Expansion:
     def __init__(self, compiler, lines):
         self.compiler = compiler
         self.verbs = _verbs(compiler, lines)
         self.declarations = "\n".join(_text(line) for line in lines)
         self.generic_queue = "A queue of any " in self.declarations
         self.keep_back = "back (" in self.declarations
+        self.tallies = "A tally of any " not in self.declarations
+        self.names = _tally_forms.Names(self.declarations)
 
     def parse(self, texts, trigger):
         """Lines for new sentences, standing where `trigger` stood."""
@@ -113,7 +116,7 @@ class _Expansion:
             raise EnglishError(str(error), line) from error
         return text.splitlines() if text != _text(line) else None
 
-    def sentence_forms(self, line, following):
+    def sentence_forms(self, line):
         text = line.text.strip()
         first = line.tokens[0].low if line.tokens else ""
         if not line.children and first == "if" and _structured.SHORT_EXIT.fullmatch(text):
@@ -122,16 +125,6 @@ class _Expansion:
             changed = _queue_forms.lower(text, self.verbs, self.keep_back)
             if changed != text:
                 return changed.splitlines()
-        if "only one of the" in text and first not in ("to", "a", "an", "while", "otherwise", "whenever"):
-            rewritten, lists = _expect_forms.unique(text)
-            if lists:
-                guards = [guard for items in lists for guard in _expect_forms.unique_guard(items)]
-                checks = _expect_forms.check_lines(rewritten, self.verbs)
-                return guards + (checks or [rewritten])
-        if first in ("expect", "require") and not line.children:
-            if following is not None and following.tokens and following.tokens[0].is_word("otherwise"):
-                return None
-            return _expect_forms.check_lines(text, self.verbs)
         return None
 
     def declaration_forms(self, line):
@@ -152,10 +145,12 @@ class _Expansion:
 
     def expand(self, lines, top):
         result = []
-        for index, line in enumerate(lines):
+        for line in lines:
             if line.broken:
                 result.append(line)
                 continue
+            if self.tallies and "tally of " in line.text:
+                line = _tally_forms.with_map_types(line)
             texts = None
             if top:
                 texts = self.declaration_forms(line)
@@ -166,12 +161,14 @@ class _Expansion:
                     if made is not None:
                         result.extend(self.expand(made, False))
                         continue
-            following = lines[index + 1] if index + 1 < len(lines) else None
-            texts = self.sentence_forms(line, following)
-            made = self.parse(texts, line) if texts else None
+            texts = self.sentence_forms(line)
+            made = self.parse(texts, line) if texts else _tally_forms.change(line, self.names)
+            if made is not None and line.children:
+                made[-1].children = line.children
+            first = line.tokens[0].low if line.tokens else ""
+            if made is None and "only one of the" in line.text and first not in _UNGUARDED:
+                made = _expect_forms.unique(line)
             if made is not None:
-                if line.children:
-                    made[-1].children = line.children
                 for new in made:
                     new.children = self.expand(new.children, False)
                 result.extend(made)
@@ -180,7 +177,3 @@ class _Expansion:
                 line.children = self.expand(line.children, False)
             result.append(line)
         return result
-
-
-def expand(compiler, lines):
-    return _Expansion(compiler, lines).expand(lines, True)

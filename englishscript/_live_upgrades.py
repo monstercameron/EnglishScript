@@ -1821,7 +1821,7 @@ def _chapter_exports(compiler, unit):
             if sh.unit is unit and (shares is None or vname in shares):
                 procs[(vname, tuple(p.prep or "" for p in sh.params))] = sh
     workouts = {}
-    for wname, w in compiler.workouts.items():
+    for wname, w in compiler.workouts.every():
         if w.unit is unit and (shares is None or wname in shares):
             workouts[wname] = w
     kinds = {}
@@ -1928,6 +1928,28 @@ def _check_chapter_compatibility(old_compiler, old_unit, new_compiler, new_unit,
     return added_fields
 
 
+def _check_passed_callables(using_compiler, unit, new_compiler, data):
+    from ._ai_syntax import check_i4_tools_post
+
+    def replacement(target):
+        if target.unit is not unit:
+            return None
+        if hasattr(target, "verb"):
+            return data.procs.get((target.verb, tuple(p.prep or "" for p in target.params)))
+        return data.workouts.get(target.name)
+
+    new_compiler.verb_value_checks = [
+        (new, *check[1:]) for check in using_compiler.verb_value_checks
+        if (new := replacement(check[0])) is not None
+    ]
+    new_compiler.check_verb_values()
+    new_compiler.i4_tool_checks = [
+        (check[0], new, *check[2:]) for check in using_compiler.i4_tool_checks
+        if (new := replacement(check[1])) is not None
+    ]
+    check_i4_tools_post(new_compiler)
+
+
 def _build_chapter_revision_data(rev_id: int, source: str, folder: str | None, program, unit, added_fields: dict) -> ChapterRevisionData:
     from .compiler import compile_source
     compiler = program.compiler
@@ -1936,7 +1958,7 @@ def _build_chapter_revision_data(rev_id: int, source: str, folder: str | None, p
         for sh in (getattr(proc, "shapes", ()) or (proc,)):
             if sh.unit is unit:
                 procs[(vname, tuple(p.prep or "" for p in sh.params))] = sh
-    workouts = {wname: w for wname, w in compiler.workouts.items() if w.unit is unit}
+    workouts = {wname: w for wname, w in compiler.workouts.every() if w.unit is unit}
     temp_out = []
     temp_world = program.run(out=temp_out.append, testing=True)
     reactions = tuple(r for r in temp_world.reactions if getattr(getattr(r, "line", None), "unit", None) is unit)
@@ -1998,6 +2020,7 @@ def stage_chapter_replace(world, chapter_key: str, file_name: str, line) -> str 
         )
         next_rev = max(cslot.revisions, default=1) + 1
         data = _build_chapter_revision_data(next_rev, new_source, new_folder, new_prog, new_prog.compiler.main, added_fields)
+        _check_passed_callables(world.revision_compiler, cslot.unit, new_prog.compiler, data)
     except EnglishError as err:
         return err.message
     except Exception as err:
@@ -2183,17 +2206,37 @@ def _active_chapter_data(world, unit) -> ChapterRevisionData | None:
     return None
 
 
-def dispatch_chapter_proc(world, proc, frame):
-    data = _active_chapter_data(world, proc.unit)
+def _replacement_steps(world, owner, frame):
+    """The upgraded sentences of a chapter's verb or worked-out value, or None when it has not been upgraded."""
+    data = _active_chapter_data(world, owner.unit)
     if data is None or data.rev_id == 1:
-        return None, False
-    key = (proc.verb, tuple(p.prep or "" for p in proc.params))
-    target = data.procs.get(key)
+        return None
+    if hasattr(owner, "verb"):
+        target = data.procs.get((owner.verb, tuple(p.prep or "" for p in owner.params)))
+    else:
+        target = data.workouts.get(owner.name)
     if target is None or target.body is None:
+        return None
+    given = [frame.vars.get(param.name) for param in owner.params]
+    for param, value in zip(target.params, given):
+        frame.vars[param.name] = value
+    return target.body
+
+
+def steps_in_use(world, owner, frame):
+    if world.live_upgrades is None:
+        return owner.body
+    steps = _replacement_steps(world, owner, frame)
+    return owner.body if steps is None else steps
+
+
+def dispatch_chapter_proc(world, proc, frame):
+    steps = _replacement_steps(world, proc, frame)
+    if steps is None:
         return None, False
     from .compiler import _Answer, _StopVerb
     try:
-        for step in target.body:
+        for step in steps:
             world.consume_revision_step()
             step(frame)
     except _Answer as ans:
@@ -2204,15 +2247,12 @@ def dispatch_chapter_proc(world, proc, frame):
 
 
 def dispatch_chapter_workout(world, workout, frame):
-    data = _active_chapter_data(world, workout.unit)
-    if data is None or data.rev_id == 1:
-        return None, False
-    target = data.workouts.get(workout.name)
-    if target is None or target.body is None:
+    steps = _replacement_steps(world, workout, frame)
+    if steps is None:
         return None, False
     from .compiler import _Answer
     try:
-        for step in target.body:
+        for step in steps:
             world.consume_revision_step()
             step(frame)
     except _Answer as ans:
@@ -2309,7 +2349,7 @@ def prepare_compiled_program(world, compiler):
             for sh in (getattr(proc, "shapes", ()) or (proc,)):
                 if sh.unit is unit:
                     procs[(vname, tuple(p.prep or "" for p in sh.params))] = sh
-        workouts = {wname: w for wname, w in compiler.workouts.items() if w.unit is unit}
+        workouts = {wname: w for wname, w in compiler.workouts.every() if w.unit is unit}
         kind_shapes = {
             kname: frozenset(K.fields)
             for kname, K in compiler.kinds.items()

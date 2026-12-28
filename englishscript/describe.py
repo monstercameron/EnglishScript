@@ -503,10 +503,28 @@ def _discover_chapter_sources(lines, base_folder, main_folder, visited, collecte
             _discover_chapter_sources(line.children, base_folder, main_folder, visited, collected)
 
 
+def _pin_project(source, folder, name, compiler):
+    """What a pin says of project.english and the resources beside it, when the program is read with them."""
+    from ._project_inputs import project_beside
+    from ._sections import project_files
+
+    files = project_files(compiler if compiler is not None else SimpleNamespace(
+        project=project_beside(source, folder, name))) or {}
+    return [f"PROJECT:{file}:" + ("absent" if data is None else hashlib.sha256(data).hexdigest())
+            for file, data in sorted(files.items())]
+
+
+def _pin_lines(lines, chunks):
+    from ._sections import spellings
+
+    _serialize_lines(lines, chunks)
+    chunks += [f"SPELLED:{word}" for line in lines for word in spellings(line)]
+
+
 def compute_ast_sha256(source, *, folder=None, name=None, program=None) -> str:
     main_lines = read_source(source)
     chunks = ["FILE:<main>"]
-    _serialize_lines(main_lines, chunks)
+    _pin_lines(main_lines, chunks)
     compiler = getattr(program, "compiler", program) if program is not None else None
     if compiler is not None and hasattr(compiler, "chapters"):
         seen_paths = set()
@@ -539,7 +557,7 @@ def compute_ast_sha256(source, *, folder=None, name=None, program=None) -> str:
                     continue
             ch_lines = read_source(ch_text)
             chunks.append(f"FILE:{label}")
-            _serialize_lines(ch_lines, chunks)
+            _pin_lines(ch_lines, chunks)
     else:
         base_folder = Path(folder) if folder is not None else None
         visited = set()
@@ -549,7 +567,8 @@ def compute_ast_sha256(source, *, folder=None, name=None, program=None) -> str:
         _discover_chapter_sources(main_lines, base_folder, base_folder, visited, collected)
         for label, ch_lines in collected:
             chunks.append(f"FILE:{label}")
-            _serialize_lines(ch_lines, chunks)
+            _pin_lines(ch_lines, chunks)
+    chunks += _pin_project(source, folder, name, compiler if hasattr(compiler, "chapters") else None)
     payload = "\n".join(chunks).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
@@ -3021,6 +3040,28 @@ def _has_loop_or_opaque(steps):
     return found[0]
 
 
+def _accepts_more(old_v, new_v, old_w, new_w):
+    """An input the new version answers and the old one refuses, or None when there is none."""
+    clauses = getattr(old_w, "pre_clauses", ()) or (((old_w.pre_sym, old_w.pre_line),) if old_w.pre_sym is not None else ())
+    if not clauses:
+        return None
+    for state in new_v._init_role_states(new_w.params, new_w.pre_sym, new_w.pre_line,
+                                         pre_clauses=getattr(new_w, "pre_clauses", ())):
+        if not state.check_sat()[0]:
+            continue
+        renamed = _alias_role_values(state, new_w.params, old_w.params)
+        for condition, _ in clauses:
+            if condition is None or isinstance(condition, SUnknown):
+                raise _CantTell("a condition on the inputs can't be followed")
+            for refused in old_v._split_cond(condition, False, renamed.copy()):
+                found, model = refused.check_sat()
+                if found:
+                    values = {p.name: _eval_sym_val_in_model(refused.env.get(p.name), model) for p in old_w.params}
+                    return {p.name: _format_val(values[p.name], p.type) for p in old_w.params
+                            if values[p.name] is not None}
+    return None
+
+
 def _symbolic_compare_workouts(old_compiler, new_compiler, old_w, new_w):
     if old_w.asks or new_w.asks:
         return None
@@ -3149,6 +3190,22 @@ def _symbolic_compare_workouts(old_compiler, new_compiler, old_w, new_w):
                 "cases": cases,
                 "direction": directions.pop() if len(directions) == 1 else "mixed",
             }
+        wider = _accepts_more(old_v, new_v, old_w, new_w)
+        if wider is not None:
+            return {
+                "name": old_w.name,
+                "kind": "workout",
+                "status": "changed",
+                "change": "precondition",
+                "method": "symbolic",
+                "empirical": False,
+                "witness": {
+                    "inputs": wider,
+                    "old_value": "rejected by the previous precondition",
+                    "new_value": "accepted by the new precondition",
+                },
+                "note": "The new version accepts an input that the previous version refused.",
+            }
         return {
             "name": old_w.name,
             "kind": "workout",
@@ -3248,20 +3305,38 @@ def _sample_value(compiler, type_, rng, depth=0):
     return Fraction(rng.randint(0, 50))
 
 
+SAMPLE_STEPS = 10_000
+SAMPLE_STOPS = 100
+
+
+class _Stopped(str):
+    """A sampled case given up on. Nothing is known of its answer, so it is never compared."""
+
+
 def _eval_workout_concrete(world, workout, arg_map):
     frame = Env(world.globals)
     for k, v in arg_map.items():
         frame.vars[k] = v
+    strand = world.strands.current if world.strands is not None else None
+    meter = world if strand is None else strand
+    before, meter.revision_fuel = meter.revision_fuel, SAMPLE_STEPS
     try:
         for predicate, _text in getattr(workout, "pre_fns", ()):
             if not predicate(frame):
                 return False, "outside precondition"
         for step in workout.body:
+            world.consume_revision_step()
             step(frame)
     except _Answer as ans:
         return True, ans.value
     except EnglishError as err:
+        if meter.revision_fuel < 0:
+            return False, _Stopped(f"stopped after {SAMPLE_STEPS:,} steps")
         return False, err.message
+    except RecursionError:
+        return False, _Stopped("stopped: its calls nest too deeply")
+    finally:
+        meter.revision_fuel = before
     return False, "finished without an answer"
 
 
@@ -3271,8 +3346,10 @@ def _empirical_compare_workouts(old_compiler, new_compiler, old_w, new_w, sample
     new_world = World(out=lambda _t: None, ask=lambda _q: None, testing=True)
     old_world.currencies = dict(old_compiler.currencies)
     new_world.currencies = dict(new_compiler.currencies)
-    valid_runs = 0
+    valid_runs = other_messages = 0
     attempted_runs = max(1, samples)
+    stopped, first_stop = 0, None
+    attempt_index = 0
     for attempt_index in range(1, attempted_runs + 1):
         args = {}
         for p in old_w.params:
@@ -3283,9 +3360,21 @@ def _empirical_compare_workouts(old_compiler, new_compiler, old_w, new_w, sample
         }
         with no_digit_limit(), using_currencies(old_world.currencies):
             ok_old, val_old = _eval_workout_concrete(old_world, old_w, args)
-        with no_digit_limit(), using_currencies(new_world.currencies):
-            ok_new, val_new = _eval_workout_concrete(new_world, new_w, new_args)
+        if isinstance(val_old, _Stopped):
+            ok_new, val_new = False, val_old
+        else:
+            with no_digit_limit(), using_currencies(new_world.currencies):
+                ok_new, val_new = _eval_workout_concrete(new_world, new_w, new_args)
+        if isinstance(val_old, _Stopped) or isinstance(val_new, _Stopped):
+            if first_stop is None:
+                given = " and ".join(f"{p.name} is {_format_val(args[p.name], p.type)}" for p in old_w.params)
+                first_stop = f"{val_old if isinstance(val_old, _Stopped) else val_new}" + (f" when {given}" if given else "")
+            stopped += 1
+            if stopped >= SAMPLE_STOPS:
+                break
+            continue
         if not ok_old and not ok_new:
+            other_messages += val_old != val_new
             continue
         valid_runs += 1
         if ok_old != ok_new or val_old != val_new:
@@ -3311,11 +3400,14 @@ def _empirical_compare_workouts(old_compiler, new_compiler, old_w, new_w, sample
         "status": "no_difference_found" if valid_runs else "inconclusive",
         "method": "empirical",
         "empirical": True,
-        "samples_run": attempted_runs,
+        "samples_run": attempt_index,
         "comparable_runs": valid_runs,
-        "note": (f"Tested across {attempted_runs} cases, not universally proved."
+        "stopped_runs": stopped,
+        "note": (f"Tested across {valid_runs if stopped else attempt_index} cases, not universally proved."
                  if valid_runs else
-                 f"No sampled case produced a result in either version across {attempted_runs} tests; no comparison was possible."),
+                 f"No sampled case produced a result in either version across {attempt_index} tests; no comparison was possible.")
+                + (f" {stopped} {'case was' if stopped == 1 else 'cases were'} not compared ({first_stop})." if stopped else "")
+                + (f" In {other_messages} of them both versions stopped, with different messages." if other_messages else ""),
     }
 
 
@@ -3387,102 +3479,91 @@ def _description_changes(old_compiler, new_compiler):
     return changes
 
 
-def semantic_diff(old_source, new_source, *, old_folder=None, new_folder=None, samples=500, seed=0) -> dict:
-    old_results, old_proved_rules, old_compiler = prove_source(old_source, folder=old_folder)
-    new_results, new_proved_rules, new_compiler = prove_source(new_source, folder=new_folder)
+def _compare_definitions(old_compiler, new_compiler, old, new, samples, seed):
+    if old.kind == "verb":
+        return _compare_answers(old_compiler, new_compiler, old.item, new.item, samples, seed) or {
+            "name": old.name,
+            "kind": "verb",
+            "status": "skipped",
+            "method": "not_compared",
+            "empirical": False,
+            "note": "Procedure behavior is not checked by this diff; matching signatures do not establish equivalence.",
+        }
+    symbolic = _symbolic_compare_workouts(old_compiler, new_compiler, old.item, new.item)
+    if symbolic is not None:
+        return symbolic
+    if not old.item.asks and not new.item.asks:
+        return _empirical_compare_workouts(old_compiler, new_compiler, old.item, new.item, samples, seed)
+    return {
+        "name": old.name,
+        "kind": "workout",
+        "status": "skipped",
+        "method": "empirical",
+        "empirical": True,
+        "note": "Model-backed worked-out value cannot be compared deterministically.",
+    }
+
+
+def semantic_diff(old_source, new_source, *, old_folder=None, new_folder=None, old_name=None, new_name=None,
+                  samples=500, seed=0) -> dict:
+    from ._sections import (
+        changes_inside, divide, file_changes, match, names_shown, read_alike, restated, sentence_changes,
+    )
+
+    old_results, old_proved_rules, old_compiler = prove_source(old_source, folder=old_folder, name=old_name)
+    new_results, new_proved_rules, new_compiler = prove_source(new_source, folder=new_folder, name=new_name)
     old_sha = compute_ast_sha256(old_source, folder=old_folder, program=old_compiler)
     new_sha = compute_ast_sha256(new_source, folder=new_folder, program=new_compiler)
 
-    old_workouts = {
-        w.name: w
-        for _, w in old_compiler.workouts.every()
-        if w.unit is not None and not getattr(w.line, "library", None)
-    }
-    new_workouts = {
-        w.name: w
-        for _, w in new_compiler.workouts.every()
-        if w.unit is not None and not getattr(w.line, "library", None)
-    }
-
-    old_procs = {}
-    for _, p in old_compiler.procs.every():
-        for shape in p.shapes:
-            if shape.unit is not None and not getattr(shape.line, "library", None):
-                old_procs[shape.verb] = shape
-    new_procs = {}
-    for _, p in new_compiler.procs.every():
-        for shape in p.shapes:
-            if shape.unit is not None and not getattr(shape.line, "library", None):
-                new_procs[shape.verb] = shape
-
-    added_values = sorted(set(new_workouts) - set(old_workouts))
-    removed_values = sorted(set(old_workouts) - set(new_workouts))
-    added_verbs = sorted(set(new_procs) - set(old_procs))
-    removed_verbs = sorted(set(old_procs) - set(new_procs))
-    signature_changes = []
-    compared = []
-
-    for wname in sorted(set(old_workouts) & set(new_workouts)):
-        ow = old_workouts[wname]
-        nw = new_workouts[wname]
-        if _params_signature(ow.params) != _params_signature(nw.params) or ow.type != nw.type:
+    old_taught, old_sentences, old_implied = divide(old_compiler)
+    new_taught, new_sentences, new_implied = divide(new_compiler)
+    old_all, new_all = [*old_taught.values(), *old_implied], [*new_taught.values(), *new_implied]
+    pairs, gone, come = match(old_all, new_all)
+    shown = names_shown(old_all, new_all)
+    added_values, removed_values, added_verbs, removed_verbs = (
+        sorted(shown[id(one)] for one in side if one.kind == kind)
+        for kind in ("value", "verb") for side in (come, gone))
+    signature_changes, compared, moved, alike = [], [], [], []
+    for old, new in pairs:
+        name, kind, change = shown[id(old)], "workout" if old.kind == "value" else "verb", None
+        if old.unit != new.unit:
+            moved.append({"name": name, "old_file": old.unit or None, "new_file": new.unit or None})
+        if _params_signature(old.item.params) != _params_signature(new.item.params):
+            change = "roles or answer kind" if old.kind == "value" else "roles"
+        elif (old.item.type != new.item.type if old.kind == "value" else old.item.return_type != new.item.return_type):
+            change = "roles or answer kind"
+        if change:
             signature_changes.append({
-                "name": wname,
-                "kind": "workout",
-                "message": f'In the previous version, "{wname}" takes different roles or answer kind than in the new version, so they cannot be compared automatically.',
+                "name": old.name,
+                "kind": kind,
+                "message": f'In the previous version, "{name}" takes different {change} than in the new version, so they cannot be compared automatically.',
             })
             continue
-        sym_res = _symbolic_compare_workouts(old_compiler, new_compiler, ow, nw)
-        if sym_res is not None:
-            compared.append(sym_res)
-        elif not ow.asks and not nw.asks:
-            compared.append(_empirical_compare_workouts(old_compiler, new_compiler, ow, nw, samples, seed))
-        else:
-            compared.append({
-                "name": wname,
-                "kind": "workout",
-                "status": "skipped",
-                "method": "empirical",
-                "empirical": True,
-                "note": "Model-backed worked-out value cannot be compared deterministically.",
-            })
-
-    for vname in sorted(set(old_procs) & set(new_procs)):
-        op = old_procs[vname]
-        np = new_procs[vname]
-        if _params_signature(op.params) != _params_signature(np.params) or op.return_type != np.return_type:
-            signature_changes.append({
-                "name": vname,
-                "kind": "verb",
-                "message": f'In the previous version, "{vname}" takes different roles than in the new version, so they cannot be compared automatically.',
-            })
-        else:
-            compared.append(_compare_answers(old_compiler, new_compiler, op, np, samples, seed) or {
-                "name": vname,
-                "kind": "verb",
-                "status": "skipped",
-                "method": "not_compared",
-                "empirical": False,
-                "note": "Procedure behavior is not checked by this diff; matching signatures do not establish equivalence.",
-            })
+        alike.append((old, new))
+        compared.append({**_compare_definitions(old_compiler, new_compiler, old, new, samples, seed),
+                         "shown": name, "file": old.unit or None,
+                         "same_sentences": old.text == new.text and read_alike(old, new)})
 
     old_holding = {_promise_key(r) for r in old_results if r.status == "holds"} | set(old_proved_rules or ())
     new_holding = {_promise_key(r) for r in new_results if r.status == "holds"} | set(new_proved_rules or ())
     new_failed_map = {_promise_key(r): r.status for r in new_results if r.status != "holds"}
 
     preserved_promises = sorted(old_holding & new_holding)
-    dropped = {}
-    for name in old_workouts.keys() & new_workouts.keys():
-        if _params_signature(old_workouts[name].params) == _params_signature(new_workouts[name].params):
-            dropped.update(_dropped_promises(new_compiler, old_workouts[name], new_workouts[name], "verify_workout"))
-    for name in old_procs.keys() & new_procs.keys():
-        if _params_signature(old_procs[name].params) == _params_signature(new_procs[name].params):
-            dropped.update(_dropped_promises(new_compiler, old_procs[name], new_procs[name], "verify_procedure"))
+    dropped, dropped_by_pair = {}, []
+    for old, new in alike:
+        found = _dropped_promises(new_compiler, old.item, new.item,
+                                  "verify_workout" if old.kind == "value" else "verify_procedure")
+        dropped_by_pair.append((old, new, found))
+        for claim, result in found.items():
+            if claim not in dropped or result["status"] != "holds":
+                dropped[claim] = result
     broken_promises, unstated_promises = [], []
+    said_again = set().union(*(restated(old, new) for old, new in alike))
     for claim in sorted(old_holding - new_holding):
         again = dropped.get(claim)
         if again is not None and again["status"] == "holds":
-            unstated_promises.append(claim)
+            if claim not in said_again:
+                unstated_promises.append(claim)
             continue
         broken_promises.append({
             "claim": claim,
@@ -3490,8 +3571,22 @@ def semantic_diff(old_source, new_source, *, old_folder=None, new_folder=None, s
             **({"message": again["message"]} if again else {}),
         })
     new_promises = sorted(new_holding - old_holding)
+    told = {*unstated_promises, *(item["claim"] for item in broken_promises)}
+    changes = sentence_changes(old_compiler, old_sentences, new_compiler, new_sentences)
+    for old, new, found in dropped_by_pair:
+        for entry in changes_inside(old, new, shown[id(old)]):
+            claim = entry["old"] if entry["new"] is None else None
+            if claim in found and claim not in told:
+                if found[claim]["status"] == "holds":
+                    unstated_promises.append(claim)
+                else:
+                    broken_promises.append({"claim": claim, "new_status": found[claim]["status"],
+                                            "message": found[claim]["message"], "of": shown[id(old)]})
+            elif claim is None or claim not in told:
+                changes.append(entry)
+    changes += file_changes(old_compiler, new_compiler)
 
-    return {
+    report = {
         "old_ast_sha256": old_sha,
         "new_ast_sha256": new_sha,
         "identical_ast": old_sha == new_sha,
@@ -3506,9 +3601,27 @@ def semantic_diff(old_source, new_source, *, old_folder=None, new_folder=None, s
         "broken_promises": broken_promises,
         "unstated_promises": unstated_promises,
         "new_promises": new_promises,
+        "sentence_changes": changes,
+        "moved": moved,
         "seed": seed,
         "samples": samples,
     }
+    return {**report, **_conclude(report)}
+
+
+def _conclude(report):
+    """Equivalent is said only when every sentence is the same or was proved to come to the same."""
+    from ._regression import comparison_changed
+
+    not_compared = [{"name": item["shown"], "reason": item["note"]} for item in report["compared"]
+                    if item["status"] not in ("equivalent", "changed") and not item["same_sentences"]]
+    if comparison_changed(report):
+        verdict = "changed"
+    elif not_compared or report["sentence_changes"] or report["moved"]:
+        verdict = "not_settled"
+    else:
+        verdict = "equivalent"
+    return {"verdict": verdict, "not_compared": not_compared}
 
 
 def _cond_mentions_slot(cond, slot):

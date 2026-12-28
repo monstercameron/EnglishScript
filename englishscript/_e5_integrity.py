@@ -4,15 +4,6 @@ from .lexer import EnglishError
 from ._policy_syntax import _collect_reachable_procs
 
 
-def _callables(c):
-    found = {}
-    for value in (*c.workouts.values(), *c._all_procs(), *getattr(c, "provider_workouts", ())):
-        found[id(value)] = value
-    for value in getattr(c, "provider_procs", ()):
-        found[id(value)] = value
-    return found
-
-
 def _find_opinion(c, owner, deps, callables):
     globals_, roles, calls, fields = deps
     for slot in globals_:
@@ -24,6 +15,15 @@ def _find_opinion(c, owner, deps, callables):
         if item is not None:
             return item[0]
     for cid in calls:
+        if isinstance(cid, tuple) and len(cid) == 3 and cid[0] in ("contract", "contract-workout"):
+            members = "verbs" if cid[0] == "contract" else "workouts"
+            found = _find_opinion(c, owner, (frozenset(), frozenset(), tuple(
+                id(getattr(provider, members)[cid[2]]) for (_, kind), provider in c.providers.items()
+                if kind == cid[1] and cid[2] in getattr(provider, members)
+            ), frozenset()), callables)
+            if found is not None:
+                return found
+            continue
         if isinstance(cid, tuple) and len(cid) == 2 and cid[0] == "explain":
             cid = cid[1]
         target = callables.get(cid)
@@ -143,7 +143,7 @@ def _propagate_failure_opinions(c, callables):
 
 
 def try_call_opinion(c, call_sites):
-    callables = _callables(c)
+    callables = c.callables_by_id()
     failure_roles = {}
     failure_sources = {}
     for owner, deps, line in getattr(c, "e5_failure_deps", ()):
@@ -475,7 +475,7 @@ def _propagate_evidence_facts(c, callables):
 
 
 def check_integrity_graph(c, linting=False):
-    callables = _callables(c)
+    callables = c.callables_by_id()
     _propagate_evidence_facts(c, callables)
     errors = _check_opaque_performs(c, callables)
     errors.extend(_check_pc_calls(c, callables))

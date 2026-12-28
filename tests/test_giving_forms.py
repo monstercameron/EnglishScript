@@ -3,7 +3,6 @@ import unittest
 from englishscript import compile_source
 from englishscript.lexer import EnglishError
 from englishscript._giving_forms import lower
-from englishscript._expect_forms import lower as lower_expectations
 from englishscript._return_checks import lower as lower_return_checks
 
 
@@ -93,7 +92,7 @@ To work out a sum (number), giving a result (number):
 
 Work out 3, giving the result.
 '''
-        lowered = lower_expectations(lower(lower_return_checks(source)))
+        lowered = lower(lower_return_checks(source))
         self.assertLess(lowered.index('Say "before the return check".'), lowered.index("The answer is the result."))
         with self.assertRaises(EnglishError):
             compile_source(lowered).run(lambda _: None)

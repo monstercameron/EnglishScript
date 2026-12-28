@@ -61,9 +61,12 @@ def related(c, one, other):
 
 def note_failable(c, exprs):
     """An operation that can fail on a private value was read inside these "Try:"s."""
-    found = next((value for value in exprs if value is not None and value.protected), None)
-    if found is None or not c.open_tries:
+    found = next((value for value in exprs if c.is_value_protected(value)), None)
+    if found is None:
         return
+    owner = c.workout or c.verb
+    if owner is not None:
+        owner.fails_on_private = True
     for attempt in c.attempts:
         if attempt.tried in c.open_tries:
             attempt.read_private = (found.protected_from or "a private value", c.line.number)
@@ -114,7 +117,7 @@ def reached(c, changes, calls):
 def private_rules(c, tainted):
     for K in c.kinds.values():
         for rule in (*K.rules, *K.history_rules):
-            if rule.has_private_dep or any(dep in tainted for dep in getattr(rule, "global_deps", ())):
+            if getattr(rule, "reads_private", rule.has_private_dep) or any(dep in tainted for dep in getattr(rule, "global_deps", ())):
                 yield K.name, rule.props, getattr(rule, "reads", NOTHING), rule.line
     for unique in c.unique_rules:
         if unique.prop in c.kinds[unique.kind].private_fields:
@@ -154,7 +157,7 @@ def cause(c, attempt, tainted):
             source = "private data ({}) used on line {}".format(*attempt.read_private)
         else:
             verb = next((item.verb for item in ran
-                         if hasattr(item, "verb") and getattr(item, "protected_oracle", False)), None)
+                         if hasattr(item, "verb") and getattr(item, "fails_on_private", False)), None)
             if verb is not None:
                 source = f'private data that "{verb}" uses'
         attempt.only_read = source is not None

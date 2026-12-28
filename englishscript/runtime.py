@@ -17,6 +17,7 @@ from fractions import Fraction
 import json as _json
 
 from .lexer import EnglishError
+from ._allowance import charged_since, forget_charges, put_back_charges, refund
 from ._intervals import Interval as _Interval
 from ._real import RealValue
 
@@ -392,6 +393,7 @@ class World:
         self.replay_reports = []
         self.replaying = 0
         self.external_spend = {}
+        self.charges = {}
         self.has_origins = False
         self.allowance_stack = []
         self.confirmed_caches = {}
@@ -759,10 +761,12 @@ class World:
     def imagined(self, env, extra_things=()):
         """As `snapshot`, for a block that only tries something out: what it carried out never happened either."""
         restore, put_back = self.snapshot(env, extra_things=extra_things), self.carried_out()
+        charges = dict(self.charges)
 
         def forget():
             restore()
             put_back()
+            forget_charges(self, charges)
         return forget
 
     def carried_out(self):
@@ -831,6 +835,7 @@ class World:
         belief_clock = self.belief_clock
         allowance_stack = list(self.allowance_stack)
         find_certificates = list(self.find_certificates)
+        charges = dict(self.charges)
         undo_steps = {name: (step, step.reversed_done) for name, step in getattr(self, "undo_steps", {}).items()}
         from ._retention import expiry_state
         retention_expiry = expiry_state(self)
@@ -864,6 +869,7 @@ class World:
             self.changed = changed
             self.today_override = today_override
             self.authorizations = [dict(g) for g in authorizations]
+            put_back_charges(self, charges)
             self.assumptions = dict(assumptions)
             self.formal_assumptions = list(formal_assumptions)
             self.confirmed_caches = {k: dict(v) for k, v in confirmed_caches.items()}
@@ -1375,11 +1381,13 @@ class HeldChanges:
         self.adds = {}  # (thing, property) or ("var", slot) -> how much Add and Subtract changed it, in all
         self.sets = set()  # those keys once something else has changed them too
         self.kept = []
+        self.charges = {}
         self.look()
 
     def look(self):
         """Note the world as other strands see it."""
         world = self.world
+        self.charges_seen = dict(world.charges)
         self.things = {kind: list(items) for kind, items in world.things.items()}
         self.states = [(thing, dict(thing.fields), set(thing.marks), thing.removed)
                        for items in world.things.values() for thing in items]
@@ -1482,7 +1490,21 @@ class HeldChanges:
         from ._retention import redact_forgotten
         redact_forgotten(world)
 
+    def take_charges(self):
+        """Add the charges this strand has made since it last looked to those it holds."""
+        for entry, amount in charged_since(self.world, self.charges_seen).items():
+            self.charges[entry] = self.charges.get(entry, 0) + amount
+        self.charges_seen = dict(self.world.charges)
+
+    def refund_charges(self, since):
+        self.take_charges()
+        refund(self.world, {entry: amount - since.get(entry, 0) for entry, amount in self.charges.items()
+                            if not entry[2] and amount != since.get(entry, 0)})
+        self.charges = {entry: amount if entry[2] else since.get(entry, 0) for entry, amount in self.charges.items()}
+        self.charges_seen = dict(self.world.charges)
+
     def leave(self):
+        self.take_charges()
         self.kept = self.state()
         self.put_outside()
 
@@ -1492,7 +1514,8 @@ class HeldChanges:
         self.kept = []
 
     def mark(self):
-        return self.state(), dict(self.adds), set(self.sets), len(self.steps_done)
+        self.take_charges()
+        return self.state(), dict(self.adds), set(self.sets), len(self.steps_done), dict(self.charges)
 
     def drop_steps(self, since=0):
         """A step done in what is dropped was never done, unless it carried out something that stays."""
@@ -1508,6 +1531,7 @@ class HeldChanges:
 
     def rollback(self, mark):
         self.drop_steps(mark[3])
+        self.refund_charges(mark[4])
         changes, self.adds, self.sets = mark[0], dict(mark[1]), set(mark[2])
         self.put_outside()
         self.look()
@@ -1687,6 +1711,7 @@ class Strands:
             hold.commit()
         else:
             hold.drop_steps()
+            hold.refund_charges({})
             hold.put_outside()
 
     # Going on -------------------------------------------------------------------

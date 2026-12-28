@@ -136,6 +136,31 @@ def _track_policy_expression(c, expr):
     workout.returns_integrity_from = source
 
 
+def inherit_marks(workout, base):
+    """A Policy that follows another reads all that the other reads, so it carries the same marks."""
+    for name in ("returns_protected", "returns_protected_from", "returns_integrity", "returns_integrity_from",
+                 "explain_protected", "explain_protected_from", "protected_oracle", "may_fail_from_opinion",
+                 "fails_on_private"):
+        if hasattr(base, name):
+            setattr(workout, name, getattr(base, name))
+    for name in ("disclosed_roles", "disclosed_role_info", "stored_roles", "stored_role_info", "opinion_roles",
+                 "opinion_role_info", "unverified_roles", "unverified_role_info", "result_field_deps",
+                 "result_depends_on_roles", "result_global_deps", "result_call_deps", "explain_global_deps",
+                 "explain_call_deps", "oracle_global_deps", "oracle_role_deps", "oracle_call_deps", "read_sources"):
+        if hasattr(base, name):
+            setattr(workout, name, getattr(base, name).copy())
+    workout.called_workouts = list(base.called_workouts)
+
+
+def _refuses_openly(c, s, line, cond):
+    """Being refused says that the condition held, as "Fail because" under it would."""
+    counts = c._push_case_guard(cond, line.number)
+    try:
+        policy_syntax.check_pc_sink(c, s, "a failure")
+    finally:
+        c._pop_case_guard(counts)
+
+
 def _record_policy_event(context, policy, rule, outcome):
     world = getattr(context, "world", None)
     if world is None or not world.trace_stack:
@@ -355,6 +380,7 @@ def _parse_rule(c, line, workout):
         condition_tokens = tokens[2:because_idx]
         cond = _condition(c, line, condition_tokens)
         _track_policy_expression(c, cond)
+        _refuses_openly(c, s, line, cond)
         reason = ""
         if because_idx < len(tokens):
             reason_tokens = tokens[because_idx + 1:]

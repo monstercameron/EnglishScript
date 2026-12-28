@@ -2250,7 +2250,9 @@ class ProjectPage(unittest.TestCase):
 
         with zipfile.ZipFile(io.BytesIO((self.docs / "play" / "englishscript.zip").read_bytes())) as archive:
             bundled = {name: archive.read(name) for name in archive.namelist()}
-        self.assertEqual(bundled, dict(self.build.package_files()), "run: python tools/build_site.py")
+        current = dict(self.build.package_files())
+        stale = sorted(name for name in bundled.keys() | current.keys() if bundled.get(name) != current.get(name))
+        self.assertEqual(stale, [], "run: python tools/build_site.py")
         self.assertIn("englishscript/__init__.py", bundled)
 
     def test_the_bundled_examples_are_the_current_examples(self):

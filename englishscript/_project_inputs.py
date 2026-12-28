@@ -1,6 +1,7 @@
 from fractions import Fraction
 import json
 import math
+from pathlib import Path
 import re
 
 from .lexer import EnglishError
@@ -23,11 +24,29 @@ def arguments(project, argv):
     return values
 
 
+def _belongs(project, structured, path):
+    return structured or path in project.programs.values()
+
+
+def project_beside(source, folder, name):
+    """The project a source file would be read with, before it is compiled."""
+    from ._structured import is_structured
+
+    if folder is None or not (Path(folder) / "project.english").is_file():
+        return None
+    try:
+        project = load_project(folder)
+    except (ValueError, OSError):
+        return None
+    path = None if name is None else (Path(folder) / Path(name).name).resolve()
+    return project if _belongs(project, is_structured(source), path) else None
+
+
 def configure(compiler, structured):
     folder = compiler.main.folder
     try:
         project = load_project(folder)
-        if not structured and compiler.main.path not in project.programs.values():
+        if not _belongs(project, structured, compiler.main.path):
             return
         if project.libraries:
             check_lock(project)

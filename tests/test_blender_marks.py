@@ -1,6 +1,8 @@
+import tempfile
 import unittest
+from pathlib import Path
 
-from englishscript import EnglishError, compile_source
+from englishscript import EnglishError, compile_file, compile_source
 
 
 HEAD = '''EnglishScript 1.41.
@@ -16,6 +18,20 @@ PRICE = '''Imagine ideal (USD):
 HISTORY = '''Use structured English.
 A worker has a historical pay (money).
 There is a worker called Bob whose pay is $0.
+'''
+
+
+FEES = '''A fee engine must know how to:
+  work out the fee (money) for an amount (money).
+  quote an amount (money), giving (number).
+'''
+CHAPTER = '''This chapter shares only quote and fee.
+Imagine ideal (number):
+  The answer is 7.
+To work out the fee (money) for an amount (money):
+  The answer is ideal * $1.
+To quote an amount (money), giving (number):
+  The answer is ideal.
 '''
 
 
@@ -209,6 +225,132 @@ Set Alice's balance to (the number of items in xs) * $1.
 
     def test_a_file(self):
         self.refused(SEVEN + 'Write "{ideal}" to the file "out.txt".\n')
+
+
+class Providers(unittest.TestCase):
+    def refused_with_chapter(self, body):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "flat.english").write_text(CHAPTER)
+            main = Path(folder, "main.english")
+            main.write_text("EnglishScript 1.41.\nUse the flat chapter as Flat.\n" + FEES + "Flat is a fee engine.\n"
+                            + HEAD.split("\n", 1)[1] + body)
+            with self.assertRaises(EnglishError) as caught:
+                compile_file(str(main))
+            self.assertIn("imagined", caught.exception.message.lower())
+
+    def test_a_chapter_verb_supplied_through_using(self):
+        self.refused_with_chapter('''Using Flat as the fee engine:
+  Quote $1 and let got be the result.
+  Set Alice's balance to got * $1.
+''')
+
+    def test_a_chapter_value_and_a_contract_role(self):
+        self.refused_with_chapter("Set Alice's balance to Flat's fee for $1.\n")
+        self.refused_with_chapter('''To apply an engine (fee engine):
+  In the engine, quote $1 and let got be the result.
+  Set Alice's balance to got * $1.
+Apply Flat.
+''')
+
+    def test_a_provider_that_only_says_an_imagined_value_may_be_used_to_act(self):
+        source = HEAD + SEVEN + '''A clerk must know how to:
+  note an amount (money).
+Ink is a clerk:
+  To note an amount (money):
+    Say ideal.
+Using Ink as the clerk:
+  Note $1.
+Set Alice's balance to $5.
+Say Alice's balance.
+'''
+        self.assertEqual(run(source), ["7", "$5"])
+
+    def test_a_provider_that_writes_what_it_is_given(self):
+        with self.assertRaises(EnglishError):
+            compile_source(HEAD + SEVEN + '''A clerk must know how to:
+  adjust an amount (number).
+Ink is a clerk:
+  To adjust an amount (number):
+    Set Alice's balance to the amount * $1.
+In Ink, adjust ideal.
+''')
+
+
+OPINION = '''EnglishScript 1.41.
+A clerk must know how to:
+  record a note (text).
+  pick a tier (text), giving (text).
+A customer has a tier (text).
+No model's opinion alone may establish customer's tier.
+There is a customer called Alice whose tier is "basic".
+Ask the model "Choose?" and let guess (text) be the reply.
+'''
+STORE = '''Ink is a clerk:
+  To record a note (text):
+    Set Alice's tier to the note.
+  To pick a tier (text), giving (text):
+    Ask the model "Choose?" and let thought (text) be the reply.
+    The answer is thought.
+'''
+APPLY = '''To apply a helper (clerk):
+  In the helper, pick "a" and let got be the result.
+  Set Alice's tier to got.
+'''
+
+
+class Opinions(unittest.TestCase):
+    def refused(self, body):
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(OPINION + body)
+        self.assertIn("opinion", caught.exception.message)
+
+    def test_a_provider_defined_after_the_call_that_reaches_it(self):
+        self.refused(APPLY + STORE + "Apply Ink.\n")
+        self.refused('''To apply a helper (clerk):
+  In the helper, record guess.
+''' + STORE + "Apply Ink.\n")
+        self.refused(APPLY.replace("  Set Alice's tier to got.\n", "  In the helper, record got.\n") + STORE + "Apply Ink.\n")
+
+    def test_every_way_of_reaching_a_provider(self):
+        self.refused(STORE + APPLY + "Apply Ink.\n")
+        self.refused(STORE + '''Using Ink as the clerk:
+  Pick "a" and let got be the result.
+  Set Alice's tier to got.
+''')
+
+    def test_a_provider_supplied_by_a_chapter(self):
+        chapter = '''This chapter shares only pick.
+Ask the model "Choose?" and let thought (text) be the reply.
+To pick a tier (text), giving (text):
+  The answer is thought.
+'''
+        contract = 'A clerk must know how to:\n  pick a tier (text), giving (text).\nPick is a clerk.\n'
+        for use in ('Using Pick as the clerk:\n  Pick "a" and let got be the result.\n  Set Alice\'s tier to got.\n',
+                    APPLY + "Apply Pick.\n"):
+            with tempfile.TemporaryDirectory() as folder:
+                Path(folder, "pick.english").write_text(chapter)
+                main = Path(folder, "main.english")
+                main.write_text('EnglishScript 1.41.\nUse the pick chapter as Pick.\n' + contract
+                                + 'A customer has a tier (text).\nNo model\'s opinion alone may establish customer\'s tier.\n'
+                                + 'There is a customer called Alice whose tier is "basic".\n' + use)
+                with self.assertRaises(EnglishError) as caught:
+                    compile_file(str(main))
+                self.assertIn("opinion", caught.exception.message)
+
+    def test_an_answer_that_is_not_the_opinion_may_be_stored(self):
+        source = OPINION + '''To settle a note (text), giving (text):
+  The answer is "gold".
+To work out the flat (text) of a note (text):
+  The answer is "silver".
+Settle guess and let got be the result.
+Set Alice's tier to got.
+Say Alice's tier.
+Set Alice's tier to the flat of guess.
+Say Alice's tier.
+'''
+        out = []
+        compile_source(source).run(out.append, model=lambda prompt, *rest: "x")
+        self.assertEqual(out, ["gold", "silver"])
 
 
 class Allowed(unittest.TestCase):

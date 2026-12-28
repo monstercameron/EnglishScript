@@ -59,12 +59,14 @@ class Block:
 def _top_lines(inventory, source):
     from .lexer import read_source
     compiler = inventory.compiler
-    yield inventory.name, read_source(source, unit=compiler.main)
+    version = compiler.main.version_line
+    yield inventory.name, read_source(source, unit=compiler.main, problems=[])
     for chapter in sorted(getattr(compiler, "chapters", {}).values(), key=lambda unit: str(unit.file)):
         if chapter.path is None or chapter.path == compiler.main.path:
             continue
         text = Path(chapter.path).read_text(encoding="utf-8")
-        yield chapter.file, read_source(text, unit=chapter)
+        yield chapter.file, read_source(compiler.prepare_source(text, chapter), unit=chapter, problems=[],
+                                        source_map=chapter.source_map, inherited_version=version)
 
 
 def blocks_of(inventory, source):

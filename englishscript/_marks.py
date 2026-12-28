@@ -10,6 +10,7 @@ from .lexer import EnglishError
 class Marks:
     imagined: bool = False
     via: frozenset = frozenset()
+    opinion: frozenset = frozenset()
 
     def __or__(self, other):
         if not other or other is self:
@@ -21,6 +22,10 @@ class Marks:
     def __bool__(self):
         return any(getattr(self, f.name) for f in fields(self))
 
+    @property
+    def may_be_imagined(self):
+        return self.imagined or bool(self.via)
+
 
 CLEAN = Marks()
 IMAGINED = Marks(imagined=True)
@@ -31,10 +36,22 @@ class Summary:
 
     def __init__(self):
         self.marks = CLEAN
+        self.opinion = frozenset()
+        self.stands_for = []
 
 
 def used(summary):
     return Marks(via=frozenset((summary,)))
+
+
+def opinions(marks):
+    """Whose opinions these are: those read directly, and those of the answers that came through them.
+
+    Where a verb, worked-out value or definition came into it, only the integrity check's verdict on its
+    answer counts: a body that reads an opinion, or is handed one, may still answer with something else."""
+    if not marks.via:
+        return sorted(marks.opinion)
+    return sorted(set().union(*(each.opinion for summary in marks.via for each in (summary, *summary.stands_for))))
 
 
 def settled(marks):
@@ -59,7 +76,7 @@ class MarkedValue:
 
     @imagined.setter
     def imagined(self, value):
-        self.marks = self.marks | IMAGINED if value else CLEAN
+        self.marks = self.marks | IMAGINED if value else Marks(opinion=self.marks.opinion)
 
 
 class Frame:
@@ -71,6 +88,8 @@ class Frame:
         self.seen = marks
         self.left = CLEAN
         self.changed = False
+        self.writes = set()
+        self.confirmed = False
 
     def read(self, marks):
         self.marks = self.marks | marks
@@ -81,7 +100,8 @@ class MarkFlow:
     def __init__(self):
         self.frames = []
         self.deferred = []
-        self.releasing = 0
+        self.claims = []
+        self.releasing = []
 
     @property
     def frame(self):
@@ -98,6 +118,10 @@ class MarkFlow:
     def changed(self):
         if self.frames:
             self.frames[-1].changed = True
+
+    def wrote(self, kind, prop):
+        if self.frames:
+            self.frames[-1].writes.add((kind, prop))
 
     def undone(self):
         """What was left early inside a block that only tries things out says nothing about what follows it."""
@@ -116,6 +140,7 @@ class MarkFlow:
             parent.left = parent.left | block.left
             parent.seen = parent.seen | block.seen
             parent.changed = parent.changed or block.changed
+            parent.writes |= block.writes
 
     def close_sentence(self, leaves):
         sentence = self.frames.pop()
@@ -124,6 +149,8 @@ class MarkFlow:
         block = self.frames[-1]
         block.seen = block.seen | sentence.seen
         block.changed = block.changed or sentence.changed
+        if not sentence.confirmed:
+            block.writes |= sentence.writes
         if leaves is not None:
             left = sentence.left | (sentence.pc if leaves else CLEAN)
             block.left = block.left | left
@@ -142,7 +169,7 @@ class MarkFlow:
 
     @contextmanager
     def aside(self):
-        """Read without the sentence depending on it: what "Set" replaces says nothing about what replaces it."""
+        """Read without the sentence depending on it, as for what "Set" replaces, or a provider's own bodies."""
         frame = self.open(CLEAN)
         try:
             yield frame
@@ -150,18 +177,49 @@ class MarkFlow:
             self.frames.pop()
 
     @contextmanager
-    def release(self):
-        """A sentence that hands a value over to reality, such as "Adapt": nothing it reads goes further."""
-        self.releasing += 1
+    def release(self, dimension):
+        """A sentence that hands a value over, such as "Adapt" for imagination: nothing it reads stays imagined."""
+        self.releasing.append(dimension)
         try:
             yield
         finally:
-            self.releasing -= 1
-        self.frame.marks = self.frame.seen = CLEAN
+            self.releasing.pop()
+        frame = self.frame
+        frame.marks = Marks(opinion=frame.marks.opinion)
+        frame.seen = Marks(opinion=frame.seen.opinion)
+
+    def confirm(self):
+        """A named person stands behind this sentence, so an opinion in it releases here: it is not a claim."""
+        if self.frames:
+            self.frames[-1].confirmed = True
+
+    def establishes(self, marks, line):
+        """Remember that this sentence writes properties while it may hold an opinion."""
+        frame = self.frame
+        if frame.writes and not frame.confirmed and (marks.opinion or marks.via):
+            self.claims.append((marks, frozenset(frame.writes), line))
+
+    def check_claims(self, rules, is_subkind, lint=None):
+        """The sink for opinions, after the integrity check: a protected property, written from any opinion."""
+        for marks, writes, line in self.claims:
+            for kind, prop in sorted(writes):
+                rule = next((rule for (of, name), rule in rules.items() if name == prop and is_subkind(kind, of)), None)
+                sources = rule and opinions(marks)
+                if not sources:
+                    continue
+                error = EnglishError(
+                    f'This sentence establishes {rule[0]}\'s {prop} with {sources[0]} (an opinion), and '
+                    f'"{rule[3]}" forbids establishing it from a model\'s or judge\'s opinion alone.',
+                    line, line.indent, max(1, len(line.text.strip())), teach="evidence",
+                )
+                if lint is None:
+                    raise error
+                if not any(problem.line == line.number for problem in lint.problems):
+                    lint.add(error, "error")
 
     def reaches_real_state(self, marks, line):
-        """Refuse marked information at a sentence that changes real state, now or once every body is compiled."""
-        if not marks:
+        """Refuse imagined information at a sentence that changes real state, now or once every body is compiled."""
+        if not marks.may_be_imagined:
             return
         error = EnglishError(
             "This sentence changes real state because of an imagined value. Adapt it to reality first.",

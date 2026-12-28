@@ -503,6 +503,8 @@ def main(argv=None):
                 comparison_args = dict(
                     old_folder=os.path.dirname(old_path) or ".",
                     new_folder=os.path.dirname(new_path) or ".",
+                    old_name=os.path.basename(old_path),
+                    new_name=os.path.basename(new_path),
                     samples=args.samples,
                     seed=_integer_seed(args.seed, parser) if args.seed is not None else 0,
                 )
@@ -532,8 +534,7 @@ def main(argv=None):
             _print_diff_report(report)
         if args.baseline_pin is not None:
             return 0 if report["status"] == "no_behavior_change_found" else 1
-        from ._regression import comparison_changed
-        return int(comparison_changed(report))
+        return int(report["verdict"] != "equivalent")
 
     if args.questions or args.why is not None or args.what_if_removed is not None or args.eval or args.challenge or args.concept_package:
         if not args.file:
@@ -1063,7 +1064,8 @@ def check_change_files(old_path, new_path, change_path, pin, *, as_json=False, s
             return 1
     try:
         report = assess(sources["old"], sources["new"], sources["change"], pin, samples=samples, seed=seed,
-                        old_folder=os.path.dirname(old_path) or ".", new_folder=os.path.dirname(new_path) or ".")
+                        old_folder=os.path.dirname(old_path) or ".", new_folder=os.path.dirname(new_path) or ".",
+                        old_name=os.path.basename(old_path), new_name=os.path.basename(new_path))
     except EnglishError as error:
         path = paths[getattr(error, "origin", "new")]
         if as_json:
@@ -1153,15 +1155,43 @@ def _diff_case(case):
     return f"{'when ' + given if given else 'always'}: {case['old_value']} → {case['new_value']}"
 
 
+_DIFF_CONCLUSIONS = {
+    "equivalent": "equivalent. Every sentence is the same, or was proved to give the same results.",
+    "changed": "changed.",
+    "not_settled": "not settled. No changed result was found, but the sentences below differ or were not compared.",
+}
+
+
+def _print_sentence_change(item):
+    where = item["file"] or "the main file"
+    if item["sort"] == "project file":
+        print(f"The project file {where} differs. What that changes was not compared.")
+        return
+    said = "a sentence" if item["sort"] == "sentence" else f'the {item["sort"]}' if item["sort"] == "opening" else (
+        f'{"an" if item["sort"][0] in "aeiou" else "a"} {item["sort"]}')
+    said += f' of {item["of"]}' if item.get("of") else ""
+    if item["sort"] == "order":
+        print(f'Different order in {where}: line {item["old_line"]} was "{item["old"]}", '
+              f'and line {item["new_line"]} says "{item["new"]}" there now.')
+        return
+    line = item["old_line"] or item["new_line"]
+    what = "Reworded" if item["old"] and item["new"] else "Removed" if item["old"] else "Added"
+    print(f"{what}: {said}, line {line} of {where}. What that changes was not compared.")
+    for mark, text in (("-", item["old"]), ("+", item["new"])):
+        for each in (text or "").splitlines():
+            print(f"  {mark} {each}")
+
+
 def _print_diff_report(report):
     print("Semantic comparison")
     print(f"Old syntax hash: {report.get('old_ast_sha256', 'unavailable')}")
     print(f"New syntax hash: {report.get('new_ast_sha256', 'unavailable')}")
     print(f"Identical syntax: {'yes' if report.get('identical_ast') else 'no'}")
+    print("Conclusion: " + _DIFF_CONCLUSIONS[report["verdict"]])
     for item in report.get("compared", []):
         status = item.get("status", "unknown")
         method = item.get("method", "unknown")
-        name = item.get("name", "unnamed behavior")
+        name = item.get("shown") or item.get("name", "unnamed behavior")
         if status == "changed" and method == "symbolic":
             only = {"higher": ", and is never lower", "lower": ", and is never higher"}.get(item.get("direction"), "")
             print(f"Changed: {name}{only}. Exact examples:")
@@ -1173,7 +1203,8 @@ def _print_diff_report(report):
         elif status == "equivalent" and method == "symbolic":
             print(f"Equivalent under the checked symbolic conditions: {name}")
         elif status == "no_difference_found":
-            print(f"No difference found in sampled runs for {name}; this is not an exact guarantee.")
+            print(f"No difference found in sampled runs for {name}; this is not an exact guarantee."
+                  + (f" {item['note']}" if item.get("stopped_runs") else ""))
         else:
             print(f"{status.replace('_', ' ').capitalize()} for {name}: {item.get('note') or item.get('message', method)}")
     for item in report.get("signature_changes", []):
@@ -1195,6 +1226,10 @@ def _print_diff_report(report):
             print("  " + promise["message"])
     for claim in report.get("unstated_promises", []):
         print(f"Promise no longer written, but it still holds: {claim}")
+    for item in report["moved"]:
+        print(f'Moved: {item["name"]}, from {item["old_file"] or "the main file"} to {item["new_file"] or "the main file"}.')
+    for item in report["sentence_changes"]:
+        _print_sentence_change(item)
     print(f"Samples: {report.get('samples', 0)}; seed: {report.get('seed', 0)}")
 
 
@@ -1605,5 +1640,9 @@ def _style_report_items(source, style):
     return found
 
 
+def command():
+    return main()
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(command())

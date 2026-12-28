@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
-import hashlib
 from pathlib import Path
 import re
 
@@ -483,11 +482,10 @@ def proof_results(source: str, *, folder=None, name=None, read=None, lines=()):
 
 
 def compare_pinned_baseline(old_source, new_source, baseline_pin, *, old_folder=None,
-                            new_folder=None, samples=500, seed=0):
+                            new_folder=None, old_name=None, new_name=None, samples=500, seed=0):
     """Verify the prior AST pin before reporting a behavioral comparison."""
     from ._chapter_pin import parse_pin
-    from .describe import _serialize_lines, compute_ast_sha256, semantic_diff
-    from .lexer import read_source
+    from .describe import compute_ast_sha256, semantic_diff
 
     if isinstance(samples, bool) or not isinstance(samples, int) or samples < 1:
         raise EnglishError('A pinned behavior comparison needs at least one empirical sample.',
@@ -497,7 +495,7 @@ def compare_pinned_baseline(old_source, new_source, baseline_pin, *, old_folder=
     if pin is None:
         raise EnglishError('A baseline pin is "sha256:" followed by exactly 64 hexadecimal digits.',
                            stage="compile", teach="promise_unknown")
-    _, _, old_compiler = prove_source(old_source, folder=old_folder)
+    _, _, old_compiler = prove_source(old_source, folder=old_folder, name=old_name)
     old_hash = compute_ast_sha256(old_source, folder=old_folder, program=old_compiler)
     if old_hash != pin.removeprefix("sha256:"):
         raise EnglishError(
@@ -506,10 +504,8 @@ def compare_pinned_baseline(old_source, new_source, baseline_pin, *, old_folder=
         )
 
     diff = semantic_diff(old_source, new_source, old_folder=old_folder,
-                         new_folder=new_folder, samples=samples, seed=seed)
-    _, _, new_compiler = prove_source(new_source, folder=new_folder)
-    old_coverage = _uncompared_program_hash(old_compiler, _serialize_lines, read_source)
-    new_coverage = _uncompared_program_hash(new_compiler, _serialize_lines, read_source)
+                         new_folder=new_folder, old_name=old_name, new_name=new_name, samples=samples, seed=seed)
+    others_unchanged = not diff["sentence_changes"] and not diff["moved"]
     compared = diff["compared"]
     changed = comparison_changed(diff)
     empirical_equalities = any(item.get("method") == "empirical"
@@ -518,7 +514,7 @@ def compare_pinned_baseline(old_source, new_source, baseline_pin, *, old_folder=
     unresolved = (not compared or empirical_equalities
                   or any(item.get("status") not in ("equivalent", "no_difference_found")
                          for item in compared)
-                  or old_coverage != new_coverage)
+                  or not others_unchanged)
     if changed:
         status = "behavior_changed"
     elif unresolved:
@@ -530,7 +526,7 @@ def compare_pinned_baseline(old_source, new_source, baseline_pin, *, old_folder=
         "baseline_pin": pin,
         "baseline_ast_sha256": "sha256:" + old_hash,
         "baseline_verified": True,
-        "uncompared_source_unchanged": old_coverage == new_coverage,
+        "uncompared_source_unchanged": others_unchanged,
         "behavior": diff,
         "note": {
             "behavior_changed": "The pinned baseline is intact; the comparison found a behavior or interface change.",
@@ -546,47 +542,3 @@ def comparison_changed(diff):
                     or diff.get("added_verbs") or diff.get("removed_verbs")
                     or diff.get("signature_changes") or diff.get("broken_promises")
                     or diff.get("unstated_promises") or diff.get("description_changes")))
-
-
-def _uncompared_program_hash(compiler, serialize_lines, read_source):
-    roots = {}
-    for _, workout in compiler.workouts.every():
-        if workout.unit is not None and not getattr(workout.line, "library", None):
-            roots.setdefault(id(workout.unit), set()).add(workout.line.number)
-    for _, proc in compiler.procs.every():
-        for shape in proc.shapes:
-            if shape.unit is not None and not getattr(shape.line, "library", None):
-                roots.setdefault(id(shape.unit), set()).add(shape.line.number)
-
-    units = []
-    seen = set()
-    candidates = [getattr(compiler, "main", None), *getattr(compiler, "chapters", {}).values(),
-                  *getattr(compiler, "constitutions", ())]
-    for unit in candidates:
-        if unit is None or id(unit) in seen:
-            continue
-        seen.add(id(unit))
-        source = getattr(unit, "source", None)
-        if source is None:
-            continue
-        label = "<main>" if unit is compiler.main else (getattr(unit, "file", None)
-                                                        or getattr(unit, "name", None) or "<chapter>")
-        removed = roots.get(id(unit), set())
-
-        def keep(lines):
-            kept = []
-            for line in lines:
-                if line.number in removed:
-                    continue
-                if line.children:
-                    from copy import copy
-                    line = copy(line)
-                    line.children = keep(line.children)
-                kept.append(line)
-            return kept
-
-        chunks = [f"FILE:{label}"]
-        serialize_lines(keep(read_source(source)), chunks)
-        units.append((label, "\n".join(chunks)))
-    payload = "\n".join(text for _, text in sorted(units)).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()

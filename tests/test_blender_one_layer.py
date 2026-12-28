@@ -83,6 +83,31 @@ class OneLayerTests(unittest.TestCase):
                      "  Change only the b's count.\n  Add 1 to the b's total.\nBump thing.\n",
                      "promises to change only")
 
+    def test_tallies_need_no_header_and_add_to_a_count(self):
+        self.both("A mood is one of glad or sad.\nLet t be an empty tally of moods.\n"
+                  "Add 2 to the count of glads in t.\nSay the count of glads in t + 1.\n"
+                  "Say the count of sads in t.\n", ["3", "0"])
+        self.refused("A mood is one of glad or sad.\nLet t be an empty tally of moods.\n"
+                     "Subtract 1 from the count of sads in t.\n", "Tally underflow: cannot subtract 1 from sads.")
+
+    def test_example_bodies_read_the_same_forms(self):
+        source = ('Use structured English.\nA mood is one of glad or sad.\nA person has a label (text).\n'
+                  'There is a person called Ann whose label is "A".\n'
+                  'Example "counting":\n  Let t be an empty tally of moods.\n  Set the count of glads in t to 2.\n'
+                  '  Add 1 to the count of glads in t.\n  Let pool be a list of Ann.\n'
+                  '  Say the label of (the only one of the pool, if any) or else "none".\n'
+                  '  Expect the count of glads in t to be 3.\nSay "done".\n')
+        output = []
+        report = compile_source(source).run(output.append, testing=True)
+        self.assertEqual(output[-1], "done")
+
+    def test_two_readings_of_a_count_are_refused_with_both_named(self):
+        score = ("A score has a count (number).\nLet stock be a new score whose count is 9.\n"
+                 "Let held be an empty map from score to number.\nLet other be an empty map from number to number.\n")
+        self.refused(score + "Say the entry for the count of stock in held or else 5.\n",
+                     'has two readings: your own "count"')
+        self.both(score + "Say the entry for the count of stock in other or else 5.\n", ["5"])
+
     def test_forms_run_without_the_header(self):
         self.both("Let n be 1.\nExpect n to be 1.\nSay n.\n", ["1"])
         self.both("A die roll is a whole number from 1 through 6.\nLet d (die roll) be 3.\nSay d.\n", ["3"])

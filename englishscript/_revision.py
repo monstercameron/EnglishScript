@@ -1276,7 +1276,7 @@ def _dispatch_slot(world, slot, slot_id: str, arguments, *, nested: bool, strand
         if use_trial:
             if strand is not None:
                 strand.revision_pins[slot_id] = trial.trial_rev
-            restore_base, _ = world._snapshot(world.globals)
+            restore_base = world.imagined(world.globals)
             base_ok = True
             base_result = None
             base_sig = None

@@ -1118,7 +1118,7 @@ def stmt_adapt(c, s):
     """"Adapt" is the one way an imagined value crosses into reality."""
     if c.under_imagined:
         s.fail("Cannot adapt an imagined value under an imagined condition.", s.toks[0], teach="evidence")
-    with c.flow.release():
+    with c.flow.release("imagined"):
         return _adapt(c, s)
 
 
