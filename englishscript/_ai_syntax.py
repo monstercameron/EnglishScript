@@ -4,7 +4,7 @@ import json
 from fractions import Fraction
 
 from .lexer import EnglishError
-from .runtime import Env, ProviderValue, Thing, alive, fmt
+from .runtime import Env, ProviderValue, Thing, alive, as_recorded, fmt
 
 
 EXTERNAL_LIBRARIES = frozenset({"system", "web", "page", "vulkan", "sandbox", "random"})
@@ -90,7 +90,7 @@ def _format_clean_tool_val(compiler, val, ptype):
             fname: _format_clean_tool_val(compiler, val.fields.get(fname), ftype)
             for fname, ftype in K.fields.items()
         }
-    return fmt(val, compiler.runtime_type(ptype))
+    return as_recorded(val, compiler.runtime_type(ptype))
 
 
 def _extract_tool_call(reply):

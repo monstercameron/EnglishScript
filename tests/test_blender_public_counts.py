@@ -173,6 +173,19 @@ class WhatAPrivateCheckPickedIsNotReadBack(unittest.TestCase):
             'Let held be an empty list of cards.\n' + HEAVY + "Add high to held.\nSet D's deck to held.\n",
         ))
 
+    def test_a_global_first_private_only_by_its_type_and_later_by_a_check(self):
+        start = ('A desk has a deck (list of cards).\nThere is a desk called D whose deck is an empty list of cards.\n'
+                 'Let held be a list of low.\nLet spare be an empty list of cards.\nLet made be an empty list of cards.\n'
+                 + HEAVY + 'Add high to made.\n')
+        stash = 'To stash a group (list of cards):\n  Set spare to the group.\n'
+        place = "To place:\n  Set D's deck to spare.\n"
+        given = ('To work out the pick (list of cards):\n  The answer is spare.\n'
+                 "To place:\n  Set D's deck to the pick.\n")
+        self.refused(start + body + 'Place.\n' for body in (
+            stash + place + 'Stash held.\nStash made.\n', stash + 'Stash held.\nStash made.\n' + place,
+            stash + given + 'Stash held.\nStash made.\n'))
+        compile_source(PETS + start + stash + place + 'Stash held.\nPlace.\n', prove=False)
+
     def test_a_record_that_no_private_check_picked_still_goes_in(self):
         for body in (PLACE + 'Place high.\n', 'Let held be low.\nTo place:\n  Set D\'s top to held.\nPlace.\n',
                      PLACE + 'To relay a selection (card):\n  Place the selection.\nRelay high.\n'):

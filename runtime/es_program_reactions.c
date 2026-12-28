@@ -96,6 +96,7 @@ static size_t chain_count, chain_capacity;
 
 static esv *keep_changes;
 static size_t keep_change_count, keep_change_capacity;
+static bool keep_moved;
 
 static es_noted *noted_stack;
 static size_t noted_count, noted_capacity;
@@ -210,6 +211,31 @@ static _Noreturn void fail_unique_existing(const es_unique_rule *rule, esv other
     es_fail(es_join(parts, 9), es_nothing(), ES_T_RULE, true);
 }
 
+bool es_unique_clash(esv *message) {
+    for (size_t u = 0; u < unique_count; u++) {
+        const es_unique_rule *rule = &unique_rules[u];
+        const es_group *group = &es_groups[rule->kind];
+        for (size_t i = 0; i < group->count; i++) {
+            esv one = group->items[i];
+            if (es_thing_of(one)->removed) continue;
+            esv val = *es_field(one, rule->field);
+            if (val.tag == ES_NOTHING) continue;
+            for (size_t j = 0; j < i; j++) {
+                esv other = group->items[j];
+                if (es_thing_of(other)->removed || !es_equal(*es_field(other, rule->field), val)) continue;
+                esv parts[] = {
+                    es_words("This breaks \""), es_words(rule->text), es_words("\": "),
+                    es_thing_of(other)->name, es_words(" and "), es_thing_of(one)->name, es_words(" both have "),
+                    es_words(es_field_names[rule->field]), es_words(" "), es_show(val, rule->type), es_words("."),
+                };
+                *message = es_join(parts, 11);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 static void check_unique_create(esv thing) {
     uint32_t kind = thing.u.object->kind;
     for (size_t u = 0; u < unique_count; u++) {
@@ -243,10 +269,15 @@ static void check_unique_change(esv thing, int field, esv value) {
     }
 }
 
+static void settle_step(void);
+static void keep_up(void);
+
 void es_reactions_init(void) {
     es_hook_try = save_rx;
     es_hook_tried = tried_rx;
     es_hook_failed = restore_rx;
+    es_hook_settle = settle_step;
+    es_hook_keep = keep_up;
 }
 
 void es_add_unique_rule(int kind, int field, const char *text, char type) {
@@ -559,6 +590,7 @@ static void run_keepers(void) {
             if (note) es_react(note, k.keep_line);
         }
         if (!keep_change_count) return;
+        keep_moved = true;
     }
     esv names = join_unique_names();
     esv msg_parts[] = {
@@ -578,13 +610,33 @@ void es_settle(int turn_line) {
     es_changed = false;
     settling = true;
     es_frame frame;
-    es_enter(&frame, NULL, 0, turn_line, false);
-    es_line = turn_line;
+    if (turn_line >= 0) {
+        es_enter(&frame, NULL, 0, turn_line, false);
+        es_line = turn_line;
+    }
     if (keeper_count) run_keepers();
+    es_changed = false;
     for (size_t i = 0; i < settler_count; i++) {
         settlers[i].run(settlers[i].heading_line);
     }
-    es_leave(&frame);
+    if (es_changed && keeper_count) run_keepers();
+    if (turn_line >= 0) es_leave(&frame);
     settling = false;
     es_changed = false;
+}
+
+static void settle_step(void) {
+    size_t base = es_pool_count;
+    es_settle(-1);
+    es_tidy(base);
+}
+
+static void keep_up(void) {
+    if (!keeper_count || settling) return;
+    size_t base = es_pool_count;
+    bool changed = es_changed;
+    keep_moved = false;
+    run_keepers();
+    es_changed = changed || keep_moved;
+    es_tidy(base);
 }

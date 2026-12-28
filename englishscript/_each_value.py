@@ -121,7 +121,7 @@ def _gatherer(form, type_):
 
 
 def primary(compiler, s):
-    from .compiler import Env, Expr
+    from .compiler import THE_ITEM, Env, Expr, facts_about
     from ._multiplicity import proves_nonempty
     from .prover import SEachValue, SFilter, SVar
 
@@ -147,6 +147,7 @@ def primary(compiler, s):
     saved = compiler.scope, compiler.present, compiler.asking
     compiler.scope, compiler.asking = scope, False
     try:
+        compiler.present = compiler.present | facts_about(source.shown, THE_ITEM, ("var", binding.slot))
         condition = compiler.condition(s) if s.eat_word("where") else None
         end = s.i
         if condition is not None:

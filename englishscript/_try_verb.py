@@ -15,7 +15,7 @@ import tempfile
 
 from . import _cases, _examples
 from .lexer import EnglishError, read_source
-from .runtime import Env, GoneName, NumberTooLong, _MISSING_JSON, _from_json_typed, _norm_field_key, fmt, read_reply
+from .runtime import Env, GoneName, NumberTooLong, _MISSING_JSON, _from_json_typed, _norm_field_key, as_recorded, fmt, read_reply
 
 VERSION = 1
 FORMAT = "englishscript tried verb"
@@ -223,7 +223,7 @@ def raw_value(raw, plain):
 
 def _value(c, value, type_):
     kept = value if value is None or isinstance(value, (str, bool)) else str(value)
-    return {"type": c.type_text(type_), "value": kept, "shown": "nothing" if value is None else fmt(value, type_)}
+    return {"type": c.type_text(type_), "value": kept, "shown": "nothing" if value is None else as_recorded(value, type_)}
 
 
 def _try(program, item, inputs):

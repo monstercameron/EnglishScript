@@ -27,6 +27,12 @@ ALL_SAID = ("everything said",)
 SPENDING = ("spending",)
 OUTSIDE = ("outside",)
 ASKS = frozenset(("SAsk", "SJudge", "SExtract"))
+UNFOLLOWED = {
+    "SUndoStep": "an Undo, whose changes are not recorded",
+    "SRevisionAction": "a change of revision, whose effect is not recorded",
+    "SSnapshotRestore": "a restored snapshot, whose changes are not recorded",
+    "SPatchApply": "an applied patch, whose changes are not recorded",
+}
 
 RECORDED = frozenset("""
     SVar SConst SField SMaybeField SCmp SAssign SAugAssign SIf SFail SBin SBool SReturn SNot SCall SWorkout
@@ -184,6 +190,8 @@ class Records:
         self.touching = []
         self.removals = 0
         self.setting_off = {}
+        self.assumptions = []
+        self.assuming = []
         self.set_off_later = set()
 
     def edge(self, target, source, line, read_line=None):
@@ -335,6 +343,38 @@ class Records:
                 if summary in self.set_off_later and self.may_start(place, summary):
                     self.edge(found, ("fails", summary), line)
 
+    def assumes(self, read, line):
+        """An assumption is checked where it stands, and after every change that comes later."""
+        place = ("assumption", len(self.assumptions))
+        self.assumptions.append(place)
+        self.rests_on(place, read.marks.deps, line)
+
+    def may_break_an_assumption(self, c, frame, line, owner, fails):
+        """A change to what an assumption reads doesn't go through where the assumption no longer holds."""
+        changed = [place for place in frame.writes if place[0] in STATE]
+        if not changed:
+            return
+        before = None if self.any_time(c) or c.loops else len(self.assumptions)
+        token = ("keeps assumptions", owner, self.key(line))
+        self.assuming.append((token, changed, frame.marks.deps, before, line))
+        frame.left |= depends_on(token)
+        if fails is not None:
+            self.edge(fails, token, line)
+
+    def join_assumptions(self):
+        for token, changed, sources, before, line in self.assuming:
+            for assumption in self.assumptions[:before]:
+                if any(self.may_change(place, assumption) for place in changed):
+                    self.rests_on(token, (*sources, assumption), line)
+
+    def may_change(self, place, root):
+        """Can a change to `place` change what `root` is read from?"""
+        watched = self.watched(root)
+        if place[0] != "things":
+            return self.feeds(self.recomputed((place[:3],)), watched)
+        kinds = [each[1] for each in watched if each[0] != "var" and each != OUTSIDE]
+        return any(kind in self.wider(place[1]) or place[1] in self.wider(kind) for kind in kinds)
+
     def may_start(self, place, reaction):
         if place == ANYWHERE:
             return True
@@ -373,7 +413,7 @@ class Records:
             place = waiting.pop()
             if place in seen:
                 continue
-            if place[0] not in ("fails", "ends", "stops", "strands", "used", "sets off"):
+            if place[0] not in ("fails", "ends", "stops", "strands", "used", "sets off", "keeps assumptions"):
                 return True
             seen.add(place)
             waiting.extend(self.edges.get(place, ()))
@@ -434,7 +474,8 @@ class Records:
                 doing = "a sentence this check does not record"
         elif name not in RECORDED:
             reason = getattr(node, "reason", None)
-            doing = reason if isinstance(reason, str) else f"{name[1:].lower()}, which is not recorded"
+            doing = reason if isinstance(reason, str) else \
+                UNFOLLOWED.get(name) or f"{name[1:].lower()}, which is not recorded"
         elif name == "SAdj":
             K = c.kinds.get(node.kind)
             adjective = K.adjectives.get(node.adj) if K is not None else None
@@ -594,6 +635,8 @@ class Records:
                 self.edge(fails, token, line)
         if frame.touched and not frame.caught:
             self.touch(c, frame, line, getattr(owner, "summary", None), fails)
+        if not frame.caught:
+            self.may_break_an_assumption(c, frame, line, getattr(owner, "summary", None), fails)
         if c.reactive and not frame.caught:
             self.may_set_off(c, frame, line, getattr(owner, "summary", None), fails, bool(doing))
         if doing or not frame.caught and (stops or writes):
@@ -695,6 +738,7 @@ class Records:
         self.join_detached()
         self.join_removed()
         self.join_reactions()
+        self.join_assumptions()
         self.rests_on(ALL_SAID, [place for place in self.edges if place[0] == "said"], None)
         _undecided.join(c)
         self.settle_leaning()
@@ -895,6 +939,8 @@ class Records:
             return f"whether a sentence uses a removed {place[2]}"
         if sort == "sets off":
             return "whether a reaction to a change goes through"
+        if sort in ("assumption", "keeps assumptions"):
+            return "whether an assumption still holds"
         if sort == "spending":
             return "how much of an allowance is left"
         if sort == "outside":

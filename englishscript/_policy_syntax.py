@@ -1367,8 +1367,10 @@ def define_assumption(c, s):
     cstart = s.peek().col
     from .compiler import Effects
     cond_effects = Effects(c.scope)
-    with c.recording(cond_effects):
+    with c.recording(cond_effects), c.flow.value() as read:
         cond = c.condition(s)
+    c.dependencies.assumes(read, s.line)
+    c.flow.may_fail()
     ctext = s.line.text[cstart:s.prev_end(cstart)].strip()
     c.end(s)
     _attach_condition_dependencies(

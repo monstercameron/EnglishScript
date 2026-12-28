@@ -192,8 +192,8 @@ RULES = {
     # Kinds of value
     "arith": ("kinds", "Arithmetic needs values that go together: money with money, and plain numbers with plain "
                        "numbers or money.", "5.3"),
-    "compare_kinds": ("kinds", "Only values of the same kind can be compared, and only numbers, money and "
-                               "percentages can be more or less than each other.", "6"),
+    "compare_kinds": ("kinds", "Only values of the same kind can be compared, and only numbers, money, "
+                               "percentages, times, dates and measures can be more or less than each other.", "6"),
     "fit": ("kinds", "A property, variable, role or answer holds only the kind of value it was described with.", "2"),
     "text_only": ("kinds", "Text is worked on only as text: a number or money is not text.", "5.6"),
     "list": ("kinds", "A list holds values of one kind, numbered from 1. It is written out only as the whole value "

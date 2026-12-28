@@ -45,6 +45,7 @@ from types import SimpleNamespace
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 
+from . import _held_edits
 from . import _sets_off
 from . import libraries
 from ._articles import article_for
@@ -351,6 +352,17 @@ DATE_WRITTENS = (re.compile(r"(?P<year>\d{4})-(?P<month>\d\d)-(?P<day>\d\d)\b"),
                  re.compile(rf"(?P<month>{MONTH_PATTERN}) (?P<day>\d{{1,2}})(?:st|nd|rd|th)?,? (?P<year>\d{{4}})\b"))
 WHENEVER_LINE = re.compile(r"^[ ]*whenever\b", re.I | re.M)  # a "Whenever" in a library's SOURCE
 NONE = frozenset()
+THE_ITEM = ("var", "\0item")
+
+
+def facts_about(facts, old, new):
+    """The facts that are about `old`, a thing in a group, said of `new` instead."""
+    def moved(key):
+        if key == old:
+            return new
+        return tuple(moved(part) for part in key) if isinstance(key, tuple) else key
+    return frozenset(said for fact in facts if (said := moved(fact)) != fact)
+
 COMPARATORS = ((("less", "than"), "<"), (("more", "than"), ">"), (("greater", "than"), ">"),
                (("at", "least"), ">="), (("at", "most"), "<="))
 OPPOSITE = {"<": ">=", ">": "<=", ">=": "<", "<=": ">"}
@@ -2246,6 +2258,7 @@ class Coll:
     group: object = None
     items: object = None
     chosen: tuple = ()  # what is asked of each thing: (slot, condition) pairs
+    shown: frozenset = frozenset()
 
 
 class Binding(_marks.MarkedValue):
@@ -2438,7 +2451,7 @@ class Expr(_marks.MarkedValue):
                  "imagined_before_block", "verb_targets", "verb_opaque", "verb_binding", "whole_kind",
                  "integrity", "integrity_from", "field_deps", "user_confirmed", "nonempty", "selected",
                  "reason_expr", "provenance_origins", "marks", "method_origin", "method_origin_slot", "origin_parts", "counts",
-                 "one_at_a_time", "length_sym", "of_a_group", "chosen", "gap", "row", "there")
+                 "one_at_a_time", "length_sym", "of_a_group", "chosen", "shown", "gap", "row", "there")
 
     def __init__(self, type_, fn, literal=False):
         self.type = type_
@@ -2475,6 +2488,7 @@ class Expr(_marks.MarkedValue):
         self.one_at_a_time = None
         self.of_a_group = False
         self.chosen = None
+        self.shown = NONE
         self.length_sym = None
         self.integrity = "verified"
         self.integrity_from = None
@@ -2778,6 +2792,7 @@ class Compiler:
         self.perf_loops = []
         self.recorders = []  # the Effects being noted, innermost last
         self.adding = False  # is the assignment being compiled an Add or a Subtract of a number?
+        self.editing = None  # "edit" or "take" while it changes part of a list, set or map
         self.own_things = set()  # the slots of the things of "For each ... at the same time" loops
         self.asks = False  # does the program ask a person or a model anywhere?
         # For the linter (englishscript/linter.py). Without it, a refused sentence is raised.
@@ -2884,6 +2899,7 @@ class Compiler:
         self.bracket_depth = 0
         self.in_cond = 0
         self.currencies = Currencies(BUILTIN_CURRENCIES)
+        self.one_line_blocks = {}
         self.amounts = {}
         self.writer_guard = WriterGuard()
         self.currency_symbols = {"$": "money", "€": "EUR", "£": "GBP", "¥": "JPY"}
@@ -5449,7 +5465,7 @@ class Compiler:
             expr.selected = True
         K = self.kinds[kind]
         locations_syntax.propagate_never_leave_locks(self, expr, (owner,))
-        nl_place = locations_syntax.never_leave_place(self, kind)
+        nl_place = locations_syntax.never_leave_place(self, kind, locations_syntax.is_one_named_thing(owner))
         if nl_place is not None:
             expr.protected = True
             expr.protected_from = f"{K.word}'s {name} (may never leave the {nl_place})"
@@ -6542,7 +6558,7 @@ class Compiler:
             getter = lambda env, thing, prop=prop_used: prop.fn(env.world, alive(thing))
         if prop_used is not None and prop_used.effects is not None:
             self.record_callable_ref(prop_used.effects)
-        if self.base_prim(base(ftype)) not in ("number", "money", "percent", "time", "date", "text") and not self.is_currency(ftype):
+        if not self.can_be_ordered(base(ftype)):
             s.fail(f'"{fname}" is {self.describe(ftype)}, which cannot be ordered.', teach="compare_kinds")
         is_text = self.base_prim(base(ftype)) == "text"
         return fname, ftype, getter, is_text, prop_used
@@ -6599,11 +6615,15 @@ class Compiler:
             if (fname in K.fields or fname == "name") and not K.is_record and not is_verified_type(ftype):
                 out.field_deps = out.field_deps | frozenset(((K.name, fname),))
 
+    def can_be_ordered(self, type_):
+        plain = self.base_prim(type_)
+        return (plain in ("number", "money", "percent", "time", "date", "text") or plain in self.currencies
+                or self.is_measure_type(plain))
+
     def need_orderable(self, s, expr, item):
-        plain = self.base_prim(item)
-        if plain not in ("number", "money", "percent", "time", "date", "text") and plain not in self.currencies:
-            s.fail_span("Only lists or sets of numbers, money, percentages, times, dates or text can be put in order "
-                        "without a property.", expr.span, teach="list")
+        if not self.can_be_ordered(item):
+            s.fail_span("Only lists or sets of numbers, money, percentages, times, dates, measures or text can be put "
+                        "in order without a property.", expr.span, teach="list")
 
     def list_ordered(self, s, expr):
         from . import _ordering
@@ -6628,7 +6648,7 @@ class Compiler:
             self.propagate_privacy(out, expr)
             self.trace_order_keys(out, K, keys)
             out.sym = _ordering.symbolic(expr.sym, out_type, _ordering.symbolic_keys(self, item, keys))
-            out.chosen = expr.chosen
+            out.chosen, out.shown = expr.chosen, expr.shown
             return out
         self.need_orderable(s, expr, item)
         sort_key = str.casefold if self.base_prim(item) == "text" else None
@@ -9182,7 +9202,7 @@ class Compiler:
         cf = coll.fn
         expr = Expr(LIST + coll.kind, lambda env: tuple(cf(env)))
         self.propagate_privacy(expr, coll)
-        expr.chosen = coll.chosen
+        expr.chosen, expr.shown = coll.chosen, coll.shown
         return expr
 
     def adjectives_ahead(self, s):
@@ -10326,6 +10346,7 @@ class Compiler:
             return None
         out = Expr(opt(kind), fn)
         self.flow.read(dependencies.group_read(self, kind))
+        locations_syntax.note_kind_use(self, kind, s.line)
         self.propagate_privacy(out, name)
         out.field_deps |= {(kind, "name")}
         return self.described(out, "find by name", kind, name.sym)
@@ -10617,11 +10638,13 @@ class Compiler:
         filter_syms = []
         indexed = None
         indexed_sym = None
+        shown = NONE
         while s.at_word("whose") and (not filters or self.in_thing_whose == 0):
             s.next()
             hidden = f"\0each{self.uid()}"
             each = Expr(kind, lambda env, hidden=hidden: env.get(hidden))
             each.there = True
+            each.key = ("var", hidden)
             each.span = (s.peek().col, s.peek().col)
             each.text = f"the {K.word}"
             each.sym = SVar(hidden, f"the {K.word}", kind)
@@ -10649,6 +10672,7 @@ class Compiler:
                     indexed_sym = (name, cond.equal[1].sym)
             filters.append((hidden, cond.fn))
             filter_syms.append((hidden, cond.sym))
+            shown = shown | facts_about(cond.nt, each.key, THE_ITEM)
             if value_start is not None:
                 self.whose_then_sum(s, value_start, after_member)
             if self.in_thing_whose == 0:
@@ -10705,6 +10729,7 @@ class Compiler:
                    "link": None if link is None else (link, owner.sym)},
             chosen=(*((f"\0each_{t.low}", SAdj(SVar(f"\0each_{t.low}", f"the {K.word}", kind), t.low, kind))
                       for t in adjectives), *filter_syms),
+            shown=shown,
         )
         meta = self.last_coll_meta
         kept = self.where_on_group(s, coll, start, trailing, value_start, one=not plural, named=named)
@@ -11205,6 +11230,10 @@ class Compiler:
                     q_gdeps = q_gdeps | adj.global_deps
                 if adj.call_deps:
                     q_cdeps = q_cdeps | adj.call_deps
+            locations_syntax.note_kind_use(self, kind, s.line)
+            nl_place = locations_syntax.never_leave_place(self, kind)
+            if nl_place is not None and not q_prot:
+                q_prot, q_pfrom = True, f"{K.plural} (may never leave the {nl_place})"
             slot = f"\0q{self.uid()}"
             each = Expr(kind, lambda env, sl=slot: env.get(sl))
             each.span = (s.toks[mark[0]].col, s.prev_end(s.toks[mark[0]].col))
@@ -13467,8 +13496,8 @@ class Compiler:
                 s.fail_span(f"I can't compare {self.describe(lt)} with {self.describe(rt)}: "
                             f"{left.text} is {self.describe(lt)}, and {right.text} is {self.describe(rt)}.",
                             span, hint=hint, teach="compare_kinds")
-            s.fail_span("Only numbers, money, percentages, times and dates can be more or less than each other.", span,
-                        teach="compare_kinds")
+            s.fail_span("Only numbers, money, percentages, times, dates and measures can be more or less than each "
+                        "other.", span, teach="compare_kinds")
         lf, rf = left.fn, right.fn
         if op == "=":
             if lt in self.kinds and not self.kinds[lt].is_record:
@@ -14771,6 +14800,8 @@ class Compiler:
                                    hint="Put what to do on a line of its own, under the condition and a colon.",
                                    teach="ambiguous_name")
             at = (read or heads or commas)[-1] if not read else read[0]
+        if (id(line), at) in self.one_line_blocks:
+            return self.one_line_blocks[id(line), at][1]
         rest = words[at + 1:]
         opener = rest[0].low
         if opener in OPENS_A_BLOCK and not any(name.split()[0] == opener for name in self.procs.all):
@@ -14781,7 +14812,9 @@ class Compiler:
             rest = [*(built_sentence(line, ["The", "answer", "is"]).tokens[:-1]), *rest[1:]]
         body = replace(built_sentence(line, [rest]), indent=line.indent + 2)
         body = self.layer.expand([body], False) if self.layer else [body]
-        return built_sentence(line, [words[:at]], ":", body)
+        block = built_sentence(line, [words[:at]], ":", body)
+        self.one_line_blocks[id(line), at] = (line, block)
+        return block
 
     def starts_sentence(self, words):
         first = words[0].low
@@ -20009,6 +20042,7 @@ class Compiler:
         each.span = (s.peek().col, s.peek().col)
         each.text = f"the {word}"
         each.sym = SVar(slot, f"the {word}", kind)
+        each.key = ("var", slot)
         _, left = self.member_or_workout(s, each)
         after_member = s.i
         self.filtering += 1
@@ -20079,6 +20113,7 @@ class Compiler:
         each.span = (s.peek().col, s.peek().col)
         each.text = f"the {word}"
         each.sym = SVar(slot, f"the {word}", kind)
+        each.key = ("var", slot)
         self.filtering += 1
         saved, self.said_of_many = self.said_of_many, each
         try:
@@ -20111,6 +20146,7 @@ class Compiler:
             integrity_from=kept.integrity_from,
             field_deps=kept.field_deps,
             chosen=kept.chosen or (),
+            shown=kept.shown,
         )
 
     def keep_where(self, s, source_expr, cond, slot):
@@ -20141,6 +20177,7 @@ class Compiler:
             out.sym = SFilter(source_expr.sym, slot, cond.sym, source_expr.type, s.line)
         if source_expr.chosen is not None:
             out.chosen = (*source_expr.chosen, (slot, cond.sym))
+        out.shown = source_expr.shown | facts_about(cond.nt, ("var", slot), THE_ITEM)
         return self.stamp(s, out, source_expr.span[0])
 
     def _proc_mutates_world(self, proc):
@@ -25595,6 +25632,7 @@ class Compiler:
             out.sym = detailed(SCollUpdate("list_set_at", items.sym, number.sym, value.sym, items.declared, s.line),
                                shown=shown)
         out.bound = ref_check
+        self.editing = "edit"
         return items, out
 
     def linking(self, s, verb, link):
@@ -25709,6 +25747,7 @@ class Compiler:
                 checks = tuple(c for c in (key_ref, val_ref) if c is not None)
                 if checks:
                     new.bound = checks
+                self.editing = "edit"
                 return self.finish_assignment(s, target, new, val)
             target = self.target(s, replaced=True)
             if target.target[0] == "var":
@@ -25746,6 +25785,7 @@ class Compiler:
                             target.span, teach="list")
             if is_list(target.declared):
                 new = self.list_add(s, verb, target, value)
+                self.editing = "edit"
             elif is_set(target.declared):
                 if verb != "add":
                     s.fail('Use "Remove <item> from <set>." to take an item out of a set.', s.toks[0], teach="list")
@@ -25759,6 +25799,7 @@ class Compiler:
                 value, ref_check = self.wrap_for_refinement(s, value, it, s.line)
                 sf, vf = target.fn, value.fn
                 new = Expr(base(target.declared), lambda env, sf=sf, vf=vf: sf(env).with_item(vf(env)))
+                self.editing = "edit"
                 self.propagate_privacy(new, target, value)
                 if target.sym is not None:
                     new.sym = SCollUpdate("set_add", target.sym, value.sym, None, target.declared, s.line)
@@ -25955,7 +25996,7 @@ class Compiler:
             else:
                 self.check_store_privacy(
                     s, new, fname in K.private_fields or forgettable_copy is not None
-                    or locations_syntax.is_never_leave_kind(self, K.name),
+                    or locations_syntax.never_leave_place(self, K.name, exact=True) is not None,
                     want, f"{article(K.word)}'s {fname}", span=value.span,
                     allow_forgettable=forgettable_copy is not None,
                 )
@@ -26156,6 +26197,11 @@ class Compiler:
                 if val is not None:
                     from ._retention import record_copy
                     record_copy(env.world, alive(src_ofn(env)), src_fname, alive(dst_ofn(env)), dst_fname)
+        editing, self.editing = self.editing, None
+        if target.target[0] == "entry":
+            editing = "add" if self.adding else "edit"
+        if editing is not None:
+            put = self.held_edit(target, put, editing)
         life_spec = None
         if target.target[0] == "field" and base(want) in self.lifecycles:
             life_spec = self.lifecycles[base(want)]
@@ -26499,7 +26545,7 @@ class Compiler:
 
     def surely_there(self, owner):
         """Is this one of the things in the world that a loop or a group goes through, and not removed since?"""
-        if owner.key is None:
+        if owner.there or owner.key is None:
             return owner.there
         return owner.key[0] == "var" and any(
             loop["noun"] == owner.key[1] and loop["there"] and not loop.get("may_remove") for loop in self.loops)
@@ -26550,7 +26596,7 @@ class Compiler:
         now = target.fn
 
         def held(env):
-            hold, log = env.world.hold, env.world.replay_log
+            hold, log = env.world.hold or env.world.location_open, env.world.replay_log
             if hold is None and log is None:
                 step(env)
                 return
@@ -26563,6 +26609,32 @@ class Compiler:
         for attribute in ("changes", "focus"):
             if hasattr(step, attribute):
                 setattr(held, attribute, getattr(step, attribute))
+        return held
+
+    def held_edit(self, target, put, how):
+        """A change to part of a list, set or map that a waiting Try keeps as the edit made."""
+        while target.target[0] == "entry":
+            target = target.target[1]
+        if target.target[0] == "var":
+            slot = target.target[1]
+            if slot not in self.globals.names:
+                return put
+            key = lambda env: ("var", slot)  # noqa: E731
+        elif target.target[0] == "field":
+            owner_fn, name = target.target[1].fn, target.target[2]
+            key = lambda env: (owner_fn(env), name)  # noqa: E731
+        else:
+            return put
+        now = target.fn
+
+        def held(env, value):
+            hold = env.world.hold
+            if hold is None:
+                put(env, value)
+                return
+            old = now(env)
+            put(env, value)
+            hold.edited(key(env), _held_edits.between(old, now(env), how))
         return held
 
     def sets_off(self, changed, reacting, effects):
@@ -27437,6 +27509,7 @@ class Compiler:
             self.propagate_privacy(new, target, key)
             if target.sym is not None:
                 new.sym = SCollUpdate("map_remove", target.sym, key.sym, None, target.declared, s.line)
+            self.editing = "edit"
             return self.finish_assignment(s, target, new, key)
         if s.at_word("item") and not s.peek(1).is_word("from") \
                 and not (self.match_words(s, self.names) or ("", 0))[1] > 1 \
@@ -27476,6 +27549,7 @@ class Compiler:
                 if target.sym is not None:
                     out_ex.sym = detailed(
                         SCollUpdate("list_remove_at", target.sym, idx_expr.sym, None, target.declared, s.line), shown=shown)
+                self.editing = "take"
                 return self.finish_assignment(s, target, out_ex, idx_expr)
             s.i = mark[0]
             del self.notes[mark[1]:]
@@ -27508,6 +27582,7 @@ class Compiler:
             if target.sym is not None:
                 out_ex.sym = detailed(SCollUpdate("list_remove_end", target.sym, SConst(which, "text"), None,
                                                   target.declared, s.line), shown=cap(shown))
+            self.editing = "take"
             return self.finish_assignment(s, target, out_ex, target)
         kind = self.match_noun(s, offset=1) if s.at_word("all", "every", "each") else None
         if kind is not None:
@@ -27578,6 +27653,7 @@ class Compiler:
             self.propagate_privacy(new, target, value)
             if target.sym is not None:
                 new.sym = SCollUpdate("set_remove", target.sym, value.sym, None, target.declared, s.line)
+            self.editing = "edit"
             return self.finish_assignment(s, target, new, value)
         if not is_list(target.declared) or target.target[0] == "item":
             s.fail_span(f'"Remove ... from" takes an item out of a list, but {target.text} is '
@@ -27601,6 +27677,7 @@ class Compiler:
         self.propagate_privacy(new, target, value)
         if target.sym is not None:
             new.sym = SCollUpdate("list_remove_val", target.sym, value.sym, None, target.declared, s.line)
+        self.editing = "edit"
         return self.finish_assignment(s, target, new, value)
 
     @staticmethod
@@ -27740,6 +27817,9 @@ class Compiler:
         for k in list(world.component_slots):
             if k in removed_ids:
                 world.component_slots.pop(k, None)
+        for rendered in world.kept_lists.values():
+            for key in [key for key, widget in rendered.items() if widget.removed]:
+                del rendered[key]
         if world.strands is not None:
             world.strands.abandon_owned(removed_ids)
         world.beliefs = {key: record for key, record in world.beliefs.items()
@@ -29804,7 +29884,7 @@ class Compiler:
                             f'"{proc.verb.capitalize()}" gives {self.describe(proc.return_type)}, which does not fit an item of {list_target.text} ({self.describe(want_item)}).',
                             ret_target.span, teach="fit",
                         )
-                    put_list = self.store(list_target)
+                    put_list = self.held_edit(list_target, self.store(list_target), "edit")
                     lf, nf, shown = list_target.fn, idx_expr.fn, list_target.text
                     def put_item(env, val, put_list=put_list, lf=lf, nf=nf, shown=shown):
                         values, n = lf(env), nf(env)
@@ -29826,6 +29906,8 @@ class Compiler:
                             ret_target.span, teach="fit",
                         )
                     ret_put = self.store(ret_target)
+                    if ret_target.target[0] == "entry":
+                        ret_put = self.held_edit(ret_target, ret_put, "edit")
                     self.changed_by(ret_target, False)
             elif s.eat_word("ignore"):
                 ret_mode = "ignore"
@@ -31537,10 +31619,8 @@ class Compiler:
                     return getattr(callee, "returns_protected_from", None) or (
                         callee.verb if isinstance(callee, Proc) else f"the {callee.name}"
                     )
-                for dep in in_order(getattr(callee, "explain_global_deps", set()) | getattr(callee, "result_global_deps", set())):
-                    if dep in global_tainted:
-                        return global_tainted[dep]
-                return None
+                return fullest(global_tainted.get(dep) for dep in in_order(
+                    getattr(callee, "explain_global_deps", set()) | getattr(callee, "result_global_deps", set())))
             callee = all_callables_by_id.get(cid)
             if callee is None:
                 return None
@@ -31548,47 +31628,41 @@ class Compiler:
                 return getattr(callee, "returns_protected_from", None) or (
                     callee.verb if isinstance(callee, Proc) else f"the {callee.name}"
                 )
-            for dep in in_order(getattr(callee, "result_global_deps", ())):
-                if dep in global_tainted:
-                    return global_tainted[dep]
-            return None
+            return fullest(global_tainted.get(dep) for dep in in_order(getattr(callee, "result_global_deps", ())))
 
         global_writes_by_callable = {}
         for owner, slot, w_roles in self.privacy_global_writes:
             bucket = global_writes_by_callable.setdefault(id(owner), {})
             bucket.setdefault(slot, set()).update(w_roles)
 
+        def tainted_by(gdeps, cdeps):
+            """Why something that reads these is private. A reason that says more than a type does wins over one that
+            does not, however late it is found."""
+            return fullest([*(global_tainted.get(dep) for dep in in_order(gdeps)), *map(_callable_taint, in_order(cdeps))])
+
+        def taint(slot, reason):
+            if not reason or slot in global_tainted and not says_more(global_tainted[slot], reason):
+                return False
+            global_tainted[slot] = reason
+            return True
+
+        def returns_taint(caller, reason):
+            known = getattr(caller, "returns_protected", False)
+            if not reason or known and not says_more(caller.returns_protected_from, reason):
+                return False
+            caller.returns_protected = True
+            caller.returns_protected_from = fullest((caller.returns_protected_from, reason))
+            return True
+
         changed = True
         while changed:
             changed = False
             for slot, b in self.globals.names.items():
-                if slot in global_tainted:
-                    continue
                 if self.is_value_protected(b):
-                    global_tainted[slot] = b.protected_from or b.name
-                    changed = True
-                    continue
-                found = None
-                for dep in in_order(b.global_deps):
-                    if dep in global_tainted:
-                        found = global_tainted[dep]
-                        break
-                if found is None:
-                    for cid in in_order(b.call_deps):
-                        found = _callable_taint(cid)
-                        if found is not None:
-                            break
-                if found is not None:
-                    global_tainted[slot] = found
-                    changed = True
+                    changed = taint(slot, b.protected_from or b.name) or changed
+                changed = taint(slot, tainted_by(b.global_deps, b.call_deps)) or changed
             for caller in all_callables:
-                if not getattr(caller, "returns_protected", False):
-                    for dep in in_order(getattr(caller, "result_global_deps", ())):
-                        if dep in global_tainted:
-                            caller.returns_protected = True
-                            caller.returns_protected_from = fullest((caller.returns_protected_from, global_tainted[dep]))
-                            changed = True
-                            break
+                changed = returns_taint(caller, tainted_by(getattr(caller, "result_global_deps", ()), ())) or changed
                 if not getattr(caller, "protected_oracle", False):
                     for dep in getattr(caller, "oracle_global_deps", ()):
                         if dep in global_tainted:
@@ -31601,13 +31675,15 @@ class Compiler:
                     if callee is None:
                         continue
                     c_prot = getattr(callee, "returns_protected", False) or (is_ex and getattr(callee, "explain_protected", False))
-                    if c_prot and not getattr(caller, "returns_protected", False):
-                        caller.returns_protected = True
-                        caller.returns_protected_from = (
-                            getattr(callee, "explain_protected_from", None)
-                            if is_ex else None
-                        ) or getattr(callee, "returns_protected_from", None)
-                        changed = True
+                    if c_prot:
+                        c_from = (getattr(callee, "explain_protected_from", None) if is_ex else None) \
+                            or getattr(callee, "returns_protected_from", None)
+                        if not getattr(caller, "returns_protected", False):
+                            caller.returns_protected = True
+                            caller.returns_protected_from = c_from
+                            changed = True
+                        else:
+                            changed = returns_taint(caller, c_from) or changed
                     cgdeps = set(getattr(callee, "result_global_deps", set()))
                     if is_ex:
                         cgdeps.update(getattr(callee, "explain_global_deps", set()))
@@ -31695,17 +31771,7 @@ class Compiler:
                 callee_oracle_roles = getattr(callee, "oracle_role_deps", ())
                 callee_result_roles = getattr(callee, "result_depends_on_roles", ())
                 for pname, (is_prot, pfrom, rdeps, _, gdeps, cdeps) in arg_info.items():
-                    arg_taint = pfrom if is_prot else None
-                    if arg_taint is None:
-                        for dep in in_order(gdeps):
-                            if dep in global_tainted:
-                                arg_taint = global_tainted[dep]
-                                break
-                    if arg_taint is None:
-                        for cid in in_order(cdeps):
-                            arg_taint = _callable_taint(cid)
-                            if arg_taint is not None:
-                                break
+                    arg_taint = fullest((pfrom if is_prot else None, tainted_by(gdeps, cdeps)))
                     if caller is not None and hasattr(caller, "disclosed_roles") and pname in getattr(callee, "disclosed_roles", ()):
                         info = callee.disclosed_role_info.get(pname, ("an external sink", call_line))
                         for r in rdeps:
@@ -31731,9 +31797,7 @@ class Compiler:
                     for gslot, w_roles in list(global_writes_by_callable.get(id(callee), {}).items()):
                         if pname not in w_roles:
                             continue
-                        if arg_taint is not None and gslot not in global_tainted:
-                            global_tainted[gslot] = arg_taint
-                            changed = True
+                        changed = taint(gslot, arg_taint) or changed
                         if caller is not None and rdeps:
                             cbucket = global_writes_by_callable.setdefault(id(caller), {})
                             existing = cbucket.setdefault(gslot, set())
@@ -31768,10 +31832,7 @@ class Compiler:
                                 ret_binding.call_deps = ret_binding.call_deps | cdeps
                                 changed = True
                         if caller is not None and hasattr(caller, "result_call_deps") and id(callee) in caller.result_call_deps:
-                            if arg_taint is not None and not getattr(caller, "returns_protected", False):
-                                caller.returns_protected = True
-                                caller.returns_protected_from = fullest((caller.returns_protected_from, arg_taint))
-                                changed = True
+                            changed = returns_taint(caller, arg_taint) or changed
                             if gdeps - caller.result_global_deps:
                                 caller.result_global_deps.update(gdeps)
                                 changed = True

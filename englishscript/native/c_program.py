@@ -207,6 +207,9 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
                            ("allowances", "allowances")):
             if getattr(compiler, name, None) and not any(name in part.supports for part in CProgram.__bases__):
                 refuse(what)
+        for question in getattr(getattr(compiler, "undecided", None), "questions", ()):
+            if not question.decided:
+                refuse("undecided questions", question.line)
         if getattr(compiler, "timed", False) and not any("timed" in part.supports for part in CProgram.__bases__) and not getattr(compiler, "parallel_safety_checks", ()):
             refuse("time")
         for name in ("amounts", "forgettable_fields", "expiring_fields"):

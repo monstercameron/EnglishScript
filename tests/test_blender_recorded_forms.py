@@ -549,6 +549,33 @@ class ReadAnotherWay(RecordedForms):
         self.reaches("Let e be (1 / Crate's size) as text.\n" + AMOUNT)
 
 
+class Assumptions(RecordedForms):
+    """A change to what a formal assumption reads stops the program where the assumption no longer holds."""
+
+    RATE = "Let rate be 2.\n"
+    HELD = RATE + "An assumption called ceiling is that rate is at least 1.\n"
+    SET = "Set rate to Crate's size.\n"
+
+    def test_a_change_that_cannot_break_one(self):
+        for source in (self.RATE + self.SET, self.HELD + "Set rate to 4.\nSay Crate's size.\n",
+                       self.HELD + "Let x be 1.\nSet x to Crate's size.\n"):
+            with self.subTest(source):
+                self.assertEqual(self.runs(source + AMOUNT)[-1], "7")
+
+    def test_a_change_that_can(self):
+        for source in (self.SET + AMOUNT, "Add Crate's size to rate.\n" + AMOUNT,
+                       "If Crate's size is 3:\n  Set rate to 1.\n" + AMOUNT,
+                       "To go:\n  " + self.SET + "Go.\n" + AMOUNT,
+                       "To go:\n  " + self.SET + "  Set Oak's amount to 5.\nGo.\n",
+                       "Try:\n  " + self.SET + "If that fails:\n  Set Oak's amount to 5.\n",
+                       "Repeat 2 times:\n  Set Oak's amount to 5.\n  " + self.SET):
+            with self.subTest(source):
+                self.reaches(self.HELD + source)
+
+    def test_one_that_does_not_hold_from_the_start(self):
+        self.reaches(self.HELD.replace("be 2", "be Crate's size") + AMOUNT)
+
+
 class Searches(RecordedForms):
     """A "Find" stops the program where it reaches its step limit or has no finite best value."""
 

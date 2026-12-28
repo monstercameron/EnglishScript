@@ -11,6 +11,11 @@ SHADY = ('A stall has a price (money) and a private cost (money).\nA stall is sh
          'There is a stall called One whose price is $3 and whose cost is $2.\n'
          'There is a stall called Two whose price is $5 and whose cost is $0.\n')
 
+SPONSORS = ('A sponsor has a balance (money).\nA customer has a balance (money) and a sponsor (sponsor, if any).\n'
+            'A customer can be lit.\nThere is a sponsor called S whose balance is $2.\n'
+            'There is a lit customer called One whose balance is $5 and whose sponsor is S.\n'
+            'There is a customer called Two whose balance is $6.\n')
+
 FILTERS = (
     ('where it is lit', 'that are lit', 'that is lit'),
     ('where it is not lit', 'that are not lit', 'that is not lit'),
@@ -97,6 +102,24 @@ class EveryPlaceTakesTheSameFilters(unittest.TestCase):
                            ('For each s in stalls where s\'s price is more than $4:', 's')):
             with self.subTest(head=head):
                 self.assertEqual(run(STALLS + note + f'{head}\n  Note {item}\'s price.\n'), ['$5', '$7'])
+
+    def test_a_value_for_each_knows_what_the_group_checked(self):
+        for group in ('customers whose sponsor is not nothing', 'customers that are lit whose sponsor is not nothing',
+                      'lit customers whose sponsor is not nothing',
+                      'customers whose sponsor is not nothing and whose balance is more than $1',
+                      'all customers that are lit whose sponsor is not nothing where c\'s balance is more than $1'):
+            with self.subTest(group=group):
+                self.assertEqual(run(SPONSORS + f'Say the total of c\'s sponsor\'s balance for each c in {group}.\n'), ['$2'])
+
+    def test_a_group_checking_something_else_or_kept_earlier_teaches_nothing(self):
+        for lines in ('Say the total of c\'s sponsor\'s balance for each c in customers whose balance is more than $1.\n',
+                      'Say the total of c\'s sponsor\'s balance for each c in customers whose sponsor is nothing.\n',
+                      'Let known be customers whose sponsor is not nothing.\n'
+                      'Say the total of c\'s sponsor\'s balance for each c in known.\n'):
+            with self.subTest(lines=lines):
+                with self.assertRaises(EnglishError) as caught:
+                    compile_source(SPONSORS + lines)
+                self.assertIn('may be nothing', caught.exception.message)
 
     def test_of_each_takes_every_one_of_the_kind(self):
         self.assertEqual(run(STALLS + 'Say the total of the price of each stall.\n'), ['$15'])

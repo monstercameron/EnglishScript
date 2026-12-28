@@ -21,8 +21,8 @@ from .lexer import EnglishError, sentence_on
 from ._allowance import charged_since, forget_charges, put_back_charges, refund
 from ._intervals import Interval as _Interval
 from ._real import RealValue
-from . import _exact, _held_state, _sandbox
-from ._step_changes import _same as _untouched
+from . import _exact, _held_edits, _held_state, _sandbox
+from ._step_changes import _same as _untouched, keeps_ledger
 
 
 @contextmanager
@@ -468,7 +468,8 @@ class World:
         self.tool_traces = []
         self.places = None
         self.location_ledger = {}
-        self.location_committed = {}
+        self.location_committed = [None, None]
+        self.location_open = None
         self.location_try_stacks = {}
         self.location_try_seq = 0
 
@@ -926,6 +927,7 @@ class World:
         retention_expiry = expiry_state(self)
         replay_mark = self.replay_log.mark() if self.replay_log is not None else None
         begun = 0 if self.strands is None else self.strands.count
+        crossed = self.location_committed
 
         def restore():
             if self.strands is not None:
@@ -981,9 +983,9 @@ class World:
             restore_expiry_state(self, retention_expiry)
             from ._retention import redact_forgotten
             redact_forgotten(self)
-            if self.location_committed:
-                from ._locations import restore_committed
-                restore_committed(self)
+            if crossed[1] is not None:
+                from ._crossings_done import put_back
+                put_back(self, crossed)
         return restore, states
 
     def seed_random(self, seed):
@@ -1526,6 +1528,8 @@ class HeldChanges:
         self.world = world
         self.adds = {}  # (thing, property) or ("var", slot) -> how much Add and Subtract changed it, in all
         self.sets = set()  # those keys once something else has changed them too
+        self.edits = {}  # the same keys -> what was done to the list, set or map there
+        self.clashes = set()  # the names of those an edit could not be joined to
         self.kept = []
         self.charges = {}
         self.fired = set()  # (reaction, thing): run already, so not again when these are applied
@@ -1569,13 +1573,29 @@ class HeldChanges:
     def added(self, key, amount):
         self.adds[key] = self.adds.get(key, 0) + amount
 
-    def change(self, key, old, new):
+    def edited(self, key, edits):
+        if edits:
+            self.edits.setdefault(key, []).extend(edits)
+
+    def change(self, key, old, new, gone=()):
+        if key[0] == "var" and keeps_ledger(self.world, key[1]):
+            edits = _held_edits.recorded(old, new)
+            if edits:
+                return ("edit", edits)
         if key not in self.sets and key in self.adds:
             try:
                 if new - old == self.adds[key]:
                     return ("add", self.adds[key])
             except (TypeError, EnglishError):
                 pass
+        if key not in self.sets and isinstance(old, (tuple, ESMap, ESSet)):
+            edits = self.edits.get(key, []) + [("gone", thing) for thing in gone if _held_edits.holds(old, thing)]
+            if edits:
+                try:
+                    if _held_edits.replay(edits, old) == new:
+                        return ("edit", edits)
+                except _held_edits.Unjoinable:
+                    return ("edit", edits)
         self.sets.add(key)
         return ("set", new)
 
@@ -1583,12 +1603,13 @@ class HeldChanges:
         """The changes made since the world was looked at: [(what, ...)], in a fixed order."""
         world = self.world
         known, changes = set(), []
+        gone = [thing for thing, _, _, removed in self.states if thing.removed and not removed]
         for thing, fields, marks, removed in self.states:
             known.add(id(thing))
             for name, value in thing.fields.items():
                 old = fields.get(name)
                 if value is not old and not _untouched(value, old):
-                    changes.append(("field", thing, name) + self.change((thing, name), old, value))
+                    changes.append(("field", thing, name) + self.change((thing, name), old, value, gone))
             if thing.marks != marks:
                 changes.append(("marks", thing, thing.marks - marks, marks - thing.marks))
             if thing.removed and not removed:
@@ -1598,7 +1619,7 @@ class HeldChanges:
         for slot, value in world.globals.vars.items():
             old = self.vars.get(slot)
             if slot not in self.vars or not _untouched(value, old):
-                changes.append(("var", slot) + self.change(("var", slot), old, value))
+                changes.append(("var", slot) + self.change(("var", slot), old, value, gone))
         for name, entries in world.confirmed_caches.items():
             old_entries = self.confirmed_caches.get(name)
             if old_entries is None:
@@ -1622,12 +1643,18 @@ class HeldChanges:
             if _held_state.apply(world, change):
                 continue
             if what == "new":
-                world.things.setdefault(change[2], []).append(change[1])
+                items = world.things.setdefault(change[2], [])
+                at = len(items)
+                while at and items[at - 1].serial > change[1].serial:
+                    at -= 1
+                items.insert(at, change[1])
             elif what == "field":
                 _, thing, name, how, value = change
                 if how == "add":
                     thing.fields[name] = thing.fields[name] + value
                 else:
+                    if how == "edit":
+                        value = self.joined(name, value, thing.fields[name])
                     from ._retention import assert_writable, is_registered_field, mark_forgotten
                     assert_writable(world, thing, name, value)
                     thing.fields[name] = value
@@ -1653,12 +1680,35 @@ class HeldChanges:
                     table.pop(change[2], None)
             else:
                 _, slot, how, value = change
+                if how == "edit":
+                    value = self.joined(slot, value, world.globals.vars.get(slot))
                 world.globals.vars[slot] = world.globals.vars.get(slot, 0) + value if how == "add" else value
         world.indexes = {}
         for kind, prop, _, _ in world.unique_rules:
             world.unique_index[kind, prop] = {world._key(thing.fields[prop]): thing
                                               for thing in world.things.get(kind, ())
                                               if not thing.removed and thing.fields.get(prop) is not None}
+
+    def joined(self, name, edits, value):
+        try:
+            return _held_edits.replay(edits, value)
+        except _held_edits.Unjoinable:
+            self.clashes.add(next(part for part in str(name).split("\0") if part))
+            return value
+
+    def cannot_join(self, changes):
+        """The name of something these changes can't be applied to without losing what others did."""
+        world = self.world
+        for change in changes:
+            what = change[0]
+            if what not in ("field", "var") or change[-2] != "edit":
+                continue
+            name, edits = change[-3], change[-1]
+            current = change[1].fields[name] if what == "field" else world.globals.vars.get(name)
+            self.joined(name, edits, current)
+            if any(isinstance(item, Thing) and item.removed for item in _held_edits.brought_in(edits)):
+                self.clashes.add(name)
+        return min(self.clashes, default=None)
 
     def put_outside(self):
         world = self.world
@@ -1725,6 +1775,10 @@ class HeldChanges:
             if key not in self.sets:
                 parent.added(key, amount)
         parent.sets |= self.sets
+        for key, edits in self.edits.items():
+            if key not in self.sets:
+                parent.edited(key, edits)
+        parent.clashes |= self.clashes
         for entry, amount in self.charges.items():
             parent.charges[entry] = parent.charges.get(entry, 0) + amount
         parent.steps_done.extend(self.steps_done)
@@ -1744,6 +1798,8 @@ class HeldChanges:
         self.clashed.update(change[1] for change in self.kept
                             if change[0] == "past" and self.world.past.get(change[1]) != self.past.get(change[1]))
         self.changed_before = self.world.changed
+        self.clashes.update(change[2] if change[0] == "field" else change[1].name for change in self.kept
+                            if change[0] in ("field", "marks", "removed") and change[1].removed)
         self.look()
         self.apply(self.kept)
         self.kept = []
@@ -1829,7 +1885,8 @@ class HeldChanges:
     def mark(self):
         self.take_charges()
         return (self.state(), dict(self.adds), set(self.sets), len(self.steps_done), dict(self.charges),
-                set(self.fired), len(self.later), dict(self.stale), _held_state.counted(self.world), set(self.others))
+                set(self.fired), len(self.later), dict(self.stale), _held_state.counted(self.world), set(self.others),
+                {key: list(edits) for key, edits in self.edits.items()}, set(self.clashes))
 
     def drop_steps(self, since=0):
         """A step done in what is dropped was never done, unless it carried out something that stays. Nor was
@@ -1853,6 +1910,7 @@ class HeldChanges:
         self.drop_steps(mark[3])
         self.refund_charges(mark[4])
         changes, self.adds, self.sets = mark[0], dict(mark[1]), set(mark[2])
+        self.edits, self.clashes = {key: list(edits) for key, edits in mark[10].items()}, set(mark[11])
         self.fired = set(mark[5])
         del self.later[mark[6]:]
         self.stale = dict(mark[7])
@@ -1875,10 +1933,17 @@ class HeldChanges:
         changes = [change for change in changes if change[0] != "past" or change[1] not in self.clashed]
         self.put_outside()
         self.not_settled()
-        if stuck is not None:
+        lost = self.cannot_join(changes)
+        if stuck is not None or lost is not None:
             self.drop_steps()
             self.give_back()
             self.refund_charges({})
+            if stuck is None:
+                raise EnglishError(
+                    f'This "Try" could clash over "{lost}": something else changed it while the "Try" waited, and '
+                    "the two changes can't both be kept.",
+                    stage="run", recoverable=True, teach="strands",
+                    hint="Wait before making the change, not after it.")
             raise EnglishError(
                 f'This "Try" could clash over "{stuck}": something else changed it while the "Try" waited, after a '
                 "reaction here had read it, so the result would depend on which went first.",
@@ -2905,14 +2970,51 @@ def verdict_of(result, choices):
 
 
 def said(value, type_):
-    """A value as "Say" says it; a list as the language writes one ("a list of 3, 8 and 5")."""
+    """A value as it is written for a model or a record of a run; a list as the language writes one
+    ("a list of 3, 8 and 5")."""
     if value is None:
         return "nothing"
     type_ = type_.rstrip("?")
     if type_.startswith("list of "):
         items = [said(item, type_[len("list of "):]) for item in value]
         return "a list of " + join(items) if items else "an empty list"
+    return as_recorded(value, type_)
+
+
+def as_recorded(value, type_):
+    """Recorded answers and replayed runs are found by this text, so inside a record, choice, set or map only a
+    measure keeps its type, though "Say" gives amounts their signs."""
+    if value is None:
+        return "nothing"
+    type_ = type_.rstrip("?")
+    if type_ in getattr(active_currencies(), "bases", {}):
+        type_ = ""
+    if isinstance(value, RecordValue) and not (value.kind == "\0explanation" and "summary" in value._map):
+        held = held_types(value, "")
+        parts = [f"{k} is {_held_as_recorded(v, held.get(k, ''))}" for k, v in value.fields]
+        return f"{value.kind.rpartition(chr(0))[2]} ({', '.join(parts)})"
+    if isinstance(value, TaggedValue) and value.fields:
+        held = held_types(value, "")
+        parts = [f"{k} is {_held_as_recorded(v, held.get(k, ''))}" for k, v in value.fields]
+        return f"{value.tag} ({', '.join(parts)})"
+    if isinstance(value, ESMap):
+        key_type, value_type = map_part_types(type_)
+        parts = [f"{_held_as_recorded(k, key_type)}: {_held_as_recorded(v, value_type)}" for k, v in value.pairs]
+        return "{" + ", ".join(parts) + "}"
+    if isinstance(value, ESSet):
+        item_type = type_.removeprefix("set of ")
+        return ", ".join(_held_as_recorded(item, item_type) for item in value.items)
+    if type(value) is tuple:
+        return str(value)
     return fmt(value, type_)
+
+
+def _held_as_recorded(value, type_):
+    if "\0measure:" not in type_:
+        return as_recorded(value, "")
+    if type_.startswith("list of ") and isinstance(value, tuple):
+        return "(" + ", ".join(_held_as_recorded(item, type_.removeprefix("list of ")) for item in value) + ")"
+    return as_recorded(value, type_)
 
 
 def thing_state(thing, word, fields):
@@ -2925,33 +3027,30 @@ def thing_state(thing, word, fields):
 
 
 def value_state(value, type_="", label=None):
-    """Render any value (record, tagged union, map, set, list, date, scalar) for a model."""
+    """Render any value (record, tagged union, map, set, list, date, scalar) for a model. Recorded answers are found by this
+    text, so amounts in a view, record, set or map stay plain numbers, though "Say" gives them their sign."""
     if value is None:
         return "nothing"
     if isinstance(value, RecordValue):
         heading = label or value.kind
-        held = held_types(value, type_)
         lines = [heading]
-        lines += [f"{k}: {fmt(v, held.get(k, ''))}" for k, v in value.fields]
+        lines += [f"{k}: {as_recorded(v, '')}" for k, v in value.fields]
         return "\n".join(lines)
     if isinstance(value, TaggedValue):
         if not value.fields:
             return f"{label}: {value.tag}" if label else value.tag
         heading = f"{label}: {value.tag}" if label else value.tag
-        held = held_types(value, type_)
         lines = [heading]
-        lines += [f"{k}: {fmt(v, held.get(k, ''))}" for k, v in value.fields]
+        lines += [f"{k}: {as_recorded(v, '')}" for k, v in value.fields]
         return "\n".join(lines)
     if isinstance(value, ESMap):
         if not value.pairs:
             return "an empty map"
-        key_type, value_type = map_part_types(type_)
-        return "\n".join(f"{fmt(k, key_type)}: {fmt(v, value_type)}" for k, v in value.pairs)
+        return "\n".join(f"{as_recorded(k, '')}: {as_recorded(v, '')}" for k, v in value.pairs)
     if isinstance(value, ESSet):
         if not value.items:
             return "an empty set"
-        item_type = type_.rstrip("?").removeprefix("set of ")
-        return ", ".join(fmt(item, item_type) for item in value.items)
+        return ", ".join(as_recorded(item, "") for item in value.items)
     if isinstance(value, tuple):
         if not value:
             return "an empty list"

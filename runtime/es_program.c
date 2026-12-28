@@ -38,6 +38,7 @@ void (*es_hook_tried)(es_attempt *attempt);
 void (*es_hook_failed)(es_attempt *attempt);
 bool (*es_hook_say)(esv text, bool to_error);
 void (*es_hook_settle)(void);
+void (*es_hook_keep)(void);
 void (*es_hook_end)(int status);
 
 static es_object **pool;

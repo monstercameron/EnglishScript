@@ -12,6 +12,7 @@ LEDGERS = ("\0obligations", "\0assessments")
 PAGE_ACTIONS = ("\0page:actions", "\0page:history")
 QUIET_TABLES = ("made", "past", "provenance_log", "thing_parts", "component_slots", "kept_owners", "kept_order",
                 "kept_lists", "beliefs")
+LISTED = ("thing_parts", "kept_owners")
 ORDERED = ("keepers", "reactions", "settlers")
 
 
@@ -171,8 +172,8 @@ def _restore_quietly(world, changes):
             if old is GONE:
                 table.pop(key, None)
             else:
-                table[key] = list(old) if type(new) is tuple and type(table.get(key)) is list else (
-                    _copied(old) if type(old) is dict else old)
+                listed = name in LISTED or type(new) is tuple and type(table.get(key)) is list
+                table[key] = list(old) if listed else _copied(old) if type(old) is dict else old
 
 
 def _restore_order(world, changes):

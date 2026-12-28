@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import http.client
 import json
@@ -27,9 +28,10 @@ from ._residency import (
     _check_schema_supported,
     _close_schema,
     _freeze_schema,
-    _nested_kinds,
 )
-from .compiler import base, carry_out, is_list, is_opt, item_type, may_wait
+from ._place_needs import Needs
+from .compiler import (KEYWORDS, base, carry_out, is_list, is_map, is_opt, is_set, item_type, join_words, map_types,
+                       may_wait, set_item_type)
 from .lexer import EnglishError, read_source
 from .runtime import Env, Pause, Strands, _Signal, fmt
 from .web_targets import BuildArtifact, build_web_app
@@ -69,7 +71,9 @@ def _crossing_words(crossing_id: str) -> str:
             words.extend(_DIGIT_WORDS[ch] for ch in part)
         else:
             letters = "".join(ch for ch in part.casefold() if ch.isalpha())
-            if letters:
+            if letters and words and (letters in KEYWORDS or words[-1] in KEYWORDS):
+                words[-1] += letters
+            elif letters:
                 words.append(letters)
     return " ".join(words) or "step"
 
@@ -202,74 +206,10 @@ def _transitive_touches(compiler):
     return verb_touches, workout_touches
 
 
-def _classify_top_line(compiler, line, kind_places, verb_by_line, workout_by_line, verb_touches, workout_touches, entry_place):
-    if id(line) in verb_by_line:
-        proc = verb_by_line[id(line)]
-        vid = id(proc)
-        v_entry = getattr(compiler, "location_verb_entry_place", {}).get(vid)
-        if v_entry is not None:
-            return ("verb_entry", v_entry)
-        places = {place for _, place, _ in verb_touches.get(vid, ())}
-        if len(places) == 1:
-            return ("place", next(iter(places)))
-        return ("shared", None)
-
-    if id(line) in workout_by_line:
-        wo = workout_by_line[id(line)]
-        places = {place for _, place, _ in workout_touches.get(id(wo), ())}
-        if len(places) == 1:
-            return ("place", next(iter(places)))
-        return ("shared", None)
-
-    text = line.text.strip()
-    low = text.casefold()
-
-    for kname, place in kind_places.items():
-        K = compiler.kinds[kname]
-        word = K.word.casefold()
-        plural = K.plural.casefold()
-        if (
-            (K.unit is compiler.main and K.line is not None and K.line.number == line.number)
-            or re.match(rf"^(?:a|an)\s+{re.escape(word)}\b", low)
-            or re.match(rf"^there\s+is\s+(?:a|an)\s+{re.escape(word)}\b", low)
-            or re.match(rf"^the\s+{re.escape(word)}\b", low)
-            or re.match(rf"^every\s+{re.escape(word)}\b", low)
-            or re.match(rf"^no\s+{re.escape(word)}\b", low)
-            or re.match(rf"^no\s+two\s+{re.escape(plural)}\b", low)
-            or re.match(rf"^(?:once|whenever)\s+(?:a|an)\s+{re.escape(word)}\b", low)
-            or re.match(rf"^(?:a|an)\s+{re.escape(word)}'s\b", low)
-            or re.match(rf"^{re.escape(plural)}\b", low)
-        ):
-            return ("place", place)
-
-    for kname, K in compiler.kinds.items():
-        if kname in kind_places:
-            continue
-        if K.unit is compiler.main and K.line is not None and K.line.number == line.number:
-            nested_places = set()
-            for ftype in K.fields.values():
-                for nk in _nested_kinds(compiler, ftype):
-                    if nk in kind_places:
-                        nested_places.add(kind_places[nk])
-            if len(nested_places) == 1:
-                return ("place", next(iter(nested_places)))
-            return ("shared", None)
-
-    if re.match(r"^(?:a|an)\s+.+\s+is\s+(?:a\s+unit\s+of|[\d,.]+\s+)", low):
-        return ("shared", None)
-    if re.match(r"^[A-Z]{3}\b.*\bis\s+a\s+currency\.", text):
-        return ("shared", None)
-    if re.match(r"^(?:a|an)\s+.+\s+is\s+(?:a\s+record\s+with|a\s+kind\s+of|one\s+of|a\s+whole\s+number|a\s+number|text|money)\b", low):
-        return ("shared", None)
-    if re.match(r"^use\s+the\s+.+\s+library\.", low):
-        return ("entry", entry_place)
-    if re.match(r"^there\s+is\s+", low):
-        for kname, K in compiler.kinds.items():
-            if K.unit is not compiler.main and re.match(rf"^there\s+is\s+(?:a|an)\s+{re.escape(K.word.casefold())}\b", low):
-                return ("entry", entry_place)
-        return ("shared", None)
-
-    return ("entry", entry_place)
+def _only_place(touches, owner):
+    """The place of a verb or worked-out value that works on the things of one place."""
+    places = {place for _, place, _ in touches.get(id(owner), ())}
+    return next(iter(places)) if len(places) == 1 else None
 
 
 def _extract_forbidden_markers(compiler, top_lines, never_leave_by_kind):
@@ -290,12 +230,14 @@ def _extract_forbidden_markers(compiler, top_lines, never_leave_by_kind):
     return markers_by_place
 
 
-def _assert_no_forbidden_leak(text: str, target_label: str, owner_place: str | None, forbidden_markers: dict):
+def _assert_no_forbidden_leak(text: str, target_label: str, owner_place: str | None, forbidden_markers: dict,
+                              fixed_text=lambda: ""):
+    """`fixed_text` gives what this file says whatever the program is, so that its words aren't taken for private ones."""
     for other_place, markers in forbidden_markers.items():
         if other_place == owner_place:
             continue
         for marker in markers:
-            if marker and marker in text:
+            if marker and marker in text and text.count(marker) > fixed_text().count(marker):
                 raise EnglishError(
                     f'Residency build check failed: data "{marker}" from {other_place} appeared in {target_label}.',
                     stage="compile",
@@ -314,7 +256,8 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
             stage="compile",
         )
 
-    top_lines = read_source(compiler.prepare_source(source, compiler.main), unit=compiler.main)
+    prepared = compiler.prepare_source(source, compiler.main)
+    top_lines = read_source(prepared, unit=compiler.main)
     if any(unit.kind == "chapter" for unit in compiler.main.uses):
         using = next(line for line in top_lines if re.match(r"use\s+the\b.*\bchapters?\b", line.text.strip(), re.I))
         raise EnglishError(
@@ -335,9 +278,6 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
         if wo.unit is compiler.main and wo.line is not None:
             workout_by_line[wo.line.number] = wo
 
-    verb_by_id = {id(line): verb_by_line[line.number] for line in top_lines if line.number in verb_by_line}
-    workout_by_id = {id(line): workout_by_line[line.number] for line in top_lines if line.number in workout_by_line}
-
     crossings = list(getattr(compiler, "location_crossings", ()))
     crossing_by_line_number = {frame.line.number: frame for frame in crossings}
 
@@ -353,21 +293,19 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
     if entry_place is None:
         entry_place = places[0]
 
-    place_chunks: dict[str, list[str]] = {p: [] for p in places}
-    for line in top_lines:
-        role, owner_place = _classify_top_line(
-            compiler, line, kind_places, verb_by_id, workout_by_id, verb_touches, workout_touches, entry_place
-        )
-        if role == "shared":
-            rendered = _render_block_lines(line)
-            for p in places:
-                place_chunks[p].extend(rendered)
-        elif role == "place":
-            place_chunks[owner_place].extend(_render_block_lines(line))
-        elif role == "verb_entry":
-            place_chunks[owner_place].extend(_render_with_crossings(line, crossing_by_line_number))
-        elif role == "entry":
-            place_chunks[owner_place].extend(_render_block_lines(line))
+    begins_at = getattr(compiler, "location_verb_entry_place", {})
+    begins = {line.number for line in top_lines
+              if line.number in verb_by_line and id(verb_by_line[line.number]) in begins_at}
+    owned = {number: begins_at.get(id(verb)) or _only_place(verb_touches, verb) for number, verb in verb_by_line.items()}
+    owned |= {number: _only_place(workout_touches, workout) for number, workout in workout_by_line.items()}
+    division = Needs(compiler, prepared, top_lines, crossings, kind_places, never_leave_by_kind, entry_place,
+                     program.steps).settle(owned)
+    place_chunks: dict[str, list[str]] = {}
+    for place in places:
+        place_chunks[place] = [
+            text for group in division.lines[place] for line in group.lines
+            for text in (_render_with_crossings(line, crossing_by_line_number) if line.number in begins
+                         else _render_block_lines(line))]
 
     manifest_crossings = {}
     for frame in crossings:
@@ -475,9 +413,11 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
             else:
                 web_prefix = f"{slug}/web"
                 web_places[place] = f"{web_prefix}/index.html"
+                empty_page = lru_cache(lambda: build_web_app("", place_peers=peers_map).files)
                 for wrel, wbytes in web_art.files.items():
                     decoded = wbytes.decode("utf-8", errors="ignore")
-                    _assert_no_forbidden_leak(decoded, f"{web_prefix}/{wrel}", place, forbidden_markers)
+                    _assert_no_forbidden_leak(decoded, f"{web_prefix}/{wrel}", place, forbidden_markers,
+                                              lambda: empty_page().get(wrel, b"").decode("utf-8", errors="ignore"))
                     files[f"{web_prefix}/{wrel}"] = wbytes
 
     manifest = {
@@ -492,13 +432,60 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
     manifest_text = json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
     _assert_no_forbidden_leak(manifest_text, "manifest.json", None, forbidden_markers)
     files["manifest.json"] = manifest_text.encode("utf-8")
+    for place in places:
+        slug = _place_slug(place)
+        text = json.dumps(_own_manifest(manifest, place), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        _assert_no_forbidden_leak(text, f"{slug}/manifest.json", place, forbidden_markers)
+        files[f"{slug}/manifest.json"] = text.encode("utf-8")
 
+    notes = [f"{place}: {_line_numbers(group.line for group in division.lines[place])}" for place in places]
+    if division.left_out:
+        notes.append(f"in no part, because no place needs it: {_line_numbers(division.left_out)}")
     return BuildArtifact(
         files=files,
         routes=tuple(places),
         target="places",
         warnings=tuple(warnings),
+        notes=tuple(notes),
     )
+
+
+def _own_manifest(manifest: dict, place: str) -> dict:
+    """What one place has to know: its own program, and the crossings it sends or receives."""
+    crossings = {}
+    for cid, spec in manifest["crossings"].items():
+        if spec["to"] == place:
+            crossings[cid] = {key: value for key, value in spec.items() if key != "parent"}
+        elif spec["from"] == place:
+            crossings[cid] = {key: spec[key] for key in ("from", "to", "request_schema", "reply_schema")}
+    return {"format": manifest["format"], "place": place, "program": "program.english", "crossings": crossings}
+
+
+def _line_numbers(lines) -> str:
+    """ "lines 1 to 4 and 7"."""
+    runs = []
+    for number in (line.number for line in lines):
+        if runs and number == runs[-1][1] + 1:
+            runs[-1][1] = number
+        else:
+            runs.append([number, number])
+    said = [str(first) if first == last else f"{first} to {last}" for first, last in runs]
+    if not said:
+        return "nothing"
+    return ("line " if len(runs) == 1 and runs[0][0] == runs[0][1] else "lines ") + join_words(said)
+
+
+def _open_place(build_dir: str | Path, place: str):
+    """(the place's own folder, its manifest), from the whole build or from a copy of that folder alone."""
+    root = Path(build_dir).resolve()
+    for folder in (root / _place_slug(place), root):
+        try:
+            manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue
+        if _place_slug(manifest.get("place", "")) == _place_slug(place):
+            return folder, manifest
+    raise ValueError(f'There is no part for "{place}" in {root}. Build the program again with --build-places.')
 
 
 def _adapter_from_schema(name: str, src: str, dst: str, raw_schema: dict) -> TransferAdapter:
@@ -631,17 +618,9 @@ class PlaceServerState:
         peers: dict[str, str] | None = None,
         state_path: str | Path | None = None,
     ):
-        self.build_dir = Path(build_dir).resolve()
-        self.manifest = json.loads((self.build_dir / "manifest.json").read_text(encoding="utf-8"))
-        matched_place = next(
-            (p for p in self.manifest["places"] if p == place or _place_slug(p) == _place_slug(place)),
-            None,
-        )
-        if matched_place is None:
-            raise ValueError(f'Place "{place}" is not in manifest.json.')
-        self.place = matched_place
-        rel = self.manifest["place_files"][matched_place]
-        source_path = self.build_dir / rel
+        self.build_dir, self.manifest = _open_place(build_dir, place)
+        self.place = self.manifest["place"]
+        source_path = self.build_dir / self.manifest["program"]
         self.program = compile_source(source_path.read_text(encoding="utf-8"), folder=source_path.parent, name=str(source_path))
         self.compiler = self.program.compiler
         self.peer_transport = HttpPlaces(peers or {}, log_path=log_path) if peers else None
@@ -680,13 +659,20 @@ class PlaceServerState:
             plain = base(ref.base_type)
         if is_list(plain):
             return self._a_state_file_holds(item_type(plain))
+        if is_set(plain):
+            return self._a_state_file_holds(set_item_type(plain))
+        if is_map(plain):
+            return all(self._a_state_file_holds(each) for each in map_types(plain))
         if plain in ("number", "money", "percent", "time", "yes or no", "text", "date"):
             return True
-        if plain in compiler.choice_sets or compiler.is_currency(plain):
+        if plain in compiler.choice_sets:
+            return all(self._a_state_file_holds(each) for fields in (compiler.choice_sets[plain].payloads or {}).values()
+                       for each in (fields or {}).values())
+        if compiler.is_currency(plain):
             return True
         kind = compiler.kinds.get(plain)
         if kind is not None:
-            return kind.is_record and all(self._a_state_file_holds(each) for each in kind.fields.values())
+            return not kind.is_record or all(self._a_state_file_holds(each) for each in kind.fields.values())
         return compiler.is_measure_type(plain) and not plain.startswith("approximate ")
 
     def _refuse_what_a_state_file_loses(self):
@@ -709,6 +695,10 @@ class PlaceServerState:
             reasons.append(f"while serving, it can {', '.join(lost)}")
         if unheld:
             reasons.append(f"the file can't hold {', '.join(unheld)}")
+        alike = sorted(kind for kind, items in self.world.things.items()
+                       if kind in compiler.kinds and len({thing.name for thing in items}) < len(items))
+        if alike:
+            reasons.append(f"the file finds things by name, and two {compiler.kinds[alike[0]].plural} have the same name")
         if reasons:
             raise StateFileError(
                 f"--state-file can't be used with this program: {', and '.join(reasons)}. The file keeps only the "
@@ -729,6 +719,22 @@ class PlaceServerState:
             "assumptions": dict(world.assumptions),
             "installed revisions": world.code_epoch,
         }
+
+    def _saved(self, value, type_key):
+        return to_wire_value(self.compiler, value, type_key, lambda thing: {"kind": thing.kind, "name": thing.name})
+
+    def _restored(self, value, type_key):
+        def find(saved):
+            for thing in self.world.things.get(saved["kind"], ()):
+                if thing.name == saved["name"] and not thing.removed:
+                    return thing
+            kind = self.compiler.kinds.get(saved["kind"])
+            word = kind.word if kind is not None else saved["kind"]
+            raise StateFileError(
+                f"The saved state refers to {_article(word)} {word} called {saved['name']}, which the program no longer "
+                f"makes, so the server didn't start. The state file {self.state_path} was not changed. Put the {word} "
+                "back in the program and build it again, or start with another --state-file.")
+        return from_wire_value(self.compiler, value, type_key, find)
 
     def _load_state(self):
         try:
@@ -757,7 +763,7 @@ class PlaceServerState:
                     continue
                 for fname, raw_val in entry.get("fields", {}).items():
                     if fname in K.fields:
-                        thing.fields[fname] = from_wire_value(self.compiler, raw_val, K.fields[fname])
+                        thing.fields[fname] = self._restored(raw_val, K.fields[fname])
                 if "marks" in entry:
                     stored = _stored_adjectives(K)
                     thing.marks = (thing.marks - stored) | (stored & set(entry["marks"]))
@@ -782,7 +788,7 @@ class PlaceServerState:
                     if (rule.owner_kind, rule.text) in self.known_rules:
                         record = noted.get(rule.text)
                         if record and "value" in record:
-                            record = {"value": from_wire_value(self.compiler, record["value"], K.fields[rule.prop])}
+                            record = {"value": self._restored(record["value"], K.fields[rule.prop])}
                         memory = (rule.recall(world, thing, record) if rule.recall
                                   else rule.remember(world, thing, None))
                     else:
@@ -837,7 +843,7 @@ class PlaceServerState:
             private = hidden or rule.prop in K.private_fields
             record = rule.note(thing, self.world.past.get((id(rule), thing.serial)), private)
             if record and "value" in record:
-                record = {"value": to_wire_value(self.compiler, record["value"], K.fields[rule.prop])}
+                record = {"value": self._saved(record["value"], K.fields[rule.prop])}
             if record:
                 noted[rule.text] = record
         return noted
@@ -861,7 +867,7 @@ class PlaceServerState:
                 {
                     "name": t.name,
                     "fields": {
-                        fname: to_wire_value(self.compiler, fval, K.fields[fname])
+                        fname: self._saved(fval, K.fields[fname])
                         for fname, fval in t.fields.items()
                         if fname in K.fields
                     },
@@ -1003,7 +1009,7 @@ class PlaceServerState:
                 {
                     "name": t.name,
                     "fields": {
-                        fname: to_wire_value(self.compiler, fval, K.fields[fname])
+                        fname: self._saved(fval, K.fields[fname])
                         for fname, fval in t.fields.items()
                         if K is not None and fname in K.fields and fname not in K.private_fields
                     },
@@ -1118,15 +1124,8 @@ def serve_place(
 def run_place(build_dir: str | Path, place: str, *, peers: dict[str, str],
               timeout_seconds: float = 5.0, log_path: str | Path | None = None):
     """Run one built place program connected to peer places over local HTTP."""
-    root = Path(build_dir).resolve()
-    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
-    matched_place = next(
-        (p for p in manifest["places"] if p == place or _place_slug(p) == _place_slug(place)),
-        None,
-    )
-    if matched_place is None:
-        raise ValueError(f'Place "{place}" is not in manifest.json.')
-    source_path = root / manifest["place_files"][matched_place]
+    root, manifest = _open_place(build_dir, place)
+    source_path = root / manifest["program"]
     program = compile_source(source_path.read_text(encoding="utf-8"), folder=source_path.parent, name=str(source_path))
     transport = HttpPlaces(peers, timeout_seconds=timeout_seconds, log_path=log_path)
     world = program.run(places=transport)

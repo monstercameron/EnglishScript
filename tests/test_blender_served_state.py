@@ -157,6 +157,26 @@ class AcrossARestart(Served):
         self.assertEqual(sorted(path.name for path in self.folder.glob("state.json*")), ["state.json"])
 
 
+class WhatTheFileCannotKeep(Served):
+    def refused(self, said, **program):
+        self.build(**program)
+        process, url, errors = self.serve()
+        self.assertIsNone(url)
+        self.assertEqual(process.wait(timeout=60), 1)
+        errors.seek(0)
+        message = errors.read()
+        self.assertIn("--state-file can't be used with this program", message)
+        self.assertIn(said, message)
+        self.assertNotIn("Traceback", message)
+        self.assertFalse(self.state.exists())
+
+    def test_things_made_while_serving(self):
+        self.refused("make or remove an order", act='There is a new order called "another" whose total is 1.')
+
+    def test_things_removed_while_serving(self):
+        self.refused("make or remove an order", act="Remove First.")
+
+
 class SentencesAboutAKind(Served):
     def test_they_are_built_into_the_place_where_its_things_live(self):
         for sentence in ("Once an order is shipped, it may never become cancelled.",

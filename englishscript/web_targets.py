@@ -23,6 +23,7 @@ class BuildArtifact:
     routes: tuple[str, ...]
     target: str
     warnings: tuple[str, ...]
+    notes: tuple[str, ...] = ()
 
 
 _VOID_TAGS = frozenset({
@@ -1638,20 +1639,20 @@ def _emit_sym_val(node, env_map: dict[str, str], self_var: str = "self", *, comp
     if isinstance(node, prover.SRecord):
         pairs = ", ".join(
             f"[{json.dumps(str(k))}, {_emit_sym_val(v, env_map, self_var, compiler=compiler, line=line)}]"
-            for k, v in node.fields
+            for k, v, *_ in node.fields
         )
         return f"{{ __es: 'record', kind: {json.dumps(str(node.kind))}, fields: [{pairs}] }}"
     if isinstance(node, prover.SRecordCopy):
         src = _emit_sym_val(node.source, env_map, self_var, compiler=compiler, line=line)
         updates = ", ".join(
             f"[{json.dumps(str(k))}, {_emit_sym_val(v, env_map, self_var, compiler=compiler, line=line)}]"
-            for k, v in node.updates
+            for k, v, *_ in node.updates
         )
         return f"w.copyRecord({json.dumps(str(node.kind))}, {src}, [{updates}])"
     if isinstance(node, prover.STagged):
         pairs = ", ".join(
             f"[{json.dumps(str(k))}, {_emit_sym_val(v, env_map, self_var, compiler=compiler, line=line)}]"
-            for k, v in node.fields
+            for k, v, *_ in node.fields
         )
         return f"{{ __es: 'tagged', tag: {json.dumps(str(node.variant))}, fields: [{pairs}] }}"
     _fail_unsupported_web(

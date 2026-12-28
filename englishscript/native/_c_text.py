@@ -3,7 +3,7 @@ from __future__ import annotations
 from ..compiler import base, item_type
 from .ir import UnsupportedSemanticsError
 
-ORDERABLE = ("number", "money", "percent", "text")
+ORDERABLE = ("number", "money", "percent", "time", "text")
 
 
 def _refuse(what, line=None):
@@ -76,7 +76,7 @@ class Text:
             _refuse("putting this list in order", line)
         if sym.keys[0][0] is None:
             plain = base(self.compiler.runtime_type(item))
-            if plain not in ORDERABLE:
+            if plain not in ORDERABLE and not self.compiler.is_measure_type(plain):
                 _refuse("putting this list in order", line)
             source = self.value(sym.source, line)
             is_text = "true" if plain == "text" else "false"
@@ -102,7 +102,7 @@ class Text:
             else:
                 _refuse(f"ordering by the property {fname}", line)
             plain = base(self.compiler.runtime_type(ftype))
-            if plain not in ORDERABLE:
+            if plain not in ORDERABLE and not self.compiler.is_measure_type(plain):
                 _refuse(f"ordering by the property {fname}", line)
             specs.append((how, plain == "text", bool(descending)))
         source = self.temporary(self.value(sym.source, line))

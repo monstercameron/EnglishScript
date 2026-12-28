@@ -430,5 +430,17 @@ class TestBug08NeverFailsStatements(unittest.TestCase):
         self.assertNotEqual(rc, 0)
 
 
+class UnmetConditionInAQuestion(unittest.TestCase):
+    def test_it_is_reported_once(self):
+        results = prove_source(
+            "To work out the fee (money) for an order (money):\n"
+            "  This value works only when the order is at least $0.\n"
+            "  The answer is the order.\n"
+            "If the fee for ($0 - $5) is at most $5:\n"
+            '  Say "ok".\n'
+        )[0]
+        self.assertEqual(len([result for result in results if result.status == "fails"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

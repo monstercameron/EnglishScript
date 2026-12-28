@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import date
 from dataclasses import dataclass, field, replace, fields as dataclass_fields, is_dataclass
 from fractions import Fraction
@@ -208,6 +209,7 @@ class PathState:
     forgot = False
     called = None
     stopped = False
+    unsure = None
     products = {}
     bounded = frozenset()
 
@@ -311,12 +313,14 @@ class PathState:
             open_world_kinds=self.open_world_kinds,
         )
         copied.trail, copied.forgot, copied.stopped = self.trail, self.forgot, self.stopped
+        copied.unsure = self.unsure
         copied.called = self.called
         copied.products, copied.bounded = self.products, self.bounded
         return copied
 
     def _copy_from(self, other):
         self.trail, self.forgot, self.stopped = other.trail, other.forgot, other.stopped
+        self.unsure = other.unsure
         self.called = other.called
         self.metas = other.metas
         self.lin = other.lin
@@ -1661,6 +1665,13 @@ def _iter_called_procs(steps):
                 yield from _iter_called_procs(part)
 
 
+def _as_written(part):
+    """A clause of a counterexample without the names a proof gives the steps of an open question."""
+    part = re.sub("\0open \\d+ \\d+ ", "", part)
+    return re.sub(r"^(?:the )?putting back of (line \d+) is (not )?.*$",
+                  lambda found: f"{found[1]} is {found[2] or ''}put back while a question is open", part)
+
+
 def _parts(step):
     """The blocks of sentences inside a step."""
     if isinstance(step, SIf):
@@ -2801,6 +2812,11 @@ class Verifier:
                     break
                 if not self._provably_neq_vals(state, oval, new_val):
                     all_distinct = False
+            if collision is not None and state.unsure:
+                self._mark_unique_result(rule, "unknown", line, self._only_if_in_time(rule.text, state), pre_state,
+                                         fail_bucket, say=True)
+                state.stopped = True
+                continue
             if collision is not None:
                 other_lbl = self._thing_label(state, collision)
                 msg = f'This breaks "{rule.text}": {other_lbl} already has that {rule.prop}.'
@@ -2812,7 +2828,11 @@ class Verifier:
             msg = f'I can\'t tell whether another {rule.kind} already has that {rule.prop} ("{rule.text}").'
             self._mark_unique_result(rule, "unknown", line, msg, pre_state, fail_bucket)
 
-    def _mark_unique_result(self, rule, status, line, msg, pre_state, fail_bucket):
+    def _only_if_in_time(self, rule_text, state):
+        return (f'I can\'t tell whether this keeps "{rule_text.rstrip(".")}": it would break it only if the Try on line '
+                f'{state.unsure.number} finishes in time.')
+
+    def _mark_unique_result(self, rule, status, line, msg, pre_state, fail_bucket, say=False):
         self.rule_checked[rule.text] = False
         if status == "fails":
             self.rule_broken[rule.text] = True
@@ -2820,7 +2840,7 @@ class Verifier:
             fail_bucket.append(pre_state.copy())
         if self.fail_record is not None and pre_state is not None:
             self._record_failure(status, pre_state, line, msg, kind="broken rule")
-        if status == "fails" or getattr(rule, "provably", False):
+        if status == "fails" or say or getattr(rule, "provably", False):
             self.results.append(ProofResult(
                 status, line, msg,
                 hint=f'Check "there is no {rule.kind} whose {rule.prop} is ..." or "no {rule.kind}\'s {rule.prop} is ..." before setting it.',
@@ -5790,6 +5810,8 @@ class Verifier:
             else:
                 conseq.append(f"{label} is {shown}")
 
+        when_parts = [_as_written(part) for part in when_parts]
+        conseq = [_as_written(part) for part in conseq]
         if when_parts and conseq:
             return f"{header} When {_join_english(when_parts)}, {_join_english(conseq)}."
         if when_parts:
@@ -6436,7 +6458,9 @@ class Verifier:
                     teach="promise_precondition",
                 )
                 if res.status != "holds":
-                    self.results.append(res)
+                    said = (res.status, res.line, res.message)
+                    if all((each.status, each.line, each.message) != said for each in self.results):
+                        self.results.append(res)
                     if self.fail_record is not None:
                         self._record_failure(
                             res.status, sub, call_line,
@@ -6694,10 +6718,14 @@ class Verifier:
                 if len(cur) > self.path_budget:
                     raise _CantTell(f"there are more than {MAX_PATHS} paths through the sentences before this promise",
                                     getattr(step, "line", None))
-                if self.profile is None:
-                    cur = self._exec_one(step, cur, return_bucket, loop_stack, fail_bucket)
-                else:
-                    cur = self._exec_measured(step, cur, return_bucket, loop_stack, fail_bucket)
+                try:
+                    if self.profile is None:
+                        cur = self._exec_one(step, cur, return_bucket, loop_stack, fail_bucket)
+                    else:
+                        cur = self._exec_measured(step, cur, return_bucket, loop_stack, fail_bucket)
+                except _CantTell as cant:
+                    cant.line = cant.line or getattr(step, "line", None)
+                    raise
             return cur
         finally:
             self.active_fail_bucket, self.carrying_out = saved_fb, saved_out
@@ -6847,6 +6875,13 @@ class Verifier:
         if found is None:
             found = self.waiting_steps[id(step)] = (step, self._gives_way(step))
         return found[1]
+
+    def _body_waits(self, steps):
+        for raw in steps:
+            step = _followable(raw)
+            if step is not None and (self._may_wait(step) or any(self._body_waits(part) for part in _parts(step))):
+                return True
+        return False
 
     def _gives_way(self, step):
         if isinstance(step, (SPause, SAsk, SJudge, SIndirectCall)):
@@ -7845,6 +7880,9 @@ class Verifier:
                     self.caught_all_depth -= 1
                 elif specific_caught:
                     self.caught_kinds_stack.pop()
+            if (stry_info.get("within_sym") is not None or stry_info.get("while_sym") is not None) and self._body_waits(step.body):
+                for st in ok_out:
+                    st.unsure = step.line
             fail_out = []
             handler_fails = []
             for _, hbody in step.handlers:
@@ -10407,6 +10445,11 @@ class Verifier:
             res.status = "unknown"
             res.message = f'I can\'t tell whether this keeps "{rule_clean}" when {self._thing_label(sub, tid)} is {article(owner_slot)}.'
             res.counterexample = res.transcript = None
+        if res.status == "fails" and sub.unsure:
+            may_apply = True
+            res.status = "unknown"
+            res.message = self._only_if_in_time(rule.text, sub)
+            res.counterexample = res.transcript = None
         if res.status == "fails":
             self.rule_broken[rule.text] = True
             res.rule_text = rule.text
@@ -12056,6 +12099,12 @@ class Verifier:
                 self.results.append(r)
         for (_, _), (_, _, rule_line, rule_text) in getattr(self.compiler, "no_opinion_establish_rules", {}).items():
             self.results.append(ProofResult("holds", rule_line, f"Verified: {rule_text.rstrip('.')}.", is_top_level=True))
+        said = set()
+        for at, result in reversed(list(enumerate(self.results))):
+            key = (result.status, id(result.line), result.message)
+            if result.status != "holds" and key in said:
+                del self.results[at]
+            said.add(key)
         return self.results
 
     def _verify_ui_turns(self, top_steps, initial_state):

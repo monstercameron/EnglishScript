@@ -106,6 +106,7 @@ extern void (*es_hook_tried)(es_attempt *attempt);
 extern void (*es_hook_failed)(es_attempt *attempt);
 extern bool (*es_hook_say)(esv text, bool to_error);
 extern void (*es_hook_settle)(void);
+extern void (*es_hook_keep)(void);
 extern void (*es_hook_end)(int status);
 
 typedef struct {

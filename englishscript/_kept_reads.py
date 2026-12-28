@@ -45,6 +45,79 @@ class Stale:
         self.settled = {id(effects.line) for effects in getattr(compiler, "settled_effects", ()) if hasattr(effects, "line")}
         self.keeps = self.kept_values()
         self.stack, self.walked = set(), {}
+        self.triggers = {}
+        for kind, effects, adjectives in compiler.reaction_integrity_records:
+            self.triggers.setdefault(id(effects), []).extend((kind, adjective) for adjective in adjectives)
+        self.running = self.runs_while_keeping()
+
+    def fired_by(self, effects):
+        """The kept values whose working out sets this reaction off, or None when something else can too."""
+        each = [self.watching(kind, adjective) for kind, adjective in self.triggers.get(id(effects), ())]
+        return set().union(*each) if each and all(each) else None
+
+    def watching(self, kind, adjective):
+        """The kept values one trigger watches, when what it watches is kept."""
+        if (adjective.mark or "").startswith("\0change:"):
+            watched = {("field", name) for _, name in adjective.field_deps}
+        elif adjective.stored:
+            watched = {("mark", adjective.mark)}
+        else:
+            return set()
+        return {number for number, keep in enumerate(self.keeps)
+                if not keep.at_once and (keep.target[0], keep.target[2]) in watched
+                and (keep.target[1] == kind or self.c.is_subkind(keep.target[1], kind)
+                     or self.c.is_subkind(kind, keep.target[1]))}
+
+    def runs_while_keeping(self):
+        """The reactions that working out kept values can set off, directly or through what they change."""
+        changed = {(keep.target[0], keep.target[2]) for keep in self.keeps}
+        found, grown = set(), True
+        while grown:
+            grown = False
+            for _, effects in self.reactions:
+                triggers = self.triggers.get(id(effects), ())
+                if id(effects) in found or not any(
+                        not (adjective.stored or (adjective.mark or "").startswith("\0change:"))
+                        or ("mark", adjective.mark) in changed
+                        or any(("field", name) in changed for _, name in adjective.field_deps)
+                        for _, adjective in triggers):
+                    continue
+                found.add(id(effects))
+                changed |= {(key[0], key[2]) for key, _, _ in effects.changes if key[0] in ("field", "mark")}
+                grown = True
+        return found
+
+    def fed_by(self, number):
+        return [other for other, keep in enumerate(self.keeps)
+                if any(self.same(keep.aimed(None), need, False) for need in self.keeps[number].needs)]
+
+    def in_order(self, number):
+        """Whether one pass over the kept values, in the order written, leaves this one worked out."""
+        return all(other < number and self.in_order(other) for other in self.fed_by(number))
+
+    def upset(self, number, reaction):
+        """Whether another reaction can have changed something kept values read by the time this one is worked out."""
+        for _, effects in self.reactions:
+            fired = self.fired_by(effects)
+            if effects is reaction or id(effects) not in self.running or fired and min(fired) > number:
+                continue
+            if any(key[0] in PLACES and self.same(key, need, False)
+                   for key, _, _ in effects.changes for keep in self.keeps for need in keep.needs):
+                return True
+        return False
+
+    def worked_out_for(self, effects):
+        """The kept values that are up to date when this reaction starts, or None when it can start mid-turn."""
+        fired = self.fired_by(effects)
+        if fired is None:
+            return None
+        ready = []
+        for number in fired:
+            done = {number}
+            if self.keeps[number].target[3] is None and not self.upset(number, effects):
+                done |= {earlier for earlier in range(number) if self.in_order(earlier)}
+            ready.append(done)
+        return set.intersection(*ready)
 
     def kept_values(self):
         named = {(id(line), prop): slot for (slot, prop), line in self.c.kept_things.items()}
@@ -169,13 +242,17 @@ class Stale:
         return dict(self.walked[known])
 
     def react(self, stale, key, how):
+        before = stale
         for kind, effects in self.reactions:
             line = effects.line
             if effects.debounced or id(line) in self.stack or key[0] not in ("field", "mark") \
                     or not self.c.sets_off([(key, how)], kind, effects):
                 continue
+            ready = self.worked_out_for(effects)
             self.stack.add(id(line))
-            stale = {**stale, **self.block(line.children, dict(stale), None, frozenset())}
+            given = {each: since for each, since in stale.items()
+                     if ready is None or each[0] not in ready or since is not before.get(each)}
+            stale = {**stale, **self.block(line.children, given, None, frozenset())}
             self.stack.discard(id(line))
         return stale
 

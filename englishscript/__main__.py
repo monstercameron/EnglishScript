@@ -948,6 +948,8 @@ def _carry_out(parser, argv):
             print("\n" + error.render(args.file) if isinstance(error, EnglishError) else f"I couldn't build the places: {error}", file=sys.stderr)
             return 1
         print(f"Built places in {args.build_places} ({len(written)} files, {len(artifact.routes)} places).")
+        for note in artifact.notes:
+            print(f"  {note}")
         for warning in artifact.warnings:
             print(f"Warning: {warning}", file=sys.stderr)
         return 0

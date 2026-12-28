@@ -14,7 +14,7 @@ from ._residency import (
     _nested_kinds,
 )
 from .lexer import EnglishError
-from .runtime import ESMap, ESSet, Env, Pause, RecordValue, TaggedValue
+from .runtime import ESMap, ESSet, Env, Pause, RecordValue, TaggedValue, Thing
 
 
 def _tokens(line):
@@ -79,7 +79,8 @@ def _ensure_state(c):
         c.location_expr_locks = {}
         c.location_binding_locks = {}
         c.try_outage_depth = 0
-        c.location_crossing_seq = 0
+        c.location_crossing_seq = {}
+        c.location_used = {}
         c.location_has_wait_crossings = False
 
 
@@ -157,6 +158,7 @@ def declaration(c, s):
     place = _place_name(tokens[never + 3:])
     if place is None:
         s.fail('After "may never leave" name one place.', tokens[never])
+    _refuse_after_use(c, s, kind, tokens[never])
     existing = c.location_specs.get(kind.name)
     if existing is not None:
         if existing["place"] != place:
@@ -178,6 +180,49 @@ def declaration(c, s):
     return None
 
 
+def _note_type(c, type_key, line):
+    """Remember where a kind of value is first used: what may never leave has to be said before that."""
+    if getattr(c, "rule_for", None) is None or getattr(c, "location_stack", None):
+        _ensure_state(c)
+        c.location_used.setdefault(type_key, line)
+
+
+def _kinds_within(c, type_key, seen=None):
+    """The kinds of the things that a value of this type can lead to."""
+    seen = set() if seen is None else seen
+    for kind_name in _nested_kinds(c, type_key):
+        if kind_name not in seen:
+            seen.update(c.ancestors(kind_name))
+            for each in c.ancestors(kind_name):
+                for inner in (c.kinds[each].fields.values() if each in c.kinds else ()):
+                    _kinds_within(c, inner, seen)
+    return seen
+
+
+def _refuse_after_use(c, s, kind, tok):
+    from .compiler import article
+    from .linter import chapter_file
+
+    for type_key, line in c.location_used.items():
+        if kind.name in _kinds_within(c, type_key):
+            file = chapter_file(line)
+            s.fail(
+                f'This has to come before line {line.number}{f" of {file}" if file else ""}, which already uses '
+                f'"{c.word_of(kind.name)}": what was written before the rule isn\'t held to it.', tok,
+                hint=f'Put it right after the sentence that describes {article(c.word_of(kind.name))}.', teach="privacy")
+
+
+def _held_back_among(c, kind_name: str):
+    """The narrower kinds of this one that may never leave a place: a value of this kind may be one of them."""
+    return [(name, spec["place"]) for name, spec in getattr(c, "location_specs", {}).items()
+            if spec["never_leave"] and name != kind_name and kind_name in c.ancestors(name)]
+
+
+def is_one_named_thing(expr) -> bool:
+    """A thing said by its name is exactly of its own kind, never of a narrower one."""
+    return expr.key is not None and expr.key[0] == "thing"
+
+
 def _kind_residence(c, kind_name: str):
     specs = getattr(c, "location_specs", None)
     if not specs:
@@ -193,16 +238,19 @@ def _kind_residence(c, kind_name: str):
 
 
 def is_never_leave_kind(c, kind_name: str) -> bool:
-    _, never = _kind_residence(c, kind_name)
-    return never
+    return never_leave_place(c, kind_name) is not None
 
 
-def never_leave_place(c, kind_name: str) -> str | None:
+def never_leave_place(c, kind_name: str, exact=False) -> str | None:
+    """The place that a value of this kind, or a narrower kind it may be, may never leave. `exact` rules narrower
+    kinds out."""
     place, never = _kind_residence(c, kind_name)
-    return place if never else None
+    if never or exact:
+        return place if never else None
+    return next((held for _, held in _held_back_among(c, kind_name)), None)
 
 
-def type_locks(c, type_key: str) -> frozenset[tuple[str, str, bool]]:
+def type_locks(c, type_key: str, exact=False) -> frozenset[tuple[str, str, bool]]:
     specs = getattr(c, "location_specs", None)
     if not specs:
         return frozenset()
@@ -220,6 +268,8 @@ def type_locks(c, type_key: str) -> frozenset[tuple[str, str, bool]]:
                 is_mutable = K is not None and not K.is_record
                 if never or is_mutable:
                     found.add((kind_name, place, never))
+            if not (exact and kind_name == type_key):
+                found.update((name, held, True) for name, held in _held_back_among(c, kind_name))
             if K is not None:
                 for anc in c.ancestors(kind_name):
                     AK = c.kinds.get(anc)
@@ -340,9 +390,10 @@ def propagate_never_leave_locks(c, target, sources):
 
 
 def note_expr(c, expr, line):
+    _note_type(c, expr.type, line)
     if not getattr(c, "location_specs", None):
         return
-    tlocks = type_locks(c, expr.type)
+    tlocks = type_locks(c, expr.type, is_one_named_thing(expr))
     existing = _get_expr_locks(c, expr)
     combined = existing | tlocks
     if combined:
@@ -351,6 +402,7 @@ def note_expr(c, expr, line):
 
 
 def note_kind_use(c, kind_name: str, line):
+    _note_type(c, kind_name, line)
     if not getattr(c, "location_specs", None):
         return
     locks = type_locks(c, kind_name)
@@ -427,7 +479,7 @@ def note_assignment(c, target_expr, new_expr, value_expr, line):
                             )
     elif rt.target and rt.target[0] == "field":
         _, owner, _, K = rt.target
-        klocks = type_locks(c, K.name)
+        klocks = type_locks(c, K.name, is_one_named_thing(owner))
         if klocks:
             _record_touch(c, klocks, line)
 
@@ -690,12 +742,19 @@ def _unsendable(c, type_key: str, seen=frozenset()):
     return next(filter(None, (_unsendable(c, type_, seen | {plain}) for type_ in inner)), None)
 
 
-def to_wire_value(compiler, value, type_key: str):
-    """Convert an EnglishScript runtime value to a strict JSON-compatible wire value."""
+def to_wire_value(compiler, value, type_key: str, refer=None):
+    """Convert an EnglishScript runtime value to a strict JSON-compatible wire value.
+
+    A thing can't be sent; where one may be named instead, `refer` says how."""
     from .compiler import is_list, is_map, is_set, item_type, map_types, set_item_type
+
+    def inside(item, type_):
+        return to_wire_value(compiler, item, type_, refer)
 
     if value is None:
         return None
+    if refer is not None and isinstance(value, Thing):
+        return refer(value)
     plain = _plain_type(compiler, type_key)
     payloads = _payloads(compiler, plain)
     if isinstance(value, Fraction):
@@ -712,15 +771,14 @@ def to_wire_value(compiler, value, type_key: str):
     if isinstance(value, TaggedValue) or (payloads and isinstance(value, str)):
         fields = value.fields if isinstance(value, TaggedValue) else ()
         types = payloads.get(str(value).casefold(), {})
-        return {"variant": str(value)} | {name: to_wire_value(compiler, item, types[name]) for name, item in fields}
+        return {"variant": str(value)} | {name: inside(item, types[name]) for name, item in fields}
     if isinstance(value, str):
         return value
     if is_set(plain):
-        return [to_wire_value(compiler, item, set_item_type(plain)) for item in value]
+        return [inside(item, set_item_type(plain)) for item in value]
     if is_map(plain):
         key_type, value_type = map_types(plain)
-        return [[to_wire_value(compiler, key, key_type), to_wire_value(compiler, item, value_type)]
-                for key, item in value.pairs]
+        return [[inside(key, key_type), inside(item, value_type)] for key, item in value.pairs]
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, RecordValue):
@@ -728,21 +786,28 @@ def to_wire_value(compiler, value, type_key: str):
         out = {}
         for fname, fval in value.fields:
             ftype = K.fields[fname] if K is not None and fname in K.fields else "text"
-            out[fname] = to_wire_value(compiler, fval, ftype)
+            out[fname] = inside(fval, ftype)
         return out
     if is_list(plain) or isinstance(value, (list, tuple)):
         inner = item_type(plain) if is_list(plain) else "text"
-        return [to_wire_value(compiler, item, inner) for item in value]
+        return [inside(item, inner) for item in value]
     raise ValueError(f"Unsupported value for wire message: {type(value).__name__}")
 
 
-def from_wire_value(compiler, value, type_key: str):
-    """Convert a validated JSON wire value back to an EnglishScript runtime value."""
+def from_wire_value(compiler, value, type_key: str, find=None):
+    """Convert a validated JSON wire value back to an EnglishScript runtime value.
+
+    `find` gives the thing that `refer` named in to_wire_value."""
     from .compiler import is_list, is_map, is_set, item_type, map_types, set_item_type
+
+    def inside(item, type_):
+        return from_wire_value(compiler, item, type_, find)
 
     if value is None:
         return None
     plain = _plain_type(compiler, type_key)
+    if find is not None and plain in compiler.kinds and not compiler.kinds[plain].is_record:
+        return find(value)
     if plain in ("number", "money", "percent", "time") or (
         compiler is not None and (compiler.is_currency(plain) or compiler.is_measure_type(plain))
     ):
@@ -757,54 +822,23 @@ def from_wire_value(compiler, value, type_key: str):
         K = compiler.kinds[plain]
         return RecordValue(
             K.name,
-            tuple((fname, from_wire_value(compiler, value.get(fname), ftype)) for fname, ftype in K.fields.items()),
+            tuple((fname, inside(value.get(fname), ftype)) for fname, ftype in K.fields.items()),
         )
     if is_list(plain):
         inner = item_type(plain)
-        return tuple(from_wire_value(compiler, item, inner) for item in value)
+        return tuple(inside(item, inner) for item in value)
     if is_set(plain):
-        return ESSet([from_wire_value(compiler, item, set_item_type(plain)) for item in value])
+        return ESSet([inside(item, set_item_type(plain)) for item in value])
     if is_map(plain):
         key_type, value_type = map_types(plain)
-        return ESMap([(from_wire_value(compiler, key, key_type), from_wire_value(compiler, item, value_type))
-                      for key, item in value])
+        return ESMap([(inside(key, key_type), inside(item, value_type)) for key, item in value])
     if isinstance(value, dict) and _payloads(compiler, plain):
         types = compiler.choice_sets[plain].payloads.get(value["variant"].casefold(), {})
         if not types:
             return value["variant"]
         return TaggedValue(value["variant"], tuple(
-            (name, from_wire_value(compiler, value.get(name), type_)) for name, type_ in types.items()))
+            (name, inside(value.get(name), type_)) for name, type_ in types.items()))
     return value
-
-
-def _snapshot_place_things(world, compiler, place: str) -> list:
-    saved = []
-    seen = set()
-    for kind_name, items in world.things.items():
-        thing_place, _ = _kind_residence(compiler, kind_name)
-        if thing_place != place:
-            continue
-        for thing in items:
-            if id(thing) in seen:
-                continue
-            seen.add(id(thing))
-            saved.append((kind_name, thing, dict(thing.fields), set(thing.marks), thing.removed))
-    return saved
-
-
-def restore_committed(world):
-    """Re-apply committed remote-place mutations after a local Try snapshot or hold rollback."""
-    committed = getattr(world, "location_committed", None)
-    if not committed:
-        return
-    for items in committed.values():
-        for kind_name, thing, fields, marks, removed in items:
-            if thing not in world.things.get(kind_name, ()):
-                world.things.setdefault(kind_name, []).append(thing)
-            thing.fields = dict(fields)
-            thing.marks = set(marks)
-            thing.removed = removed
-    world.indexes = {}
 
 
 def _try_stack_for(world):
@@ -981,14 +1015,15 @@ class SimulatedPlaces:
             cached = True
         else:
             self.executions[frame.crossing_id] = self.executions.get(frame.crossing_id, 0) + 1
-            raw_reply = run_local_body(decoded_request)
-            encoded_reply = frame.reply_adapter.encode(raw_reply)
+            from ._crossings_done import open_crossing
+            crossing = open_crossing(world, compiler, to_place)
+            try:
+                raw_reply = run_local_body(decoded_request)
+                encoded_reply = frame.reply_adapter.encode(raw_reply)
+                crossing.done()
+            finally:
+                crossing.close()
             ledger[idempotency_key] = encoded_reply
-            committed = getattr(world, "location_committed", None)
-            if committed is None:
-                committed = {}
-                world.location_committed = committed
-            committed[to_place] = _snapshot_place_things(world, compiler, to_place)
             cached = False
 
         return self._handle_post_fault(
@@ -1017,19 +1052,15 @@ class SimulatedPlaces:
             cached = True
         else:
             self.executions[frame.crossing_id] = self.executions.get(frame.crossing_id, 0) + 1
-            saved_hold = world.hold
-            world.hold = None
+            from ._crossings_done import open_crossing
+            crossing = open_crossing(world, compiler, to_place)
             try:
                 raw_reply = await run_local_body_async(decoded_request)
+                encoded_reply = frame.reply_adapter.encode(raw_reply)
+                crossing.done()
             finally:
-                world.hold = saved_hold
-            encoded_reply = frame.reply_adapter.encode(raw_reply)
+                crossing.close()
             ledger[idempotency_key] = encoded_reply
-            committed = getattr(world, "location_committed", None)
-            if committed is None:
-                committed = {}
-                world.location_committed = committed
-            committed[to_place] = _snapshot_place_things(world, compiler, to_place)
             cached = False
 
         return self._handle_post_fault(
@@ -1072,9 +1103,9 @@ def _compile_on_block(c, s):
         c.location_has_wait_crossings = True
         c.record_wait(s.line)
 
-    c.location_crossing_seq += 1
-    verb_slug = "_".join(c.verb.verb.split())
-    crossing_id = f"{verb_slug}_{c.location_crossing_seq}"
+    way = "_".join(f"{c.verb.verb} {from_place or ''} {place}".split())
+    c.location_crossing_seq[way] = c.location_crossing_seq.get(way, 0) + 1
+    crossing_id = f"{way}_{c.location_crossing_seq[way]}"
 
     outer_slots = set()
     entry_state = {}
