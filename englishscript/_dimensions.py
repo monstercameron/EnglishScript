@@ -215,12 +215,13 @@ class Dimensions:
                                                             _BASE_UNIT, _DERIVED_UNIT, _COMPOUND, _POWER, _PRODUCT))
 
     @staticmethod
-    def declared_name(line):
+    def declared_names(line):
         for pattern in (_AFFINE_BASE_UNIT, _AFFINE_DERIVED_UNIT, _BASE_UNIT, _DERIVED_UNIT, _COMPOUND, _POWER, _PRODUCT):
             match = pattern.fullmatch(line)
             if match:
-                return _key(match.group(1))
-        return None
+                measured = pattern in (_AFFINE_BASE_UNIT, _BASE_UNIT)
+                return {_key(match.group(1))} | ({_key(match.group(3))} if measured else set())
+        return set()
 
     def _measure(self, name, affine=False):
         name = _key(name)

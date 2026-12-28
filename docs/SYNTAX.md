@@ -798,6 +798,7 @@ If that fails:
 - `Once` looks at the whole past: the rule stays in force after the adjective stops holding. `before it is paid` is satisfied by an order that was paid at any earlier time.
 - The property is a stored amount that can be put in order. While an `if any` property is nothing, the last value it had still counts.
 - An adjective is a stored one, or one worked out only from the thing's own properties. Any other is refused when the rule is compiled.
+- Where the kind has a lifecycle, `Once a request is shipped, it may never become cancelled.` is about its states (section 18.8). A state that is also an adjective of the kind could be read two ways, so the rule is refused until one of them has another word. The same goes for two states that are both choices of another property.
 - Like other rules, these are checked at every change. A broken rule undoes the change, and a `Try` can catch it. A change undone by a failed `Try` leaves no memory behind.
 - `may provably never decrease` asks for a proof that no sentence in the program can break the rule, as in section 18.3. The other forms are checked only while the program runs.
 - Undoing a reversible step puts earlier values back, so such a proof is refused when a step can change that property. A step that changes only other things does not affect it.
@@ -2566,6 +2567,7 @@ Say BackRow's holder.                     #> Grace
 - **What can't be taken back needs a compensation.** `To compensate for <verb>ing ...:` says what to do for one use of the verb. Its roles are those of the verb, with the values they had. Compensations run after the changes are put back, the last use first. A step that says, asks, waits or writes something without a compensation is refused before the program runs, also when a reaction does it. A reaction may use a verb that has a compensation, which then runs for that use too, also when the reaction was set off inside another compensated verb.
 - **Nothing newer is overwritten.** If something the step changed has changed again since, `Undo` is a problem and changes nothing. A `Try` can recover from it. The same goes for undoing a step twice.
 - `Undo` can't be used inside a step. A `Whenever` can use it when it answers something a person does, such as `Whenever Take Back is pressed:`, so a page can have an undo button. Other reactions can't.
+- **Who may undo.** Inside `Acting as ...:`, someone may undo a step only if they are allowed every call in it that an `Only ... may ...` or similar rule governs, including the verb the step is written in. A rule's condition is asked of the world as the undo leaves it, no delegated limit is spent, and a rule that depends on private information counts as not allowing it. A model can't undo a step. To let only some people undo, put `Undo` in a verb and write a rule for that verb.
 - **A step can be done again** once it has been undone, for example when a person presses the same button twice. The name still belongs to one sentence of the program.
 - **Forgotten data stays forgotten.** After `Forget`, the steps done before it can no longer be undone, because their records would hold what was forgotten.
 - A step that makes an obligation, records an assessment or changes a historical value is refused before the program runs, also when a verb or a reaction does it, because none of these can be taken back. Discharging, waiving or escalating an obligation can be undone.
@@ -2616,6 +2618,8 @@ If late is referred and early is approved:
 - **Names.** A sentence that may be put back can't be the one that makes a name with `Let`.
 - **Reactions.** A reaction may ask. The sentence or event that set it off is then put back with it, so proofs allow for that sentence's changes being undone. While some reaction asks, a `Let` that calls a verb or works something out may count as one that could set a reaction off. A reaction that waits, or that calls a verb that waits, can't ask.
 - **Privacy.** A question asked only when something private holds would reveal it through `Until decided`, so it is refused.
+- **What the steps depend on.** What decides that a question is asked, or that ways disagree, also decides what `Until decided` changes and what is put back. So `may never depend on`, `Changing only`, `No model's opinion alone may establish` and the rules for imagined values see it. Where the age decides whether a request waits, `Whether a request is referred may never depend on the request's age.` is refused. A question that a `Try` handles carries out no such steps.
+- **Other work.** Put a wait after the question, not before it, when a `Meanwhile` or a `Whenever` that waits is part of the program: what it did during the wait would be put back too. The question can't be asked inside `Meanwhile` either, unless a `Try` there handles it.
 - **Proofs.** A promise is proved only if it holds whichever way each question is answered, and while it is open. A failure says which answer breaks it. `This verb never fails.` can't be proved of a verb that asks an open question.
 - **`--questions`** shows, for each open question, a case on which the two answers lead to different results, or says that none was found and how far it looked. A case it does not find may still exist.
 
@@ -3193,7 +3197,7 @@ A stored property or a stored adjective that is kept in step with something else
 - A change made this way sets off reactions as any change does, and the kind's rules still hold for it.
 - A kept property or adjective can't be changed any other way unless it is a two-way `Keep` (`flowing in both directions` or with a `When ... is changed: Adjust ...` clause, section 18.9): otherwise `Set`, `Add` and the rest, and `Now`, are refused when the program is compiled, with the `Keep` sentence named. For the form with a named thing, that is a change written with the thing's name; a change made through a variable that holds the thing is put right at the end of the turn.
 - A kept property may still be given when a thing is made, which it must be if it is not `if any`; it is put right at the end of the turn.
-- **A kept value that is out of date can't be read.** After something a `Keep` reads has changed, a sentence of the same turn that reads the kept property or adjective is refused, naming the sentence that made the change. That holds for the next sentence, a verb used afterwards, a reaction, the next round of a loop, and another `Keep` that reads the first. Read it in a later turn, work it out again where you are, or, if the old value is the one you want, save it in a `Let` before the change. A wait works kept values out again, so a read after one is allowed, as is a read in or after `At the same time`, `Whichever finishes first` or `Every`. A read of another thing, and a change that is only supposed or imagined, are not refused. The kept property of a thing made in this turn may be read, and holds what the thing was made with until the turn ends. A kept variable and a two-way `Keep` are worked out at once.
+- **A kept value that is out of date can't be read.** After something a `Keep` reads has changed, a sentence of the same turn that reads the kept property or adjective is refused, naming the sentence that made the change. That holds for the next sentence, a verb used afterwards, a reaction, the next round of a loop, and another `Keep` that reads the first. Read it in a later turn, work it out again where you are, or, if the old value is the one you want, save it in a `Let` before the change. A wait works kept values out again, so a read after one is allowed, as is a read in or after `At the same time`, `Whichever finishes first` or `Every`. A read of another thing, and a change that is only supposed or imagined, are not refused. The kept property of a thing made in this turn may be read, and holds what the thing was made with until the turn ends. A kept variable, a two-way `Keep` and every kept value linked with it (section 18.9) are worked out at once, and may be read.
 - `keep` is not reserved: a sentence is read as a kept value only when it is `Keep each ...`, or `Keep <thing>'s ... as ...`. If the program has a verb `keep` and the sentence could be either, it is refused.
 
 ```englishscript
@@ -3559,6 +3563,7 @@ python -m englishscript reduce --replay-folder repro
 - It then takes out sentences, blocks and chapters, and shortens numbers and texts. A smaller program counts only when it fails in the same phase, with the same kind of problem, at the same original sentence, for the same reason.
 - A crash of the compiler itself is reduced only with `--crash`.
 - A wrong result can't show which sentence matters. So with a failed example or `--prints`, every sentence that names what the result shows is kept. `--keep LINE` keeps another, and `--drop-related` tries removing those too.
+- A refusal may be right about the smaller program even when it was wrong about yours. Then give `--keep LINE` for each line that makes the program right.
 - Each trial runs in a temporary folder, with no network, no live model and no writes outside it. A program that asks a model needs `--model replay:FILE`, or `--reply TEXT` for one fixed answer.
 - A failure that changes from run to run is refused before anything is removed. `--seed` steadies random choices.
 - After `--limit` trials (150), it stops with the best program found so far, marked `incomplete`.
@@ -4570,7 +4575,7 @@ By the end, <condition>.
 At the head of a verb block, these appear in this order: zero or more `This verb works only when` sentences, at most one `This verb changes only` or `This verb changes nothing.` sentence, and zero or more `By the end` sentences. A `To work out` block accepts `This value works only when` and `By the end` in the same way.
 
 - **`works only when`** states what callers must show before calling the verb or worked-out value, even inside a `Try`. Multiple `works only when` sentences are all required and checked independently; if they contradict each other so no call could ever satisfy them, the compiler refuses them.
-- **`This verb changes only`** lists the stored properties, top-level variables, `each <kind>'s <property>` targets, or literal `the file "..."` paths that the verb may change, including through verbs it calls and reactions (`Whenever`) written anywhere in the program. A reaction written `Whenever a <kind>'s <property> changes:` counts only when the verb can change that property. **`This verb changes nothing.`** promises that the verb makes no stored changes at all.
+- **`This verb changes only`** lists the stored properties, top-level variables, `each <kind>'s <property>` targets, or literal `the file "..."` paths that the verb may change, including through verbs it calls and reactions (`Whenever`) written anywhere in the program. A reaction written `Whenever a <kind>'s <property> changes:` counts only when the verb can change that property. **`This verb changes nothing.`** promises that the verb makes no stored changes at all. Neither promise counts what the steps under `Until decided` change when the verb meets an [open question](#87-undecided-questions): the verb's own work has been put back by then, and those steps are carried out in its place. So calling such a verb can still change something. To limit what those steps may change, use a rule such as `may never depend on` or `Changing only`.
 - **`By the end`** states what holds whenever the verb or worked-out value finishes. Inside `By the end`:
   - `<value> as it was` refers to a stored property or top-level variable's value when the verb began.
   - `<property> stayed the same` is shorthand for `<property> is <property> as it was`.
@@ -5446,6 +5451,15 @@ If Alice owns Tablet and Bob looks after Tablet:
 ```
 
 Use `Alice owns Tablet or Alice owns Phone` when either would do. The shorter `Alice owns Tablet or Phone` leaves the second test unwritten and is refused.
+
+A named relationship can stand wherever a condition can, and `does not` turns it round:
+
+```text
+Say whether Alice owns Tablet.
+If Bob does not look after Tablet, say "Bob has nothing to return.".
+Let hers be all devices Alice owns.
+This verb works only when the person owns the device.
+```
 
 Record each event explicitly. Give it an identity, a time with a timezone, a sequence number and the declared roles. Replaying the same occurrence counts once. Reusing its identity with different data is refused. Write the time with seconds and up to six fractional digits, followed by `Z` or a known offset such as `-05:00`. The date is taken in UTC. If two events happen at the same instant, give them different sequence numbers. Use a nonnegative whole number of up to twenty digits.
 
@@ -8775,6 +8789,8 @@ python -m englishscript._location_build run built --place "customer device" --pe
 ```
 
 The customer device also gets a web page in `built/customer_device/web`. When a reply gets lost and `Try up to 3 times:` asks again, the server gives the same answer without doing the work twice, even after a restart. The parts talk over plain HTTP, so put a server that adds HTTPS in front of them outside your own network.
+
+A served place carries out one request at a time, and each one either happens whole or not at all. When a request is refused (a rule would be broken, something fails, its reply or the state file can't be written, or it reaches `Stop.` or `End the program.`), the things, the values, what the rules have learned and what was charged are as they were before it. As with a failed `Try`, what it had already sent, written or had done at another place stays done, and stays charged.
 
 With `--state-file`, a place keeps the fields and stored adjectives of the things the program makes, and what its history rules have learned, so `may never decrease` and `once shipped, never cancelled` still hold after a restart. Things made while serving and public variables are not kept yet. The file holds private values in plain text, so it is created readable only by its owner; keep it that way. It is replaced whole after each change. A place doesn't start from a file that is damaged, or whose values break a rule; it names the thing and the rule, leaves the file as it was, and you either change the rule or start with another `--state-file`. A rule the file doesn't know, because the file is older or the rule is new or reworded, starts from the saved values, and the place says so.
 

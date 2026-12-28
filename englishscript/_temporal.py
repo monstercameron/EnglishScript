@@ -85,6 +85,22 @@ def _lifecycle(c, s, kind):
     return spec, states
 
 
+def second_reading(c, kind, choice_set, trigger, forbidden):
+    state_word = c.choice_sets[choice_set].word
+    for word in (trigger, forbidden):
+        adjective = kind.adjectives.get(word)
+        if adjective is not None and not str(adjective.mark or "").startswith("\0lstate:"):
+            return (f'"{word}" can be read two ways here: the {state_word} {word}, and the adjective {word}.',
+                    f"Give the adjective or the {state_word} another word.")
+    for name, field_type in kind.fields.items():
+        other = c.choice_sets.get(field_type.rstrip("?"))
+        if other is not None and other.name != choice_set and {trigger, forbidden} <= set(other.choices):
+            return (f'"{trigger}" and "{forbidden}" can be read two ways here: '
+                    f"as choices of {state_word}, and as choices of {other.word}.",
+                    f"Give {state_word} or {other.word} other words for its choices.")
+    return None
+
+
 def parse_once(c, s):
     s.next()
     if not s.eat_word("a"):
@@ -116,6 +132,9 @@ def parse_once(c, s):
         s.fail(f'"{forbidden}" is not a state in the {kind.word} lifecycle.', teach="choice")
     if trigger == forbidden:
         s.fail('The state that starts a "Once" rule must differ from the forbidden state.', teach="promise_form")
+    second = second_reading(c, kind, spec.choice_set, trigger, forbidden)
+    if second is not None:
+        s.fail(second[0], s.toks[0], hint=second[1], teach="ambiguous_name")
     c.has_promises = True
 
     def step(_env):

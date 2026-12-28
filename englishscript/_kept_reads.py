@@ -1,6 +1,7 @@
 """A kept value is worked out again when the turn ends. Reading one after something it is worked out from has
 changed, and before that, would give an answer that was never true, so the sentence that reads it is refused."""
 
+from ._lenses import _thing_kind
 from .lexer import EnglishError
 
 NEW = "new"
@@ -13,7 +14,7 @@ TURNS = ("example", "inside ", "when the program starts")
 
 class Keep:
     def __init__(self, target, line):
-        self.target, self.line, self.needs = target, line, []
+        self.target, self.line, self.needs, self.at_once = target, line, [], False
 
     def aimed(self, owner):
         return self.target[:3] + (owner,) if self.target[0] in ("field", "mark") else self.target
@@ -47,15 +48,17 @@ class Stale:
 
     def kept_values(self):
         named = {(id(line), prop): slot for (slot, prop), line in self.c.kept_things.items()}
-        two_way = {id(link.line) for link in self.c.links.values() if link.adjust is not None}
+        linked = {(owner[1] if owner[0] == "kind" else _thing_kind(self.c, owner[1]), name)
+                  for owner, name in self.c.links if owner is not None}
         keeps = []
         for effects in getattr(self.c, "keeper_effects", ()):
             target, _, line = effects.changes[0]
-            if target[0] not in ("field", "mark") or id(line) in two_way:
+            if target[0] not in ("field", "mark"):
                 continue
             slot = named.get((id(line), target[2]))
             keeps.append(Keep(target[:3] + (("thing", slot) if slot is not None else None,), line))
             keeps[-1].needs = self.needs(line, set())
+            keeps[-1].at_once = target[0] == "field" and target[1:3] in linked
         return keeps
 
     def needs(self, line, seen):
@@ -196,7 +199,7 @@ class Stale:
             return
         for (number, owner), (since, changed) in stale.items():
             keep = self.keeps[number]
-            if self.same(keep.aimed(owner), key, False):
+            if not keep.at_once and self.same(keep.aimed(owner), key, False):
                 self.hits.setdefault((spot(line), number), (line, since, keep, changed))
 
     def ask(self, stale, line, asked, tags, fresh):

@@ -404,6 +404,36 @@ class KindNamesAcrossFiles(unittest.TestCase):
                      "A loan's note may never depend on a Desk's memo's source.\n"
                      "In Desk, copy Desk's Board.\nSet Home's note to Desk's Board's line.\n", "may never depend on")
 
+    def test_a_variable_is_the_one_of_the_rules_own_file(self):
+        Path(self.folder, "count.english").write_text("Let the tally be 7.\n", encoding="utf-8")
+        program = ("Use the count chapter as Count.\nA crate has a weight (number).\n"
+                   "There is a crate called Amber whose weight is 1.\nLet the tally be 4.\n"
+                   "A crate's weight may never depend on {}.\nSet Amber's weight to {}.\n")
+        for named, read, other in (("the tally", "the tally", "Count's tally"),
+                                   ("Count's tally", "Count's tally", "the tally")):
+            self.refused(program.format(named, read), "may never depend on")
+            compile_source(program.format(named, other), folder=self.folder)
+        Path(self.folder, "rule.english").write_text(
+            "A box has a size (number).\nThere is a box called Tin whose size is 1.\nLet the tally be 7.\n"
+            "A box's size may never depend on the tally.\n"
+            "To fill a box to a level (number):\n  Set the box's size to the level.\n", encoding="utf-8")
+        filled = "Use the rule chapter as Rule.\nLet the tally be 4.\nIn Rule, fill Rule's Tin to {}.\n"
+        self.refused(filled.format("Rule's tally"), "may never depend on")
+        compile_source(filled.format("the tally"), folder=self.folder)
+
+    def test_a_variable_named_through_an_alias_keeps_its_marks(self):
+        crate = "A crate has a weight (number).\nThere is a crate called Amber whose weight is 1.\n"
+        for made, plain, says in (
+                ("Imagine guess (number):\n  The answer is 9.\n", "guess", "imagined"),
+                ("A box has a private size (number).\nThere is a box called Tin whose size is 9.\n"
+                 "Let the guess be Tin's size.\n", "the guess", "private")):
+            Path(self.folder, "guess.english").write_text(made, encoding="utf-8")
+            for use, named in (("Use the guess chapter.\n", plain),
+                               ("Use the guess chapter as Desk.\n", "Desk's guess")):
+                self.refused(use + crate + f"Set Amber's weight to {named}.\n", says)
+                self.refused(use + crate + f"If {named} is 9, set Amber's weight to 2.\n", says)
+                compile_source(use + f"Say {named}.\n", folder=self.folder)
+
 
 if __name__ == "__main__":
     unittest.main()

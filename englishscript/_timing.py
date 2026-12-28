@@ -64,6 +64,13 @@ def cannot_fail(c, sym):
     return True
 
 
+def _performs(line, verb):
+    """Is this "Perform (the verb <verb>)", which hands it nothing? Naming the verb there is no reading of its answer."""
+    said = " ".join(token.low for token in line.tokens)
+    start = f"perform ( the verb {verb} ) "
+    return said.startswith(start) and said.removeprefix(start).startswith((".", "and let ", "and ignore "))
+
+
 def never_fails(line):
     """Can a sentence like this fail only where a value in it does?"""
     words = line.tokens
@@ -377,7 +384,10 @@ class Timing:
     def before_result(self, record, marks):
         """What the sentence had read when it called a verb whose result it only names or ignores: the result
         comes after the verb is done, so it says nothing about whether the verb failed, or when it was done."""
-        plain = record.asked is not None and self.only_calls(record) is not None
+        callee = None if record.asked is None else self.only_calls(record)
+        plain = callee is not None
+        if plain and _performs(record.line, callee.verb) and callee.summary not in self.c.flow.condition().via:
+            record.asked = replace(record.asked, via=record.asked.via - {callee.summary})
         said = " ".join(token.low for token in record.line.tokens).rstrip(" .")
         named = " and let " in said and said.endswith(" be the result") or said.endswith(" and ignore the result")
         return record.asked if plain and named else marks
@@ -391,9 +401,13 @@ class Timing:
     def only_calls(self, record):
         """The verb this sentence does, if doing it is all that can fail in it."""
         callees = [callee for callee, line in self.used[record.used:] if line is record.line]
-        plain = len(callees) == 1 and not any(token.is_punct("(") for token in record.line.tokens)
-        verb = getattr(callees[0], "verb", None) if plain else None
-        return callees[0] if verb and record.line.text.strip().lower().startswith(verb) else None
+        verb = getattr(callees[0], "verb", None) if len(callees) == 1 else None
+        if not verb:
+            return None
+        if _performs(record.line, verb):
+            return callees[0]
+        plain = not any(token.is_punct("(") for token in record.line.tokens)
+        return callees[0] if plain and record.line.text.strip().lower().startswith(verb) else None
 
     def if_it_can(self, callee, failing, line):
         """What these marks decide, if it turns out that the verb can fail at all."""

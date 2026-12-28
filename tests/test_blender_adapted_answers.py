@@ -83,6 +83,19 @@ class AdaptedAnswerTests(unittest.TestCase):
         self.refused(FAILS, PUT_OUT, call="Plan and ignore the result.\n")
         self.refused(FAILS, "", call=f"Try:\n  Plan and ignore the result.\n  {PUT_OUT}If that fails:\n  Say 1.\n")
 
+    def test_a_verb_that_is_performed_by_its_name(self):
+        perform = "Perform (the verb plan) and let the choice made be the result.\n"
+        for call in (perform, "Perform (the verb plan) and ignore the result.\n"):
+            with self.subTest(call):
+                self.assertEqual(self.runs(GUESS, PUT_OUT, call=call), ["0"])
+                self.assertEqual(self.runs(GUESS, PUT_OUT, call=f"Try:\n  {call}If that fails:\n  Say 1.\n"), ["0"])
+                self.refused(FAILS, PUT_OUT, call=call)
+        again = perform.replace("choice made", "next choice")
+        self.refused(GUESS, "", call=f"{perform}If the choice made is \"river plan\":\n  {again}  {PUT_OUT}")
+        echo = ('To echo a word (text), giving (text):\n  If the word is "river plan":\n    Fail because "no".\n'
+                "  The answer is the word.\n")
+        self.refused(GUESS, "Perform (the verb echo) with the choice made and ignore the result.\n" + PUT_OUT, more=echo)
+
     def test_a_change_inside_the_verb(self):
         self.refused(f'  If {RIVER}:\n    Now Ann is not lit.\n  The answer is "b".\n', "")
 

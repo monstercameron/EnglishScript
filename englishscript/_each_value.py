@@ -135,7 +135,11 @@ def primary(compiler, s):
         s.fail('Put the inner "for each" and everything it belongs to in brackets.', s.toks[headers[1]], teach="list")
     s.i = _name_end(s, headers[0] + 2) + 1
     name = s.toks[headers[0] + 2:s.i - 1]
-    source = _source(compiler, s)
+    compiler.group_keeps_where = False
+    try:
+        source = _source(compiler, s)
+    finally:
+        compiler.group_keeps_where = True
     kind = compiler.kind_listed_in(source)
     if compiler.that_is_ahead(s, kind):
         source = compiler.filter_that(s, source, kind)

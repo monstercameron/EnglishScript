@@ -145,7 +145,7 @@ def inherit_marks(workout, base):
                  "fails_on_private"):
         if hasattr(base, name):
             setattr(workout, name, getattr(base, name))
-    for name in ("disclosed_roles", "disclosed_role_info", "stored_roles", "stored_role_info", "opinion_roles",
+    for name in ("disclosed_roles", "disclosed_role_info", "stored_roles", "stored_role_info", "kept_roles", "opinion_roles",
                  "opinion_role_info", "unverified_roles", "unverified_role_info", "result_field_deps",
                  "result_depends_on_roles", "result_global_deps", "result_call_deps", "explain_global_deps",
                  "explain_call_deps", "oracle_global_deps", "oracle_role_deps", "oracle_call_deps", "read_sources"):
@@ -467,15 +467,21 @@ def stmt_policy(c, s):
     c.declare("value", name, s.line, (name_toks[0].col, name_toks[-1].end - name_toks[0].col),
               lambda: workout.used, type_=type_, roles=[(param.prep, param.name, param.type) for param in params])
     policy = ClosedPolicy(name, type_, tuple(params), line=s.line, effects=workout)
+    summary, records = workout.summary, c.dependencies
+    records.takes(summary, name, params, scope)
     saved_scope = c.scope
     c.scope = scope
     try:
         with c.fresh(workout=workout), c.recording(workout.effects):
             for child in s.line.children:
                 c.line = child
-                rule = _parse_rule(c, child, workout)
+                with c.flow.aside() as read:
+                    rule = _parse_rule(c, child, workout)
                 if rule is not None:
                     policy.rules.append(rule)
+                    records.rests_on(("answer", summary), read.marks.deps, child)
+                    if rule.tier == REFUSAL or read.may_fail:
+                        records.refused(summary, read, child)
     finally:
         c.scope = saved_scope
     validate_policy(policy, Verifier(c))

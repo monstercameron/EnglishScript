@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from fractions import Fraction
 
+from ._dependencies import SPENDING, depends_on
 from .lexer import EnglishError
 
 
@@ -314,6 +315,9 @@ def statement(c, s):
     c.end(s)
     from ._private_flow import note_failable
     note_failable(c, (limit_expr,))
+    if not limit_expr.literal:
+        c.flow.may_fail()
+        c.dependencies.rests_on(SPENDING, limit_expr.marks.deps, s.line)
     literal_limit = Fraction(limit_expr.fn(None)) if limit_expr.literal else None
     if literal_limit is not None and literal_limit < 0:
         s.fail_span("An allowance limit cannot be less than $0.", limit_expr.span, teach="fit")
@@ -424,6 +428,7 @@ def remaining_allowance(c, s, name):
     expr.text = f"{allowance.title}'s remaining allowance"
     from .prover import SAllowanceAmount
     expr.sym = SAllowanceAmount(expr.text, allowance.limit)
+    c.flow.read(depends_on(SPENDING))
     return c.stamp(s, expr, start)
 
 
@@ -448,6 +453,7 @@ def total_spending(c, s, found):
     expr = Expr("money", lambda env: spent_from(env.world, allowance))
     expr.text = f"the total spending from {allowance.title}"
     expr.sym = SAllowanceAmount(expr.text, allowance.limit, PROVIDER_LIMITS)
+    c.flow.read(depends_on(SPENDING))
     return c.stamp(s, expr, start)
 
 

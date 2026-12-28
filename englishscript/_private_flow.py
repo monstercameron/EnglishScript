@@ -98,7 +98,7 @@ def discarded(c):
             del attempt.tried.called_procs[called:]
         for index in range(sinks, len(c.privacy_global_sinks)):
             kind, line, span, target, gdeps, cdeps = c.privacy_global_sinks[index]
-            if kind == "store":
+            if kind in ("store", "kept"):
                 c.privacy_global_sinks[index] = (kind, line, span, target, gdeps - keys, cdeps)
 
 
@@ -547,8 +547,11 @@ def _reads(sym):
 
 
 def _size(value):
-    """How many parts a value has written out in full, where the prover would read a shared part each time."""
-    sizes, waiting = {}, [value]
+    """How many parts a value has written out in full, where the prover would read a shared part each time.
+
+    A value that holds itself, as a call of a value that calls itself does, can't be written out: it is
+    larger than any number."""
+    sizes, opened, waiting = {}, set(), [value]
     while waiting:
         each = waiting[-1]
         if id(each) in sizes:
@@ -558,9 +561,13 @@ def _size(value):
                  else list(each) if isinstance(each, (tuple, list)) else [])
         unsized = [part for part in parts if id(part) not in sizes]
         if unsized:
+            if any(id(part) in opened for part in unsized):
+                return float("inf")
+            opened.add(id(each))
             waiting += unsized
         else:
             sizes[id(each)] = 1 + sum(sizes[id(part)] for part in parts)
+            opened.discard(id(each))
             waiting.pop()
     return sizes[id(value)]
 

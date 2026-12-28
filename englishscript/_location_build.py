@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import http.client
 import json
@@ -10,6 +11,7 @@ import re
 import socket
 import sys
 import tempfile
+import threading
 import urllib.error
 import urllib.request
 
@@ -28,8 +30,11 @@ from ._residency import (
 )
 from .compiler import base, carry_out, is_list, is_opt, may_wait
 from .lexer import EnglishError, read_source
-from .runtime import Env, Pause, Strands, fmt
+from .runtime import Env, Pause, Strands, _Signal, fmt
 from .web_targets import BuildArtifact, build_web_app
+
+
+SECONDS_TO_WAIT_FOR_A_TURN = 30
 
 
 class StateFileError(Exception):
@@ -238,6 +243,8 @@ def _classify_top_line(compiler, line, kind_places, verb_by_line, workout_by_lin
             or re.match(rf"^the\s+{re.escape(word)}\b", low)
             or re.match(rf"^every\s+{re.escape(word)}\b", low)
             or re.match(rf"^no\s+{re.escape(word)}\b", low)
+            or re.match(rf"^no\s+two\s+{re.escape(plural)}\b", low)
+            or re.match(rf"^(?:once|whenever)\s+(?:a|an)\s+{re.escape(word)}\b", low)
             or re.match(rf"^(?:a|an)\s+{re.escape(word)}'s\b", low)
             or re.match(rf"^{re.escape(plural)}\b", low)
         ):
@@ -648,6 +655,7 @@ class PlaceServerState:
         self.execution_counts: dict[str, int] = {}
         self.known_rules: set[tuple[str, str]] = set()
         self.noted: dict[tuple[str, str], dict] = {}
+        self.turn = threading.Lock()
         self.crossings = {}
         for cid, spec in self.manifest["crossings"].items():
             if spec["to"] != self.place:
@@ -827,24 +835,33 @@ class PlaceServerState:
             with open(self.log_path, "a", encoding="utf-8") as handle:
                 handle.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
 
-    def handle_crossing(self, crossing_id: str, idempotency_key: str, raw_inputs: dict) -> tuple[dict, bool, bool]:
-        if crossing_id not in self.crossings:
-            raise KeyError(f'Unknown crossing "{crossing_id}" for {self.place}.')
-        spec, proc, req_adapter, rep_adapter = self.crossings[crossing_id]
-        decoded_inputs = req_adapter.decode(raw_inputs)
-        if idempotency_key in self.idempotency_store:
-            encoded_reply = self.idempotency_store[idempotency_key]
-            cached = True
-        else:
-            call_env = Env(self.world.globals)
+    @contextmanager
+    def _turn(self):
+        """One request at a time, so that undoing a refused one can't take another's changes with it."""
+        if not self.turn.acquire(timeout=SECONDS_TO_WAIT_FOR_A_TURN):
+            raise RuntimeError(f"{self.place} is still carrying out another request; nothing was changed.")
+        try:
+            yield
+        finally:
+            self.turn.release()
+
+    def _carry_out_whole(self, crossing_id: str, idempotency_key: str, decoded_inputs: dict) -> dict:
+        """Carry one request out, or leave the place as it was."""
+        spec, proc, _, rep_adapter = self.crossings[crossing_id]
+        world = self.world
+        strands, ended, status = world.strands, world.ended, world.exit_status
+        counts = dict(self.execution_counts)
+        put_back = world.snapshot(world.globals)
+        try:
+            call_env = Env(world.globals)
             for param, in_spec in zip(proc.params, spec["inputs"]):
                 call_env.vars[param.name] = from_wire_value(
                     self.compiler, decoded_inputs[in_spec["name"]], in_spec["type"]
                 )
             if may_wait(proc.body):
-                self.world.strands = Strands(self.world, simulated=True)
-                self.world.strands.begin(carry_out(proc.body, call_env))
-                self.world.strands.drive()
+                world.strands = Strands(world, simulated=True)
+                world.strands.begin(carry_out(proc.body, call_env))
+                world.strands.drive()
             else:
                 for step in proc.body:
                     step(call_env)
@@ -853,13 +870,38 @@ class PlaceServerState:
                 rvar = out_spec["reply_var"]
                 slot = self.compiler.globals.find(rvar).slot
                 raw_outputs[out_spec["name"]] = to_wire_value(
-                    self.compiler, self.world.globals.get(slot), out_spec["type"]
+                    self.compiler, world.globals.get(slot), out_spec["type"]
                 )
             encoded_reply = rep_adapter.encode(raw_outputs)
             self.idempotency_store[idempotency_key] = encoded_reply
-            self.execution_counts[crossing_id] = self.execution_counts.get(crossing_id, 0) + 1
+            self.execution_counts[crossing_id] = counts.get(crossing_id, 0) + 1
             self._save_state()
-            cached = False
+        except Exception as problem:
+            if world.strands is not strands:
+                world.strands.close()
+                world.strands = strands
+            world.hold = None
+            world.ended, world.exit_status = ended, status
+            put_back()
+            self.idempotency_store.pop(idempotency_key, None)
+            self.execution_counts = counts
+            if isinstance(problem, _Signal):
+                raise ValueError(
+                    '"Stop." and "End the program." can\'t leave a request to a served place, so nothing was changed.'
+                ) from None
+            raise
+        return encoded_reply
+
+    def handle_crossing(self, crossing_id: str, idempotency_key: str, raw_inputs: dict) -> tuple[dict, bool, bool]:
+        if crossing_id not in self.crossings:
+            raise KeyError(f'Unknown crossing "{crossing_id}" for {self.place}.')
+        decoded_inputs = self.crossings[crossing_id][2].decode(raw_inputs)
+        with self._turn():
+            cached = idempotency_key in self.idempotency_store
+            if cached:
+                encoded_reply = self.idempotency_store[idempotency_key]
+            else:
+                encoded_reply = self._carry_out_whole(crossing_id, idempotency_key, decoded_inputs)
 
         drop_now = crossing_id in self.drop_reply_once
         if drop_now:
@@ -878,6 +920,10 @@ class PlaceServerState:
         return encoded_reply, cached, drop_now
 
     def public_state(self) -> dict:
+        with self._turn():
+            return self._public_state()
+
+    def _public_state(self) -> dict:
         things = {}
         for kind_name, items in self.world.things.items():
             _, never = _kind_residence(self.compiler, kind_name)

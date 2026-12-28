@@ -49,6 +49,7 @@ class _ActiveStep:
     compensated_depth: int = 0
     in_flight: tuple | None = None
     reacting: int = 0
+    governed: list = field(default_factory=list)
 
 
 @dataclass
@@ -64,6 +65,17 @@ class _StepRecord:
     compensated_log: list = field(default_factory=list)
     left_log: tuple = ()
     spent: dict = field(default_factory=dict)
+    governed: tuple = ()
+
+
+def _own_call(compiler, verb, env):
+    """The call of a governed verb that a step written inside it belongs to, if any."""
+    if verb is None or not compiler.authority_rules.get(verb.verb):
+        return []
+    names = [param.name for param in verb.params]
+    while env is not None and not all(name in env.vars for name in names):
+        env = env.parent
+    return [(verb, {} if env is None else {name: env.vars[name] for name in names})]
 
 
 def _give_back(world, record, stays):
@@ -358,6 +370,7 @@ def compile_step(c, s):
 
     _bucket(c, "undo_step_checks", list).append((line, tracker, step_effects))
     name_fn = name_expr.fn
+    enclosing = c.verb
 
     def execute(env):
         world = env.world
@@ -374,7 +387,7 @@ def compile_step(c, s):
         before, epoch = _step_changes.picture(world), _retention.epoch(world)
         granted = [grant["revoked"] for grant in world.authorizations]
         charges = dict(world.charges)
-        active = _ActiveStep(step_name)
+        active = _ActiveStep(step_name, governed=_own_call(c, enclosing, env))
         saved_out = world.out
 
         def tracked_out(text):
@@ -412,6 +425,7 @@ def compile_step(c, s):
                 uncompensated_effects=tuple(active.uncompensated_effects),
                 left_log=tuple(active.uncompensated_effects),
                 spent=charged_since(world, charges),
+                governed=tuple(active.governed),
             )
             if _retention.epoch(world) != epoch:
                 _forget(steps[step_name])
@@ -1097,10 +1111,21 @@ def compile_undo(c, s):
         raise EnglishError(f'I can\'t undo the step called "{step_name}", because {reason}', line, stage="run",
                            recoverable=True)
 
+    def may_take_back(world, record):
+        """Whoever is acting must be allowed every governed call the step made."""
+        if not world.actor_stack:
+            return
+        for proc, args in record.governed:
+            rules = c.authority_rules[proc.verb]
+            if any(rule.has_private_dep for rule in rules):
+                refuse(record.name, f'who may {proc.verb} depends on private information.')
+            try:
+                _policy_syntax.evaluate_authority_for_call(world, proc, args, rules, line, taking_back=True)
+            except EnglishError as problem:
+                refuse(record.name, problem.message)
+
     def put_back(world, record):
         changes = record.changes
-        if world.model_tainted or world.actor_stack:
-            refuse(record.name, "someone else is acting now.")
         for change in changes.changes:
             reason = _refusal(c, guard, unit, verb, change)
             if reason is not None:
@@ -1128,11 +1153,20 @@ def compile_undo(c, s):
             refuse(step_name, "something was forgotten in it or after it.")
         if _fully_undone(record):
             raise EnglishError(f'The step called "{step_name}" was already undone.', line, stage="run", recoverable=True)
+        if world.model_tainted:
+            refuse(step_name, "a model can't undo a step.")
         if record.reversed_done or not _step_changes.still_stands(world, record.changes):
             if not _step_changes.stands_undone(world, record.changes):
                 refuse(step_name, "something it changed has changed again since.")
+            may_take_back(world, record)
         else:
+            restore = world.snapshot(env) if world.actor_stack else None
             put_back(world, record)
+            try:
+                may_take_back(world, record)
+            except EnglishError:
+                restore()
+                raise
             if world.replay_log is not None:
                 world.replay_log.undone(step_name)
         if not record.reversed_done:

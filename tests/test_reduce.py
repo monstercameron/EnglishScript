@@ -64,6 +64,7 @@ class ReduceTests(unittest.TestCase):
         self.assertEqual(set(made), {"desk.english", "failure.json", "reduction.json"})
         report = self.report()
         self.assertEqual(report["status"], "complete")
+        self.assertNotIn("note", report)
         original = (FIXTURES / "desk.english").read_text().splitlines()
         for span, line in zip(report["spans"], source.splitlines(), strict=True):
             self.assertEqual(original[span["original_line"] - 1], line)
@@ -73,8 +74,10 @@ class ReduceTests(unittest.TestCase):
         self.assertIn("Reproduced", out)
 
     def test_a_diagnostic_keeps_the_sentences_that_cause_it(self):
-        status, _, err = self.reduce(FIXTURES / "clinic.english", "--output", self.folder / "made")
+        status, out, err = self.reduce(FIXTURES / "clinic.english", "--output", self.folder / "made")
         self.assertEqual((status, err), (0, ""))
+        self.assertIn("use --keep LINE for each line that makes the program right", out)
+        self.assertIn(self.report()["note"], out)
         source = self.made()["clinic.english"]
         self.assertIn("private illness", source)
         self.assertIn("Add 1 to visits.", source)

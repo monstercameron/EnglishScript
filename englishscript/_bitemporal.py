@@ -307,14 +307,14 @@ def _query(record, owner, effective, recorded=None):
     if recorded is not None:
         recorded_date = _day(recorded)
         effective_rows = f'({effective_rows} where each {record["noun"]}\'s recorded date is at most {recorded_date})'
-    return f'the value of the last of ({_ordered(effective_rows)})'
+    return f"(the last of ({_ordered(effective_rows)}))'s value"
 
 
 def _current_query(record, owner):
     rows = _matches(record, owner)
     noun = record['noun']
     current_rows = f'({rows} where each {noun}\'s effective date is at most today and {noun}\'s recorded date is at most today)'
-    return f'the value of the last of ({_ordered(current_rows)})'
+    return f"(the last of ({_ordered(current_rows)}))'s value"
 
 
 def _current_getter(record):
@@ -804,7 +804,7 @@ def _expand(source, declarations, chapter, named, at):
                        indent + f'  Add {stamp_name} to {property_["index"]}.'] if property_['private'] else []),
                     indent + f'  Let current entries {ordinal} be ({property_["list"]} where each {noun}\'s holder is {owner} and {noun}\'s effective date is at most today and {noun}\'s recorded date is at most today).',
                     indent + f'  If the number of items in current entries {ordinal} is more than 0:',
-                    indent + f'    Let current result {ordinal} be the value of the last of ({_ordered(f"current entries {ordinal}")}).',
+                    indent + f'    Let current result {ordinal} be (the last of ({_ordered(f"current entries {ordinal}")}))\'s value.',
                     indent + f'    If current result {ordinal} is not nothing:',
                     indent + f'      Set {owner}\'s {prop_name} to current result {ordinal}.',
                 ])

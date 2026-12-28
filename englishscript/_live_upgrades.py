@@ -436,6 +436,11 @@ def _parse_contract_block(children, subject_word: str, line):
     }
 
 
+def _whole_name(name: str, names) -> str:
+    longer = "".join(rf"(?!{re.escape(other[len(name):])}\b)" for other in names if other.startswith(name + " "))
+    return rf"{re.escape(name)}\b{longer}"
+
+
 def _extract_changed_pairs(compiler, body_source: str, kind_name: str | None) -> set:
     pairs = set()
     if not kind_name:
@@ -447,7 +452,7 @@ def _extract_changed_pairs(compiler, body_source: str, kind_name: str | None) ->
     for fname in K.fields:
         pat = re.compile(
             rf"\b(?:set\s+(?:the\s+)?(?:{re.escape(K.word)}|it)'s\s+{re.escape(fname)}\s+to|"
-            rf"(?:add|subtract)\s+.+?\s+(?:to|from)\s+(?:the\s+)?(?:{re.escape(K.word)}|it)'s\s+{re.escape(fname)}|"
+            rf"(?:add|subtract)\s+.+?\s+(?:to|from)\s+(?:the\s+)?(?:{re.escape(K.word)}|it)'s\s+{_whole_name(fname, (*K.fields, *K.props))}|"
             rf"(?:multiply|divide)\s+(?:the\s+)?(?:{re.escape(K.word)}|it)'s\s+{re.escape(fname)}\s+by)\b",
             re.I,
         )
@@ -467,7 +472,7 @@ def _extract_read_fields(compiler, formula_text: str, kind_name: str) -> set:
         return reads
     low = formula_text.casefold()
     for fname in K.fields:
-        pat = re.compile(rf"(?:its|{re.escape(K.word)}'s)\s+{re.escape(fname)}\b", re.I)
+        pat = re.compile(rf"(?:its|{re.escape(K.word)}'s)\s+{_whole_name(fname, (*K.fields, *K.props))}", re.I)
         if pat.search(low):
             reads.add((kind_name, fname))
     return reads

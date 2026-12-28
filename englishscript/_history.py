@@ -32,6 +32,7 @@ def uses_history(declarations, sentences):
 
 _EVENT_TIME = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d+))?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$')
 _MAX_SEQUENCE = 10**20 - 1
+_RECORDED = ('identity', 'event time', 'event date', 'sequence', 'order key')
 
 
 def _key(value):
@@ -49,6 +50,9 @@ def _split_roles(text):
     names = [role[0] for role in roles]
     if len(names) < 1 or len(names) != len(set(names)):
         raise EnglishError('An event needs one or more uniquely named participant roles.')
+    taken = next((name for name in names if name in _RECORDED), None)
+    if taken:
+        raise EnglishError(f'Every event is recorded with its own {taken}, so a role needs another name.')
     return roles
 
 
@@ -132,11 +136,12 @@ def _query_roles(text, roles):
         match = re.fullmatch(r'([a-z][a-z0-9 ]*?)\s+(.+)', chunk, re.I)
         if not match:
             raise EnglishError(f'Expected a value for each event role: {chunk}.')
-        role = _key(match[1])
-        definition = next((entry for entry in roles if entry[0] == role), None)
+        definition = next((entry for entry in sorted(roles, key=lambda entry: -len(entry[0]))
+                           if chunk.casefold().startswith(entry[0] + ' ')), None)
+        role = definition[0] if definition else _key(match[1])
         if role in values or definition is None:
             raise EnglishError(f'Unknown or repeated event role "{role}".')
-        values[role] = _role_value(match[2], role, definition[2])
+        values[role] = _role_value(chunk[len(role):], role, definition[2])
     return [(name, values[name]) for name, _, _ in roles if name in values]
 
 
@@ -365,7 +370,7 @@ class Ledger:
                       ('event date', event_date), ('sequence', str(sequence)), ('order key', _literal(order))]
             checks.extend(role_values)
             changed = ' or '.join(
-                f'the {field} of the first of {matches} is not {value}' for field, value in checks
+                f'(the first of {matches})\'s {field} is not {value}' for field, value in checks
             )
             return [
                 *made,
@@ -414,10 +419,10 @@ class Ledger:
             matching = f'matching occurrences {ordinal}'
             if query_kind == 'bind_date':
                 return [f'Let {matching} be {matches}.',
-                        f'Let {result_name} be the event date of the last of ({matching} in order of order key).']
+                        f'Let {result_name} be (the last of ({matching} in order of order key))\'s event date.']
             latest = f'latest {ordinal}'
             return [f'Let {matching} be {matches}.',
-                    f'Let {latest} be the event date of the last of ({matching} in order of order key).',
+                    f'Let {latest} be (the last of ({matching} in order of order key))\'s event date.',
                     f'If {latest} is nothing:', '  Say "no recorded event".', 'Otherwise:', f'  Say {latest}.']
         return None
 

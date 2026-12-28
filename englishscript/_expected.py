@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from . import _shown
+from ._dependencies import ALL_SAID, depends_on, recorded
 from ._sentences import sentence
 from .lexer import EnglishError, Token
 from .prover import SNoop, SUnknown, detailed
@@ -14,7 +15,7 @@ SAID = ("what", "is", "said")
 FAILS = ("expect", "that", "to", "fail")
 EXPECTED, NOTED, OTHERWISE = "\0expected", "\0noted", "\0otherwise"
 MARKERS = (EXPECTED, NOTED, OTHERWISE)
-HEARD = SUnknown("text", "what is said is only known while the program runs")
+HEARD = recorded(SUnknown("text", "what is said is only known while the program runs"))
 USAGE = 'For example: "Withdraw 200 from the account." and, on the next line, "Expect that to fail."'
 ONLY_A_FAILURE = ('"Expect that to fail." expects a sentence that is carried out to go wrong. It doesn\'t cover '
                   "a sentence that breaks a rule of the language, which is refused before anything runs.")
@@ -224,6 +225,7 @@ def said(c, s):
     c.example_block.listens = True
     found = Expr("text", lambda env: "\n".join(env.world.said_in_example))
     found.sym = HEARD
+    c.flow.read(depends_on(ALL_SAID))
     return c.stamp(s, found, start.col)
 
 

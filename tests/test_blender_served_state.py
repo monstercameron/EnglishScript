@@ -11,6 +11,11 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
+
+from englishscript import _held_state, _location_build
+from englishscript._location_build import PlaceServerState
+from englishscript.lexer import EnglishError
 
 ROOT = Path(__file__).resolve().parents[1]
 SHOP = '''An order has a total (number).
@@ -139,12 +144,9 @@ class AcrossARestart(Served):
         self.assertEqual(self.run_once(("change", 7))[0], ["ok"])
 
     def test_a_once_rule_stays_switched_on(self):
-        self.build(act="Now First is shipped.\n        Now First is not shipped.",
+        self.build("Once an order is shipped, it may never become cancelled.\n",
+                   act="Now First is shipped.\n        Now First is not shipped.",
                    change=SET + "\n        Now First is cancelled.")
-        program = self.folder / "built" / "server" / "program.english"
-        program.write_text(program.read_text(encoding="utf-8").replace(
-            "There is an order", "Once an order is shipped, it may never become cancelled.\nThere is an order"),
-            encoding="utf-8")
         self.assertEqual(self.run_once(("act",))[0], ["ok"])
         self.assertIn("may never become cancelled", self.run_once(("change", 7))[0][0])
 
@@ -153,6 +155,23 @@ class AcrossARestart(Served):
         self.run_once(("change", 3))
         self.assertEqual(stat.S_IMODE(self.state.stat().st_mode), 0o600)
         self.assertEqual(sorted(path.name for path in self.folder.glob("state.json*")), ["state.json"])
+
+
+class SentencesAboutAKind(Served):
+    def test_they_are_built_into_the_place_where_its_things_live(self):
+        for sentence in ("Once an order is shipped, it may never become cancelled.",
+                         "No two orders may have the same total.",
+                         "Whenever an order becomes shipped:\n  Add 1 to the order's total."):
+            with self.subTest(sentence):
+                self.build(sentence + "\n")
+                server = (self.folder / "built" / "server" / "program.english").read_text(encoding="utf-8")
+                self.assertIn(sentence.split("\n")[0], server)
+
+    def test_a_reaction_runs_in_the_served_place(self):
+        self.build("Whenever an order becomes shipped:\n  Add 1 to the order's total.\n", act="Now First is shipped.")
+        self.assertEqual(self.run_once(("act",))[0], ["ok"])
+        saved = json.loads(self.state.read_text(encoding="utf-8"))
+        self.assertEqual(saved["things"]["order"][0]["fields"]["total"], 1)
 
 
 class FilesItCannotTrust(Served):
@@ -191,6 +210,71 @@ class FilesItCannotTrust(Served):
         self.assertIn("may never decrease", answers[0])
         self.assertEqual(answers[1], "ok")
         self.assertIn("has no record for the rule", warned)
+
+
+SHIPPED_FIRST = "An order may never become cancelled before it is shipped.\n"
+CANCEL = SET + "\n        Now First is cancelled."
+
+
+class RefusedRequests(Served):
+    def total(self, url):
+        with self.opener.open(url + "/state", timeout=60) as answer:
+            return json.loads(answer.read())["things"]["order"][0]["fields"]["total"]
+
+    def test_a_refused_request_changes_nothing(self):
+        cases = (("a rule", SHIPPED_FIRST, CANCEL, "cancelled before it is shipped"),
+                 ("after a wait", SHIPPED_FIRST, SET + "\n        Wait 1 second.\n        Now First is cancelled.",
+                  "cancelled before it is shipped"),
+                 ("a history rule learns nothing", SHIPPED_FIRST + "An order's total may never decrease.\n", CANCEL,
+                  "cancelled before it is shipped"),
+                 ("End the program", "", SET + "\n        End the program.", "nothing was changed"),
+                 ("Stop", "", SET + "\n        Stop.", "nothing was changed"))
+        for name, rules, change, said in cases:
+            with self.subTest(name):
+                self.state.unlink(missing_ok=True)
+                self.build(rules, 0, change, "Set First's total to 5.")
+                process, url, errors = self.serve()
+                self.assertIn(said, self.call(url, "change", 50))
+                self.assertEqual(self.total(url), 0)
+                self.assertFalse(self.state.exists())
+                self.assertEqual(self.call(url, "act"), "ok")
+                self.assertEqual(self.total(url), 5)
+                self.stop(process)
+
+    def place(self, rules="", change=SET):
+        self.build(rules, 0, change)
+        return PlaceServerState(self.folder / "built", "server", state_path=self.state)
+
+    def ask(self, place, key, amount):
+        name, spec = self.crossings["change"]
+        inputs = {each["name"]: "pending" if each["type"] == "text" else amount for each in spec["inputs"]}
+        return place.handle_crossing(name, key, inputs)
+
+    def test_the_whole_world_is_as_it_was(self):
+        place = self.place(SHIPPED_FIRST + "An order's total may never decrease.\n", CANCEL)
+        before = _held_state.taken(place.world)
+        with self.assertRaisesRegex(EnglishError, "cancelled before it is shipped"):
+            self.ask(place, "one", 7)
+        self.assertEqual(_held_state.differences(before, place.world), [])
+        self.assertEqual((place.idempotency_store, place.execution_counts), ({}, {}))
+
+    def test_a_request_that_cannot_be_saved_is_not_kept(self):
+        place = self.place()
+        before = _held_state.taken(place.world)
+        with mock.patch.object(place, "_save_state", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                self.ask(place, "one", 7)
+        self.assertEqual(_held_state.differences(before, place.world), [])
+        self.assertFalse(self.ask(place, "one", 7)[1])
+        self.assertEqual(place.public_state()["things"]["order"][0]["fields"]["total"], 7)
+
+    def test_only_one_request_is_carried_out_at_a_time(self):
+        place = self.place()
+        place.turn.acquire()
+        self.addCleanup(place.turn.release)
+        with mock.patch.object(_location_build, "SECONDS_TO_WAIT_FOR_A_TURN", 0.1):
+            with self.assertRaisesRegex(RuntimeError, "still carrying out another request"):
+                self.ask(place, "one", 7)
 
 
 if __name__ == "__main__":

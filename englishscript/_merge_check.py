@@ -480,6 +480,9 @@ class MergeCheck:
         if failed is not None:
             self.say(text, "broken", "counterexample", f"The combined version leaves it out and doesn't keep it. "
                      f"{failed.message}", label="together", places=place)
+        elif again.unfinished:
+            self.say(text, "undecided", UNKNOWN, f"The combined version leaves it out, and it couldn't be run with it: "
+                     f"{again.run_problem}", places=place)
         elif again.run_problem not in (None, version.run_problem):
             self.say(text, "broken", "observed", f"The combined version leaves it out, and with it the program stops: "
                      f"{again.run_problem}", label="together", places=place)
@@ -505,7 +508,9 @@ class MergeCheck:
             self.say(text, "broken", "observed", failed.fact or "It doesn't hold.", label=self._label(wrong),
                      places=[f"{file or 'the main file'}, line {failed.line}"])
         problems = {name: version.run_problem for name, version in self.versions.items()}
-        if problems["combined"] is not None:
+        if self.versions["combined"].unfinished:
+            self.say("The combined program runs to its end.", "undecided", UNKNOWN, problems["combined"])
+        elif problems["combined"] is not None:
             wrong = {name for name in ("base", "left", "right") if problems[name] is not None}
             if wrong == {"base", "left", "right"} and len(set(problems.values())) == 1:
                 self.say("The combined program runs to its end.", "undecided", UNKNOWN, problems["combined"])

@@ -421,8 +421,8 @@ class ObservedCompiler(Compiler):
             return found
         return self.reads("type", s, work)
 
-    def target(self, s):
-        return self.reads("target", s, lambda: super(ObservedCompiler, self).target(s), written=True)
+    def target(self, s, replaced=False):
+        return self.reads("target", s, lambda: super(ObservedCompiler, self).target(s, replaced), written=True)
 
     def call_shape(self, s, vtok, proc):
         verb_end = s.prev_end(vtok.end)

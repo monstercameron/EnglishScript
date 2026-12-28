@@ -13,6 +13,7 @@ from .describe import (
     _eval_workout_concrete, _has_loop_or_opaque, _merge_path_states, _only_answers, _params_signature,
     _remap_sym_val, _sample_value,
 )
+from ._unasked import MOST_SENTENCES, Limit
 from .lexer import EnglishError
 from .prover import SUnknown, Verifier, _CantTell, _format_val
 from .runtime import RecordValue, Thing, World
@@ -50,6 +51,7 @@ class Version:
     run_problem: str | None = None
     constants: tuple = ()
     name: str | None = None
+    unfinished: bool = False
 
     @property
     def all_proved(self):
@@ -64,12 +66,15 @@ def read_version(source, folder, name=None):
     program = compile_source(source, folder=folder, name=name, prove=False)
     problem = replay_safety_reason(program)
     if problem is None:
+        limit = Limit(MOST_SENTENCES)
         try:
             version.world = program.run(out=lambda _text: None, err=lambda _text: None, ask=lambda _question: None,
-                                        testing=True, simulated=True, seed=0)
+                                        testing=True, simulated=True, seed=0, trace=limit)
             version.examples = list(version.world.testing)
         except EnglishError as error:
             problem = error.message
+        if limit.said is not None:
+            problem, version.world, version.examples, version.unfinished = limit.said, None, [], True
     version.run_problem = problem
     if version.world is None:
         version.world = World(out=lambda _text: None, ask=lambda _question: None, testing=True)

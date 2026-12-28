@@ -842,7 +842,7 @@ class EnglishParser(BaseParser):
             self.take("a", "expected 'a' or 'an' before the parameter", "se esperaba 'un' o 'una' antes del parámetro", teach_key="article")
             param = self.name()
             param_key = key_of(param)
-            if param_key in self.names or param_key in used_names or param_key in self.worked_out or param_key in self.kind_plurals:
+            if param_key in self.names or param_key in used_names or param_key in self.instances or param_key in self.worked_out or param_key in self.kind_plurals:
                 self.fail(f"parameter '{param}' is already defined", f"el parámetro '{param}' ya está definido", teach_key="taken")
             self.take("(", "expected a parameter type", "se esperaba un tipo de parámetro", teach_key="verb_form")
             param_type = self.declared_type()
@@ -1538,7 +1538,7 @@ class EnglishParser(BaseParser):
             extra_roles = self._parse_verb_roles(require_leading_prep=True)
             colon = self.take(":", "expected ':' before the answer", "se esperaba ':' antes de la respuesta", teach_key="colon")
             pkey = key_of(parameter)
-            if pkey in self.names or any(key_of(r.name) == pkey for r in extra_roles):
+            if pkey in self.names or pkey in self.instances or any(key_of(r.name) == pkey for r in extra_roles):
                 self.fail(f"parameter '{parameter}' is already defined", f"el parámetro '{parameter}' ya está definido", teach_key="taken")
             self.names[pkey] = parameter
             self.variable_types[pkey] = parameter_type

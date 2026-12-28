@@ -28,6 +28,19 @@ class GroupingAList(unittest.TestCase):
             compile_source(source)
         self.assertIn("line 6", caught.exception.render())
 
+    def test_a_name_that_ends_like_another_kind_does_not_change_the_refusal(self):
+        source = '''A guest has a table (number).
+A member has a private table (number).
+There is a member called Ann whose table is 4321.
+Let old guests be all members whose table is 4321.
+For each batch of the old guests grouped by table:
+  Say "{batch's key}: {the number of items in batch's items}".
+'''
+        with self.assertRaisesRegex(EnglishError, 'Grouping by the private property "table"') as caught:
+            compile_source(source)
+        self.assertEqual(caught.exception.line.number, 5)
+        self.assertNotIn("esgroup", caught.exception.render())
+
     def test_a_list_made_with_all_can_be_grouped(self):
         source = WARD + '''For each batch of everyone grouped by ward:
   Say "{batch's key}: {the number of items in batch's items}".

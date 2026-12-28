@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ._dependencies import recorded
 from ._policy_syntax import current_pc_deps, current_pc_protected
 from ._reasons import fullest
 from .lexer import EnglishError
@@ -132,7 +133,8 @@ def give(compiler, sentence):
         await Pause(("give", value.fn(env)))
 
     step.waits = waiting
-    step.sym = SOpaque("a pull generator yield", sentence.line)
+    step.sym = recorded(SOpaque("a pull generator yield", sentence.line), value)
+    compiler.flow.wrote(("answer", proc.summary))
     return step
 
 
@@ -220,7 +222,10 @@ def source(compiler, sentence):
     stream.role_deps = frozenset().union(*(value.role_deps for value in args.values()))
     stream.field_deps = frozenset().union(*(value.field_deps for value in args.values()))
     stream.source_deps = frozenset().union(*(value.source_deps for value in args.values()))
-    stream.sym = SOpaque(f'a pull generator "{proc.verb}"', sentence.line)
+    compiler.note_given_verbs(proc, args, sentence.line)
+    compiler.note_call(proc, args.items(), sentence.line)
+    compiler.note_use(proc)
+    stream.sym = recorded(SOpaque(f'a pull generator "{proc.verb}"', sentence.line), *args.values())
     return stream
 
 

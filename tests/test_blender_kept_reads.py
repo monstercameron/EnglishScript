@@ -20,6 +20,45 @@ def ran(source):
     compile_source(source).run(out=out.append, simulated=True)
     return out
 
+INVOICE = '''An invoice has a subtotal (money), a tax (money) and a total (money) and a tenth (money).
+Keep the invoice's total as the invoice's subtotal + the invoice's tax.
+Keep the invoice's tax as 7% of the invoice's subtotal.
+Keep the invoice's tenth as the invoice's subtotal / 10.
+When the invoice's total is changed:
+  Adjust the invoice's subtotal, preserving the tax rate.
+There is an invoice called Lunch whose subtotal is $100, whose tax is $7, whose total is $107 and whose tenth is $10.
+'''
+
+
+class Linked(unittest.TestCase):
+    def test_values_linked_by_adjust_are_read_at_once(self):
+        for change in ("Set Lunch's total to $214.", "Set Lunch's subtotal to $200.", "Add $107 to Lunch's total."):
+            with self.subTest(change):
+                said = ran(INVOICE + f'''To bill:
+  {change}
+  Say "{{Lunch's subtotal}} {{Lunch's tax}} {{Lunch's total}}".
+Bill.
+''')
+                self.assertEqual(said, ["$200 $14 $214"])
+
+    def test_a_kept_value_that_reads_a_linked_one_is_still_refused(self):
+        doubled = (INVOICE.replace("and a tenth (money).", "and a tenth (money) and a double (money).")
+                   .replace("whose tenth is $10.", "whose tenth is $10 and whose double is $214.")
+                   .replace("When the invoice", "Keep the invoice's double as the invoice's total * 2.\nWhen the invoice"))
+        for change in ("Set Lunch's subtotal to $200.", "Set Lunch's total to $214."):
+            with self.subTest(change), self.assertRaises(EnglishError) as raised:
+                compile_source(doubled + f"To bill:\n  {change}\n  Say Lunch's double.\nBill.\n")
+            self.assertIn("This reads the invoice's double", raised.exception.message)
+
+    def test_a_kept_value_outside_the_link_is_still_refused(self):
+        with self.assertRaises(EnglishError) as raised:
+            compile_source(INVOICE + '''To bill:
+  Set Lunch's total to $214.
+  Say Lunch's tenth.
+Bill.
+''')
+        self.assertIn("This reads the invoice's tenth", raised.exception.message)
+
 
 class Refused(unittest.TestCase):
     def refused(self, body, *says, top=CARDS):

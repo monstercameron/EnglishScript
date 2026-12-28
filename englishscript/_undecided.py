@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
+from . import _marks
 from .lexer import EnglishError, Token
 
 HEADER = "It is undecided whether:"
 UNTIL = "Until decided:"
 DECIDED = ("it", "is", "decided", "that")
 KIND = "open question"
+MET = "an open question"
 ASKED_MEANWHILE = ('The steps under "Until decided:" may not ask an open question.',
                    "Say what happens until then without asking whether it is so.")
 OUTWARD = {"web": "contacts the web", "files": "reads or writes files"}
+WAIT = "wait"
 LOOPS = ("repeat", "while", "as")
 REACTION_STAND_INS = ("whenever", "whenever_async")
 
@@ -47,6 +50,7 @@ class Until:
     kinds: list
     line: object
     names: tuple = ()
+    summary: object = None
 
 
 @dataclass(eq=False)
@@ -56,6 +60,19 @@ class Turn:
     sym: object = None
     until: bool = False
     round_of: bool = False
+    summary: object = None
+    writes: frozenset = frozenset()
+    changed: bool = False
+
+
+@dataclass(eq=False)
+class Reason:
+    """Why an open question is met at a place, and what is asked or used there."""
+    owner: object
+    marks: object
+    line: object
+    question: object = None
+    target: object = None
 
 
 @dataclass
@@ -76,6 +93,8 @@ class State:
     hypothetical: list = field(default_factory=list)
     private_calls: list = field(default_factory=list)
     shielded: set = field(default_factory=set)
+    reasons: list = field(default_factory=list)
+    apart: list = field(default_factory=list)
 
 
 def words_of(tokens):
@@ -84,6 +103,11 @@ def words_of(tokens):
 
 def written(line):
     return line.text.strip()[:-1]
+
+
+def spot(line):
+    """Where a sentence stands. A sentence written on one line is compiled from a copy of its line."""
+    return id(line.unit), line.number
 
 
 def bases(word):
@@ -294,17 +318,67 @@ def compile_until(c, state, line, roles=None):
                                 f"{' and '.join('the ' + name for name, _ in roles) or 'nothing in particular'}.")
     for phrase, kind in roles:
         scope.names[phrase] = Binding(phrase, kind, focus=kind in c.kinds)
-    unit = Turn(line, until=True)
+    summary = _marks.Summary()
+    summary.timing = True
+    unit = Turn(line, until=True, summary=summary)
+    c.dependencies.declare(summary, "Until decided", ())
     state.owners[id(unit)] = unit
     state.units.append(unit)
     saved, state.top = state.top, unit
     present = c.present
     try:
-        steps = c.block(line.children, scope)
+        with c.flow.under(_marks.Marks(via=frozenset((summary,)), deps=frozenset((("runs", summary),)))):
+            steps = c.block(line.children, scope)
     finally:
         state.top = saved
         c.present = present
-    return Until(steps, kinds, line, tuple(phrase for phrase, _ in roles))
+    return Until(steps, kinds, line, tuple(phrase for phrase, _ in roles), summary)
+
+
+def steps_summary(c):
+    """What the steps under "Until decided" are recorded as, while they are compiled."""
+    state = getattr(c, "undecided", None)
+    top = None if state is None or c.verb is not None or c.workout is not None else state.top
+    return top.summary if top is not None and top.until and c.current_reaction_effects is None else None
+
+
+def meets(found):
+    """The place that stands for whether an open question is met in a verb, value, reaction or sentence."""
+    return ("asks", getattr(found, "summary", None) or found)
+
+
+def handed(c, summary, arguments):
+    """A verb or value is used here. If it meets an open question, so does this, for these reasons, and what
+    follows is reached only where it does not."""
+    state = getattr(c, "undecided", None)
+    if state is None or c.flow.frame is None or spot(c.line) in state.tried:
+        return
+    marks = c.flow.condition()
+    for _, value in arguments:
+        marks = marks | value.marks
+    state.reasons.append(Reason(owner(c, state), marks, c.line, target=summary))
+    c.flow.frame.left |= _marks.Marks(deps=frozenset((("asks", summary),)))
+
+
+def asked_for(c, state, marks, line, question):
+    if spot(line) in state.tried:
+        return
+    found = owner(c, state)
+    state.reasons.append(Reason(found, marks, line, question=question))
+    if found is not None and c.flow.frame is not None:
+        c.flow.frame.left |= _marks.Marks(deps=frozenset((meets(found),)))
+
+
+def forget_meeting(frame):
+    """Whatever comes after this is reached whether or not an open question was met."""
+    if frame is not None:
+        frame.left = replace(frame.left, deps=frozenset(place for place in frame.left.deps if place[0] != "asks"))
+
+
+def after_try(c, line, frame):
+    state = getattr(c, "undecided", None)
+    if state is not None and any(spot(child) in state.shielded for child in line.children):
+        forget_meeting(frame)
 
 
 def looks_bare(c, line):
@@ -459,7 +533,8 @@ def open_question(c, state, line, question):
     view = in_view(c, state, line, question)
     until, said = question.until, question.said
     record(c, state, state.asks, (line.number, 0, said, line))
-    state.asked_lines.add(id(line))
+    asked_for(c, state, c.flow.here, line, question)
+    state.asked_lines.add(spot(line))
 
     def met(env):
         error = EnglishError(f"It is undecided whether {said}.", line, stage="run", recoverable=True,
@@ -494,7 +569,7 @@ def note_shielded(state, lines):
 
 def within(line):
     for child in line.children:
-        yield id(child)
+        yield spot(child)
         yield from within(child)
 
 
@@ -506,7 +581,7 @@ def catches(tests, error):
 
 def note_tried(state, line, looking=False, inside=False):
     if inside:
-        state.tried.add(id(line))
+        state.tried.add(spot(line))
     first = words_of(line.tokens)[:2]
     looking = looking or first[:1] == ("look",)
     inside = inside or looking and (first[:1] == ("option",) or first == ("each", "step"))
@@ -514,10 +589,19 @@ def note_tried(state, line, looking=False, inside=False):
         note_tried(state, child, looking, inside)
 
 
+def waited(c, line, step):
+    """While a sentence waits, other work goes on."""
+    state = getattr(c, "undecided", None)
+    if state is not None and not line.children and getattr(step, "waits", None) is not None:
+        record(c, state, state.effects, (line.number, 0, WAIT, line))
+
+
 def record(c, state, table, item):
     found = owner(c, state)
-    if table is not state.effects and id(item[-1]) in state.tried:
+    if table is not state.effects and spot(item[-1]) in state.tried:
         return
+    if table is not state.effects and c.strand_scope is not None and not c.counterfactual_stack:
+        state.apart.append((None if table is state.asks else item[1], item[-1]))
     if table is not state.effects and c.counterfactual_stack:
         state.hypothetical.append((c.counterfactual_stack[-1], None if table is state.asks else item[1], item[-1]))
     if found is None:
@@ -559,13 +643,13 @@ def reads(c, line):
 
 def after_if(c, lines, step):
     state = getattr(c, "undecided", None)
-    if state is None or step is None or not any(id(line) in state.asked_lines for line in lines):
+    if state is None or step is None or not any(spot(line) in state.asked_lines for line in lines):
         return
-    if id(lines[0]) in state.shielded:
+    if spot(lines[0]) in state.shielded:
         return
     from .prover import SMayFail, SSeq
 
-    step.sym = SSeq((SMayFail("an open question", lines[0]), step.sym))
+    step.sym = SSeq((SMayFail(MET, lines[0]), step.sym))
 
 
 def begin(c, line):
@@ -588,9 +672,17 @@ def end(c, token, step):
     state.top = saved
     if step is None or not state.questions:
         return step
+    note_changes(c, unit)
     unit.names = frozenset(c.scope.names) - unit.names
     state.units.append(unit)
     return boundary(c, state, unit, step, turn=True)
+
+
+def note_changes(c, unit):
+    """What a sentence or round that is put back whole has changed, and that what follows it is reached anyway."""
+    frame = c.flow.frame
+    unit.writes, unit.changed = frozenset(frame.writes), frame.changed
+    forget_meeting(frame)
 
 
 class Rounds:
@@ -611,6 +703,7 @@ class Rounds:
     def __exit__(self, *problem):
         if self.unit is not None:
             self.state.top = self.saved
+            note_changes(self.c, self.unit)
 
     def wrap(self, body):
         if self.unit is None:
@@ -735,14 +828,215 @@ def targets(found):
     return (found, getattr(found, "version_of", found))
 
 
+def uses(c, state, shielding=False):
+    """(who uses it, what is used) for every verb and value, without those whose open questions a "Try" handles."""
+    edges = [(caller, callee) for caller, callee, _, _ in c.passed_verbs.settle(c)]
+    edges += [(state.owners[key], one) for key, items in state.calls.items() for _, callee, line in items
+              if not (shielding and spot(line) in state.shielded) for one in as_used(c, callee, line)]
+    return edges
+
+
+def as_used(c, callee, line):
+    """What is used here, and the version of it that this call makes by the verbs it hands over."""
+    version = c.passed_verbs.version(callee, line)
+    return (callee,) if version is callee else (callee, version)
+
+
+def met_by(c, target, line, ids):
+    return any(id(one) in ids for used in as_used(c, target, line) for one in targets(used))
+
+
+def conditions_on_ways(c, state):
+    """A condition is tried under every way, so all that it reads decides whether they disagree about it."""
+    from ._ways import reaches
+
+    if not state.decisions:
+        return []
+    hows = who_asks(c, state, among={q.said for q in state.questions if q.how and not q.decided})
+    return [Reason(decision.owner, decision.marks, decision.line) for decision in state.decisions
+            if decision.owner is not None and any(reaches(callee, hows) for callee in decision.calls)]
+
+
+class Meetings:
+    """Where open questions are met, why, and which steps under "Until decided" are then carried out."""
+
+    def __init__(self, c, state):
+        self.c, self.state = c, state
+        self.used = {}
+        for caller, callee in uses(c, state, shielding=True):
+            for one in targets(callee):
+                self.used.setdefault(id(caller), []).append(one)
+        self.reacting = [found for found in state.owners.values() if getattr(found, "verb", None) in REACTION_STAND_INS]
+        self.open = who_asks(c, state, shielding=True)
+        self.reasons = {}
+        for reason in state.reasons:
+            question = reason.question
+            if reason.owner is not None and spot(reason.line) not in state.shielded \
+                    and (question is None or not question.decided):
+                self.reasons.setdefault(id(reason.owner), []).append(reason)
+        self.compared = conditions_on_ways(c, state)
+        for reason in self.compared:
+            if spot(reason.line) not in state.shielded:
+                self.reasons.setdefault(id(reason.owner), []).append(reason)
+        self.owners = [found for found in state.owners.values()
+                       if any(id(one) in self.open for one in (found, *c.passed_verbs.versions(found)))]
+        self.asking = {id(getattr(found, "summary", None)) for found in self.owners}
+        self.asking.update(id(summary) for summary, _, _ in c.dependencies.performs.values())
+
+    def roots(self):
+        """The sentences, rounds and reactions that are put back, each with the steps that may then be carried out."""
+        waking = [found for found in self.reacting if id(found) in self.open]
+        for unit in [*self.state.units, *waking]:
+            if getattr(unit, "until", False):
+                continue
+            sets_off = waking if isinstance(unit, Turn) and unit.sym is not None \
+                and may_set_off(self.c, self.state, unit) else []
+            if id(unit) in self.open or sets_off:
+                found = self.reached(unit, sets_off)
+                until = list(dict.fromkeys(
+                    reason.question.until for one in found for reason in self.reasons.get(id(one), ())
+                    if reason.question is not None and reason.question.until is not None))
+                yield unit, found, until
+
+    def reached(self, unit, sets_off=()):
+        found, waiting = [], [unit, *sets_off]
+        while waiting:
+            one = waiting.pop()
+            if not any(one is other for other in found):
+                found.append(one)
+                waiting.extend(each for each in self.used.get(id(one), ()) if id(each) in self.open)
+                waiting.extend(each for each in (*targets(one)[1:], *self.c.passed_verbs.versions(one))
+                               if each is not one)
+        return found
+
+    def marks(self, found):
+        """What decided that a question was met, of the values read where it is asked and handed to what asks it."""
+        marks = _marks.CLEAN
+        for one in found:
+            for reason in self.reasons.get(id(one), ()):
+                if reason.target is None or id(reason.target) in self.asking:
+                    marks = marks | reason.marks
+        return marks
+
+
+def spread_marks(c, state):
+    """The steps under "Until decided" are carried out, and the asking sentence is put back, because of whatever
+    decided that the question was met."""
+    meetings = Meetings(c, state)
+    for unit, found, until in meetings.roots():
+        marks = replace(meetings.marks(found), deps=frozenset(), opinion=frozenset())
+        if not marks:
+            continue
+        for each in until:
+            each.summary.marks = each.summary.marks | marks
+        if getattr(unit, "changed", False) or any(
+                place[0] != "var" or place[1] in c.globals.names
+                for _, place, _ in written_by(c.dependencies, bodies_put_back(c, state, unit))):
+            c.flow.reaches_real_state(marks, unit.line, "is put back, with what it changed,")
+
+
+def written_by(records, bodies):
+    """(body, place, the line that writes it) for every place that one of these bodies writes."""
+    bodies = {id(body) for body in bodies if body is not None}
+    for target, sources in list(records.edges.items()):
+        if target[0] == "by" and id(target[1]) in bodies:
+            yield target[1], target[2], next((line for line, _ in sources.values() if line is not None), None)
+
+
+def claim_opinions(c):
+    """What the steps under "Until decided" set is set by an opinion, if one decided that a question was met."""
+    state = getattr(c, "undecided", None)
+    if state is None or not state.reasons:
+        return
+    meetings, records = Meetings(c, state), c.dependencies
+    for _, found, until in meetings.roots():
+        marks = meetings.marks(found)
+        whose = set(_marks.opinions(marks))
+        for place in marks.deps:
+            if place[0] == "field" and place[1:3] in c.opinion_fields:
+                whose.add(c.opinion_fields[place[1:3]][0])
+            elif place[0] == "var" and place[1] in c.opinion_globals:
+                whose.add(c.opinion_globals[place[1]][0])
+        if not whose:
+            continue
+        for each in until:
+            for _, place, line in written_by(records, records.bodies_after(each.summary)):
+                if place[0] == "field" and line is not None:
+                    field = frozenset((place[1:3],))
+                    c.flow.claims.append((_marks.Marks(opinion=frozenset(whose)), field, field, line))
+
+
+def join(c):
+    """Record why the steps under "Until decided" are carried out, and that what the asking sentence changed stays
+    changed only where no open question was met."""
+    state = getattr(c, "undecided", None)
+    if state is None or not state.reasons:
+        return
+    records, meetings = c.dependencies, Meetings(c, state)
+    for reason in state.reasons:
+        if reason.owner is None:
+            continue
+        if reason.question is None:
+            if spot(reason.line) not in state.shielded:
+                records.edge(meets(reason.owner), ("asks", reason.target), reason.line)
+        elif not reason.question.decided:
+            records.rests_on(meets(reason.owner), reason.marks.deps, reason.line)
+    for summary in list(records.roles):
+        for impl in summary.stands_for:
+            records.edge(("asks", summary), ("asks", impl), None)
+    for reason in meetings.compared:
+        records.rests_on(meets(reason.owner), reason.marks.deps, reason.line)
+    put_back_with, then = [], []
+    for unit, found, until in meetings.roots():
+        bodies = bodies_put_back(c, state, unit)
+        for body in bodies:
+            records.edge(meets(unit), ("asks", body), unit.line)
+        put_back_with.append((unit, {*unit.writes} if isinstance(unit, Turn) else set(), bodies))
+        for each in until:
+            records.edge(("runs", each.summary), meets(unit), unit.line)
+    for unit, places, bodies in put_back_with:
+        places |= {place for _, place, _ in written_by(records, bodies)}
+        for place in places:
+            for target in (place, *((("field-of", place[1]),) if place[0] == "things" else ())):
+                records.edge(target, meets(unit), unit.line)
+    for found in meetings.owners:
+        summary = getattr(found, "summary", None)
+        if summary is None or getattr(found, "until", False):
+            continue
+        line = getattr(found, "line", None)
+        until = {reason.question.until for one in meetings.reached(found) for reason in meetings.reasons.get(id(one), ())
+                 if reason.question is not None and reason.question.until is not None}
+        for body, place, _ in written_by(records, records.bodies_after(summary)):
+            records.edge(("by", body, place), meets(found), line)
+        for each in until:
+            for _, place, _ in written_by(records, records.bodies_after(each.summary)):
+                records.edge(("by", summary, place), meets(found), line)
+            then.append((summary, each.summary))
+    for summary, each in then:
+        records.calls.setdefault(summary, {})[each] = True
+
+
+def bodies_put_back(c, state, unit):
+    """Every body whose changes are put back with this sentence, round or reaction."""
+    records = c.dependencies
+    if not isinstance(unit, Turn):
+        return records.bodies_after(unit.summary)
+    started = {one.summary for _, callee, _ in state.calls.get(id(unit), ()) for one in targets(callee)
+               if getattr(one, "summary", None) is not None}
+    written = records.recomputed(place[:3] for place in unit.writes if place[0] in ("field", "var", "mark", "things"))
+    for effects, _ in records.reactions:
+        if records.sets_off(written, effects.summary):
+            started |= {target[1] for target, sources in records.edges.items()
+                        if target[0] in ("by", "asks") and ("runs", effects.summary) in sources}
+    return set().union(*map(records.bodies_after, started))
+
+
 def who_asks(c, state, said=None, among=None, shielding=False):
     among = {said} if said is not None else among
     asking_ids = {key for key, items in state.asks.items()
                   if (among is None or any(item[2] in among for item in items))
-                  and not (shielding and all(id(item[-1]) in state.shielded for item in items))}
-    edges = [(caller, callee) for caller, callee, _, _ in c.passed_verbs.settle(c)]
-    edges += [(state.owners[key], callee) for key, items in state.calls.items() for _, callee, line in items
-              if not (shielding and id(line) in state.shielded)]
+                  and not (shielding and all(spot(item[-1]) in state.shielded for item in items))}
+    edges = uses(c, state, shielding)
     changed = True
     while changed:
         changed = False
@@ -777,8 +1071,9 @@ def loops_within(line, skip):
     return spans
 
 
-def check_order(c, state, key, way, asking_ids):
-    """Refuse an outside effect that comes before an open question, for one way in which this verb is run."""
+def check_order(c, state, key, way, asking_ids, open_ids):
+    """Refuse an outside effect that comes before an open question, for one way in which this verb is run, and a
+    wait before one that no "Try" handles (`open_ids`)."""
     passed, found = c.passed_verbs, state.owners[key]
     given = getattr(way, "given_verbs", {})
     asked = list(state.asks.get(key, ()))
@@ -786,12 +1081,15 @@ def check_order(c, state, key, way, asking_ids):
     performs = passed.performs(way)
     unknown = {id(line) for line, verbs in performs if verbs is None}
     known = {id(line) for line, _ in performs} - unknown
-    calls += [(verb, line) for line, verbs in performs for verb in verbs or () if id(line) not in state.tried]
-    done = [item for item in state.effects.get(key, ()) if id(item[-1]) not in known]
+    calls += [(verb, line) for line, verbs in performs for verb in verbs or () if spot(line) not in state.tried]
+    done = [item for item in state.effects.get(key, ()) if id(item[-1]) not in known
+            and (item[2] != WAIT or c.has_detached_work)]
     for callee, line in calls:
         if any(id(one) in asking_ids for one in targets(callee)):
             asked.append((line.number, 0, None, line))
         done.extend((line.number, 1, category, line) for category in outward(callee))
+        if c.has_detached_work and any(getattr(step, "waits", None) for step in getattr(callee, "body", None) or ()):
+            done.append((line.number, 1, WAIT, line))
     if not asked or not done:
         return
     spans = loops_within(getattr(found, "line", None), getattr(found, "round_of", False))
@@ -799,6 +1097,12 @@ def check_order(c, state, key, way, asking_ids):
         for at, at_order, _, asked_line in asked:
             again = any(start <= number <= stop and start <= at <= stop for start, stop in spans)
             if (number, order) < (at, at_order) or again:
+                if category == WAIT:
+                    if key not in open_ids and id(way) not in open_ids or spot(asked_line) in state.shielded:
+                        continue
+                    refuse(c, line, f"This can wait before an open question is met (line {asked_line.number}), and "
+                                    "what other work did while it waited could not be told apart from what has to be "
+                                    "put back.", "Ask the question first, then do the waiting.")
                 does = "runs a verb that isn't known here" if id(line) in unknown else OUTWARD[category]
                 refuse(c, line, f"This {does} before an open question is met (line "
                                 f"{asked_line.number}), and that could not be put back.",
@@ -834,6 +1138,7 @@ def finish(c):
     refuse_hypotheticals(c, state, asking_ids)
     refuse_private(c, state, asking_ids)
     refuse_never_fails(c, state)
+    refuse_apart(c, state)
     reactions = [effects for _, effects in c.reaction_effects] + list(c.keeper_effects) + list(c.settled_effects)
     asking_lines = {id(owner.line) for owner in state.owners.values()
                     if getattr(owner, "verb", None) in REACTION_STAND_INS and id(owner) in asking_ids}
@@ -850,10 +1155,11 @@ def finish(c):
     for unit in state.units:
         if unit.until and id(unit) in asking_ids:
             refuse(c, unit.line, *ASKED_MEANWHILE)
+    open_ids = who_asks(c, state, shielding=True)
     for key in list(state.owners):
         for way in c.passed_verbs.ways_run(c, state.owners[key]):
             if key in asking_ids or id(way) in asking_ids:
-                check_order(c, state, key, way, asking_ids)
+                check_order(c, state, key, way, asking_ids, open_ids)
     if asking_ids:
         for effects in reactions:
             found = set(outward_direct(effects))
@@ -870,6 +1176,7 @@ def finish(c):
                            "Do it in a sentence of its own, after the question has been asked.")
     from .prover import SIf, SSeq, rename_sym_roles
 
+    putting_back = {}
     for at, unit in enumerate(state.units):
         if unit.until or not (id(unit) in asking_ids or reacting and may_set_off(c, state, unit)):
             continue
@@ -885,12 +1192,15 @@ def finish(c):
             for number, q in enumerate(state.questions) if q.until is not None for step in q.until.steps)
         inside = SSeq(unit.sym.steps)
         branch = ((unsettled(f"\0meanwhile {at}", f"putting back of line {unit.line.number}"), meanwhile),)
-        object.__setattr__(unit.sym, "steps", (SIf(branch, (inside,), unit.line),))
+        putting_back[unit] = SIf(branch, (inside,), unit.line)
+    spread_marks(c, state)
+    for unit, step in putting_back.items():
+        object.__setattr__(unit.sym, "steps", (step,))
 
 
 def refuse_hypotheticals(c, state, asking_ids):
     for block, target, line in state.hypothetical:
-        if target is None or any(id(one) in asking_ids for one in targets(target)):
+        if target is None or met_by(c, target, line, asking_ids):
             refuse(c, line, f'Inside "{block.kind_label}" nothing is real, but the steps for an open question would '
                             "act on the real world, so this cannot wait for a decision there.",
                    "Decide the question, or ask it outside the block.")
@@ -898,9 +1208,19 @@ def refuse_hypotheticals(c, state, asking_ids):
 
 def refuse_private(c, state, asking_ids):
     for target, line in state.private_calls:
-        if any(id(one) in asking_ids for one in targets(target)):
+        if met_by(c, target, line, asking_ids):
             refuse(c, line, "Whether this is used depends on private information, and the steps for an open question "
                             "would reveal it.", "Do this whatever the private value is, or decide the question.")
+
+
+def refuse_apart(c, state):
+    """Work that goes on by itself is part of no sentence that could be put back."""
+    ids = who_asks(c, state, shielding=True)
+    for target, line in state.apart:
+        if spot(line) not in state.shielded and (target is None or met_by(c, target, line, ids)):
+            refuse(c, line, 'This can meet an open question in work that goes on by itself, such as "Meanwhile:", and '
+                            "then there is no sentence to put back.",
+                   'Ask it in a sentence of the program, or catch it: "If that fails because of an open question:".')
 
 
 def refuse_never_fails(c, state):
@@ -911,6 +1231,15 @@ def refuse_never_fails(c, state):
         if line is not None:
             refuse(c, line, "This can meet an open question, so it cannot be promised never to fail.",
                    'Decide the question, or catch it: "If that fails because of an open question:".')
+
+
+def left_to_steps(c):
+    """Whether calling this verb can end in the steps under "Until decided", which its promises don't cover."""
+    state = getattr(c, "undecided", None)
+    if state is None or all(q.decided for q in state.questions):
+        return lambda proc: False
+    ids = who_asks(c, state, shielding=True)
+    return lambda proc: any(id(one) in ids for one in (*targets(proc), *c.passed_verbs.versions(proc)))
 
 
 def outward_direct(effects):

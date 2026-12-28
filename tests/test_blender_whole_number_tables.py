@@ -51,6 +51,10 @@ Test 3.
         self.refused("A crossing has a fog (number).\nLet the crossing be a new crossing whose fog is 1.\n",
                      '"A crossing" is a kind, so choose another name, such as "the first crossing".')
 
+    def test_the_plural_of_a_kind_is_not_called_a_kind(self):
+        self.refused("A crossing has a fog (number).\nLet the crossings be an empty list of crossings.\n",
+                     '"Crossings" are things of a kind, so choose another name, such as "the chosen crossings".')
+
 
 if __name__ == "__main__":
     unittest.main()

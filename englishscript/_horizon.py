@@ -494,7 +494,7 @@ def _reject_external_effects(eff, line):
 
 def _tried_steps(each_steps, option_bodies, horizon, line, initial_checks=(), step_checks=()):
     """What the prover checks of a look ahead: each option before Each step, and nothing is kept."""
-    from .prover import SConst, SLoop, SNoop, SSuppose
+    from .prover import SConst, SLoop, SNoop, SSuppose, detailed
 
     def repeated(steps):
         return SLoop("repeat", None, SConst(True, "yes or no"), None, steps, line, loop_id=object(),
@@ -504,24 +504,26 @@ def _tried_steps(each_steps, option_bodies, horizon, line, initial_checks=(), st
         return tuple(getattr(step, "sym", None) for step in steps)
 
     def checked(exprs):
-        return tuple(SNoop((expr,), expr_line) for expr, expr_line in exprs if expr is not None)
+        return tuple(detailed(SNoop((expr,), expr_line), sentence="tried condition") for expr, expr_line in exprs
+                     if expr is not None)
 
     options = tuple(repeated(syms(body)) for body in option_bodies if body)
     return SSuppose(checked(initial_checks) + (repeated(options + syms(each_steps) + checked(step_checks)),), line=line)
 
 
-def _found_later(bindings, line):
+def _found_later(bindings, line, noted=lambda node: node):
     """A look ahead changes only its two answers, and it can reach its search limit."""
     from .prover import SAssign, SMayFail, SUnknown
 
-    return (SMayFail("a look ahead can fail", line), *(
-        SAssign("var", binding.slot, None, SUnknown(binding.type, "the answer of a look ahead"), line,
+    return (noted(SMayFail("a look ahead can fail", line)), *(
+        SAssign("var", binding.slot, None, noted(SUnknown(binding.type, "the answer of a look ahead")), line,
                 name=binding.name, val_type=binding.type) for binding in bindings))
 
 
 def _plan_stateful(c, s, header):
     from . import _private_flow as private_flow
     from ._counterfactual_syntax import asks_a_model, dry_run, imagined_block
+    from ._dependencies import recorded
     from ._information import bind_result_outputs
     from .compiler import Effects, Scope
     from .prover import SSeq
@@ -875,7 +877,9 @@ def _plan_stateful(c, s, header):
 
     initial_checks = tuple(safety_syms) + tuple(stop_syms) + ((score_sym,) if stop_syms and score_sym is not None else ())
     step_checks = tuple(safety_syms) + tuple(stop_syms) + tuple(item for item in (reward_sym, score_sym) if item is not None)
-    execute.sym = SSeq((_tried_steps(each_steps, option_bodies, horizon, line, initial_checks, step_checks), *_found_later(bindings, line)))
+    c.flow.rests_on_all_seen()
+    execute.sym = SSeq((_tried_steps(each_steps, option_bodies, horizon, line, initial_checks, step_checks),
+                        *_found_later(bindings, line, recorded)))
     return execute
 
 

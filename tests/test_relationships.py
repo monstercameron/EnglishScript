@@ -145,7 +145,7 @@ There is a device called Alice owns Tablet whose owner is Alice.
 If Alice owns Tablet:
   Say "wrong".
 '''
-        with self.assertRaisesRegex(EnglishError, 'also a named thing'):
+        with self.assertRaisesRegex(EnglishError, 'needs a name'):
             compile_source(source)
 
     def test_condition_matching_visible_value_or_verb_is_not_reinterpreted(self):
@@ -318,8 +318,9 @@ A building has an owner (person).
 A person owns a device when the person is the device's owner.
 A person owns a building when the person is the building's owner.
 There is a person called Alice whose title is "Alice".
-If Alice owns Thing:
-  Say "ambiguous".
+To inspect a place (thing):
+  If Alice owns the place:
+    Say "ambiguous".
 '''
         with self.assertRaisesRegex(EnglishError, "more than one reading"):
             compile_source(source)
@@ -435,8 +436,11 @@ To work out the chosen device (device):
 If Alice owns the chosen device:
   Say "owned".
 '''
+        output = []
+        compile_source(source).run(output.append)
+        self.assertEqual(output, ['owned'])
         with self.assertRaisesRegex(EnglishError, 'worked-out value'):
-            compile_source(source)
+            compile_source(source.replace('chosen device (device)', 'chosen device (thing)'))
 
     def test_wrongly_typed_relationship_is_refused(self):
         declarations = self.DECLARATIONS.replace(

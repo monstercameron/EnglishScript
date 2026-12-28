@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import _undecided as undecided
+from ._marks import CLEAN, used
 from .lexer import EnglishError, Line, Token
 
 HEADER = ("it", "is", "undecided", "how", "to", "work", "out", "the")
@@ -186,6 +187,9 @@ def ways(c, line, w, scope):
         bodies.append(body)
     if question.chosen is None:
         undecided.record(c, state, state.asks, (line.number, 0, question.said, line))
+        read = [(sort, w.summary) for sort in ("runs", "answer", "fails")]
+        read += [("param", w.summary, param.name) for param in w.params]
+        state.reasons.append(undecided.Reason(w, replace(used(w.summary), deps=frozenset(read)), line, question))
     assumed = getattr(c, "assumed_answers", None) or {}
     pick = question.chosen if question.chosen is not None else assumed.get(question.words)
     question.run = runner(c, question, w, bodies, line)
@@ -375,10 +379,13 @@ class Decision:
     protected: bool = False
     effects: list = field(default_factory=list)
     calls: list = field(default_factory=list)
+    owner: object = None
+    marks: object = CLEAN
 
 
 class Deciding:
     def __init__(self, c, line):
+        self.c = c
         self.state = getattr(c, "undecided", None)
         self.line = line
         self.found = Decision(line) if self.state is not None and self.state.hows else None
@@ -396,6 +403,7 @@ class Deciding:
         if self.found is None or result.fn is None:
             return result
         self.found.protected = bool(result.protected)
+        self.found.owner, self.found.marks = undecided.owner(self.c, self.state), result.marks
         self.state.decisions.append(self.found)
         inner, line = result.fn, self.line
 

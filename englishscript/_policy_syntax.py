@@ -912,6 +912,7 @@ def define_authority_rule(c, s):
     for p in proc.params:
         binding = Binding(p.name, p.type, slot=p.name)
         binding.role_deps = frozenset((p.name,))
+        binding.marks = _marks.Marks(deps=frozenset((("param", proc.summary, p.name),)))
         rscope.names[p.name] = binding
 
     while not s.at_end() and not s.at_word("when"):
@@ -937,8 +938,9 @@ def define_authority_rule(c, s):
         saved_scope = c.scope
         c.scope = rscope
         try:
-            with c.recording(cond_effects):
+            with c.recording(cond_effects), c.flow.aside() as read:
                 wcond = c.condition(wsub)
+            c.dependencies.refused(proc.summary, read, s.line)
             cond_fn = wcond.fn
             cond_sym = wcond.sym
             cond_text = " ".join(t.text for t in whose_toks)
@@ -953,8 +955,9 @@ def define_authority_rule(c, s):
         saved_scope = c.scope
         c.scope = rscope
         try:
-            with c.recording(cond_effects):
+            with c.recording(cond_effects), c.flow.aside() as read:
                 cond = c.condition(s)
+            c.dependencies.refused(proc.summary, read, s.line)
             if cond_fn is not None:
                 prev_fn = cond_fn
                 cond_fn = lambda env, f1=prev_fn, f2=cond.fn: f1(env) and f2(env)
@@ -997,6 +1000,7 @@ def define_authority_rule(c, s):
         text=s.line.text.strip(),
         is_constitution=bool(getattr(c.unit, "is_constitution", False)),
     )
+    c.dependencies.edge(("fails", proc.summary), ("runs", proc.summary), s.line)
     c.authority_rules.setdefault(proc.verb, []).append(rule)
     return None
 
@@ -1041,7 +1045,8 @@ def stmt_acting_as(c, s):
     c.end(s)
     c.in_actor_scope += 1
     try:
-        body = c.block(s.line.children)
+        with c.flow.under(actor_expr.marks):
+            body = c.block(s.line.children)
     finally:
         c.in_actor_scope -= 1
     afn = actor_expr.fn
@@ -1220,7 +1225,8 @@ def stmt_revoke(c, s):
     return c.changing(step)
 
 
-def evaluate_authority_for_call(world, proc, arg_map, rules, line):
+def evaluate_authority_for_call(world, proc, arg_map, rules, line, taking_back=False):
+    """Refuse a call the actors in effect may not make. `taking_back` asks who may undo one, which spends nothing."""
     if not rules:
         return
     def deny(message):
@@ -1273,7 +1279,7 @@ def evaluate_authority_for_call(world, proc, arg_map, rules, line):
         return False
 
     spend_val = None
-    if getattr(proc, "spends_expr", None) is not None:
+    if getattr(proc, "spends_expr", None) is not None and not taking_back:
         senv = Env(world.globals, world)
         senv.vars.update(arg_map)
         spend_val = proc.spends_expr.fn(senv)
@@ -1325,6 +1331,10 @@ def evaluate_authority_for_call(world, proc, arg_map, rules, line):
     for grant, amount in grants_to_debit:
         grant["remaining"] -= amount
         record_charge(world, "grant", grant["number"], amount, cannot_be_undone(proc))
+
+    step = getattr(world, "undo_active", None)
+    if step is not None and not taking_back:
+        step.governed.append((proc, dict(arg_map)))
 
 
 def assumption_ahead(s):

@@ -5,6 +5,7 @@ import inspect
 from types import SimpleNamespace
 
 from . import _private_flow as private_flow
+from ._dependencies import CLOCK, depends_on, recorded
 from .lexer import EnglishError
 from .runtime import Pause, TaggedValue
 
@@ -100,6 +101,7 @@ _STATUS_WORDS = {"current", "stale", "known", "unknown", "disputed"}
 
 
 def _record_clock_read(compiler, line):
+    compiler.flow.read(depends_on(CLOCK))
     compiler.record_read_external(line)
     for effects in getattr(compiler, "recorders", ()):
         if effects.direct_reads_external is None:
@@ -154,7 +156,8 @@ def status_condition(compiler, sentence, left):
     compiler.propagate_privacy(result, left, *(tuple([expected]) if expected is not None else ()))
     from . import _policy_syntax
     _policy_syntax.propagate_integrity(result, left, *(tuple([expected]) if expected is not None else ()))
-    result.sym = (SUnknown("truth", "knowledge status is not a plain fact")
+    result.sym = (recorded(SUnknown("truth", "knowledge status is not a plain fact"), left,
+                           *(() if expected is None else (expected,)))
                   if left.sym is None or compiler.recorders or (expected is not None and expected.sym is None) else
                   _knowledge_check(left.sym, wanted, expected.sym if expected is not None else None,
                                    negated=negated))
@@ -187,7 +190,7 @@ def assumption_condition(compiler, sentence):
     compiler.propagate_privacy(result, fact, expected)
     from . import _policy_syntax
     _policy_syntax.propagate_integrity(result, fact, expected)
-    result.sym = (SUnknown("truth", "an explicit assumption over epistemic state")
+    result.sym = (recorded(SUnknown("truth", "an explicit assumption over epistemic state"), fact, expected)
                   if fact.sym is None or expected.sym is None or compiler.recorders else
                   _knowledge_check(fact.sym, "", expected.sym, assumption=True))
     return result

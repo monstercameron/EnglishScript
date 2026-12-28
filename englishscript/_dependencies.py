@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from dataclasses import fields as parts_of, is_dataclass
 from fractions import Fraction
 
-from . import _marks
+from . import _marks, _undecided
 from .lexer import EnglishError, Line, Token
 
 STATE = ("field", "var", "mark", "things")
@@ -21,6 +21,11 @@ PLAIN = frozenset((str, int, float, bool, Fraction, Line, Token))
 IMAGINED = ("imagined",)
 RANDOM = ("random",)
 ANYWHERE = ("anywhere",)
+PROGRAM_STOPS = ("program stops",)
+CLOCK = ("clock",)
+ALL_SAID = ("everything said",)
+SPENDING = ("spending",)
+ASKS = frozenset(("SAsk", "SJudge", "SExtract"))
 
 RECORDED = frozenset("""
     SVar SConst SField SMaybeField SCmp SAssign SAugAssign SIf SFail SBin SBool SReturn SNot SCall SWorkout
@@ -30,14 +35,46 @@ RECORDED = frozenset("""
     SCond SBetween SMustSucceed SAtomic SMethodOrigin SHasOrigin SOutput STry SFilter SQuant SRowOf
     SSeedRandom SDrawInt SDrawChance SPick SShuffle
     SReadAs SConvert SMapGet SMapLit SRealRound SEachValue SOrdered SIsOrdered SExtract SAnswer SOldField SFind
-    SJudge SThingGroup SSuppose SIndirectCall
+    SJudge SThingGroup SSuppose SIndirectCall SKnowledgeValue SKnowledgeCheck SRealCall
+    SAllowanceAmount
 """.split())
 STRANDS = frozenset(("At the same time", "Whichever finishes first", "For each ... at the same time"))
 UNKNOWN_VALUES = frozenset(("SUnknown",))
 DECLARING = frozenset("a an the there use for every to whenever when whether no only each this it its chapter section example keep".split())
 DECLARED = frozenset(("rule", "unique_rule", "keep_list", "reaction", "settled", "example", "blank line",
-                      "expected failure"))
-CAN_STOP = frozenset(("SItemAt", "SRefinementCheck", "SMustSucceed", "SConvert", "SReadAs", "SCollFirst"))
+                      "expected failure", "tried condition", "provider"))
+CAN_STOP = frozenset(("SItemAt", "SRefinementCheck", "SMustSucceed", "SConvert", "SReadAs", "SCollFirst", "SRealCall",
+                      "SAsk", "SJudge", "SExtract", "SDrawInt"))
+
+
+COUNTED = {"SLoop": (("count_expr", 0),), "SStrFirstLast": (("count", 0),), "SStrSlice": (("start", 1), ("end", 0))}
+SURE_WHEN_WRITTEN = {"power": 1, "divisible": 1}
+MAY_FAIL = frozenset(("character code", "date shift", "remainder", "square root"))
+
+
+def _may_fail(node):
+    """Can working out this value fail by itself, whatever it is made of?"""
+    name, form = type(node).__name__, getattr(node, "detail", {}).get("exact")
+    if form is not None:
+        if form[0] == "rounded":
+            return not (type(form[1][1]).__name__ == "SConst" and form[1][1].value > 0)
+        if form[0] not in SURE_WHEN_WRITTEN:
+            return form[0] in MAY_FAIL
+        return not _is_written(form[1][SURE_WHEN_WRITTEN[form[0]]], 1)
+    if name == "SBin" and node.op in ("/", "%", "mod", "remainder"):
+        return not getattr(node.right, "value", None) if type(node.right).__name__ == "SConst" else True
+    if name == "SCollUpdate":
+        return node.op in ("list_set_at", "list_remove_at", "list_remove_end")
+    if name in COUNTED:
+        counts = ((getattr(node, part), least) for part, least in COUNTED[name])
+        return any(count is not None and not _is_written(count, least) for count, least in counts)
+    return name in CAN_STOP
+
+
+def _is_written(node, least):
+    """Is this a whole number written in the program that is `least` or more?"""
+    value = getattr(node, "value", None) if type(node).__name__ == "SConst" else None
+    return isinstance(value, (int, Fraction)) and value >= least and value.denominator == 1
 
 
 def depends_on(*places):
@@ -140,6 +177,11 @@ class Records:
         self.definitions = set()
         self.leaning = []
         self.performs = {}
+        self.inside = []
+        self.detached_by = {}
+        self.pauses = set()
+        self.touching = []
+        self.removals = 0
 
     def edge(self, target, source, line, read_line=None):
         if target != source:
@@ -168,15 +210,86 @@ class Records:
         for source in sources:
             self.edge(("answer", summary), source, line)
 
-    def defined(self, c, summary, name, read, syms, line):
+    def defined(self, summary, name, read, line):
         """A definition of one sentence, such as an adjective: its answer is what it reads, and wherever that can
         fail, so can the sentence that uses it."""
         self.defines(summary, name, read.marks.deps, line)
         fails = ("fails", summary)
         self.rests_on(fails, read.left.deps, line)
-        if self.survey(c, syms)[2]:
+        if read.may_fail:
             self.rests_on(fails, read.marks.deps, line)
         self.lean(fails, read, line)
+        self.touching.append((fails, read.touched, line, None))
+
+    def made_of(self, type_, reason, *read):
+        """A value that only running the program works out, from nothing but the values in `read` and what its
+        sentence notes that it reads."""
+        from .prover import SUnknown
+        return recorded(SUnknown(type_, reason), *read)
+
+    def spends(self, summary, sources, line):
+        """Doing this verb takes money, and is refused where too little is left."""
+        fails, runs = ("fails", summary), ("runs", summary)
+        self.rests_on(SPENDING, (*sources, runs), line)
+        self.rests_on(fails, (*sources, runs, SPENDING), line)
+
+    def refused(self, summary, read, line):
+        """Using this verb or value is refused, or not, because of what `read` holds."""
+        fails = ("fails", summary)
+        self.rests_on(fails, read.marks.deps | read.left.deps, line)
+        self.lean(fails, read, line)
+        self.touching.append((fails, read.touched, line, None))
+
+    def takes(self, summary, name, params, scope):
+        """Declare a verb or value, and let what its body reads of a role say so."""
+        self.declare(summary, name, [each.name for each in params])
+        for each in params:
+            if each.name in scope.names:
+                scope.names[each.name].marks |= depends_on(("param", summary, each.name))
+
+    def removed(self, c, kind, everything_inside):
+        """Whether a thing of this kind, and of any kind that goes with it, is still there."""
+        gone = {kind}
+        while everything_inside:
+            inside = {name for name, K in c.kinds.items() for type_ in K.fields.values()
+                      if any(c.is_subkind(type_.rstrip("?"), each) or c.is_subkind(each, type_.rstrip("?"))
+                             for each in gone)}
+            if inside <= gone:
+                break
+            gone |= inside
+        self.removals += 1
+        at = None if self.any_time(c) else self.removals
+        for each in gone:
+            c.flow.wrote(("gone", each, at))
+        for loop in c.loops:
+            loop["may_remove"] = True
+
+    def any_time(self, c):
+        """Can this sentence run before or between sentences that are written further up?"""
+        return bool(c.verb or c.workout or self.inside or self.open_strands)
+
+    def touch(self, c, frame, line, owner, fails):
+        """A sentence that uses a removed thing doesn't go through. `before` says how many of the removals that are
+        written at the top level come before it, or None where that says nothing."""
+        before = None
+        if not self.any_time(c) and not c.loops:
+            own = [place[2] for place in frame.writes if place[0] == "gone" and place[2] is not None]
+            before = min(own) - 1 if own else self.removals
+        for kind in frame.touched:
+            used = ("used", owner, kind, before)
+            self.touching.append((used, (kind,), line, before))
+            frame.left |= depends_on(used)
+            if fails is not None:
+                self.edge(fails, used, line)
+
+    def join_removed(self):
+        gone = [place for place in self.edges if place[0] == "gone"]
+        for token, kinds, line, before in self.touching if gone else ():
+            for place in gone:
+                if before is not None and place[2] is not None and place[2] > before:
+                    continue
+                if any(place[1] in self.wider(kind) or kind in self.wider(place[1]) for kind in kinds):
+                    self.edge(token, place, line)
 
     def definition_used(self, flow, summary):
         """A definition is no verb, so nothing else says that using it may fail."""
@@ -199,7 +312,7 @@ class Records:
             place = waiting.pop()
             if place in seen:
                 continue
-            if place[0] not in ("fails", "ends", "stops", "strands"):
+            if place[0] not in ("fails", "ends", "stops", "strands", "used"):
                 return True
             seen.add(place)
             waiting.extend(self.edges.get(place, ()))
@@ -220,7 +333,7 @@ class Records:
         """What `node` is made of that isn't recorded: (a value nobody can follow, a sentence that may do anything,
         whether it can stop)."""
         if node is None or isinstance(node, (str, int, float, bool, Line, Token)):
-            return None, None, False
+            return None, None, node is None
         if id(node) in self.covered:
             return self.covered[id(node)][1]
         self.covered[id(node)] = (node, (None, "something that refers to itself, which this check can't follow", True))
@@ -240,7 +353,7 @@ class Records:
         elif name in UNKNOWN_VALUES:
             detail = getattr(node, "detail", {})
             if not (node.nested or "exact" in detail or "calendar" in detail and not c.clock_varies):
-                value = "a value this check can't follow"
+                value, stops = "a value this check can't follow", True
         elif name == "SOpaque" and node.reason.strip('"') == "Wait":
             stops, children = True, node.exprs
         elif _strands_are_followed(node):
@@ -248,7 +361,9 @@ class Records:
             stops = children[-1] is not None
         elif name == "SOpaque" and node.reason.strip('"') == "Every" and None not in node.exprs:
             stops, children = True, (*node.exprs, node.detail["seconds"], node.detail["cond"])
-        elif name == "SPromise":
+        elif name == "SOpaque" and node.reason.strip('"') == "Meanwhile" and node.loop is not None:
+            children = node.exprs
+        elif name == "SPromise" or name == "SMayFail" and node.reason == _undecided.MET:
             children = ()
         elif name == "SNoop":
             line = getattr(node, "line", None)
@@ -264,13 +379,14 @@ class Records:
             adjective = K.adjectives.get(node.adj) if K is not None else None
             if adjective is None or not (adjective.stored or getattr(adjective.effects, "summary", None) in self.named):
                 value = f'"{node.adj}", which is not recorded'
-        if name in CAN_STOP or (name == "SBin" and node.op in ("/", "%", "mod", "remainder")):
-            stops = True
+        stops = stops or _may_fail(node)
         for child in children:
             if child is None or type(child) in PLAIN:
                 continue
             found = self.survey(c, child)
             value, doing, stops = value or found[0], doing or found[1], stops or found[2]
+        if name == "SOpaque" and node.reason.strip('"') == "Meanwhile":
+            stops = False
         found = (value, doing, stops)
         self.covered[id(node)] = (node, found)
         return found
@@ -303,6 +419,51 @@ class Records:
         frame = c.flow.frame
         self.rests_on(token, frame.left.deps | frame.stopped.deps, line)
         self.strands.append((token, frozenset(frame.writes), started, line))
+        _undecided.after_try(c, line, frame)
+
+    @contextmanager
+    def detached(self, c, line, home, in_a_loop):
+        """The block of a "Meanwhile" in the body `home`. It goes on by itself, but one that fails or ends the program
+        stops everything else at its next wait, and is stopped in the same way by everything else."""
+        key, frame = self.key(line), c.flow.frame
+        left, stopped = frame.left, frame.stopped
+        self.detached_by[key] = getattr(home, "summary", None), home is not None or in_a_loop
+        self.inside.append(key)
+        try:
+            with c.flow.under(depends_on(("others", key))):
+                yield
+        finally:
+            self.inside.pop()
+        self.rests_on(("detached", key), (frame.left.deps | frame.stopped.deps) - self.pauses, line)
+        frame.left, frame.stopped = left, stopped
+
+    def note_what_stops(self, c, frame, line, sym):
+        """What can stop the program itself, and where the work that goes on by itself can stop this."""
+        owner, form = c.verb or c.workout, type(sym).__name__
+        reason = sym.reason.strip('"') if form == "SOpaque" else None
+        if reason == "Wait" and not frame.may_fail \
+                and type(getattr(sym, "detail", {}).get("seconds")).__name__ in ("NoneType", "SConst"):
+            self.pauses.add(("stops", self.key(line)))
+        if owner is None and not c.flow.caught():
+            self.rests_on(PROGRAM_STOPS, (frame.left.deps | frame.stopped.deps) - self.pauses, line)
+            if form == "SFail":
+                self.rests_on(PROGRAM_STOPS, frame.marks.deps, line)
+        timed = c.timing.records[-1] if c.timing.records else None
+        if timed is None or not (timed.waits or timed.lets_others_work) or reason == "Meanwhile":
+            return
+        self.rests_on(CLOCK, frame.marks.deps, line)
+        if not self.inside:
+            others = depends_on(("others", None))
+            frame.left |= others
+            frame.stopped |= others
+            if owner is not None:
+                self.rests_on(("ends", owner.summary), others.deps, line)
+
+    def join_detached(self):
+        for key, (_, repeated) in self.detached_by.items():
+            others = [("detached", other) for other in self.detached_by if other != key or repeated]
+            self.rests_on(("others", key), (PROGRAM_STOPS, *others), None)
+            self.rests_on(("others", None), (("detached", key),), None)
 
     def takes_time(self, owner, sources, line):
         """How long a sentence of `owner` takes rests on `sources`."""
@@ -321,12 +482,18 @@ class Records:
                     bodies |= {effects.summary, *self.bodies_after(effects.summary)}
             for body in sorted(bodies, key=lambda each: each.number):
                 self.edge(token, ("fails", body), line)
+                self.edge(token, ("asks", body), line)
+            for key, (home, _) in self.detached_by.items():
+                if home in bodies:
+                    self.edge(("others", key), token, line)
 
     def judge(self, c, frame, line, sym):
         """Before what a sentence writes is recorded: say what about it isn't known."""
         owner = c.verb or c.workout
         value, doing, stops = self.survey(c, sym)
-        self.homes[self.key(line)] = getattr(owner, "summary", None)
+        stops = stops or frame.may_fail
+        steps = _undecided.steps_summary(c)
+        self.homes[self.key(line)] = getattr(owner, "summary", steps)
         if type(sym).__name__ == "SRevisionAction":
             self.revised.append((sym.target, line))
         if type(sym).__name__ == "SOutput":
@@ -336,9 +503,9 @@ class Records:
                 self.edge(said, source, line)
         if sym is None:
             doing = "a sentence this check does not record"
-        fails = None if owner is None or c.flow.caught() else ("fails", owner.summary)
+        fails = None if owner is None or c.flow.caught() or self.inside else ("fails", owner.summary)
         unrecorded = owner is not None and not c.flow.within_a_recorded_body()
-        if type(sym).__name__ == "SFail" and sym.kind == "end" and owner is not None:
+        if type(sym).__name__ == "SFail" and sym.kind == "end" and owner is not None and not self.inside:
             if getattr(owner, "verb", "").startswith("whenever"):
                 doing = '"End the program." in a reaction, whose effect on what comes after is not followed'
             else:
@@ -352,7 +519,7 @@ class Records:
             unknown = self.unknown(line, doing or value)
             c.flow.read(depends_on(unknown))
         if doing:
-            self.opaque.add(getattr(owner, "summary", None))
+            self.opaque.add(getattr(owner, "summary", steps))
             for source in frame.marks.deps:
                 self.edge(ANYWHERE, source, line)
         timed = c.timing.records[-1] if c.timing.records else None
@@ -364,6 +531,8 @@ class Records:
             frame.left |= depends_on(token)
             if fails is not None:
                 self.edge(fails, token, line)
+        if frame.touched and not frame.caught:
+            self.touch(c, frame, line, getattr(owner, "summary", None), fails)
         if doing or not frame.caught and (stops or writes):
             frame.superseded = frozenset(place for place in frame.marks.deps if place[0] == "stops")
             for earlier in frame.superseded:
@@ -375,6 +544,10 @@ class Records:
                 self.edge(fails, token, line)
             self.checks.append((token, frozenset(place[1] for place in writes), frame.marks.deps, stops or bool(doing),
                                 line))
+        if type(sym).__name__ in ASKS:
+            self.rests_on(SPENDING, frame.marks.deps, line)
+            self.edge(token, SPENDING, line)
+        self.note_what_stops(c, frame, line, sym)
 
     def written(self, flow, frame, line, owner, sources):
         for place in frame.writes:
@@ -410,6 +583,8 @@ class Records:
         for _, holder, started, _ in self.open_strands:
             if holder is caller:
                 started.append(callee)
+        if self.inside:
+            return
         if caller is not None:
             self.edge(("ends", caller), ("ends", callee), line)
         if caller is not None and not caught:
@@ -454,6 +629,10 @@ class Records:
                 for role, other in zip(self.roles.get(summary, ()), self.roles.get(impl, ())):
                     self.edge(("param", impl, other), ("param", summary, role), None)
         self.join_strands()
+        self.join_detached()
+        self.join_removed()
+        self.rests_on(ALL_SAID, [place for place in self.edges if place[0] == "said"], None)
+        _undecided.join(c)
         self.settle_leaning()
         for place in {source for sources in self.edges.values() for source in sources}:
             if place[0] in ("answer", "fails") and place[1] not in self.named and not place[1].stands_for:
@@ -506,7 +685,7 @@ class Records:
         """Where a source comes among those of one place: by what it is, then as the program declares it, then by line."""
         source, (line, _) = item
         owner = source[1] if len(source) > 1 else None
-        if source[0] in ("stops", "unknown", "strands"):
+        if source[0] in ("stops", "unknown", "strands", "detached", "others"):
             owner = self.lines.get(owner)
         return (repr(source[:1] + source[2:]), getattr(owner, "number", 0), str(owner) if isinstance(owner, str) else "",
                 getattr(line, "number", 0))
@@ -621,7 +800,7 @@ class Records:
             return "an imagined outcome"
         if sort == "random":
             return "what is drawn at random"
-        if sort == "said":
+        if sort in ("said", "everything said"):
             return "what is said"
         if sort == "opinion":
             return f"an unconfirmed opinion ({place[1]})"
@@ -635,10 +814,27 @@ class Records:
             return f'whether "{self.named.get(place[1], "a verb")}" ends the program'
         if sort == "fails":
             return f'whether "{self.named.get(place[1], "a verb")}" fails'
+        if sort == "asks":
+            line = getattr(place[1], "line", None)
+            meeting = f"the sentence on line {line.number}" if line is not None else \
+                f'"{self.named.get(place[1], "a reaction")}"'
+            return f"whether {meeting} meets an open question"
         if sort == "pace":
             return f'how long "{self.named.get(place[1], "a verb")}" takes'
         if sort == "strands":
             return f"how the block on line {self.lines[place[1]].number} comes out"
+        if sort == "gone":
+            return f"which {place[1]} things have been removed"
+        if sort == "used":
+            return f"whether a sentence uses a removed {place[2]}"
+        if sort == "spending":
+            return "how much of an allowance is left"
+        if sort == "clock":
+            return "what time it is"
+        if sort == "detached":
+            return f'whether the "Meanwhile:" on line {self.lines[place[1]].number} stops the program'
+        if sort in ("others", "program stops"):
+            return "whether anything has stopped the program"
         if sort == "by":
             return self.describe(place[2])
         if sort == "stops":
@@ -794,6 +990,19 @@ def _kind_named(c, word, line):
     return found[0] if own or used or len(found) == 1 else None
 
 
+def _variables_named(c, phrase, line):
+    """The places of the variables that the file of `line` means by `phrase`: its own, or else those of the chapters
+    it uses. "Alias's name" is one from a chapter used under another name."""
+    unit = getattr(line, "unit", None) or c.main
+    alias, _, rest = phrase.partition("'s ")
+    if rest and alias in unit.aliases:
+        unit, phrase = unit.aliases[alias], rest
+    named = [binding for binding in c.globals.names.values() if binding.name.lower() == phrase]
+    own = [binding for binding in named if binding.unit is unit]
+    used = [binding for binding in named if binding.unit in unit.uses and binding.unit not in unit.aliases.values()]
+    return [("var", binding.slot, binding.name) for binding in own or used or named]
+
+
 def _family(c, kind):
     return [other for other in c.kinds
             if (c.is_subkind(other, kind) or c.is_subkind(kind, other)) and (not other.startswith("\0") or other == kind)]
@@ -864,7 +1073,7 @@ def _subject_places(c, owner, subject, line):
     places = _property_places(c, subject, owner, line)
     found = places and _above(c, subject, owner, places, line) or _definition_places(c, subject, records)
     if not found:
-        found = [("var", b.slot, b.name) for b in c.globals.names.values() if b.name.lower() == subject]
+        found = _variables_named(c, subject, line)
     return found
 
 
@@ -885,7 +1094,7 @@ def _wanted(c, owner, thing, line):
             return lambda place: place == ("param", owner.summary, role.name)
     places = _property_places(c, thing, owner, line)
     if places is None:
-        places = [("var", b.slot, b.name) for b in c.globals.names.values() if b.name.lower() == thing]
+        places = _variables_named(c, thing, line)
     if not places:
         return None
     return lambda place: place[:3] in places

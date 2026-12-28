@@ -5,11 +5,13 @@ from __future__ import annotations
 import re
 from fractions import Fraction
 
+from ._unasked import Limit
 from .compiler import Compiler, Program, _Answer, no_digit_limit
 from .lexer import EnglishError
 from .runtime import ESSet, Env, Thing, World, _EndProgram, _Signal, using_currencies
 
 SAMPLES = 400
+MOST_SENTENCES = 1_000_000
 OUTSIDE = {"web", "files"}
 CONTAINED = {"random", "calculus", "dynamics", "tensors"}
 
@@ -36,11 +38,14 @@ def prepared(compiler, program):
     said = []
     if not self_contained(compiler) or OUTSIDE & set(compiler.replay_barriers):
         return bare_world(compiler), said, False
+    limit = Limit(MOST_SENTENCES)
     try:
-        world = program.run(out=said.append, ask=lambda question: None, testing=True, simulated=True, seed=0)
+        world = program.run(out=said.append, ask=lambda question: None, testing=True, simulated=True, seed=0, trace=limit)
         ran = True
     except Exception:  # noqa: BLE001 - a program that cannot run unattended is sampled from an empty world
         world, ran = bare_world(compiler), False
+    if limit.said is not None:
+        world, said, ran = bare_world(compiler), [limit.said], False
     return world, said, ran
 
 

@@ -55,13 +55,12 @@ REFUSALS = (
     (r"This reads .*, which line \d+ .* has just made out of date", BLOCKS + ", suppose, imagine, look ahead", "kept value"),
 )
 
-UNRECORDED = ("generator, look ahead, contract provider, approximate, known value, sandbox")
+UNRECORDED = "sandbox"
 OPEN = (
     (412, r"I can't tell whether the [a-z]+ crate's load depends on the [a-z]+ rack's depth: ", UNRECORDED,
      "dependency rule"),
     (412, r"I can't tell whether the [a-z]+ crate's load depends on the [a-z]+ rack's depth: ", "dependency rule",
      UNRECORDED),
-    (413, r'The blue crate\'s load depends on the blue rack\'s depth, .* line \d+ "Try:" makes', "try", "dependency rule"),
 )
 
 DEEPER = (

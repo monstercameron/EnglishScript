@@ -36,7 +36,6 @@ class Relation:
     global_deps: frozenset = frozenset()
     call_deps: frozenset = frozenset()
     field_deps: frozenset = frozenset()
-    syms: list = field(default_factory=list)
 
     @property
     def key(self):
@@ -266,7 +265,7 @@ def define(c, s):
 
     relation.test = test
     relation.summary.marks = read.marks
-    c.dependencies.defined(c, relation.summary, relation.text, read, relation.syms, s.line)
+    c.dependencies.defined(relation.summary, relation.text, read, s.line)
     relation.summary.said = (c.timing.log[log:], f'whether "{relation.text}" holds, on line {s.line.number}')
     relation.own_lasting = _reads_only_stored_facts(c, s.line)
     _settle_order(c, s)
@@ -352,7 +351,6 @@ def _part(c, s, relation):
                     (first.col, s.toks[s.i - 1].end), teach="relation")
     if condition.protected and not relation.protected:
         relation.protected, relation.protected_from = True, condition.protected_from
-    relation.syms.append(condition.sym)
     relation.global_deps |= condition.global_deps
     relation.call_deps |= condition.call_deps
     relation.field_deps |= condition.field_deps
@@ -474,6 +472,7 @@ def condition(c, s, left):
     for name in ("role_deps", "global_deps", "source_deps", "call_deps", "field_deps"):
         setattr(out, name, getattr(left, name) | getattr(right, name))
     out.global_deps |= {relation.key}
+    out.sym = c.dependencies.made_of("truth", "whether a relation holds is searched for at run time", left, right)
     c.note_use(relation)
     c.affects(None, ("field", relation.left, "*", None))
     c.relation_uses.append(Use(relation, (left, right), negative, out))

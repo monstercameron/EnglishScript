@@ -14,6 +14,7 @@ from . import _inventory as inv
 from ._command_line import cannot_open, cannot_write
 from ._gaps import _kind_of, detect, rule_edit
 from ._settle import Trial
+from ._unasked import MOST_SENTENCES, Limit
 from .compiler import article, compile_source
 from .lexer import EnglishError, read_source
 
@@ -238,10 +239,13 @@ def outcome(inventory, action, edits, case):
         program = compiled(inventory, action, edits, probe_text(case))
         if not self_contained(program.compiler) or OUTSIDE & set(program.compiler.replay_barriers):
             return {"result": "not run", "says": "It reaches outside the program, so the case was not run."}
-        program.run(out=said.append, ask=lambda question: None, testing=True, simulated=True, seed=0)
+        limit = Limit(MOST_SENTENCES)
+        program.run(out=said.append, ask=lambda question: None, testing=True, simulated=True, seed=0, trace=limit)
     except EnglishError as error:
         stage = "refused when compiled" if error.stage != "run" else "stopped"
         return {"result": stage, "says": error.message.split(" Here ")[0]}
+    if limit.said is not None:
+        return {"result": "stopped", "says": limit.said}
     values = said[len(said) - len(case.watched):]
     refused = said[len(said) - len(case.watched) - 1] == "yes"
     told = [f"the {prop} {'stays' if value == before else 'becomes'} {value}"

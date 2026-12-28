@@ -251,9 +251,13 @@ class Frame:
         self.stopped = CLEAN
         self.catching = False
         self.caught = False
+        self.may_fail = False
         self.superseded = frozenset()
+        self.again = frozenset()
+        self.touched = frozenset()
 
     def read(self, marks):
+        self.again |= marks.deps & self.marks.deps
         if marks.deps and self.line is not None:
             for place in marks.deps - self.marks.deps:
                 self.origin.setdefault(place, self.line)
@@ -323,6 +327,17 @@ class MarkFlow:
             found = marks | frame.pc
             frame.seen = replace(frame.seen, imagined=found.imagined, outside=found.outside) | Marks(via=found.via)
 
+    def may_fail(self):
+        """Working out what is being read can fail."""
+        if self.frames:
+            self.frames[-1].may_fail = True
+
+    def rests_on_all_seen(self):
+        """What this sentence gives, and whether it goes through, is decided by everything in its block."""
+        if self.frames:
+            frame = self.frames[-1]
+            frame.read(Marks(deps=(frame.seen.deps | frame.left.deps) - {("imagined",)}))
+
     def undone(self):
         """What was left early inside a block that only tries things out says nothing about what follows it."""
         if self.frames:
@@ -373,6 +388,8 @@ class MarkFlow:
                 parent.read(frame.marks)
                 parent.left = parent.left | frame.left
                 parent.stopped = parent.stopped | frame.stopped
+                parent.may_fail = parent.may_fail or frame.may_fail
+                parent.touched |= frame.touched
 
     @contextmanager
     def aside(self):
@@ -394,6 +411,19 @@ class MarkFlow:
         frame = self.frame
         frame.marks = unimagined(frame.marks)
         frame.seen = unimagined(frame.seen)
+
+    def reads_target(self, read, replaced):
+        """Take over what finding the target of a change read. `replaced` names the property whose old value the
+        change throws away: reading it once is only how the sentence names it."""
+        once = frozenset(place for place in read.marks.deps - read.again
+                         if place[0] == "field" and place[2] == replaced)
+        self.read(_without(read.marks, once))
+        self.touches(read.touched)
+
+    def touches(self, kinds):
+        """Something of each of these kinds is used here, which fails once it has been removed."""
+        if self.frames:
+            self.frames[-1].touched |= frozenset(kinds)
 
     def confirm(self):
         """A named person stands behind this sentence, so an opinion in it releases here: it is not a claim."""

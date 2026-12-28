@@ -205,7 +205,7 @@ def _places(c, rule, observed):
         elif seen.sort == "number":
             found += [("things", kind) for kind in _dependencies._family(c, seen.detail)]
         elif seen.sort == "global":
-            found += [("var", b.slot, b.name) for b in c.globals.names.values() if b.name.lower() == seen.phrase]
+            found += _dependencies._variables_named(c, seen.phrase, rule.line)
         else:
             places = _dependencies._subject_places(c, owner, seen.phrase, rule.line)
             found += places or [("unknown", None, f'"{seen.phrase}", which is not recorded')]

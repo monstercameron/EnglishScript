@@ -13,7 +13,7 @@ from ._real_proof import SRealCall, SRealRound, is_approximate, combine as combi
 from ._quantified import MAX_FINITE_QUANTIFIER_ITEMS, SQuantifiedPair, split_double_universal, use_pair_rules
 from ._positions import POSITION_NODES, SIsPermutation, SItemAt, SPositions, eval_item, split_permutation, split_positions
 from ._temporal import (
-    STemporalCheck, STemporalOnce, check_lifecycle_eventually, check_once_never,
+    STemporalCheck, STemporalOnce, check_lifecycle_eventually, check_once_never, second_reading,
 )
 from ._patch_proof import (
     SSnapshotCapture, SSnapshotRead, SPatchValue, SSnapshotRestore, SPatchApply, SPatchWorldSame,
@@ -6935,6 +6935,10 @@ class Verifier:
                 result = None
                 result_status = "unknown"
                 message = "I can't tell whether this temporal rule holds because the lifecycle is unavailable."
+            elif isinstance(step, STemporalOnce) and (second := second_reading(
+                    self.compiler, self.compiler.kinds[step.kind], step.choice_set, step.trigger, step.forbidden)):
+                result_status = "unknown"
+                message = " ".join(second)
             elif isinstance(step, STemporalOnce):
                 result = check_once_never(choice_set.choices, spec.edges, step.trigger, step.forbidden)
                 result_status = "holds" if result.status == "holds" else "fails" if result.status == "disproved" else "unknown"

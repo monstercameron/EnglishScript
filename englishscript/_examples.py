@@ -220,10 +220,13 @@ def _read_part(c, s, scope):
 
 
 def _group(c, s, words):
-    """The things of a kind, when the part ends with a kind and names no list: "each dragon", "each sleepy dragon"."""
+    """The things of a kind, when the part ends with a kind and names no list: "each dragon", "each sleepy dragon",
+    with a filter as in any other group."""
     from .compiler import Sentence
-    if not s.at_end():
+    cut = next((at for at, token in enumerate(words) if at and token.is_word("where", "whose", "that")), None)
+    if cut is None and not s.at_end():
         return None
+    words, rest = words[:cut], [] if cut is None else [*words[cut:], *s.toks[s.i:-1]]
     nouns = [c.nouns.get(" ".join(token.low for token in words[at:])) for at in range(len(words))]
     noun = next((found for found in nouns if found is not None and not found[1]), None)
     if noun is None or noun[0] not in c.kinds:
@@ -232,7 +235,7 @@ def _group(c, s, words):
         s.fail(f'"{words[-1].low}" is a kind of record, and records are not kept, so say which list or file they are in.',
                words[0], teach="loop_form",
                hint=f'For example: "each {words[-1].low} in the file "{words[-1].low}s.json"".')
-    asked = Sentence(s.line, [*words, s.toks[-1]])
+    asked = Sentence(s.line, [*words, *rest, s.toks[-1]])
     group = c.collection(asked, plural=False)
     c.end(asked)
     return group

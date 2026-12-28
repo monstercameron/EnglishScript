@@ -85,6 +85,16 @@ class FailuresInDefinitions(RecordedForms):
         self.reaches(vats + chosen + 'If y is big:\n  Say "y".\n' + AMOUNT)
         self.assertEqual(self.runs(vats + 'If One is big:\n  Say "y".\n' + AMOUNT)[-1], "7")
 
+    def test_a_value_that_is_kept(self):
+        bell = ("A bell has a tone (number).\nA bell can be rung.\n"
+                "There is a bell called Chime whose tone is 0.\n")
+        for keep in ("Keep each bell's tone as 1 {} Crate's size.\n", "Keep Chime's tone as 1 {} Crate's size.\n",
+                     "Keep each bell rung when 1 {} Crate's size is 1.\n"):
+            with self.subTest(keep):
+                self.reaches(bell + keep.format("/") + AMOUNT)
+                self.reaches(bell + keep.format("/") + "To go:\n  Set Oak's amount to 7.\nGo.\n")
+                self.assertEqual(self.runs(bell + keep.format("+") + AMOUNT)[-1], "7")
+
     def test_a_definition_nobody_uses_or_whose_failure_is_handled(self):
         definitions = SHARE.format("1 /") + BIG.format("1 /")
         self.assertEqual(self.runs(definitions + AMOUNT)[-1], "7")
@@ -215,6 +225,283 @@ class PerformedVerbs(RecordedForms):
         together = HAND + "At the same time:\n  Hand the verb load.\n  Set Oak's amount to 7.\n"
         self.assertEqual(self.runs(load("Say Crate's size.") + together)[-1], "7")
         self.reaches(load("Say 1 / Crate's size.") + together)
+
+
+def meanwhile(*steps):
+    return "Meanwhile:\n" + "".join(f"  {step}\n" for step in steps)
+
+
+FAILS = "Say 1 / Crate's size."
+LATER = "Wait 1 second."
+
+
+class Meanwhile(RecordedForms):
+    """Work that goes on by itself and the rest of the program: either stops when the other fails or ends it."""
+
+    def setUp(self):
+        self.go = CUP + "To go:\n  Meanwhile:\n    Wait 1 second.\n    {}\n"
+
+    def test_what_it_changes(self):
+        level = "Set Tin's level to Crate's size."
+        self.assertEqual(self.runs(CUP + meanwhile(LATER, level) + AMOUNT)[-1], "7")
+        self.assertEqual(self.runs(CUP + meanwhile(LATER, AMOUNT.strip()) + level + "\nWait 2 seconds.\n")[-1], "7")
+        self.reaches(meanwhile(LATER, "Set Oak's amount to Crate's size."))
+        self.reaches(CUP + meanwhile(LATER, level) + "Wait 2 seconds.\nSet Oak's amount to Tin's level.\n")
+
+    def test_when_it_stops_the_program(self):
+        self.reaches(meanwhile(LATER, FAILS) + "Wait 2 seconds.\n" + AMOUNT)
+        self.reaches(meanwhile(LATER, "If Crate's size is 2:", "  End the program.") + "Wait 2 seconds.\n" + AMOUNT)
+        self.reaches(meanwhile(LATER, FAILS) + meanwhile(LATER, AMOUNT.strip()))
+        self.assertIn("7", self.runs(meanwhile(LATER, FAILS) + AMOUNT))
+
+    def test_when_the_program_stops_it(self):
+        sets = meanwhile(LATER, AMOUNT.strip())
+        self.reaches(sets + FAILS + "\n")
+        self.reaches(sets + "If Crate's size is 2:\n  End the program.\n")
+        self.reaches(sets + "Wait until Crate's size is 3.\nFail because \"x\".\n")
+        self.assertEqual(self.runs(sets + "Wait until Crate's size is 3.\nWait 2 seconds.\n")[-1], "7")
+
+    def test_why_it_starts_and_what_stops_it_from_inside(self):
+        self.reaches("If Crate's size is 3:\n  Meanwhile:\n    Set Oak's amount to 7.\n")
+        self.reaches(meanwhile("Wait until Crate's size is 3.", AMOUNT.strip()))
+        self.reaches(meanwhile(FAILS, AMOUNT.strip()))
+        self.assertEqual(self.runs(meanwhile(AMOUNT.strip(), FAILS) + LATER + "\n")[-1], "7")
+        self.reaches("Repeat 2 times:\n" + "".join(
+            f"  {line}\n" for line in meanwhile(AMOUNT.strip(), LATER, FAILS).splitlines()))
+
+    def test_one_that_a_verb_starts(self):
+        fails, tried = self.go.format(FAILS), "Try:\n  Go.\nIf that fails:\n  Say 2.\n"
+        for call in ("Go.\n", tried):
+            self.reaches(fails + call + "Wait 3 seconds.\n" + AMOUNT)
+        self.assertIn("7", self.runs(fails + "Go.\n" + AMOUNT))
+        self.reaches(self.go.format(AMOUNT.strip()) + tried.replace("Go.\n", f"Go.\n  {FAILS}\n"))
+        self.assertEqual(self.runs(self.go.format(AMOUNT.strip()) + tried.replace("Go.", FAILS)
+                                   + "Go.\nWait 2 seconds.\n")[-1], "7")
+
+
+CUP = "A cup has a level (number).\nThere is a cup called Tin whose level is 4.\n"
+IF_SIZE = "If Crate's size is 3:\n  "
+
+
+def attempt(*lines):
+    return "Try:\n" + "".join(f"  {line}\n" for line in lines) + "If that fails:\n  Say 0.\n"
+
+
+class WhatCanFail(RecordedForms):
+    """A sentence that can fail because of the size decides whether the next one is reached."""
+
+    FAIL = {
+        "square root": "Say the square root of {}.",
+        "character code": "Say the character for {}.",
+        "power": "Say 2 raised to the power of {}.",
+        "part of a list": "Let some be items 1 to {} of nums.",
+        "times": "Repeat {} times:\n  Say 1.",
+        "divisible": "If 6 is divisible by {}:\n  Say 1.",
+        "nearest": "Say 3.14 rounded to the nearest {}.",
+        "remove an item": "Remove item {} from nums.",
+        "set an item": "Set item {} of nums to 4.",
+        "a file": 'Let z be the lines of the file "{{{}}}.txt".',
+        "a model": 'Ask the model "is {{{}}} big" and let r (number) be the reply.',
+    }
+    START = CUP + "Let nums be a list of 1, 2, 3, 4, 5.\n"
+
+    def test_a_sentence_that_can_fail(self):
+        for name, sentence in self.FAIL.items():
+            with self.subTest(name):
+                self.reaches(self.START + sentence.format("Crate's size") + "\n" + AMOUNT)
+                self.reaches(self.START + attempt(AMOUNT.strip(), *sentence.format("Crate's size").split("\n")))
+
+    def test_the_same_sentence_about_something_else(self):
+        for name, sentence in self.FAIL.items():
+            if name != "a file":
+                with self.subTest(name):
+                    self.assertEqual(self.runs(self.START + sentence.format("Tin's level") + "\n" + AMOUNT)[-1], "7")
+
+    def test_a_number_that_is_written_cannot_fail(self):
+        for sentence in ("Say Crate's size raised to the power of 2.", "Say Crate's size rounded to the nearest 0.5.",
+                         "If Crate's size is divisible by 2:\n  Say 1.", "Say Crate's size / 2."):
+            with self.subTest(sentence):
+                self.assertEqual(self.runs(sentence + "\n" + AMOUNT)[-1], "7")
+
+    def test_a_list_or_map_that_may_lack_something(self):
+        self.reaches("Let l be a list of 1.\n" + IF_SIZE + "Add 1 to l.\nRemove the last item from l.\n" + AMOUNT)
+        self.reaches("Let m be an empty map from number to number.\nSet the entry for Crate's size in m to 1.\n"
+                     "Add 1 to the entry for 3 in m.\n" + AMOUNT)
+        self.assertEqual(self.runs("Let l be a list of 1.\nRemove the last item from l.\n" + AMOUNT)[-1], "7")
+
+
+class RemovedThings(RecordedForms):
+    GONE = CUP + IF_SIZE + "Remove Tin.\n"
+
+    def test_using_what_may_have_been_removed(self):
+        for use in ("Say Tin's level.\n", "Set Tin's level to 5.\n", "Remove Tin.\n"):
+            with self.subTest(use):
+                self.reaches(self.GONE + use + AMOUNT)
+        self.reaches(self.GONE + attempt(AMOUNT.strip(), "Say Tin's level."))
+        self.reaches(CUP + "To drop a cup:\n  Remove the cup.\n" + IF_SIZE + "Drop Tin.\nSay Tin's level.\n" + AMOUNT)
+        self.reaches(CUP + "To work out the fill (number) of a cup:\n  The answer is the cup's level + 1.\n"
+                     + IF_SIZE + "Remove Tin.\nSay the fill of Tin.\n" + AMOUNT)
+        self.reaches(CUP + "A lid has a home (cup).\nThere is a lid called Top whose home is Tin.\n" + IF_SIZE
+                     + "Remove Tin and everything inside it.\nSay Top's home's level.\n" + AMOUNT)
+
+    def test_what_is_still_there(self):
+        for use in ("", "For each cup:\n  Say the cup's level.\n", "Say the number of cups whose level is 3.\n"):
+            with self.subTest(use):
+                self.assertIn("7", self.runs(self.GONE + use + AMOUNT))
+        self.assertIn("7", self.runs(CUP + "Say Tin's level.\n" + AMOUNT + IF_SIZE + "Remove Tin.\n"))
+        self.assertIn("7", self.runs(CUP + "If Tin's level is 9:\n  Remove Tin.\nSay Tin's level.\n" + AMOUNT))
+
+
+class WhatIsSaid(RecordedForms):
+    def test_an_example_that_expects_words(self):
+        self.runs('Example "a":\n  Say Crate\'s size.\n  Expect what is said to be "3".\n  ' + AMOUNT)
+
+
+POLICY = ("Policy for whether big ok from a {}:\n  Refuse when the {}'s {} is less than 1 because \"no\".\n"
+          "  Normally, the answer is yes.\n")
+MANAGERS = ("A manager has a rank (number).\nThere is a manager called Bob whose rank is 1.\nTo adjust:\n  Say 1.\n"
+            "{} may adjust when {}.\nActing as Bob:\n  Adjust.\n")
+
+
+class Refusals(RecordedForms):
+    def test_a_policy(self):
+        ask = "Let r be the big ok from {}.\n"
+        self.reaches(POLICY.format("box", "box", "size") + ask.format("Crate") + AMOUNT)
+        self.reaches(POLICY.format("box", "box", "size") + attempt(AMOUNT.strip(), ask.format("Crate").strip()))
+        self.assertIn("7", self.runs(CUP + POLICY.format("cup", "cup", "level") + ask.format("Tin") + AMOUNT))
+        answers = POLICY.format("box", "box", "size").replace(
+            'Refuse when the box\'s size is less than 1 because "no".', "If the box's size is 3, the answer is no.")
+        self.assertIn("7", self.runs(answers + ask.format("Crate") + AMOUNT))
+        self.reaches(answers + ask.format("Crate") + "If r is yes:\n  " + AMOUNT)
+
+    def test_who_may_do_it(self):
+        for who in ("Only a manager", "A manager"):
+            with self.subTest(who):
+                self.reaches(MANAGERS.format(who, "Crate's size is 3") + AMOUNT)
+                self.assertIn("7", self.runs(CUP + MANAGERS.format(who, "Tin's level is 4") + AMOUNT))
+        chosen = MANAGERS.format("Only a manager", "the manager's rank is 1").replace(
+            "Acting as Bob", "There is a manager called Ann whose rank is 2.\nLet who be Bob.\n" + IF_SIZE
+            + "Set who to Ann.\nActing as who")
+        self.reaches(chosen + AMOUNT)
+
+    def test_what_a_verb_is_given(self):
+        log = "To log a level (number):\n  This verb works only when the level is more than 0.\n  Say 1.\n"
+        self.reaches(log + "Log Crate's size.\n" + AMOUNT)
+        self.assertIn("7", self.runs(log + "Log 1.\n" + AMOUNT))
+
+
+CHARGE = "To charge a fee (money):\n  This verb spends the fee.\n  Say 1.\n"
+
+
+class Spending(RecordedForms):
+    TILL = "An allowance called the till has a limit of $5.\nWithin an allowance of $4 from the till:\n  {}"
+    LEFT = "If the till's remaining allowance is $4:\n  " + AMOUNT
+
+    def test_what_is_spent_decides_whether_it_is_refused(self):
+        for spends in ("Within an allowance of $5:\n  Charge ($2 * Crate's size).\n",
+                       "Within an allowance of ($1 * Crate's size):\n  Charge $1.\n",
+                       "Within an allowance of $5:\n  If Crate's size is 3:\n    Charge $4.\n  Charge $2.\n"):
+            with self.subTest(spends):
+                self.reaches(CHARGE + spends + AMOUNT)
+        self.assertIn("7", self.runs(CHARGE + "Within an allowance of $5:\n  Charge $1.\nSay Crate's size.\n" + AMOUNT))
+
+    def test_what_is_left(self):
+        self.reaches(CHARGE + self.TILL.format("If Crate's size is 3:\n    Charge $1.\n") + self.LEFT)
+        self.assertIn("7", self.runs(CHARGE + self.TILL.format("Charge $1.\n") + self.LEFT))
+
+
+class Tries(RecordedForms):
+    def test_only_what_can_fail_undoes_it(self):
+        for line in ("Say Crate's size.", "Set Crate's size to 4."):
+            for lines in ((line, AMOUNT.strip()), (AMOUNT.strip(), line)):
+                with self.subTest(lines):
+                    self.assertIn("7", self.runs(attempt(*lines)))
+        self.assertIn("7", self.runs(attempt("Say Crate's size.") + AMOUNT))
+        self.assertIn("7", self.runs(attempt(AMOUNT.strip(), "Try:", "  Say 1 / Crate's size.", "If that fails:", "  Say 3.")))
+
+    def test_what_can_fail_still_counts(self):
+        for lines in (("Say 1 / Crate's size.",), ("If Crate's size is 3:", '  Fail because "x".'),
+                      ("Set Crate's size to 1 / Crate's size.",)):
+            for either in ((*lines, AMOUNT.strip()), (AMOUNT.strip(), *lines)):
+                with self.subTest(either):
+                    self.reaches(attempt(*either))
+        self.reaches("Try:\n  Say 1 / Crate's size.\nIf that fails:\n  " + AMOUNT)
+
+    def test_what_a_set_replaces(self):
+        self.assertIn("7", self.runs(CUP + "Set Crate's size to 10 / Tin's level.\n" + AMOUNT))
+        self.reaches("Whenever a box's size changes:\n  " + AMOUNT + "Set Crate's size to 4.\n")
+
+
+LOOK = """Look 1 step ahead, giving the act (text, if any) and the score (number, if any):
+  Option "wait" does nothing.
+  Option "go":
+    Set {} to {}.
+  Score by {}.
+  Search at most 10 states.
+"""
+SCORE = "If the score is not nothing:\n  Set Oak's amount to the score.\n"
+
+
+class LookAhead(RecordedForms):
+    def test_one_about_something_else(self):
+        plain = CUP + LOOK.format("Tin's level", "7", "Tin's level")
+        self.assertEqual(self.runs(plain + SCORE)[-1], "7")
+        self.assertEqual(self.runs(plain + AMOUNT)[-1], "7")
+        self.assertEqual(self.runs(CUP + LOOK.format("Crate's size", "5", "Tin's level") + AMOUNT)[-1], "7")
+
+    def test_one_that_looks_at_the_size(self):
+        self.reaches(CUP + LOOK.format("Tin's level", "Crate's size", "Tin's level") + SCORE)
+        self.reaches(CUP + LOOK.format("Tin's level", "3", "Crate's size") + SCORE)
+        self.reaches(CUP + LOOK.format("Tin's level", "100 / Crate's size", "Tin's level") + AMOUNT)
+
+
+class Generators(RecordedForms):
+    MAKE = "To produce, giving each (number):\n  {}\n"
+    USE = "For each v in produce:\n  {}\n"
+
+    def test_one_about_something_else(self):
+        self.assertEqual(self.runs(self.MAKE.format("Give the next value 7.")
+                                   + self.USE.format("Set Oak's amount to v."))[-1], "7")
+        self.assertEqual(self.runs(self.MAKE.format("Give the next value Crate's size.")
+                                   + self.USE.format("Say v.") + AMOUNT)[-1], "7")
+
+    def test_one_that_reads_the_size(self):
+        gives = "Give the next value {}."
+        self.reaches(self.MAKE.format(gives.format("Crate's size")) + self.USE.format("Set Oak's amount to v."))
+        self.reaches(self.MAKE.format("If Crate's size is 3:\n    " + gives.format(1)) + self.USE.format(AMOUNT.strip()))
+        self.reaches(self.MAKE.format(gives.format("1 / Crate's size")) + self.USE.format("Say v.") + AMOUNT)
+        self.reaches("To produce for a level (number), giving each (number):\n  Give the next value the level.\n"
+                     "For each v in produce for Crate's size:\n  Set Oak's amount to v.\n")
+
+
+class KnownValues(RecordedForms):
+    KNOWN = 'Let f be known {} from "a report" for 1 day.\n'
+    USE = "Set Oak's amount to the current value of f.\n"
+
+    def test_one_about_something_else(self):
+        self.assertEqual(self.runs(self.KNOWN.format(7) + self.USE)[-1], "7")
+        self.assertEqual(self.runs(self.KNOWN.format(7) + "Set Crate's size to the current value of f.\n" + AMOUNT)[-1], "7")
+
+    def test_one_that_reaches_the_size(self):
+        wait = "Wait Crate's size * 1 second.\n"
+        for source in (self.KNOWN.format("Crate's size") + self.USE, self.KNOWN.format(7) + wait + self.USE,
+                       wait + self.KNOWN.format(7) + self.USE):
+            with self.subTest(source):
+                self.reaches(source)
+
+
+class Providers(RecordedForms):
+    SCALE = ("A scale must know how to:\n  work out the weight (number) for a sum (number).\nBest is a scale:\n"
+             "  To work out the weight (number) for a sum (number):\n    The answer is {}.\n")
+
+    def test_one_about_something_else(self):
+        self.assertEqual(self.runs(self.SCALE.format("the sum") + "Set Oak's amount to Best's weight for 7.\n")[-1], "7")
+        self.assertEqual(self.runs(self.SCALE.format("Crate's size") + "Say Best's weight for 7.\n" + AMOUNT)[-1], "7")
+
+    def test_one_that_reads_the_size(self):
+        self.reaches(self.SCALE.format("Crate's size") + "Set Oak's amount to Best's weight for 7.\n")
+        self.reaches(self.SCALE.format("the sum") + "Set Oak's amount to Best's weight for Crate's size.\n")
+        self.reaches(self.SCALE.format("1 / Crate's size") + "Say Best's weight for 7.\n" + AMOUNT)
 
 
 if __name__ == "__main__":

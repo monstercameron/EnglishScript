@@ -1230,7 +1230,7 @@ def _is_imperative_line(line):
 
 def _compile_where_lines(c, lines, var_defs, scalar_slots, decision_slots, taint_acc, where_syms):
     from .compiler import Binding, Scope, is_list, is_set, item_type, set_item_type
-    from .prover import SBool, SNot
+    from .prover import SBool, SNot, SQuant
     all_diff_groups = []
     entries = []
     for child_line in lines:
@@ -1259,12 +1259,19 @@ def _compile_where_lines(c, lines, var_defs, scalar_slots, decision_slots, taint
             loop_scope.names[lname] = lb
             saved_scope = c.scope
             c.scope = loop_scope
+            each_syms = []
             try:
                 sub_entries, sub_ad = _compile_where_lines(
-                    c, child_line.children, var_defs, scalar_slots, decision_slots, taint_acc, []
+                    c, child_line.children, var_defs, scalar_slots, decision_slots, taint_acc, each_syms
                 )
             finally:
                 c.scope = saved_scope
+            if each_syms and len(src_deps) == 1 and src_deps[0].sym is not None and is_list(src_deps[0].type):
+                where_syms.append(SQuant("every", "coll", coll_sym=src_deps[0].sym, var_slot=lb.slot,
+                                         body_cond=SBool("and", tuple(each_syms)), line=child_line))
+            elif each_syms and not src_deps and src_type in c.kinds:
+                where_syms.append(SQuant("every", "kind", kind_name=src_type, var_slot=lb.slot,
+                                         body_cond=SBool("and", tuple(each_syms)), line=child_line))
             all_diff_groups.extend(sub_ad)
             is_dyn_src = any(_sym_mentions_any(de.sym, decision_slots) for de in src_deps)
             entries.append(("foreach_dyn" if is_dyn_src else "foreach", lname, src_fn, sub_entries, child_line))

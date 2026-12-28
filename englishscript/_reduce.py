@@ -24,6 +24,9 @@ VERSION = 1
 _LINES = re.compile(r"(?:([\w./ -]+?\.english), )?\blines? (\d+(?:(?:, and |, | and )\d+)*)")
 _DIGITS = re.compile(r"\d+(?:[,.]\d+)*")
 _EXACT = ("example", "says", "asks")
+_REFUSED = ("diagnostic", "proof")
+_MAYBE_RIGHT = ("What was kept is a refusal, and it may be right about this smaller program. If it was wrong about yours, "
+                "check that it still is, and use --keep LINE for each line that makes the program right.")
 _CREDENTIAL = re.compile(r"\b(?:sk|pk|ghp|gho|xox[abp])[-_][A-Za-z0-9_-]{12,}|\bAKIA[0-9A-Z]{16}\b|\bgithub_pat_\w{20,}|"
                          r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 _SYSTEM = ("/dev/", "/etc/", "/usr/", "/System/", "/Library/", "/private/etc/", "/private/var/db/", "/proc/", "/sys/")
@@ -505,6 +508,8 @@ def finish(bench, reduction, origins, target, options, output, redactions, origi
               "trials": reduction.trials, "sentences": {"before": original_size, "after": program.size()},
               "dependencies": dependencies, "redacted": len(set(values)), "verified_in_clean_run": True,
               "command": ordinary_command(bench, options), "spans": spans}
+    if item["kind"] in _REFUSED:
+        report["note"] = _MAYBE_RIGHT
     captured = capture(bench, program, item, options, dependencies)
     output = Path(os.path.abspath(output))
     draft = Path(tempfile.mkdtemp(prefix="." + output.name + "-", dir=output.parent))
@@ -576,7 +581,8 @@ def arguments():
     parser.add_argument("--example", metavar="NAME", help="choose a failure in this named example")
     parser.add_argument("--line", type=line_of, metavar="PLACE", help="choose the failure at this line")
     parser.add_argument("--keep", type=line_of, action="append", default=[], metavar="PLACE",
-                        help="never remove or change this line of FILE")
+                        help="never remove or change this line of FILE; when the refusal itself is wrong, "
+                             "keep the lines that make the program right")
     parser.add_argument("--drop-related", action="store_true",
                         help="with a wrong result: also try removing sentences that name what it shows")
     parser.add_argument("--redact", action="append", default=[], metavar="TEXT", help="replace this text in what is written")
@@ -727,6 +733,8 @@ def _reduce(args, say, package):
     if guarded:
         print("A wrong result can't show which sentence matters, so every sentence that names what it shows was kept. "
               "Add --drop-related to try removing those too.")
+    if "note" in report:
+        print(report["note"])
     if reduction.status == "incomplete":
         print(f"Incomplete: the limit of {args.limit} trials ended the search. This is the best found so far.")
     for name in report["dependencies"]["missing"]:

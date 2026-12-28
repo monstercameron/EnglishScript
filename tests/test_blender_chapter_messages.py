@@ -39,5 +39,19 @@ class AChapterSaysWhereItWentWrong(unittest.TestCase):
         self.assertIn('a file that is read has to be there', message)
 
 
+class AChaptersOwnPropertyStaysItsOwn(unittest.TestCase):
+    def test_the_program_may_work_out_something_of_the_same_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with open(os.path.join(folder, 'unit.english'), 'w') as file:
+                file.write('This chapter shares only check.\nA box has a total sum (number).\n'
+                           'There is a box called Coral whose total sum is 5.\n'
+                           'To check a bit (number):\n  Say Coral\'s total sum + the bit.\n')
+            out = []
+            compile_source('Use the unit chapter.\nTo work out the total sum (number) of a lump (number):\n'
+                           '  The answer is the lump * 100.\nCheck 1.\nSay the total sum of 2.\n',
+                           folder=folder, name=os.path.join(folder, 'main.english')).run(out=out.append)
+            self.assertEqual(out, ['6', '200'])
+
+
 if __name__ == '__main__':
     unittest.main()

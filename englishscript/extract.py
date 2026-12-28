@@ -18,6 +18,7 @@ from pathlib import Path
 
 from . import prover as P
 from ._cases import pin
+from ._unasked import Limit
 from .compiler import PREPOSITIONS, PRONOUNS, POSSESSIVES, prove_source
 from .lexer import EnglishError, chapter_of
 from .rename import (
@@ -28,6 +29,7 @@ from .rename import (
 FORMAT = 'englishscript.extract-verb'
 FORMAT_VERSION = 1
 SAMPLES = 200
+MOST_SENTENCES = 1_000_000
 LINKS = ('at', 'with', 'for', 'by', 'from', 'on', 'over', 'under', 'against', 'to', 'about', 'through', 'as', 'into', 'upon')
 VERBS = ('calculate', 'compute', 'figure', 'reckon')
 PURE = (P.SConst, P.SVar, P.SField, P.SBin, P.SNeg, P.SAbs, P.SMinMax, P.SRound, P.SCmp, P.SBool, P.SNot, P.SCond, P.SStrConcat)
@@ -343,18 +345,19 @@ def _promises(results):
 
 
 def _examples(source, folder, name, read):
-    """What the program's own examples say, or None where it can't be run safely."""
+    """What the program's own examples say, None where it can't be run safely, or why the run was given up."""
     from ._memory import replay_safety_reason
     from .compiler import compile_source
     program = compile_source(source, folder, name, read, prove=False)
     if replay_safety_reason(program) is not None:
         return None
-    said = []
+    said, limit = [], Limit(MOST_SENTENCES)
     try:
-        world = program.run(out=said.append, err=said.append, ask=lambda _question: None, testing=True, simulated=True, seed=0)
+        world = program.run(out=said.append, err=said.append, ask=lambda _question: None, testing=True, simulated=True, seed=0,
+                            trace=limit)
     except EnglishError as error:
-        return said, error.message, None
-    return said, None, [(one.held, one.fact) for one in world.testing if hasattr(one, 'held')]
+        return limit.said or (said, error.message, None)
+    return limit.said or (said, None, [(one.held, one.fact) for one in world.testing if hasattr(one, 'held')])
 
 
 def _shape(compiler, verb):
@@ -545,7 +548,11 @@ def extract(source, first, last, verb=None, roles=None, folder=None, name=None, 
             lines, replaced, changed, after = attempt(promise)
         except ExtractRefused:
             raise refused from None
-    ran, runs = _examples(source, folder, name, read), _examples(changed, folder, name, read)
+    ran = _examples(source, folder, name, read)
+    runs = ran if isinstance(ran, str) else _examples(changed, folder, name, read)
+    stopped = runs if isinstance(runs, str) else None
+    if stopped is not None:
+        ran = runs = None
     if ran != runs:
         raise ExtractRefused('The two programs were run and did not do the same, so nothing was changed.')
     sampled = _sampled(source, changed, wanted, gives, here, reading, vocabulary, verb, kept_as, start, folder, name, read) if samples else None
@@ -563,6 +570,7 @@ def extract(source, first, last, verb=None, roles=None, folder=None, name=None, 
             'steps': 'the compiler reads the same operations on the same inputs, and every other sentence as before',
             'promises': dict(Counter(status for _, status in after.elements())),
             'ran_alike': ran is not None,
+            **({} if stopped is None else {'run_stopped': stopped}),
             'sampled': None if sampled is None else sampled.get('comparable_runs', sampled.get('samples_run')),
         },
         'edit': {'first': start + 1, 'last': end, 'text': replaced},
@@ -585,6 +593,8 @@ def render(report):
     lines.append(f'Checked    {evidence["steps"]}')
     if evidence['ran_alike']:
         lines.append('           Both programs were run with their examples and did the same.')
+    if evidence.get('run_stopped'):
+        lines.append(f'Not run    {evidence["run_stopped"]}')
     if evidence['sampled']:
         lines.append(f'           {evidence["sampled"]} sample cases gave the same answers.')
     lines += ['', f'Source     {report["source_sha256"]}']
