@@ -156,7 +156,7 @@ Inside Shell:
   There is a paragraph called Message whose wording is "Ready", dressed as Adaptive.
 ```
 
-This checked example emits `@container (max-width: 400px)` and `@media (prefers-reduced-motion: reduce)` in both static CSS and live page CSS. The current container condition supports only `under N pixels`; it does not offer a general range or height query. Duplicate declarations in one condition and negative widths are rejected. Container styling activates only for the page library's eligible container kinds. `On a narrow screen:` remains a viewport rule (currently 760 pixels).
+This checked example emits `@container es-self-box (max-width: 400px)` and `@media (prefers-reduced-motion: reduce)` in both static CSS and live page CSS. The current container condition supports only `under N pixels`; it does not offer a general range or height query. Duplicate declarations in one condition and negative widths are rejected. Container styling activates only for the page library's eligible container kinds. `On a narrow screen:` remains a viewport rule (currently 760 pixels).
 
 ### Accessibility checks
 

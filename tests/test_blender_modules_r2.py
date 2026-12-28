@@ -174,7 +174,7 @@ class StructuredEquationHeaderTests(unittest.TestCase):
                 self.assertIsNotNone(mapped)
                 self.assertIn("To work out the score", mapped.text)
 
-    def test_equations_replace_preserves_case_maps(self):
+    def test_equations_replace_keeps_example_blocks(self):
         source = (
             "EnglishScript 1.41.\n"
             "Use structured English.\n"
@@ -184,14 +184,9 @@ class StructuredEquationHeaderTests(unittest.TestCase):
             "  10 when its value is at least 5.\n"
             "  0 otherwise.\n"
             'Example "high":\n'
-            "  There is a box called B whose value is 7.\n"
+            '  Say "seven".\n'
         )
-        unfolded = _structured.unfold(source)
-        structured_map, _ = _structured.lower_with_map(unfolded, unfolded)
-        self.assertIn("high", structured_map.case_maps)
-        equation_map = _equations.lower_with_map(structured_map)
-        self.assertIsNotNone(equation_map)
-        self.assertEqual(equation_map.case_maps, structured_map.case_maps)
+        self.assertEqual([block.title for block in compile_source(source).compiler.examples], ["high"])
 
 
 class GrammarImaginedPropagationTests(unittest.TestCase):

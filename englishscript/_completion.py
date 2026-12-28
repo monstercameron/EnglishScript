@@ -53,6 +53,8 @@ _STRAIGHT = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
 _NAMED_AS = re.compile(r"\b(called |^Let the |^Let a |^Let an )[^\W\d_][\w-]*(?: [A-Z][\w-]*)*")
 _QUOTED = re.compile(r'"([A-Za-z]+)"')
 _MISSING = re.compile(r"is missing something: ([a-z]+) ")
+_CERTAIN = re.compile(r"doesn't refer to anything|but that would make it|may be nothing|wants .+, but |"
+                      r"has a property called|no sentence before this one has made it")
 _PIECE = re.compile(r"\"(?:[^\"]|\"\")*\"|'s\b|[^\W\d_][\w-]*|[$€£]?\d[\d.,]*%?|\S")
 
 
@@ -139,7 +141,9 @@ class _Position:
                     rows = self.source.split("\n")
                     if number is None or number == self.line or number in self.skipped or number > len(rows):
                         break
-                    self.skipped.extend(n for n in range(number, block_end(rows, number - 1) + 1) if n != self.line)
+                    if number < self.line <= block_end(rows, number - 1):
+                        break
+                    self.skipped.extend(range(number, block_end(rows, number - 1) + 1))
         return outcome["message"]
 
 
@@ -557,7 +561,7 @@ class _Search:
         whole = self.join(prefix, self.at.partial) if self.at.partial else prefix
         end = None if not whole else self.accepts(whole)
         if not found and end is None and whole:
-            self.refusal = self.refused(whole) or (None if self.cut else self.misfit(whole))
+            self.refusal = (None if self.cut else self.misfit(whole)) or self.refused(whole)
         return [(roots[rank], found[rank]) for rank in sorted(found)], end
 
 
@@ -610,14 +614,17 @@ def _judge(result, search, at):
     if result["suggestions"]:
         return "incomplete", "More words are needed. Only this sentence was checked." + left
     refusal = search.refusal
-    if refusal is not None:
-        said = " ".join(part for part in (refusal["message"], refusal["hint"]) if part)
-        if refusal["col"] is not None and refusal["row"] == at.line:
-            result["refused_at"] = refusal["col"] + 1
+    said = "" if refusal is None else " ".join(part for part in (refusal["message"], refusal["hint"]) if part)
+    if PROBE in said:
+        said = ""
+    elif said and refusal["col"] is not None and refusal["row"] == at.line:
+        result["refused_at"] = refusal["col"] + 1
+    if _CERTAIN.search(said):
         return "invalid", said
+    heard = f" The compiler says: {said}" if said else ""
     if result["complete"]:
-        return "unsupported", "I read every word so far, but I know no way to finish a sentence from here."
-    return "unsupported", "I ran out of time before finding a way to finish this sentence."
+        return "unsupported", "I read every word so far, but I know no way to finish a sentence from here." + heard
+    return "unsupported", "I ran out of time before finding a way to finish this sentence." + heard
 
 
 def check(source, line, column, text, **options):

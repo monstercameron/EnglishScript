@@ -8,15 +8,16 @@ import sys
 from pathlib import Path
 
 from . import _reduce_tree as tree
+from . import _shown
 from ._command_line import recorded_answers
 from ._debug_record import _MISSING, HISTORY, record
+from ._run_record import Privacy
 from .lexer import EnglishError, read_source, tokenize
 from .runtime import TaggedValue, Thing, fmt
 
 VERSION = 1
-HIDDEN = "(hidden)"
+HIDDEN = _shown.PRIVATE
 MOST = 8
-_PRIVATE = re.compile(r"\b(?:private|confidential|secret|forgettable|sensitive|omitted)\b", re.I)
 _TESTS = (("is more than", lambda a, b: a > b), ("is less than", lambda a, b: a < b), ("is at least", lambda a, b: a >= b),
           ("is at most", lambda a, b: a <= b), ("is not", lambda a, b: a != b), ("is", lambda a, b: a == b))
 HELP = """Step.  (or: Step into.)      Go to the next sentence, inside a verb or reaction if one starts here.
@@ -40,10 +41,14 @@ class Refused(Exception):
 
 class Session:
     def __init__(self, recording, *, show_private=False, entry="the program"):
-        self.recording, self.entry, self.show_private = recording, entry, show_private
+        self.entry, self.show_private = entry, show_private
         self.compiler = recording.compiler
+        self.private = _shown.holds_private(self.compiler)
+        self.whole = recording
+        if self.private and not show_private:
+            recording = _shown.public_run(recording)
+        self.recording = recording
         units = [self.compiler.main, *self.compiler.chapters.values()]
-        self.private = any(_PRIVATE.search(getattr(unit, "source", None) or "") for unit in units)
         self.headings = {}
         for unit in units:
             file = unit.file if unit is not self.compiler.main else None
@@ -143,8 +148,12 @@ class Session:
             shown["reaction"] = sentence.reactions > 0
         return shown
 
+    def written(self, text):
+        """The program's own words, without values they may state."""
+        return Privacy(self.compiler).sentence(text) if text and self.private and not self.show_private else text
+
     def where(self, sentence):
-        return {"file": sentence.file or self.entry, "line": sentence.line, "sentence": sentence.text}
+        return {"file": sentence.file or self.entry, "line": sentence.line, "sentence": self.written(sentence.text)}
 
     def changes(self, start, end):
         return [self.change(change) for change in self.recording.changes if start < change.at <= end and self.visible(change.key)]
@@ -174,6 +183,13 @@ class Session:
         def listed(items):
             return {self.label(key): self.shown(key, value) for key, value in items
                     if key[0] != "thing" and not (key[0] == "mark" and not value)}
+        if self.private and not self.show_private:
+            for key, value in tuple(values.items()):
+                if key[0] == "thing" and value:
+                    kind = self.compiler.kinds.get(self.recording.things[key[1]][1])
+                    for prop in kind.fields if kind else ():
+                        if not _shown.public_field(self.compiler, kind.name, prop):
+                            values["field", key[1], prop] = _shown.PRIVATE
         found = {"state": listed(values.items()), "tentative": listed(tentative.items()),
                  "imagined": listed(imagined.items()), "names": {}}
         if self.place >= 0:
@@ -191,10 +207,10 @@ class Session:
             sentence = self.sentences[self.place]
             view["at"] = self.where(sentence)
             view["done"] = sentence.ended is not None and sentence.ended <= self.seq
-            view["because"] = sentence.cause
+            view["because"] = self.written(sentence.cause)
             view["imagined"] = sentence.imagined
             view["within"] = [self.where(self.sentences[index]) for index in self.callers(sentence)]
-            view["queued"] = [{"reaction": text, "thing": name, "line": line}
+            view["queued"] = [{"reaction": self.written(text), "thing": name, "line": line}
                               for at, text, name, line in sentence.queued if at <= self.seq]
         window = [sentence for sentence in self.sentences if sentence.at <= self.seq]
         view["said"] = [self.said(text) for sentence in window for at, text in sentence.said if self.since < at <= self.seq]
@@ -441,8 +457,8 @@ class Session:
         return [{"watch": watch[0], "value": self.watched(watch)} for watch in self.watches]
 
     def exported(self):
-        shown = self.show_private
-        self.show_private = False
+        if self.private and self.show_private:
+            return Session(self.whole, entry=self.entry).exported()
         place, seq, since = self.place, self.seq, self.since
         try:
             self.place, self.seq = -1, 0
@@ -451,7 +467,7 @@ class Session:
                 steps.append(self.go(sentence.index))
             steps.append(self.finish())
         finally:
-            self.place, self.seq, self.since, self.show_private = place, seq, since, shown
+            self.place, self.seq, self.since = place, seq, since
         return {"kind": "englishscript.debug-trace", "version": VERSION, "entry": self.entry, "steps": steps}
 
 

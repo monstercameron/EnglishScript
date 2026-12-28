@@ -52,7 +52,7 @@ def declare(compiler, lines):
         return lines
     kept = compiler.kinds.get(KIND)
     if kept is None:
-        return [*_built(compiler, [(0, RECORD, lines[0])]), *lines]
+        return [*built(compiler, [(0, RECORD, lines[0])]), *lines]
     if kept.line is not None and kept.line.text.strip() == RECORD:
         kept.unit = None
         for _, prop in kept.props.every():
@@ -73,7 +73,7 @@ def _refuse(line, message, hint=None):
     raise EnglishError(message, line, line.indent, max(1, len(line.text.strip())), hint=hint, teach="sentence_form")
 
 
-def _built(compiler, rows):
+def built(compiler, rows):
     """The lines that (depth, sentence, the line it comes from) rows stand for."""
     text = "\n".join("  " * depth + sentence for depth, sentence, _ in rows)
     top = read_source(text, unit=compiler.unit)
@@ -262,7 +262,7 @@ def _lowered(compiler, header):
                     f"days is {follow['days']} and whose known is {known} and whose horizon is tallied horizon and "
                     f"whose reason is tallied reason and whose changes is tallied changes and whose assumption is "
                     f"\"{_ASSUMED}\".", header))
-    return _built(compiler, rows)
+    return built(compiler, rows)
 
 
 def _named(name):

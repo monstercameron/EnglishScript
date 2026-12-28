@@ -96,7 +96,7 @@ class CheckedRuleStaleRouteTests(unittest.TestCase):
         proposed = offer_revision(world, TARGET, "The answer is 5% of the purchase.")
         self.assertEqual(proposed.revision, 2)
         strand = SimpleNamespace(revision_pins={TARGET: 2}, revision_fuel=None)
-        world.strands = SimpleNamespace(current=strand)
+        world.strands = SimpleNamespace(current=strand, count=1)
         result = apply(world, TARGET, {"purchase": 100}, lambda _inputs: "pinned teacher")
         self.assertEqual(result, "pinned teacher")
         self.assertEqual(len(world._checked_rules_active), 1)
@@ -117,7 +117,7 @@ class CheckedRuleStaleRouteTests(unittest.TestCase):
     def test_install_uses_world_fuel_when_strand_manager_has_no_current_strand(self):
         world, _slot, evidence = make_world()
         bind(world, {"discount": evidence})
-        world.strands = SimpleNamespace(current=None)
+        world.strands = SimpleNamespace(current=None, count=0)
         self.assertTrue(install(world, "discount", TARGET))
         self.assertIsNone(world.revision_fuel)
 

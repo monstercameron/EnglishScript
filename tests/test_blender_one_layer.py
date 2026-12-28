@@ -249,5 +249,27 @@ class NeighbouringFormsTests(unittest.TestCase):
         self.refused('Say "x".\nChapter Late.\n', "Chapter")
 
 
+
+class ExampleBodyTests(unittest.TestCase):
+    SOURCE = (
+        'A desk has a count (number).\n'
+        'There is a desk called Office whose count is 0.\n'
+        'Example "one":\n'
+        '    Add 1 to Office\'s count.\n'
+        '\n'
+        '    Expect Office\'s count to be 1.\n'
+    )
+
+    def test_a_body_may_be_indented_and_hold_blank_lines_with_either_header(self):
+        for head in ("", "Use structured English.\n"):
+            with self.subTest(head):
+                results = compile_source(head + self.SOURCE).test_examples()
+                self.assertEqual([item.held for items in results.values() for item in items], [True])
+
+    def test_a_tab_is_refused_the_same_way_with_either_header(self):
+        for head in ("", "Use structured English.\n"):
+            with self.subTest(head), self.assertRaisesRegex(EnglishError, "indented with a tab"):
+                compile_source(head + self.SOURCE.replace("    ", "\t"))
+
 if __name__ == "__main__":
     unittest.main()

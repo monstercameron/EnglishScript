@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from englishscript import _debug, compile_file, compile_source, models
+from englishscript import _debug, _examples, compile_file, compile_source, models
 from englishscript._debug_record import record
 
 DESK = Path(__file__).parent / "fixtures" / "reduce" / "desk.english"
@@ -177,9 +177,9 @@ class DebugTests(unittest.TestCase):
         debug = session(compile_source(source))
         debug.command("Continue.")
         view = debug.command("Show the state.")
-        self.assertEqual(view["state"], {"Ann's illness": "(hidden)", "Ann's bed": "4", "kept": "(hidden)"})
+        self.assertEqual(view["state"], {"Ann's illness": "(private)", "Ann's bed": "4", "kept": "(private)"})
         debug.command("Watch Ann's illness.")
-        self.assertEqual(debug.shown_watches()[0]["value"], "(hidden)")
+        self.assertEqual(debug.shown_watches()[0]["value"], "(private)")
         shown = session(compile_source(source), show_private=True)
         shown.command("Continue.")
         self.assertEqual(shown.command("Show the state.")["state"]["kept"], "flu")
@@ -195,7 +195,7 @@ class DebugTests(unittest.TestCase):
                  (compile_source(TRIES), "Failed try")]
         for program, example in cases:
             with self.subTest(example):
-                steps = next(steps for key, steps in program.compiler.structured.scenarios.items() if key[-1] == example)
+                steps = next(steps for key, steps in _examples.scenarios(program.compiler).items() if key[-1] == example)
                 plain = type(program)([*program.steps, *steps], program.notes, program.compiler).test()
                 expected = tuple((item.file, item.line, item.sentence, item.held, item.fact) for item in plain)
                 self.assertEqual(record(program, example).results, expected)

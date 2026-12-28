@@ -1,7 +1,7 @@
 """What a program run by the sandbox library may do, and how long it may go on."""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 import os
 import sys
@@ -189,11 +189,15 @@ def sealed(lent=None):
             CURRENT.reset(token)
 
 
-@contextmanager
+_UNWATCHED = nullcontext()
+
+
 def turn(world):
-    if not world.sandboxed:
-        yield
-        return
+    return _watched_turn(world) if world.sandboxed else _UNWATCHED
+
+
+@contextmanager
+def _watched_turn(world):
     outermost = not active()
     try:
         with sealed(world.sandbox_shelf):

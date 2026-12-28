@@ -1,7 +1,7 @@
 import unittest
 
 from englishscript import EnglishError, compile_source
-from englishscript._structured import logical, lower_with_map
+from englishscript._structured import logical
 
 
 class StructuredLiteralTests(unittest.TestCase):
@@ -47,18 +47,6 @@ Say "{the count of pens in Office's inventory}|tally of supplies".
         output = []
         compile_source(source).run(output.append)
         self.assertEqual(output, ["the count of pens in the note; tally of supplies", "0|tally of supplies"])
-
-    def test_lowering_keeps_example_source_locations(self):
-        source = '''Use structured English.
-Example "A note":
-  Say "{the count of pens in Office's inventory}".
-'''
-        mapped, cases = lower_with_map(source, "")
-        case_map = mapped.case_maps["A note"]
-        self.assertEqual(case_map.text, "Say \"{the count of pens in Office's inventory}\".\n")
-        self.assertEqual(cases["A note"], case_map.text.splitlines())
-        origin = case_map.locate(4, 1)
-        self.assertEqual((origin.line, origin.column, origin.width, origin.synthetic), (3, 6, 1, False))
 
     def test_a_tally_failure_names_its_command(self):
         source = '''Use structured English.

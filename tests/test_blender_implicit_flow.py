@@ -294,6 +294,22 @@ class ImplicitFlowTests(unittest.TestCase):
                 "There is a member called Ann whose code is 1 and whose mark is 0.\n")
         self.refused(rule + "Set Ann's mark to 1.\n" + ask, "the private rule on line 2")
 
+    def test_a_private_failure_in_a_settled_block_counts_like_any_other(self):
+        head = ('A member has a private code (number).\nThere is a member called Ann whose code is 1.\n'
+                'Let seen be 0.\n')
+        ask = 'Ask the model "hello" and let r (text) be the reply.\n'
+        settled = "Whenever everything has settled:\n  Let q be 1 / Ann's code.\n"
+        change = "Add 1 to seen.\n"
+        bump = "To bump:\n  Add 1 to seen.\n"
+        used = "Whenever everything has settled:\n  Bump.\n  Let q be 1 / Ann's code.\n"
+        self.refused(head + settled + change + ask, "nothing catches that", "everything has settled")
+        self.refused(head + bump + used + "Bump.\n" + ask, "nothing catches that", "everything has settled")
+        compile_source(head + settled + ask)
+        compile_source(head + "Whenever everything has settled:\n  Try:\n    Let q be 1 / Ann's code.\n"
+                       '  If that fails:\n    Say "no".\n' + change + ask)
+        compile_source(head + "Whenever everything has settled:\n  If Ann's code is not 0:\n"
+                       "    Let q be 1 / Ann's code.\n" + change + ask)
+
     def test_what_is_known_to_rule_the_failure_out_lets_the_send_go(self):
         ask = 'Ask the model "hello" and let r (text) be the reply.\n'
         member = ('A member has a private code (number).\n'

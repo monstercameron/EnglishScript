@@ -93,6 +93,12 @@ If n is more than 1:
         self.refused("", "A loan's status may never depend on the applicant's shoe size.\n", "I don't know what")
         self.refused("", "The mood may never depend on the applicant's nickname.\n", "I don't know what")
 
+    def test_or_lists_things_as_and_does(self):
+        rule = "A loan's status may never depend on the applicant's spend or the applicant's nickname.\n"
+        message = self.refused("Set Home's status to Alice's nickname.\n", rule)
+        self.assertIn("depends on the applicant's nickname", message)
+        compile_source(HEAD + rule + "Set Home's status to Alice's tier.\n")
+
     def test_the_old_wording_names_the_new_one(self):
         self.refused("", "A loan's status must never depend on the applicant's nickname.\n",
                      'says "may never depend on"')

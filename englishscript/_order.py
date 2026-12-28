@@ -4,6 +4,12 @@ A set of names is walked by their hashes, and a set of verbs by their addresses,
 run to the next. What a message names is instead the first that the program declares."""
 
 
+class ByLine(str):
+    """Words that name a sentence by the number of its line, which moves when lines are added above it."""
+
+    __slots__ = ()
+
+
 class ProgramOrder:
     """Variables, then properties, worked-out values and verbs, each as declared; then blocks and moments by line."""
 

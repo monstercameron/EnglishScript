@@ -26,7 +26,7 @@ class GroupingAList(unittest.TestCase):
 '''
         with self.assertRaisesRegex(EnglishError, 'Grouping by the private property "illness"') as caught:
             compile_source(source)
-        self.assertEqual(caught.exception.line.number, 6)
+        self.assertIn("line 6", caught.exception.render())
 
     def test_a_list_made_with_all_can_be_grouped(self):
         source = WARD + '''For each batch of everyone grouped by ward:

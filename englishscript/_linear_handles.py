@@ -36,6 +36,9 @@ def _join_names(items):
     return ", ".join(items[:-1]) + f", and {items[-1]}"
 
 
+_walked_fields = {}
+
+
 def _iter_nodes(root, skip_fields=_DEFAULT_SKIP):
     stack = [root]
     seen = set()
@@ -55,9 +58,10 @@ def _iter_nodes(root, skip_fields=_DEFAULT_SKIP):
             continue
         seen.add(ident)
         yield value
-        for name in reversed(tuple(fields)):
-            if name in skip_fields:
-                continue
+        key = type(value), skip_fields
+        if key not in _walked_fields:
+            _walked_fields[key] = tuple(name for name in reversed(tuple(fields)) if name not in skip_fields)
+        for name in _walked_fields[key]:
             stack.append(getattr(value, name))
 
 
@@ -992,16 +996,18 @@ class LinearHandles:
         return kind is not None and not kind.is_record
 
     def _has_any_remove(self, procs):
-        skip = _DEFAULT_SKIP - {"body", "sym_body"}
-        for proc in procs:
-            if proc.body is None:
-                continue
-            for node in _iter_nodes(self._proc_nodes(proc), skip_fields=skip):
-                if node.__class__.__name__ == "SRemove":
-                    return True
-        return False
+        return any(node.__class__.__name__ == "SRemove" for proc in procs if proc.body is not None
+                   for node in self._every_node(proc))
+
+    def _every_node(self, proc):
+        """What the body of a verb is made of, walked once for all the checks of what it removes."""
+        if id(proc) not in self.walked:
+            skip = _DEFAULT_SKIP - {"body", "sym_body"}
+            self.walked[id(proc)] = tuple(_iter_nodes(self._proc_nodes(proc), skip_fields=skip))
+        return self.walked[id(proc)]
 
     def _validate_removals(self, procs):
+        self.walked = {}
         if not self._has_any_remove(procs):
             return
         may_restore = self._compute_proc_restores(procs)
@@ -1014,12 +1020,11 @@ class LinearHandles:
     def _compute_proc_restores(self, procs):
         may_restore = {id(proc): False for proc in procs}
         callees = {id(proc): set() for proc in procs}
-        skip = _DEFAULT_SKIP - {"body", "sym_body"}
         for proc in procs:
             if proc.body is None:
                 continue
             pid = id(proc)
-            for node in _iter_nodes(self._proc_nodes(proc), skip_fields=skip):
+            for node in self._every_node(proc):
                 cls = node.__class__.__name__
                 if cls in ("SSnapshotRestore", "SUndoStep", "SPatchApply", "SIndirectCall"):
                     may_restore[pid] = True
@@ -1038,7 +1043,6 @@ class LinearHandles:
 
     def _compute_uses_alive(self, procs):
         uses = {id(proc): set() for proc in procs}
-        skip = _DEFAULT_SKIP - {"body", "sym_body"}
         direct_call_edges = {id(proc): [] for proc in procs}
         for proc in procs:
             if proc.body is None:
@@ -1047,7 +1051,7 @@ class LinearHandles:
             param_idx = {param.name: idx for idx, param in enumerate(proc.params) if self._is_entity_kind(param.type)}
             if not param_idx:
                 continue
-            for node in _iter_nodes(self._proc_nodes(proc), skip_fields=skip):
+            for node in self._every_node(proc):
                 cls = node.__class__.__name__
                 if cls in ("SField", "SAdj", "SIsKind", "SSetAdj", "SRemove"):
                     target = getattr(node, "target", None)

@@ -1,7 +1,9 @@
+import re
 import unittest
 from unittest.mock import patch
 
-from englishscript import EnglishError, _group_loops, compile_source
+from englishscript import EnglishError, compile_source
+from englishscript._layer_forms import Expansion
 from englishscript.compiler import prove_source
 
 
@@ -52,21 +54,19 @@ class GroupKeyProofTests(unittest.TestCase):
 
     def test_changed_lowering_field_cannot_reuse_group_key_proof(self):
         source = group_program(self.statement)
-        original_lower = _group_loops.lower
+        original_parse = Expansion.parse
+        altered = []
 
-        def group_by_region(source_text, declarations="", group_witnesses=None, namespace=""):
-            lowered = original_lower(source_text, declarations, group_witnesses, namespace)
-            spec = group_witnesses[0]
-            key_name = spec.generated_names[4]
-            record_name = spec.generated_names[3]
-            assignment = f"Let {key_name} be the {record_name}'s {spec.field}."
-            changed = f"Let {key_name} be the {record_name}'s region."
-            self.assertIn(assignment, lowered)
-            return lowered.replace(assignment, changed, 1)
+        def group_by_region(expansion, texts, trigger):
+            changed = [re.sub(r"(Let esgroup\d+key be the esgroup\d+record's )\w+\.", r"\1region.", text)
+                       for text in texts]
+            altered.extend(text for text in changed if text not in texts)
+            return original_parse(expansion, changed, trigger)
 
-        with patch.object(_group_loops, "lower", side_effect=group_by_region):
+        with patch.object(Expansion, "parse", group_by_region):
             results, _, _ = prove_source(source)
 
+        self.assertTrue(altered)
         self.assertFalse(any(
             result.status == "holds" and result.line and "for every visit" in result.line.text
             for result in results

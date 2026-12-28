@@ -65,8 +65,9 @@ def store_provenance(world, env, slot, frame):
 
 
 def clear_provenance(world, env, slot):
-    owner = _resolve_owner_env(env, slot)
-    owner.provenance.pop(slot, None)
+    known = _resolve_owner_env(env, slot).provenance
+    if known:
+        known.pop(slot, None)
 
 
 def lookup_provenance(world, env, slot):

@@ -426,10 +426,8 @@ def _type(c, text):
 def _scripts(transcript):
     found = {}
     for entry in transcript:
-        if _from_person(entry):
-            raise Unsupported("it asks a person, and an example can't list a person's reply")
-        channel = "judge" if entry["kind"] == "judge" else "model"
-        if channel == "model":
+        channel = "person" if _from_person(entry) else "judge" if entry["kind"] == "judge" else "model"
+        if channel != "judge":
             value = str(entry.get("answer", entry.get("value")))
             value = value[1:-1] if len(value) > 1 and value[0] == value[-1] == '"' else value
             if "\n" in value:
@@ -453,13 +451,32 @@ def _scripts(transcript):
 def example_text(c, case, program=None):
     """The case as an Example to review and keep. Raises Unsupported if it can't be one."""
     owner = case["owner"]
-    if any(map(_from_person, case["transcript"])):
-        raise Unsupported("it asks a person, and an example can't list a person's reply")
     if owner is None:
         if program is None:
             raise Unsupported("it is about the program's own sentences, not a verb or a value")
         return _own_example(program, case)
-    return _titled(f"{owner['name']}: {case['obligation']['text']}", _Writer(c, case).write())
+    text = _titled(f"{owner['name']}: {case['obligation']['text']}", _Writer(c, case).write())
+    if program is not None and any(map(_from_person, case["transcript"])):
+        _tried(program, case, text)
+    return text
+
+
+def _tried(program, case, text, watching=None):
+    """The run of an example that isn't in the program. Raises Unsupported if it can't begin there."""
+    c = program.compiler
+    head = read_source(text, unit=c.main, inherited_version=c.language_version())[0]
+    kept, block = list(c.examples), _examples.Block(case["id"], c.main, head)
+    try:
+        _examples.compile_body(c, block, head.children)
+        run = _examples.carry_out(program, block, (), 0, watching)
+    except EnglishError as error:
+        raise Unsupported(f"the sentences before it can't stand in an example: {error.message}") from None
+    finally:
+        c.examples[:] = kept
+    if not run.started and run.problem is None:
+        raise Unsupported("the program's own sentences ask a person before an example begins, and an example's "
+                          "replies go only to what is under it")
+    return run
 
 
 def _titled(said, lines):
@@ -524,6 +541,9 @@ def _own_example(program, case):
     except EnglishError as error:
         raise Unsupported(f"the program doesn't get to its end when it is tested: {error.message}") from None
     if len(states) != 2:
+        if any(map(_from_person, case["transcript"])):
+            raise Unsupported("the program's own sentences ask a person, and an example's replies go only to what is "
+                              "under it")
         raise Unsupported("the program ends early when it is tested")
     before, after = states
     lines, writer = [], _Writer(c, case)
@@ -541,19 +561,11 @@ def _own_example(program, case):
         lines.append(f"Set {label} to {writer.literal({'type': c.type_text(type_), 'value': kept}, label)}.")
     lines += [*_scripts(case["transcript"]), *(line.text.strip() for line in leading), f"For example, {condition}."]
     text = _titled(case["obligation"]["text"], lines)
-    head = read_source(text, unit=c.main, inherited_version=c.language_version())[0]
-    kept, block = list(c.examples), _examples.Block(case["id"], c.main, head)
     limit = _Limit()
 
     def watching(world):
         world.trace = limit
-    try:
-        _examples.compile_body(c, block, head.children)
-        run = _examples.carry_out(program, block, (), 0, watching)
-    except EnglishError as error:
-        raise Unsupported(f"the sentences before it can't stand in an example: {error.message}") from None
-    finally:
-        c.examples[:] = kept
+    run = _tried(program, case, text, watching)
     if run.problem is not None or not run.started or not run.outcomes or run.outcomes[-1].held:
         raise Unsupported("the same sentences don't break it when they are repeated in an example")
     return text

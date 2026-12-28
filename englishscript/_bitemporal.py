@@ -29,6 +29,12 @@ _SET_QUERY = re.compile(r'^Set (.+?) to (.+?)\'s ([a-z][a-z0-9 ]*?) as of (?:the
 _SET_QUERY_RECORDED = re.compile(r'^Set (.+?) to (.+?)\'s ([a-z][a-z0-9 ]*?) as (?:known|recorded) on (?:the )?date "([^"]+)"(?: or else (.+))?\.$', re.I)
 _RETROACTIVE = re.compile(r'^Whenever an? ([a-z][a-z0-9 ]*?)\'s ([a-z][a-z0-9 ]*?) is retroactively changed:$', re.I)
 _MUTATING = re.compile(r'^(?:Add|Subtract|Multiply|Divide|Append|Remove|Insert|Delete|Clear|Empty|Shuffle|Sort|Increase|Decrease)\b', re.I)
+_GOES_ON = re.compile(r'^(?:Otherwise|If (?:that fails|none exists|none fits)|Either way|Carry out the possibility|Until decided'
+                      r'|Maximize|Minimize|Guided by|Accept when)\b', re.I)
+_VERSION = re.compile(r'^EnglishScript\s+[0-9]+\.[0-9]+\.\s*$', re.I)
+_IN_BRACKETS = re.compile(
+    r'\(([^()"]+?)\'s ([a-z][a-z0-9 ]*?) as (?:of (?:the )?date "([^"]+)"(?:, as )?)?'
+    r'(?:(?:known|recorded) on (?:the )?date "([^"]+)")?(?: or else ([^()]+|\([^()]*\)))?\)', re.I)
 _RULE = re.compile(r"^(?:once an? .+|an? .+?'s .+? (?:is (?:never|always)|may (?:provably )?never) .+)\.$", re.I)
 
 
@@ -185,9 +191,10 @@ def _properties(declarations):
     return tuple(unique.values()), cleaned
 
 
-def _record(prop):
+def _record(prop, named=None):
     kind, name, value_type, private = prop
     stem = f'{kind} {name}'
+    named = named or name
     return {
         'kind': kind,
         'name': name,
@@ -195,11 +202,43 @@ def _record(prop):
         'private': private,
         'stem': stem,
         'entry': f'{stem} history entry',
-        'list': f'{name} records',
+        'list': f'{named} records',
         'stamp': f'{stem} history stamp',
-        'index': f'{name} stamps' if private else f'{name} records',
-        'hook': f'handle retroactive {name}',
+        'index': f'{named} stamps' if private else f'{named} records',
+        'hook': f'handle retroactive {named}',
+        'current': f'current {named}',
     }
+
+
+def ledgers(everything):
+    """The record of each historical property in these files. What a program saved is kept under these names, so the
+    first kind to have a property keeps the plain name and only another kind's gets a longer one."""
+    records, taken = {}, set()
+    for prop in _properties(everything)[0]:
+        kind, name = prop[:2]
+        records[f'{kind} {name}'] = _record(prop, f'{kind} {name}' if name in taken else name)
+        taken.add(name)
+    return records
+
+
+_GENERATED = (r'(?:known correction|next history sequence|logged history entry|logged history stamp|current entries'
+              r'|current result|(?:[a-z][a-z0-9 ]* )?history result) (?:many )*[a-z]+')
+
+
+def plainly(text, records):
+    """This message without the names of the sentences a dated change was turned into."""
+    if not text or not records:
+        return text
+    for record in sorted(records, key=lambda record: -len(record['list'])):
+        kept = re.escape(record['list'])
+        history = f"history of a {record['kind']}'s {record['name']}"
+        text = re.sub(rf"line (\d+) \(\"[^\n]*?{kept}[^\n]*?\"\)(?= (?:fails|runs|is|happens|decides))", r'line \1', text)
+        text = re.sub(rf", the {kept}(?=[,.])|the {kept}, ", '', text)
+        text = text.replace(f"list of {_plural(record['entry'])}", history)
+        text = re.sub(rf"(?:the )?{kept}\b", f'the {history}', text)
+    text = re.sub(rf", the {_GENERATED}(?=[,.])|the {_GENERATED}, ", '', text)
+    text = re.sub(rf"(?:the )?known correction (?:many )*[a-z]+'s value", 'the value already recorded', text)
+    return text
 
 
 def public_ledgers(declarations):
@@ -240,7 +279,7 @@ def _current_query(record, owner):
 
 
 def _current_getter(record):
-    name = f'current {record["name"]}'
+    name = record['current']
     result_type = record['type']
     kind = record['kind']
     return [
@@ -285,6 +324,22 @@ def _parse_query(stripped):
         if say_prefix or not _NON_QUERY_PREFIX.match(owner.strip()):
             return ('say', None, owner, prop_name, recorded, recorded, fallback)
     return None
+
+
+def _read_in_brackets(line, find_property):
+    """A dated reading in brackets is a value like any other, wherever the brackets stand."""
+    outside = _without_strings(line)
+    for match in reversed(list(_IN_BRACKETS.finditer(line))):
+        owner, name, effective, recorded, fallback = match.groups()
+        if outside[match.start()] != '(' or not (effective or recorded):
+            continue
+        record = find_property(owner, name)
+        if record is None:
+            continue
+        value = _query(record, owner, _date(effective or recorded), _date(recorded) if recorded else None)
+        instead = f' or else {fallback}' if fallback else ''
+        line = f'{line[:match.start()]}({value}{instead}){line[match.end():]}'
+    return line
 
 
 def _date_query_lines(record, owner, effective, recorded, variable, indent, output_unknown=True, fallback=None):
@@ -337,21 +392,21 @@ def _rewrite_hooks(lines, records, declarations):
     return hooks
 
 
-def expand(source, declarations, chapter=''):
+def expand(source, declarations, chapter='', everything=None):
     at = [None]
     try:
-        return _expand(source, declarations, chapter, at)
+        return _expand(source, declarations, chapter, ledgers(everything or declarations), at)
     except EnglishError as error:
         error.sentence = at[0]
         raise
 
 
-def _expand(source, declarations, chapter, at):
+def _expand(source, declarations, chapter, named, at):
     properties, _ = _properties(declarations)
     if not properties:
         return source
     local_properties, local_cleaned = _properties(source)
-    records = {_key(item['stem']): item for item in map(_record, properties)}
+    records = {_key(f'{item[0]} {item[1]}'): dict(named[f'{item[0]} {item[1]}']) for item in properties}
     local_keys = {(kind, name) for kind, name, _, _ in local_properties}
     taken = _without_strings(source)
     noun = next((word for word in ('row', 'posting', 'jotting')
@@ -374,14 +429,18 @@ def _expand(source, declarations, chapter, at):
         if typed_owner:
             return typed_owner
         named_kinds = {}
-        for match in re.finditer(r'(?mi)^There is an? ([a-z][a-z0-9 ]*?) called ([a-z][a-z0-9 ]*)\b', declarations):
+        for match in re.finditer(r'(?mi)^\s*There is an? ([a-z][a-z0-9 ]*?) called ([a-z][a-z0-9 ]*?)(?= whose | with |[,.]|$)',
+                                 declarations):
             named_kinds[_key(match[2])] = _key(match[1])
         owner_kind = named_kinds.get(owner_name)
         typed_owner = next((entry for entry in candidates if entry['kind'] == owner_kind), None)
         if typed_owner:
             return typed_owner
         if candidates:
-            raise EnglishError(f'The historical property "{prop_name}" is ambiguous for "{owner}".')
+            raise EnglishError(
+                f'More than one kind has a historical {prop_name}, and I can\'t tell which one "{owner}" is.',
+                hint=f'Do it in a verb for one kind, such as "To ... a {candidates[0]["kind"]}:", and say '
+                     f'"the {candidates[0]["kind"]}\'s {prop_name}".')
         return None
 
     owner_names = set()
@@ -433,7 +492,7 @@ def _expand(source, declarations, chapter, at):
                 owner = next((candidate for start in range(len(words))
                               if (candidate := ' '.join(words[start:]))
                               and (_key(candidate[4:]) if _key(candidate).startswith('the ') else _key(candidate)) in owner_names
-                              and find_property(candidate, property_['name'])), None)
+                              and find_property(candidate, property_['name']) is property_), None)
                 if not owner:
                     continue
                 owner_start = match.end(1) - len(owner)
@@ -456,13 +515,14 @@ def _expand(source, declarations, chapter, at):
             if not normalized_target.startswith('the ') and normalized_target not in entity_names:
                 target = f'the {target}'
             replacements.append((start_index, end_index,
-                                 f'the current {property_["name"]} for {target}'))
+                                 f'the {property_["current"]} for {target}'))
         rewritten = line
         for start_index, end_index, value in reversed(replacements):
             rewritten = rewritten[:start_index] + value + rewritten[end_index:]
         return rewritten
 
-    lines = [_read_ledgers(line, records.values(), find_property) for line in source.splitlines()]
+    lines = [_read_in_brackets(_read_ledgers(line, records.values(), find_property), find_property)
+             for line in source.splitlines()]
     ledger_reads = tuple(f"({name} where each {noun}'s holder is " for name in list_names)
 
     def reads_history(line):
@@ -521,8 +581,11 @@ def _expand(source, declarations, chapter, at):
             if indent < current_indent:
                 start = index
                 current_indent = indent
-                if indent == 0 and not candidate.strip().startswith('Otherwise'):
+                if indent == 0:
                     break
+        while start and _GOES_ON.match(lines[start]) is not None:
+            start = next((index for index in range(start - 1, -1, -1)
+                          if lines[index].strip() and not lines[index][:1].isspace()), 0)
     getter_records = {entry['stem']: entry for entry in records.values()
                       if chapter and (entry['kind'], entry['name']) in local_keys}
     for line in lines:
@@ -558,12 +621,12 @@ def _expand(source, declarations, chapter, at):
     for property_ in getter_records.values():
         if (property_['kind'], property_['name']) in local_keys:
             preamble.extend(_current_getter(property_))
-            if f'current {property_["name"]}' not in shared_names:
-                shared_names.append(f'current {property_["name"]}')
+            shared_names.append(property_['current'])
     share_line = next((i for i, line in enumerate(lines)
                        if re.fullmatch(r'\s*This chapter shares only .+\.', line, re.I)), None)
     if shared_names and share_line is None and not chapter:
-        lines.insert(0, f'This chapter shares only {" and ".join(shared_names)}.')
+        lines.insert(1 if lines and _VERSION.match(lines[0]) else 0,
+                     f'This chapter shares only {" and ".join(shared_names)}.')
         start += 1
     elif shared_names and share_line is not None:
         existing = lines[share_line].strip()[len('This chapter shares only '):-1]
@@ -589,7 +652,7 @@ def _expand(source, declarations, chapter, at):
         elif (parsed_query := _parse_query(stripped)) is not None and parsed_query[0] != 'let':
             generated_names.append(f'{chapter}history result {_word_index(temp_counter)}')
             temp_counter += 1
-    generated_names.extend(f'current {property_["name"]}' for property_ in getter_records.values())
+    generated_names.extend(property_['current'] for property_ in getter_records.values())
     for name in generated_names:
         if re.search(rf'(?<![\w]){re.escape(name)}(?![\w])', code, re.I):
             raise EnglishError(f'The name "{name}" is reserved for historical records.')

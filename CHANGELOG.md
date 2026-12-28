@@ -6,6 +6,7 @@ All notable changes to EnglishScript are documented in this file.
 
 These changes came after the recorded 1.13.0 release. They are in `main` and have no release number yet. `python -m englishscript --version` prints 1.41.0, the newest syntax header that the compiler accepts.
 
+- A limit or goal in `Find`, `Wish` or `Adapt` can use a count, such as `the number of open firms`, over a continuous range too. Where the count would change during the search and that isn't supported, the message names it. Fixed: a `When` in `Find` whose count read a value being found stopped with an unrelated message, and a wish that read a worked-out value crashed the compiler.
 - Fixed: a change that only private data decided, or that came after a private wait, could set off `Whenever everything has settled:`, whose public changes then showed it. This is now refused.
 - Fixed: `Meanwhile` work, or a reaction waiting for stillness, still ran after the `Try` that set it off had failed and put everything back. A `Try` that waits, or `Whichever finishes first`, can no longer start `Meanwhile` work through a verb or a reaction, as it already couldn't directly in a `Try`.
 - `--suggest-invariants` now also finds the `Each time round` sentences that a loop is missing. It shows one only after the prover has checked it in a copy of the program and it settles the promise. Editors can offer it too (#146).
@@ -17,6 +18,7 @@ These changes came after the recorded 1.13.0 release. They are in `main` and hav
 - Fixed: after a `Try` whose change broke a rule, a true promise was refused as if the change had been kept.
 - The prover now follows two unknown values multiplied together: the product's sign, bounds and wholeness, and that `A * B` is `B * A`. Dividing by an unknown is still "I can't tell". `docs/PROOFS.md` is rewritten as a guide, and a test runs its programs.
 - `--write-cases` now keeps what a person or the model replied, and `--recheck-cases` gives it back, so a program that uses `Ask` can be rechecked. No person's reply is kept when the program holds private data.
+- Fixed: several examples in the README and in the web, page, editor and report guides didn't compile or showed the wrong thing. A test now compiles the programs on the guide pages and compares the output they show.
 - Added `--prove --explain-proof LINE`, which shows the branches that establish one promise, the facts each needs, and where a needed fact was lost. `--prove` now names the chapter of each line, and `Imagine the preview (USD):` is accepted.
 - `--help` is now short and grouped by task, and `help --all` lists every flag. Every report takes `--json`, a place is always `LINE[:COLUMN]`, and exit codes mean the same everywhere. `check`, `test`, `prove`, `lint`, `outline` and `describe` take the same options for a project as for a file.
 - Added `check-merge`, which finds a promise that two changes break only together, and shows a case with the answer of each version. Added `record-run` and `compare-runs`, which find the first thing two versions did differently, and the sentence and reaction it came from.

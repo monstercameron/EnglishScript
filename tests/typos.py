@@ -420,6 +420,7 @@ def headings(rows, at):
 GUIDANCE = {
     "wrong indent": ("take away the spaces", "in the same column"),
     "tab for spaces": ("with spaces instead",),
+    "nothing declared": ("make it first", "define it first"),
     "in the wrong block": ('"the answer is', "belongs inside", "indent the sentences"),
 }
 
@@ -473,13 +474,15 @@ def judge(mistake):
     low = said.lower()
     verdict.named = any(re.search(r"(?<!\w)" + re.escape(word.lower()) + r"(?!\w)" if word[:1].isalpha()
                                   else re.escape(word), low) for word in mistake.said)
+    verdict.named = verdict.named or f'"{mistake.right.lower()}"' in low
     if problem.fix is not None:
         rows = mistake.source.split("\n")
         rows[problem.fix["line"] - 1] = problem.fix["text"]
         fixed = "\n".join(rows)
-        verdict.mended = fixed == program.source or meaning(fixed, program.folder) == original(program)
+        renamed = re.sub(rf"(?<!\w){re.escape(mistake.said[0])}(?!\w)", lambda _: mistake.right, fixed)
+        verdict.mended = program.source in (fixed, renamed) or meaning(fixed, program.folder) == original(program)
         verdict.wrong_fix = not verdict.mended and meaning(fixed, program.folder) is not None
-    if not verdict.mended and not verdict.wrong_fix and mistake.at_name is None:
+    if not verdict.mended and not verdict.wrong_fix:
         verdict.mended = f'"{mistake.right.lower()}' in low or f'{mistake.right.lower()}"' in low \
             or mistake.right in (".", ":") and mistake.said[0] in low or mistake.kind == "missing quote" and mistake.right in low \
             or any(words in low for words in GUIDANCE.get(mistake.kind, ()))

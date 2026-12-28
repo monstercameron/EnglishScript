@@ -188,6 +188,34 @@ Undo the step called "one".
             run(program(body=body))
 
 
+class ReplayedVariableTests(unittest.TestCase):
+    def test_a_verb_that_changes_a_variable_is_refused_by_name_and_not_by_a_crash(self):
+        source = ('Let total be 0.\nTo count a step (number):\n  This verb may be rewritten.\n'
+                  '  This verb changes only total.\n  This verb produces no external effects.\n'
+                  '  This verb never fails.\n  By the end, the step is the step.\n  Set total to total + the step.\n'
+                  'Verify a revision called doubled for count:\n  Set total to total + the step + the step.\n'
+                  'Count 1.\nInstall doubled only when, replaying the last 5 calls:\n  No promise is broken.\n')
+        with self.assertRaisesRegex(EnglishError, "only stored properties of things"):
+            compile_source(source)
+
+
+class SameResultTests(unittest.TestCase):
+    def test_two_ways_of_writing_one_change_are_not_different(self):
+        source = ('A depot has a vans (number) and a trips (number).\nThere is a depot called North whose vans is 5 '
+                  'and whose trips is 0.\nTo send from a depot (depot):\n  This verb may be rewritten.\n'
+                  '  This verb changes only the depot\'s vans and the depot\'s trips.\n'
+                  '  This verb produces no external effects.\n  This verb never fails.\n'
+                  '  By the end, the depot\'s vans is the depot\'s vans.\n  Subtract 1 from the depot\'s vans.\n'
+                  '  Add 1 to the depot\'s trips.\nA revision called reordered for send:\n'
+                  '  Set the depot\'s trips to the depot\'s trips + 1.\n'
+                  '  Set the depot\'s vans to the depot\'s vans - 1.\nSend from North.\n'
+                  'Install reordered only when, replaying the last 5 calls:\n  No promise is broken.\n')
+        reports = Reports()
+        compile_source(source).run(out=lambda text: None, reports=reports)
+        [report] = reports
+        self.assertEqual((report["accepted"], report["cases_changed"], report["things"]), (True, 0, []))
+
+
 class AnswerTests(unittest.TestCase):
     PRICE = '''To price a weight (number), giving (number):
   This verb may be rewritten.

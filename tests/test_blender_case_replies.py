@@ -120,10 +120,23 @@ class CaseReplies(unittest.TestCase):
         self.assertIn("private data", case["reason"])
         self.assertEqual(verdicts(VAULT, data)[0], ("skipped", case["reason"]))
 
-    def test_an_example_cant_list_a_reply_and_says_so(self):
-        for source in (SEATS, LIMIT, BUDGET):
-            with self.subTest(source), self.assertRaisesRegex(_cases.Unsupported, "can't list a person's reply"):
-                _cases.example_text(prove_source(source)[2], cases(source)["cases"][0], compile_source(source, prove=False))
+    def written(self, source):
+        program = compile_source(source, prove=False)
+        return _cases.example_text(program.compiler, cases(source)["cases"][0], program)
+
+    def test_an_example_lists_a_persons_reply(self):
+        quoted = 'To welcome:\n  Ask "Who?" and let guest (text) be the reply.\n  In every case, guest is not "say ""hi"" {{x}}".\n'
+        for source, reply in ((LIMIT, '"0".'), (quoted, '"say ""hi"" {{x}}".')):
+            with self.subTest(source):
+                text = self.written(source)
+                self.assertIn(f"  The person replies:\n    {reply}\n", text)
+                found = compile_source(source + "\n" + text, prove=False).test_examples()
+                self.assertEqual([outcome for cases_ in found.values() for outcome in cases_], [])
+
+    def test_an_example_is_not_written_when_the_program_itself_asks_first(self):
+        for source in (BUDGET, 'Ask "Which shop?" and let shop (text) be the reply.\n' + LIMIT):
+            with self.subTest(source), self.assertRaisesRegex(_cases.Unsupported, "own sentences ask a person"):
+                self.written(source)
 
     def test_the_commands(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -142,7 +155,11 @@ class CaseReplies(unittest.TestCase):
             self.assertEqual(said(MENDED, "--recheck-cases", kept)[0], 0)
             code, text = said(SEATS, "--recheck-cases", kept, "--as-examples")
             self.assertEqual(code, 3)
-            self.assertIn("can't list a person's reply", text)
+            self.assertIn("no verb is called just before it", text)
+            said(LIMIT, "--prove", "--write-cases", kept)
+            code, text = said(LIMIT, "--recheck-cases", kept, "--as-examples")
+            self.assertEqual(code, 0)
+            self.assertIn("The person replies:", text)
 
 
 if __name__ == "__main__":

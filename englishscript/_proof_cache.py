@@ -351,7 +351,7 @@ class LastRun:
         for label, reading in keys.world:
             told = tuple(settled_order(str(part))[0] for part in label)
             alike[told] = alike.get(told, 0) + 1
-            self.shared.append((self._words(label), self._mark((*told, alike[told])), reading.digest.hexdigest()))
+            self.shared.append((self._words(label), self._mark((*told, alike[told])), self._mark((reading.digest.hexdigest(),))))
         self.shared += [(words, self._mark((words,)), value) for words, value in settings]
         self.verbs = {}
         self.parts = {}
@@ -385,8 +385,8 @@ class LastRun:
         mark = self._mark(about[:2])
         if part is None:
             return "it uses something that can't be compared with an earlier run"
-        digests = {self._mark(label): (label, reading.digest.hexdigest()) for label, reading in part.verbs}
-        own = part.own if about[0] != "verb" and about[0] != "value" else ""
+        digests = {self._mark(label): (label, self._mark((reading.digest.hexdigest(),))) for label, reading in part.verbs}
+        own = self._mark((part.own,)) if about[0] != "verb" and about[0] != "value" and part.own else ""
         self.verbs.update((verb, digest) for verb, (_, digest) in digests.items())
         self.parts[mark] = [self.store.sign("name", key).hex()[:24], own, 0]
         if self.before is None:

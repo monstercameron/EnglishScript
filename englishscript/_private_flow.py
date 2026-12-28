@@ -105,9 +105,9 @@ def discarded(c):
 
 def note_failable(c, exprs, waiting=None):
     """An operation that can fail on a private value was read inside these "Try:"s."""
-    c.timing.may_fail()
     if c.failure_excluded:
         return
+    c.timing.may_fail()
     found = next((value.protected_from for value in exprs if c.is_value_protected(value)), None)
     if found is None:
         private, found, _ = policy.current_pc_protected(c)
@@ -415,7 +415,7 @@ def stops(c, tainted):
     if not rules and not any(what in ("fail", "wait") and not caught
                              for _, steps in c.bodies.values() for what, _, caught, _ in steps):
         return
-    failing, sending, reactions = {}, {}, {}
+    failing, sending, reactions, settled = {}, {}, {}, []
 
     def events(owner):
         return c.bodies.get(id(owner), (owner, ()))[1]
@@ -428,6 +428,9 @@ def stops(c, tainted):
 
     def fails(step):
         what, line, caught, item = step
+        if what == "change" and settled:
+            source, block = settled[0]
+            return source, line, block
         if caught:
             return None
         if what == "fail":
@@ -446,14 +449,14 @@ def stops(c, tainted):
             found = body_fails(item)
         else:
             return None
-        return None if found is None else (found[0], line)
+        return None if found is None else (found[0], line, *found[2:])
 
     def sends(step):
         what, _, _, item = step
         if what == "send":
             return item
         if what == "change":
-            return next(filter(None, map(body_sends, set_off(item))), None)
+            return next(filter(None, map(body_sends, (*set_off(item), *c.settled_effects))), None)
         return body_sends(item) if what == "use" else None
 
     def body_fails(owner):
@@ -468,6 +471,10 @@ def stops(c, tainted):
             sending[id(owner)] = next(filter(None, map(sends, events(owner))), None)
         return sending[id(owner)]
 
+    after_turn = [(found[0], block.line) for block in c.settled_effects
+                  for found in (body_fails(block),) if found is not None]
+    failing.clear()
+    settled += after_turn[:1]
     for _, steps in c.bodies.values():
         failed = None
         for step in steps:
@@ -479,11 +486,18 @@ def stops(c, tainted):
 
 
 def _stopped(failed, send, sink):
-    source, line = failed
-    return (f'This sends to {sink}, but "{line.text.strip()}" on line {line.number} comes first, it can fail because of '
-            f"{source}, and nothing catches that. When it fails the program ends, so whether this is sent would reveal it. "
-            f'Guard a division or a wait with an "If" that rules the failing value out, or put line {line.number} in a "Try:" whose '
-            f'"If that fails:" carries on, so the same is sent either way.')
+    source, line, *block = failed
+    if block:
+        fails = (f'sets off "Whenever everything has settled:" on line {block[0].number}, which can fail because of '
+                 f"{source}")
+        where = "what can fail inside that block"
+    else:
+        fails = f"can fail because of {source}"
+        where = f"line {line.number}"
+    return (f'This sends to {sink}, but "{line.text.strip()}" on line {line.number} comes first, it {fails}, '
+            "and nothing catches that. When it fails the program ends, so whether this is sent would reveal it. "
+            f'Guard a division or a wait with an "If" that rules the failing value out, or put {where} in a "Try:" whose '
+            '"If that fails:" carries on, so the same is sent either way.')
 
 
 @contextmanager
@@ -494,6 +508,13 @@ def guarded(c, facts):
         yield
     finally:
         c.guards.pop()
+
+
+def forget_checks(c):
+    """While this waits, other work can change what was checked before, except the roles of the verb."""
+    roles = {role.name for role in c.verb.params} if c.verb is not None else set()
+    for facts, _, _ in c.guards:
+        facts[:] = [fact for fact in facts if _reads(fact[0]) <= roles]
 
 
 def _reads(sym):
@@ -542,8 +563,9 @@ def _standing(c, facts, mark, depth):
         return False
     read = set().union(*(_reads(sym) for sym, _ in facts))
     names = {item if isinstance(item, str) else item.prop for item in read}
-    return not any(what == "use" or what == "change" and item[0][0] in ("var", "field", "mark")
-                   and (item[0][2] if item[0][0] != "var" else getattr(item[0][1], "slot", None)) in names
+    reacts = c.reactive and any(not isinstance(item, str) or item in c.globals.names for item in read)
+    return not any(what == "use" or what == "change" and (reacts or item[0][0] in ("var", "field", "mark")
+                   and (item[0][2] if item[0][0] != "var" else getattr(item[0][1], "slot", None)) in names)
                    for what, _, _, item in _body(c)[mark:])
 
 

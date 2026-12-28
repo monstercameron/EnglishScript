@@ -7,7 +7,7 @@ verb or name the program declares keeps its own sentences.
 import re
 
 from . import (
-    _amount_forms, _bounded_forms, _effect_bounds, _expect_forms, _finish_with, _giving_forms, _grouped_rows, _history, _outline, _position_forms,
+    _amount_forms, _bounded_forms, _effect_bounds, _expect_forms, _finish_with, _giving_forms, _group_loops, _grouped_rows, _history, _outline, _position_forms,
     _project_inputs, _question_forms, _queue_forms, _range_rows, _relationships, _resource_tables, _return_checks, _secondary_index, _structured,
     _tally_forms, _total_tables,
 )
@@ -54,6 +54,11 @@ def _used(compiler):
     return [line for unit in sorted(found, key=lambda unit: unit.number) for line in lines.get(unit, ())]
 
 
+def declarations(compiler, lines):
+    """The text of this file and of those it uses."""
+    return "\n".join(_text(line) for line in (*_used(compiler), *lines))
+
+
 class Expansion:
     def __init__(self, compiler, lines):
         self.compiler = compiler
@@ -61,14 +66,13 @@ class Expansion:
         self.declarations = "\n".join(_text(line) for line in lines)
         compiler.amounts.update(_amount_forms.declared(self.declarations))
         self.generic_queue = "A queue of any " in self.declarations
-        self.keep_back = "back (" in self.declarations
         self.tallies = "A tally of any " not in self.declarations
         self.names = _tally_forms.Names(self.declarations)
         self.tables = _grouped_rows.declared(lines)
         self.enums = _total_tables.enumerations(lines)
         self.indexed = _secondary_index.Tables(lines, compiler.amounts)
         used = _used(compiler)
-        self.all_declarations = "\n".join([*(_text(line) for line in used), self.declarations])
+        self.all_declarations = declarations(compiler, lines)
         self.questions = _question_forms.Questions(lines, used)
         try:
             self.relations = _relationships.reader(self.all_declarations)
@@ -78,6 +82,7 @@ class Expansion:
         self.spans = _range_rows.Tables(lines)
         self.history = self.ledger(lines)
         self.history_made = False
+        self.positions_made = "A positioned entry of any element type is a record with:" in self.all_declarations
 
     def ledger(self, lines):
         """The reader of this file's history sentences, if it has any."""
@@ -147,6 +152,34 @@ class Expansion:
             line.number, line.library, line.raw = source.number, source.library, None
         return made
 
+    def group_loop(self, line, header):
+        """The two loops a "For each group of" loop stands for."""
+        self.compiler.group_serial += 1
+        loop = _group_loops.Loop(line, header, self.all_declarations, self.compiler.group_serial)
+        step = line.children[0].indent - line.indent
+        sentences = loop.sentences(" " * step)
+        made = self.parse(sentences, line)
+        if made is None:
+            return None
+        self.compiler.stand_ins.update(loop.stand_ins())
+        body = [self.group_body(each, loop) for each in line.children]
+        loops, body = self.expand(made, False), self.expand(body, False)
+        self.compiler.group_loop_specs += (loop.witness(sentences, body, _walk),)
+        loops[-1].children += body
+        return loops
+
+    def group_body(self, line, loop):
+        line.children = [self.group_body(child, loop) for child in line.children]
+        written = line.text.strip()
+        read = loop.read(written)
+        if read == written:
+            return line
+        made = self.parse([read], line)
+        if made is None:
+            return line
+        made[0].children = line.children
+        return made[0]
+
     def table(self, line):
         """The lines a table or an index of one stands for, if `line` is one."""
         read = next((child for child in line.children if child.text.strip().startswith("Read from ")), None)
@@ -203,15 +236,24 @@ class Expansion:
             if "Finish with:" in wanted:
                 text = _finish_with.lower(text)
             if "On return:" in wanted:
-                text = _return_checks.lower(text)
+                text = _return_checks.lower(text, self.all_declarations)
             if positions:
-                text = _position_forms.lower(text, self.declarations)
+                text = self.positioned(text)
         except ValueError as error:
             raise EnglishError(str(error), line) from error
         return text.splitlines() if text != _text(line) else None
 
+    def positioned(self, text):
+        record = "\n".join(_position_forms.record_sentences())
+        return _position_forms.lower(text, self.all_declarations).removeprefix(record + "\n")
+
     def sentence_forms(self, line):
         text = line.text.strip()
+        if _position_forms.binds(text):
+            try:
+                return self.positioned(text).splitlines()
+            except ValueError as error:
+                raise EnglishError(str(error), line) from error
         if self.questions.calls:
             changed = self.questions.sentence(text)
             if changed != text:
@@ -242,7 +284,9 @@ class Expansion:
             if found:
                 return found
         if _QUEUE.search(text) and not self.generic_queue:
-            changed = _queue_forms.lower(text, self.verbs, self.keep_back)
+            queues = _queue_forms.declares_queues(self.all_declarations)
+            changed = _queue_forms.lower(text, frozenset() if queues else self.verbs,
+                                         not queues and "back (" in self.all_declarations)
             if changed != text:
                 return changed.splitlines()
         return None
@@ -271,6 +315,12 @@ class Expansion:
                 line = _tally_forms.with_map_types(line)
             if ", giving the " in line.text:
                 line = _giving_forms.call(line)
+            group = line.children and _group_loops.HEADER.match(line.text.strip())
+            if group:
+                made = self.group_loop(line, group)
+                if made is not None:
+                    result.extend(made)
+                    continue
             texts = None
             if top and _BOUNDED.search(_text(line)):
                 source = _text(line)
@@ -280,6 +330,10 @@ class Expansion:
                     if made is not None:
                         result.extend(self.expand(made, top))
                         continue
+            if top and not self.positions_made:
+                if any(_position_forms.binds(each.text.strip()) for each in _walk([line])):
+                    result.extend(self.standing([(text, line) for text in _position_forms.record_sentences()]))
+                    self.positions_made = True
             if top and self.history and not self.history_made:
                 if any(self.history.starts(each.text) for each in _walk([line])):
                     result.extend(self.standing([(text, line) for text in self.history.preamble]))

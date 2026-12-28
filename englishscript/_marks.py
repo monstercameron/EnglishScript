@@ -17,12 +17,14 @@ class Marks:
     outside: bool = False
 
     def __or__(self, other):
-        if not other or other is self:
+        if other is self or not (other.deps or other.via or other.opinion or other.imagined):
             return self
-        if not self or self.within(other):
+        if not (self.deps or self.via or self.opinion or self.imagined):
             return other
         if other.within(self):
             return self
+        if self.within(other):
+            return other
         return Marks(self.imagined | other.imagined, self.via | other.via,
                      self.opinion | other.opinion, self.deps | other.deps, self.outside | other.outside)
 

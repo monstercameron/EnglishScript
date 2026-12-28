@@ -409,6 +409,7 @@ class Server:
             "englishscript/suggestLoopPromises": self.suggest_loop_promises,
             "englishscript/extractVerb": self.extract_verb,
             "englishscript/readAt": self.read_at,
+            "englishscript/context": self.context_of,
             "englishscript/tryVerb": self.try_verb,
             "englishscript/draftExample": self.draft_example,
             "englishscript/repairName": self.repair_name,
@@ -966,6 +967,21 @@ class Server:
         number, col = doc.text.where(doc.text.offset(params["position"]))
         found = read_at(doc.text.text, number + 1, col + 1, doc.folder, doc.name, self.open_text)
         return {**self.with_ranges(doc, found), "documentVersion": doc.version}
+
+    def context_of(self, params):
+        """What a declaration reads, changes, calls and sets off: the answer `--context` gives. It is named by
+        "name", or else is the one whose block holds "position"."""
+        from ._context import DEPTH, context
+        doc = self.current(params)
+        asked, line = params.get("name"), None
+        if asked is None:
+            line = doc.text.where(doc.text.offset(params["position"]))[0] + 1
+        try:
+            found = context(doc.text.text, asked, doc.folder, doc.name, self.open_text,
+                            params.get("direction", "both"), params.get("depth", DEPTH), line=line)
+        except (EnglishError, ValueError) as error:
+            raise Refused(REQUEST_FAILED, str(error)) from None
+        return {**found, "documentVersion": doc.version}
 
     def scope_at(self, params):
         """What may be named, what is known and what is refused at a position, from the text in the editor."""

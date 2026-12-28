@@ -41,12 +41,16 @@ def as_formerly_asked(value, key=None):
     return value
 
 
-def _longest_first(phrases):
-    return sorted(phrases.items(), key=lambda phrase: len(phrase[0]), reverse=True)
+def _by_first_word(phrases):
+    """The phrases that begin with each word, longest first."""
+    found = {}
+    for words, name in sorted(phrases.items(), key=lambda phrase: len(phrase[0]), reverse=True):
+        found.setdefault(words[0], []).append((words, name))
+    return found
 
 
 def _phrase(tokens, index, phrases):
-    for words, name in phrases:
+    for words, name in phrases.get(tokens[index].low, ()):
         following = tokens[index:index + len(words)]
         if len(following) == len(words) and all(token.is_word(word) for token, word in zip(following, words)):
             return words, name
@@ -57,7 +61,7 @@ def one_word(tokens, amounts):
     """`tokens` with each amount's name, and its unit after a number, read as the one word naming the type."""
     names = {tuple(name.split()): name for name in amounts}
     units = {tuple(unit.split()): name for name, unit in amounts.items()}
-    anywhere, counted = _longest_first(names), _longest_first({**names, **units})
+    anywhere, counted = _by_first_word(names), _by_first_word({**names, **units})
     out, index = [], 0
     while index < len(tokens):
         after_number = out and out[-1].kind == "NUMBER"

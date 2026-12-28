@@ -8,6 +8,7 @@ what the words mean.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from fractions import Fraction
 
@@ -227,6 +228,9 @@ RULES = {
     "rule_broken": ("running", 'A change that would break a "never" or "always" rule is refused, and the program '
                                'stops unless a "Try" catches it.', "4.5"),
     "example": ("running", 'A "For example" or "Expect" sentence has to hold when it is reached.', "7.4"),
+    "example_block": ("grammar", 'Inside an Example, "The model replies:", "The judge replies:" and "The person '
+                                 'replies:" list one reply on each line, and "Report" puts a figure in the test '
+                                 'report.', "7.4"),
     "case_file": ("running", "A file of cases is a JSON list of rows, and each row gives every value the example asks "
                              "for, written as a value of its kind.", "7.4"),
     "zero": ("running", "Nothing can be divided by zero.", "5.3"),
@@ -853,6 +857,8 @@ def _can_continue_onto(joined, base_indent, nxt_text, nxt_blank, nxt_tab):
     if joined.endswith("?") and joined.lstrip().split()[0].lower() in QUESTION_WORDS:
         return False
     unclosed_paren = _paren_depth(joined) > 0
+    if joined.endswith((" has", " starts with", " is a record with")) and nxt_text.lstrip().startswith(("A ", "An ")):
+        return False
     if not unclosed_paren and (joined.endswith('"') or _is_block_opener_start(joined)):
         stripped_nxt = nxt_text.lstrip()
         if _looks_like_body_sentence(nxt_text):
@@ -953,6 +959,10 @@ def _symbol_advice(text, pos, line):
     use, often borrowed from another programming language."""
     ch, nxt = text[pos], text[pos + 1:pos + 2]
     at_end = not text[pos + 1:].strip()
+    if ch != "'" and '"' in text[pos:] and text.count('"') % 2:
+        lone = _lone_quote(text, text.rindex('"'), line, len(text))
+        if "opening" in lone.message:
+            return lone.message, lone.hint, "quotes", lone.col, 1, None
     if ch == "!" and nxt == "=":
         return ('EnglishScript doesn\'t use "!=".',
                 'To test that two values differ, write "is not": "If the count is not 3:".', "symbols", pos, 2, None)
@@ -979,10 +989,6 @@ def _symbol_advice(text, pos, line):
             'Write "EnglishScript 1.25." on the first line of the file.',
             "sentence_form", pos, 1, None,
         )
-    if ch in "[{" and text.count('"') % 2:
-        lone = _lone_quote(text, text.rindex('"'), line, len(text))
-        if "opening" in lone.message:
-            return lone.message, lone.hint, "quotes", lone.col, 1, None
     if ch in PAIRS:
         hint = _other_brackets(text, pos)
         if hint:
@@ -1379,6 +1385,8 @@ def _nest(lines, report=_raise):
     root = []
     stack = [(0, root)]  # (indent, the list sentences at that indent go into)
     prev = None
+    steps = Counter(_depth(b) - _depth(a) for a, b in zip(lines, lines[1:]) if _depth(b) > _depth(a))
+    step = max(steps, key=steps.get, default=2)
     for line in lines:
         depth = _depth(line)
         if prev is None:
@@ -1400,9 +1408,17 @@ def _nest(lines, report=_raise):
             stack.append((depth, prev.children))
         else:
             levels = sorted({level for level, _ in stack}, key=lambda level: abs(level - depth))
+            popped = None
             while len(stack) > 1 and stack[-1][0] > depth:
-                stack.pop()
-            if stack[-1][0] != depth:
+                popped = stack.pop()
+            if popped and len(popped[1]) == 1 and popped[0] - stack[-1][0] != step == depth - stack[-1][0]:
+                first = popped[1][0]
+                report(EnglishError(
+                    "This line does not line up with the sentences after it.", first, 0, max(1, first.indent),
+                    "Start it in the same column as the sentences of the block it belongs to.",
+                    teach="indent", fix=_moved(first, depth)))
+                stack.append((depth, popped[1]))
+            elif stack[-1][0] != depth:
                 near = len(levels) < 2 or abs(levels[0] - depth) < abs(levels[1] - depth)
                 report(EnglishError(
                     "This line does not line up with any sentence above it.",
@@ -1416,7 +1432,6 @@ def _nest(lines, report=_raise):
                     stack.append((depth, stack[-1][1]))
         stack[-1][1].append(line)
         prev = line
-    steps = [_depth(b) - _depth(a) for a, b in zip(lines, lines[1:]) if _depth(b) > _depth(a)]
     _check_blocks(root, report, min(steps) if steps else 2)
     return root
 

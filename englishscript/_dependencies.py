@@ -10,11 +10,13 @@ so a new form answers "I can't tell" until it is added here."""
 
 from collections import deque
 from dataclasses import fields as parts_of, is_dataclass
+from fractions import Fraction
 
 from . import _marks
 from .lexer import EnglishError, Line, Token
 
 STATE = ("field", "var", "mark", "things")
+PLAIN = frozenset((str, int, float, bool, Fraction, Line, Token))
 IMAGINED = ("imagined",)
 RANDOM = ("random",)
 ANYWHERE = ("anywhere",)
@@ -81,6 +83,12 @@ def _children(node):
     return [getattr(node, name) for name in names]
 
 
+def _is_followed(performed):
+    """Is every verb this "Perform" can run known? Then each one is recorded as a call of its own."""
+    targets = getattr(performed, "detail", {}).get("targets")
+    return bool(targets) and all(getattr(each, "summary", None) is not None for each in targets)
+
+
 class Records:
     def __init__(self):
         self.covered = {}
@@ -95,10 +103,17 @@ class Records:
         self.taken = []
         self.rules = []
         self.paired = []
+        self.touched = []
+        self.reactions = []
+        self.held = []
 
     def edge(self, target, source, line, read_line=None):
         if target != source:
             self.edges.setdefault(target, {}).setdefault(source, (line, read_line))
+
+    def rests_on(self, target, sources, line):
+        for source in frozenset(sources).difference(self.edges.get(target, ())):
+            self.edge(target, source, line)
 
     def key(self, line):
         if line is None:
@@ -141,6 +156,8 @@ class Records:
                 value = "a value this check can't follow"
         elif name == "SOpaque" and node.reason.strip('"') == "Wait":
             stops, children = True, node.exprs
+        elif name == "SIndirectCall" and _is_followed(node):
+            pass
         elif name == "SNoop":
             line = getattr(node, "line", None)
             tag = getattr(node, "detail", {}).get("sentence")
@@ -158,6 +175,8 @@ class Records:
         if name in CAN_STOP or (name == "SBin" and node.op in ("/", "%", "mod", "remainder")):
             stops = True
         for child in children:
+            if child is None or type(child) in PLAIN:
+                continue
             found = self.survey(c, child)
             value, doing, stops = value or found[0], doing or found[1], stops or found[2]
         found = (value, doing, stops)
@@ -247,10 +266,9 @@ class Records:
         self.roles.setdefault(callee, [role for role, _ in arguments])
         self.sites.setdefault(callee, set()).add(self.key(line))
         for role, sources in arguments:
-            for source in (*sources, *pc):
-                self.edge(("param", callee, role), source, line)
-        for source in pc:
-            self.edge(("runs", callee), source, line)
+            self.rests_on(("param", callee, role), sources, line)
+            self.rests_on(("param", callee, role), pc, line)
+        self.rests_on(("runs", callee), pc, line)
         if caller is not None:
             self.edge(("ends", caller), ("ends", callee), line)
         if caller is not None and not caught:
@@ -351,7 +369,7 @@ class Records:
         if sort == "mark":
             return f"whether the {place[1]} is {place[2]}"
         if sort == "field":
-            return f"{place[1]}'s {'name' if place[2] == '*' else place[2]}"
+            return f"the {place[1]}'s {'name' if place[2] == '*' else place[2]}"
         if sort == "var":
             return f'"{place[2]}"'
         if sort == "things":
@@ -474,18 +492,18 @@ def _phrase(tokens):
 
 
 def _things(s):
-    """The same list that "depends only on" takes: parts joined by commas and "and"."""
+    """Parts joined by commas, "and" and "or"."""
     found = []
     while not s.at_end():
         part = []
-        while not s.at_end() and not s.peek().is_punct(",") and not s.at_word("and"):
+        while not s.at_end() and not s.peek().is_punct(",") and not s.at_word("and", "or"):
             part.append(s.next())
         if not part:
             break
         found.append(_phrase(part))
         if s.eat_punct(","):
-            s.eat_word("and")
-        elif not s.eat_word("and"):
+            s.eat_word("and", "or")
+        elif not s.eat_word("and", "or"):
             break
     return found
 

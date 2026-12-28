@@ -7,13 +7,18 @@ from collections import Counter
 from functools import lru_cache
 from types import CodeType
 
-from .compiler import KEYWORDS, Compiler, distance
-from .lexer import _strip_comment
+from .compiler import KEYWORDS, PREPOSITIONS, Compiler, distance
+from .lexer import NO_COLON, _indent_of, _strip_comment
 
 WORD = re.compile(r"[^\W\d_]\w*")
 MOST_PROBLEMS = 3
 MOST_TRIALS = 6
 LONG_PROGRAM = 400
+MOST_ERRORS = 8
+AFTER = {"divided": "by", "split": "by", "replaced": "by", "joined": "with", "starts": "with", "rounded": "to"}
+BEFORE = {"least": "at", "most": "at"}
+LINKS = PREPOSITIONS | {"of", "in"}
+DECLARES = re.compile(r"\b(?:[Ll]et|called)\s+(?:the\s+)?([^\W\d_][\w ]*?)(?=\s*(?:\(|\.|,|$)|\s(?:be|whose|always|has|uses|and)\b)")
 
 
 @lru_cache(None)
@@ -76,6 +81,8 @@ def slips(problem, rows, counts):
     words.sort(key=lambda word: abs(word[0] - col))
     known = language_words()
     seen, here, before, declared = set(), [], [], []
+    names = [(number, m.start(1) + at, m.start(1) + stop, word) for number, row in enumerate(rows, 1)
+             for m in DECLARES.finditer(row) for at, stop, word in words_of(m[1])]
     for start, end, word in words:
         low = word.lower()
         if low in seen or low in KEYWORDS:
@@ -86,25 +93,93 @@ def slips(problem, rows, counts):
             here.append([Slip(problem.line, start, end, like(word, right),
                               f'I don\'t know the word "{word}". Did you mean "{like(word, right)}"?', category="spelling")
                          for right in near(low, others)[:3]])
-        for other in near(low, [other for other, times in counts.items() if times == 1 and other not in known]):
-            for number, row in enumerate(rows, 1):
-                if number == problem.line:
-                    continue
-                for at, stop, written in words_of(row):
-                    if written.lower() == other:
-                        before.append(Slip(number, at, stop, like(written, low),
-                                           f'This says "{written}", but line {problem.line} says "{word}". '
-                                           f'Did you mean "{like(written, low)}"?', category="spelling"))
-                        if counts[low] > 1:
-                            declared.append(before[-1])
+        for number, at, stop, written in [*rare(rows, counts, known, low), *names]:
+            if number != problem.line and near(low, [written.lower()]) and written.lower() not in known:
+                slip = Slip(number, at, stop, like(written, low),
+                            f'This says "{written}", but line {problem.line} says "{word}". '
+                            f'Did you mean "{like(written, low)}"?', category="spelling")
+                if all((slip.line, slip.start) != (one.line, one.start) for one in before):
+                    before.append(slip)
+                    if counts[low] > 1:
+                        declared.append(slip)
     if problem.fix is not None:
         return [declared]
-    marked = [word for word in sorted(words) if word[0] <= col < word[1]]
+    if not any(here):
+        here = beside(problem, rows, words, counts, known)
+    marked = [word for word in sorted(words) if word[0] <= col < word[1]] + [
+        word for word in sorted(words) if word[0] > col and word[2].lower() in ("a", "an")][:2]
     article = [Slip(problem.line, start, end, like(word, "the"),
                     f'Write "{like(word, "the")}" here, not "{word}": this is something the program already knows.',
                     category="grammar")
                for start, end, word in marked if word.lower() in ("a", "an")]
-    return [*here, before, article, [] if len(rows) > LONG_PROGRAM else swapped(problem, rows, sorted(words), col)]
+    ending = line_end(problem, rows)
+    return [ending, equals(problem, rows), links(problem, sorted(words)), *here, before, article, [] if len(rows) > LONG_PROGRAM else swapped(problem, rows, sorted(words), col)]
+
+
+def beside(problem, rows, words, counts, known):
+    """Words that are used elsewhere, but not after the word before them here ("battle move"), and the
+    misspelt words of the next sentence of the same block, which may be the part that seems to be missing."""
+    row, found = rows[problem.line - 1], []
+    ordered = sorted(words)
+    for (_, stop, before), (start, end, word) in zip(ordered, ordered[1:]):
+        low, pair = word.lower(), f"{before} {word}".lower()
+        if before.lower() in KEYWORDS or low in KEYWORDS or row[stop:start] != " ":
+            continue
+        if sum(pair in one.lower() for one in rows) == 1:
+            others = [other for other in counts if any(f"{before} {other}".lower() in one.lower() for one in rows)]
+            found.append([Slip(problem.line, start, end, like(word, right),
+                               f'I don\'t know "{before} {word}". Did you mean "{before} {like(word, right)}"?',
+                               category="spelling") for right in near(low, [one for one in others if one != low])[:2]])
+    after = next((k for k in range(problem.line, len(rows))
+                  if rows[k].strip() and _indent_of(rows[k]) <= _indent_of(row)), None)
+    if after is not None and _indent_of(rows[after]) == _indent_of(row):
+        for start, end, word in words_of(rows[after]):
+            low = word.lower()
+            if counts[low] == 1 and low not in known:
+                found.append([Slip(after + 1, start, end, like(word, right),
+                                   f'I don\'t know the word "{word}". Did you mean "{like(word, right)}"?',
+                                   category="spelling") for right in near(low, {*known, *counts} - {low})[:3]])
+    return found
+
+
+def rare(rows, counts, known, low):
+    """(line, start, end, word) of the words like this one that the program says once."""
+    if not near(low, [other for other, times in counts.items() if times == 1 and other not in known]):
+        return []
+    return [(number, *word) for number, row in enumerate(rows, 1) for word in words_of(row) if counts[word[2].lower()] == 1]
+
+
+def line_end(problem, rows):
+    """A line with others indented under it that does not end with a colon."""
+    code = _strip_comment(rows[problem.line - 1]).rstrip()
+    under = next((row for row in rows[problem.line:] if _strip_comment(row).strip()), "")
+    if code.endswith((":", ",")) or _indent_of(under) <= _indent_of(code):
+        return []
+    end = len(code) - code.endswith(".")
+    message = "This sentence opens a block, so it ends with a colon, not a period." if code.endswith(".") else NO_COLON
+    return [Slip(problem.line, end, len(code), ":", message, category="punctuation")]
+
+
+def equals(problem, rows):
+    """"=" or "==" where the sentence says "is" or "be"."""
+    return [Slip(problem.line, m.start(1), m.end(1), word, f'Write "{word}" here, not "{m[1]}".', category="grammar")
+            for m in re.finditer(r"(?<= )(==?)(?= )", re.sub(r'"[^"]*"', lambda text: "_" * len(text[0]), rows[problem.line - 1]))
+            for word in ("is", "be")][:4]
+
+
+def links(problem, words):
+    """A small word that does not go with the word beside it: "divided to", "in least"."""
+    found = []
+    for (first, stop, before), (start, end, after) in zip(words, words[1:]):
+        right = AFTER.get(before.lower())
+        if right and after.lower() in LINKS and after.lower() != right:
+            found.append(Slip(problem.line, start, end, right, f'After "{before}" comes "{right}", not "{after}".',
+                              category="grammar"))
+        right = BEFORE.get(after.lower())
+        if right and before.lower() in LINKS and before.lower() != right:
+            found.append(Slip(problem.line, first, stop, right, f'Before "{after}" comes "{right}", not "{before}".',
+                              category="grammar"))
+    return found
 
 
 def swapped(problem, rows, words, col):
@@ -125,15 +200,17 @@ def explain(source, problems, errors_of):
     the errors of another version of the program."""
     rows = source.splitlines()
     errors = [problem for problem in problems if problem.kind == "error"]
+    if len(errors) > MOST_ERRORS:
+        return
     counts = Counter(word.lower() for row in rows for _, _, word in words_of(row))
-    trials = MOST_TRIALS if len(rows) <= LONG_PROGRAM else MOST_TRIALS // 2
+    trials = MOST_TRIALS if len(rows) <= LONG_PROGRAM and len(errors) <= MOST_PROBLEMS else MOST_TRIALS // 2
     for problem in errors[:MOST_PROBLEMS]:
         if problem.file is not None or not 0 < problem.line <= len(rows) or problem.category in ("layout", "punctuation"):
             continue
         for group in slips(problem, rows, counts):
             group = group[:trials]
             trials -= len(group)
-            good = [slip for slip in group if mends(slip, problem, rows, len(errors), errors_of)]
+            good = [slip for slip in group if mends(slip, problem, rows, errors, errors_of)]
             if len(good) == 1:
                 tell(problem, good[0], rows)
             if good:
@@ -145,11 +222,12 @@ def mended(slip, rows):
     return row[:slip.start] + slip.new + row[slip.end:]
 
 
-def mends(slip, problem, rows, count, errors_of):
+def mends(slip, problem, rows, errors, errors_of):
     changed = list(rows)
     changed[slip.line - 1] = mended(slip, rows)
     left = errors_of("\n".join(changed) + "\n")
-    return len(left) < count and not any(p.file is None and p.line in (problem.line, slip.line) for p in left)
+    before = {(p.file, p.line) for p in errors} - {(None, problem.line), (None, slip.line)}
+    return len(left) < len(errors) and all((p.file, p.line) in before for p in left)
 
 
 def tell(problem, slip, rows):

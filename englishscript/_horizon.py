@@ -487,7 +487,7 @@ def _reject_external_effects(eff, line):
             )
     if getattr(eff, "direct_asks_user", None) is not None:
         raise EnglishError('Inside "Look ahead:", a program cannot ask the user.', line, teach="counterfactual")
-    if getattr(eff, "direct_reads_external", None) is not None:
+    if eff.direct_reads_beyond_calendar is not None:
         raise EnglishError('Inside "Look ahead:", a program cannot read external sources.', line, teach="counterfactual")
 
 

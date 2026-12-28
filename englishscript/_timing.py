@@ -36,15 +36,21 @@ def cannot_fail(c, sym):
                 return False
             waiting.append(each.target)
         elif isinstance(each, p.SBin):
-            known = each.op in ("+", "-", "*") or (
+            known = each.op in ("+", "-", "*") or "safe" in p.detail_of(each) or (
                 each.op == "/" and isinstance(each.right, p.SConst) and bool(each.right.value))
             if not known or each.type_ not in EXACT:
                 return False
             waiting += (each.left, each.right)
         elif isinstance(each, (p.SNeg, p.SAbs, p.SNot)):
             waiting.append(each.inner)
-        elif isinstance(each, (p.SCmp, p.SMinMax)):
+        elif isinstance(each, (p.SCmp, p.SMinMax, p.SOrElse, p.STextTest)):
             waiting += (each.left, each.right)
+        elif isinstance(each, (p.SStrLen, p.SStrTrim)):
+            waiting.append(each.expr)
+        elif isinstance(each, p.SUnknown) and p.detail_of(each).get("exact", ("",))[0] == "the verb":
+            continue
+        elif isinstance(each, p.SWhether):
+            waiting.append(each.cond)
         elif isinstance(each, p.SBetween):
             waiting += (each.val, each.lo, each.hi)
         elif isinstance(each, p.SBool):
@@ -163,7 +169,7 @@ class Record:
         self.line, self.start, self.mark, self.body = line, start, mark, body
         self.failing = self.left = _marks.CLEAN
         self.reads, self.calls = [], []
-        self.waits = self.parallel = self.strands = False
+        self.waits = self.parallel = self.strands = self.lets_others_work = False
         self.branches = line.tokens and line.tokens[0].is_word("if")
         self.ends = []
 
@@ -179,6 +185,7 @@ class Timing:
         self.can_break, self.leads_to, self.maybe = set(), {}, []
         self.turns = turns.Turns(c)
         self.starters, self.pausing, self.done_by = {}, set(), {}
+        self.replaced = []
 
     @property
     def moments(self):
@@ -219,6 +226,8 @@ class Timing:
         self.records.pop()
         if not done:
             return
+        if record.lets_others_work:
+            private_flow.forget_checks(self.c)
         if record.line.tokens and record.line.tokens[0].is_word("adapt") and self.body is not None:
             self.can_break.add(self.body)
         if not never_fails(record.line) and not self.answers_plainly(record.line):
@@ -314,12 +323,14 @@ class Timing:
         frames = self.c.flow.frames
         for attempt in self.trying:
             for frame in frames[attempt.depth:]:
-                attempt.failing |= self.if_it_can(callee, self.from_outside(frame.marks), line)
+                if frame.marks.may_be_imagined:
+                    attempt.failing |= self.if_it_can(callee, self.from_outside(frame.marks), line)
         if caught:
             return
         failing = _marks.CLEAN
         for frame in frames:
-            failing |= self.from_outside(frame.marks)
+            if frame.marks.may_be_imagined:
+                failing |= self.from_outside(frame.marks)
         failing = self.if_it_can(callee, failing, line)
         self.leaving(failing, record)
         owner = self.body
@@ -397,11 +408,19 @@ class Timing:
         if record is not None:
             record.failing |= failing
 
+    def let_others_work(self):
+        """Other work can run while this sentence is done. What it reads itself is read before that."""
+        if self.records and not self.c.line.children:
+            self.records[-1].lets_others_work = True
+        else:
+            private_flow.forget_checks(self.c)
+
     def waiting(self):
         if self.records:
             self.records[-1].waits = True
         if self.c.line.tokens and self.c.line.tokens[0].is_word("meanwhile"):
             return
+        self.let_others_work()
         for attempt in self.trying:
             attempt.pauses = True
         if self.c.strand_scope is None:
@@ -416,7 +435,19 @@ class Timing:
         if self.now is not None:
             self.called_after.append((proc, self.now, self.c.line))
 
+    def imagined_around(self, value):
+        """Whether an imagined value is read here, or decides that this is reached."""
+        return value.marks.may_be_imagined or any(frame.marks.may_be_imagined for frame in self.c.flow.frames)
+
+    def replaces(self, binding, marks):
+        """A variable gets a new value. Outside the block that made it, the old one may still stand once this block
+        is over, because the block may not have run."""
+        if binding.slot not in self.c.scope.names and self.replaced:
+            self.replaced[-1].setdefault(id(binding), (binding, binding.marks))
+        binding.marks = marks
+
     def enter_block(self):
+        self.replaced.append({})
         self.turns.blocks.append([])
         record = self.records[-1] if self.records else None
         if record is None or not record.branches:
@@ -425,6 +456,8 @@ class Timing:
         return record
 
     def leave_block(self, record):
+        for binding, marks in self.replaced.pop().values():
+            binding.marks = binding.marks | marks
         self.turns.blocks.pop()
         if record is not None:
             record.ends.append(self.now)

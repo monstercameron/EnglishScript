@@ -4,7 +4,7 @@ import re
 _EXPECT = re.compile(r"^Expect ((?:\"[^\"]*\"|[^\"])+?) to (.+)\.$", re.IGNORECASE)
 
 
-def lower(source: str) -> str:
+def lower(source: str, declarations: str | None = None) -> str:
     lines = source.splitlines()
     output = []
     procedure = None
@@ -38,7 +38,7 @@ def lower(source: str) -> str:
             target = target.removesuffix(" not")
         if assertion.startswith("be unchanged except for "):
             from ._effect_bounds import _declarations
-            fields, instances = _declarations(source)
+            fields, instances = _declarations(source if declarations is None else declarations)
             owner = target.removeprefix("the ").casefold()
             kind = instances.get(owner, (None, owner))[1]
             if not fields.get(kind):

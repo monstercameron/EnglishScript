@@ -493,8 +493,6 @@ def _replace(mapped: SourceMap, start: int, end: int, replacement: str, origins:
         generated.extend([anchor] * len(chunk))
     result = SourceMap(mapped.text[:start] + replacement + mapped.text[end:], mapped.original,
                        mapped.positions[:start] + tuple(generated) + mapped.positions[end:])
-    if getattr(mapped, "case_maps", None):
-        result.case_maps = mapped.case_maps
     return result
 
 

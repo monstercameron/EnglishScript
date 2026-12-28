@@ -1,8 +1,8 @@
-"""Lower ordered ``For each group`` loops into ordinary EnglishScript.
+"""Ordered ``For each group`` loops.
 
-This is a deliberately small source-to-source pass.  A group loop takes a
-snapshot of its source collection, visits distinct text keys in first-seen
-order, and exposes the matching source items for that key while its body runs.
+A group loop takes a snapshot of its source collection, visits distinct text keys in first-seen order, and
+exposes the matching source items for that key while its body runs. It stands for two ordinary loops, which the
+prover recognises by the witness kept here.
 """
 
 from __future__ import annotations
@@ -14,11 +14,10 @@ from .compiler import is_hashable_type, pluralize
 from .lexer import EnglishError
 
 
-_HEADER = re.compile(
-    r"^(?P<indent>[ \t]*)For each (?P<name>[a-z][a-z ]*?) of (?P<source>.+?) grouped by (?P<field>.+):[ \t]*$",
-    re.IGNORECASE,
+HEADER = re.compile(
+    r"^For each (?P<name>[a-z][a-z ]*?) of (?P<source>.+?) grouped by (?P<field>.+):$", re.IGNORECASE,
 )
-_AGGREGATE = re.compile(r"\bthe (?P<operation>total|average|largest|smallest) (?P<property>[a-z][a-z ]*?) of (?:the )?", re.I)
+_NAMES = ("values", "keys", "groups", "record", "key", "items", "found")
 
 
 @dataclass(frozen=True)
@@ -37,7 +36,6 @@ class GroupLoopSpec:
     source_prelude: tuple[str, ...]
     source_loop_body: tuple[str, ...]
     group_loop_setup: tuple[str, ...]
-    body_source: tuple[str, ...]
     generated_body: tuple[str, ...]
     unit: object = None
 
@@ -158,179 +156,95 @@ def _map_english(text, transform):
     return "".join(output)
 
 
-def lower(source: str, declarations: str = "", group_witnesses=None, namespace: str = "") -> str:
-    """Expand ``For each group of ... grouped by ...:`` into list operations.
+class Loop:
+    """One group loop: the sentences it stands for, and how the sentences under it read."""
 
-    Group keys are text and keep the order in which they first occur in the
-    source collection.  The source is evaluated once; for each key, ``group's
-    items`` is a filtered list in source order.  This pass only rewrites the
-    loop form and leaves all surrounding source intact.
-    """
-    lines = source.splitlines()
-    source_lines = list(lines)
-    line_origins = list(range(1, len(lines) + 1))
-    kinds, fields, variables = _types(declarations or source)
-    index = 0
-    serial = 0
-    pending_witnesses = []
-    used_words = {word.casefold() for word in re.findall(r"[a-z][a-z0-9_]*", source)}
-
-    while index < len(lines):
-        match = _HEADER.match(lines[index])
-        if not match:
-            index += 1
-            continue
-
-        base = match.group("indent")
-        source_line = line_origins[index]
-        source_text = source_lines[source_line - 1] if 0 < source_line <= len(source_lines) else lines[index]
-        group_name = _name(match.group("name"))
-        source_expr = match.group("source").strip()
-        field = re.sub(r"^(?:the|a|an)\s+", "", match.group("field").strip(), flags=re.IGNORECASE)
-        item_kind = _source_kind(source_expr, kinds, variables)
-        key_type = fields.get((item_kind, _name(field))) if item_kind else None
-        if item_kind and _declares_private(declarations or source, item_kind, _name(field)):
-            error = EnglishError(
-                f'Grouping by the private property "{field}" would reveal it: which group each {item_kind} is in '
-                f'shows its {field}.', hint="Group by a property that is not private.", teach="privacy",
+    def __init__(self, line, header, declarations, serial):
+        kinds, fields, variables = _types(declarations)
+        self.group = _name(header["name"])
+        self.source = header["source"].strip()
+        self.field = re.sub(r"^(?:the|a|an)\s+", "", header["field"].strip(), flags=re.IGNORECASE)
+        self.kind = _source_kind(self.source, kinds, variables)
+        key_type = fields.get((self.kind, _name(self.field))) if self.kind else None
+        if self.kind and _declares_private(declarations, self.kind, _name(self.field)):
+            raise EnglishError(
+                f'Grouping by the private property "{self.field}" would reveal it: which group each {self.kind} is '
+                f'in shows its {self.field}.', line, hint="Group by a property that is not private.", teach="privacy",
             )
-            error.sentence = source_text.strip()
-            raise error
         if key_type and (key_type.endswith(", if any") or not is_hashable_type(key_type)):
             raise EnglishError(
-                f'The grouping property "{field}" has type "{key_type}", which cannot be used as a group key.'
+                f'The grouping property "{self.field}" has type "{key_type}", which cannot be used as a group key.',
+                line)
+        self.key_type = key_type or "text"
+        self.line = line
+        self.names = tuple(f"esgroup{serial}{part}" for part in _NAMES)
+
+    def stand_ins(self):
+        """What the author would call each generated name."""
+        items = f"{self.group}'s items"
+        said = (self.source, "the groups", "the groups", "each item", f"{self.group}'s key", items, items)
+        return dict(zip(self.names, said))
+
+    def sentences(self, unit):
+        values, keys, groups, record, key, items, found = self.names
+        if self.kind is None:
+            raise EnglishError(
+                f'I can\'t tell what kind of thing "{self.source}" holds, so I can\'t group it by {self.field}.',
+                self.line, hint='Group a list whose kind is written, such as "all patients".', teach="types",
             )
-        body_end = index + 1
-        while body_end < len(lines):
-            line = lines[body_end]
-            if line.strip() and len(line) - len(line.lstrip(" \t")) <= len(base):
-                break
-            body_end += 1
-        body = lines[index + 1 : body_end]
-        if not any(line.strip() for line in body):
-            index += 1
-            continue
+        item_type = pluralize(self.kind)
+        gather = [
+            f"Let {items} be an empty list of {item_type}.",
+            f"Let {found} be the entry for {key} in {groups}.",
+            f"If {found} is not nothing:",
+            f"{unit}Set {items} to {found}.",
+        ]
+        return [
+            f"Let {values} be {self.source}.",
+            f"Let {keys} be an empty map from {self.key_type} to number.",
+            f"Let {groups} be an empty map from {self.key_type} to list of {item_type}.",
+            f"For each {record} in {values}:",
+            f"{unit}Let {key} be the {record}'s {self.field}.",
+            f"{unit}If the entry for {key} in {keys} is nothing:",
+            f"{unit}{unit}Set the entry for {key} in {keys} to 0.",
+            *(unit + text for text in gather),
+            f"{unit}Add {record} to {items}.",
+            f"{unit}Set the entry for {key} in {groups} to {items}.",
+            f"For each {key} in the keys of {keys}:",
+            *(unit + text for text in gather),
+        ]
 
-        serial += 1
-        stem = f"esgroup{namespace}{serial}"
-        while any(f"{stem}{suffix}".casefold() in used_words for suffix in (
-            "values", "keys", "groups", "record", "key", "items", "found"
-        )):
-            serial += 1
-            stem = f"esgroup{namespace}{serial}"
-        generated_names = tuple(stem + suffix for suffix in (
-            "values", "keys", "groups", "record", "key", "items", "found"
-        ))
-        used_words.update(name.casefold() for name in generated_names)
-        values = stem + "values"
-        keys = stem + "keys"
-        groups = stem + "groups"
-        record = stem + "record"
-        key = stem + "key"
-        items = stem + "items"
-        found = stem + "found"
-        item_type = pluralize(item_kind) if item_kind else "text"
-        unit = "  "
-        first_body = next(line for line in body if line.strip())
-        child_indent = first_body[: len(first_body) - len(first_body.lstrip(" \t"))]
-        if child_indent.startswith(base) and len(child_indent) > len(base):
-            unit = child_indent[len(base) :]
-
-        group_ref = re.compile(
-            rf"(?<![\w])(?:the[ \t]+)?{re.escape(group_name)}(?:'|’)s[ \t]+(?P<part>key|items)\b",
-            re.IGNORECASE,
-        )
+    def read(self, text):
+        """`text` with what it says of the group written as the names that hold it."""
+        group = re.escape(self.group)
+        key, items = self.names[4], self.names[5]
         aggregate = re.compile(
             rf"\bthe (?P<operation>total|average|largest|smallest) (?P<property>[a-z][a-z ]*?) of "
-            rf"(?:the )?{re.escape(group_name)}(?:'|’)s items\b",
-            re.IGNORECASE,
+            rf"(?:the )?{group}(?:'|’)s items\b", re.IGNORECASE)
+        reference = re.compile(rf"(?<![\w])(?:the[ \t]+)?{group}(?:'|’)s[ \t]+(?P<part>key|items)\b",
+                               re.IGNORECASE)
+
+        def transform(code):
+            def value(found):
+                projection = f'the {found["property"].strip()} of each {self.kind} in {items}'
+                return f'the {found["operation"].lower()} of ({projection})'
+
+            code = aggregate.sub(value, code)
+            return reference.sub(lambda found: key if found["part"].lower() == "key" else items, code)
+
+        return _map_english(text, transform)
+
+    def witness(self, sentences, body, walk):
+        """What the prover needs to know the two loops by: the sentences they should be, and the lines under them."""
+        written = [" " * self.line.indent + sentence for sentence in sentences]
+        author = self.line.original_at(None)
+        first = next(i for i, sentence in enumerate(sentences) if sentence.startswith("For each "))
+        second = next(i for i, sentence in enumerate(sentences) if i > first and sentence.startswith("For each "))
+        return GroupLoopSpec(
+            source_line=author.line if author else self.line.number, source_text=self.line.text, source_kind=self.kind, key_type=self.key_type,
+            field=self.field, source_expression=self.source, source_loop_line=self.line.number,
+            group_loop_line=self.line.number, source_loop_header=written[first], group_loop_header=written[second],
+            generated_names=self.names, source_prelude=tuple(written[:first]),
+            source_loop_body=tuple(written[first + 1:second]), group_loop_setup=tuple(written[second + 1:]),
+            generated_body=tuple(each.text for each in walk(body)), unit=self.line.unit,
         )
-
-        def replace_group_refs(text: str) -> str:
-            def transform(code):
-                def aggregate_value(found):
-                    if not item_kind:
-                        raise EnglishError(
-                            f'Cannot aggregate "{found["property"]}" for groups of "{source_expr}" because the source item type is unknown.'
-                        )
-                    projection = f'the {found["property"].strip()} of each {item_kind} in {items}'
-                    return f'the {found["operation"].lower()} of ({projection})'
-
-                code = aggregate.sub(aggregate_value, code)
-                return group_ref.sub(
-                    lambda found: key if found.group("part").lower() == "key" else items,
-                    code,
-                )
-            return _map_english(text, transform)
-
-        lowered_body = [replace_group_refs(line) for line in body]
-        if item_kind is None:
-            error = EnglishError(
-                f'I can\'t tell what kind of thing "{source_expr}" holds, so I can\'t group it by {field}.',
-                hint='Group a list whose kind is written, such as "all patients".', teach="types",
-            )
-            error.sentence = source_text.strip()
-            raise error
-        source_loop_header = f"{base}For each {record} in {values}:"
-        group_loop_header = f"{base}For each {key} in the keys of {keys}:"
-        source_prelude = [
-            f"{base}Let {values} be {source_expr}.",
-            f"{base}Let {keys} be an empty map from {key_type or 'text'} to number.",
-            f"{base}Let {groups} be an empty map from {key_type or 'text'} to list of {item_type}.",
-        ]
-        source_loop_body = [
-            f"{base}{unit}Let {key} be the {record}'s {field}.",
-            f"{base}{unit}If the entry for {key} in {keys} is nothing:",
-            f"{base}{unit}{unit}Set the entry for {key} in {keys} to 0.",
-            f"{base}{unit}Let {items} be an empty list of {item_type}.",
-            f"{base}{unit}Let {found} be the entry for {key} in {groups}.",
-            f"{base}{unit}If {found} is not nothing:",
-            f"{base}{unit}{unit}Set {items} to {found}.",
-            f"{base}{unit}Add {record} to {items}.",
-            f"{base}{unit}Set the entry for {key} in {groups} to {items}.",
-        ]
-        group_loop_setup = [
-            f"{base}{unit}Let {items} be an empty list of {item_type}.",
-            f"{base}{unit}Let {found} be the entry for {key} in {groups}.",
-            f"{base}{unit}If {found} is not nothing:",
-            f"{base}{unit}{unit}Set {items} to {found}.",
-        ]
-        replacement = [
-            *source_prelude,
-            source_loop_header,
-            *source_loop_body,
-            group_loop_header,
-            *group_loop_setup,
-            *lowered_body,
-        ]
-        body_offset = len(replacement) - len(lowered_body)
-        replacement_origins = [source_line] * body_offset + line_origins[index + 1:body_end]
-        if len(replacement_origins) < len(replacement):
-            replacement_origins.extend([source_line] * (len(replacement) - len(replacement_origins)))
-        pending_witnesses.append({
-            "source_line": source_line,
-            "source_text": source_text,
-            "source_kind": item_kind or "",
-            "key_type": key_type or "text",
-            "field": field,
-            "source_expression": source_expr,
-            "source_loop_header": source_loop_header,
-            "group_loop_header": group_loop_header,
-            "generated_names": generated_names,
-            "source_prelude": tuple(source_prelude),
-            "source_loop_body": tuple(source_loop_body),
-            "group_loop_setup": tuple(group_loop_setup),
-            "body_source": tuple(body),
-            "generated_body": tuple(lowered_body),
-        })
-        lines[index:body_end] = replacement
-        line_origins[index:body_end] = replacement_origins
-        index += 7
-
-    result = "\n".join(lines)
-    if group_witnesses is not None:
-        for pending in pending_witnesses:
-            pending["source_loop_line"] = lines.index(pending["source_loop_header"]) + 1
-            pending["group_loop_line"] = lines.index(pending["group_loop_header"]) + 1
-            group_witnesses.append(GroupLoopSpec(**pending))
-    return result + ("\n" if source.endswith(("\n", "\r")) else "")

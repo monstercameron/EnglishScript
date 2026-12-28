@@ -4268,8 +4268,10 @@ class Verifier:
             if not (isinstance(cval, tuple) and cval[0] == "coll" and cval[1] in st1.colls):
                 raise _CantTell("updating a collection I can't follow yet")
             info = st1.colls[cval[1]]
-            arg1_pairs = [(st1, None)]
-            if expr.arg1 is not None:
+            if expr.arg1 is None:
+                self._check_expr_failures(None, st1, expr.line)
+                arg1_pairs = [(st1, ("unknown", "the item or key can't be followed"))]
+            else:
                 try:
                     arg1_pairs = self._eval_expr_branches(expr.arg1, st1, answer_val)
                 except _CantTell as cant:
@@ -4278,7 +4280,10 @@ class Verifier:
                     arg1_pairs = [(st1.copy(), ("unknown", cant.reason))]
             for st2, a1 in arg1_pairs:
                 arg2_pairs = [(st2, None)]
-                if expr.arg2 is not None:
+                if expr.arg2 is None and expr.op in ("map_set", "list_set_at"):
+                    self._check_expr_failures(None, st2, expr.line)
+                    arg2_pairs = [(st2, ("unknown", "the new value can't be followed"))]
+                elif expr.arg2 is not None:
                     try:
                         arg2_pairs = self._eval_expr_branches(expr.arg2, st2, answer_val)
                     except _CantTell as cant:
@@ -11187,37 +11192,38 @@ class Verifier:
             states = filtered
         return self._dedup_states(states)
 
-    def _verify_reactions_and_keeps(self):
-        for shared_kind, sym_body, line in getattr(self.compiler, "reactions_sym", ()):
-            if not self._contains_obligation(sym_body) and not self.check_rules:
-                continue
-            self.active_proc = None
-            self.in_top_level = False
-            st = PathState()
-            self._preload_world(st)
-            if shared_kind is not None:
-                K = self.compiler.kinds.get(shared_kind)
-                tid = f"role:{K.word if K else shared_kind}"
-                st.thing_kinds[tid] = shared_kind
-                st.thing_labels[tid] = nice_label(K.word if K else shared_kind)
-                st.env[shared_kind] = ("thing", tid)
-                st.role_names = [shared_kind]
-                for display, part_kind, slot in getattr(K, "component_parts", {}).values():
-                    ptid = f"part:{slot}"
-                    st.thing_kinds[ptid] = part_kind
-                    st.thing_labels[ptid] = display
-                    st.env[slot] = ("thing", ptid)
-            try:
-                self._exec_steps(sym_body, [st])
-            except _CantTell as cant:
-                if self.check_rules:
-                    self._mark_rules_unknown_after(sym_body)
-                if self._contains_obligation(sym_body):
-                    self.results.append(ProofResult(
-                        "unknown", cant.line or line,
-                        f"I can't tell whether every promise in this reaction holds: {cant.reason}.",
-                        teach="promise_unknown",
-                    ))
+    def _verify_reaction(self, shared_kind, sym_body, line):
+        if not self._contains_obligation(sym_body) and not self.check_rules:
+            return
+        self.active_proc = None
+        self.in_top_level = False
+        st = PathState()
+        self._preload_world(st)
+        if shared_kind is not None:
+            K = self.compiler.kinds.get(shared_kind)
+            tid = f"role:{K.word if K else shared_kind}"
+            st.thing_kinds[tid] = shared_kind
+            st.thing_labels[tid] = nice_label(K.word if K else shared_kind)
+            st.env[shared_kind] = ("thing", tid)
+            st.role_names = [shared_kind]
+            for display, part_kind, slot in getattr(K, "component_parts", {}).values():
+                ptid = f"part:{slot}"
+                st.thing_kinds[ptid] = part_kind
+                st.thing_labels[ptid] = display
+                st.env[slot] = ("thing", ptid)
+        try:
+            self._exec_steps(sym_body, [st])
+        except _CantTell as cant:
+            if self.check_rules:
+                self._mark_rules_unknown_after(sym_body)
+            if self._contains_obligation(sym_body):
+                self.results.append(ProofResult(
+                    "unknown", cant.line or line,
+                    f"I can't tell whether every promise in this reaction holds: {cant.reason}.",
+                    teach="promise_unknown",
+                ))
+
+    def _verify_keeps(self):
         for sym_body, line in getattr(self.compiler, "settled_sym", ()):
             if not self._contains_obligation(sym_body) and not self.check_rules:
                 continue
@@ -12012,9 +12018,12 @@ class Verifier:
         for _, w in self.compiler.workouts.every():
             if w.unit is not None and not w.line.library:
                 self._prove_part("value", w.name, w.line, w, lambda w=w: self.verify_workout(w))
+        for reaction in getattr(self.compiler, "reactions_sym", ()):
+            line = reaction[2]
+            self._prove_part("reaction", line.text.strip().rstrip(":") if line is not None else None, line, reaction,
+                             lambda reaction=reaction: self._verify_reaction(*reaction))
         self._prove_part("reactions", None, None,
-                         [getattr(self.compiler, name, ()) for name in ("reactions_sym", "settled_sym", "keepers_sym")],
-                         self._verify_reactions_and_keeps)
+                         [getattr(self.compiler, name, ()) for name in ("settled_sym", "keepers_sym")], self._verify_keeps)
         for pname, cname, member, impl, role_map, impl_line in getattr(self.compiler, "contract_verifications", ()):
             if getattr(impl, "sym_body", None):
                 self.verify_procedure(impl) if hasattr(impl, "verb") else self.verify_workout(impl)

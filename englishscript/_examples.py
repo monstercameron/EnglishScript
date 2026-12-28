@@ -8,7 +8,7 @@ import itertools
 import json
 from pathlib import Path
 
-from . import _undecided
+from . import _shown, _undecided
 from .lexer import EnglishError, Line
 from .runtime import (
     Example, RecordValue, _MISSING_JSON, _from_json_typed, _lookup_json_field, _norm_field_key, fmt, read_file, said,
@@ -77,6 +77,12 @@ class Run:
         if not self.labels:
             return self.block.title
         return f"{self.block.title} — " + ", ".join(f"{name} {value}" for name, value in self.labels)
+
+
+def scenarios(compiler):
+    """{(file, title): steps} of each example without cases."""
+    return {(block.unit.path or block.unit.name, block.title): block.steps
+            for block in compiler.examples if not block.parts}
 
 
 def heading(line):
@@ -357,7 +363,7 @@ def ahead(c, s):
 
 def _only_in_example(c, s, what):
     if c.example_block is None:
-        s.fail(f'{what} belongs in an "Example" block: it is only for tests.', s.toks[0], teach="example")
+        s.fail(f'{what} belongs in an "Example" block: it is only for tests.', s.toks[0], teach="example_block")
 
 
 def statement(c, s):
@@ -467,11 +473,11 @@ def _script(c, s):
     _only_in_example(c, s, f'"{text}"')
     from .compiler import Scope, Sentence
     if c.scope.parent is not c.globals:
-        s.fail(f'"{text}" is written straight under the example, not inside another block.', teach="example")
+        s.fail(f'"{text}" is written straight under the example, not inside another block.', teach="example_block")
     if channel in c.example_block.scripts:
-        s.fail(f'This example already says "{text}".', teach="example")
+        s.fail(f'This example already says "{text}".', teach="example_block")
     if not line.children:
-        s.fail("List at least one reply underneath, each on its own line.", teach="example")
+        s.fail("List at least one reply underneath, each on its own line.", teach="example_block")
     c.example_block.scripts[channel] = line
     said = []
     replies = [(*_reply(c, Sentence(child), channel, said), child) for child in line.children]
@@ -507,7 +513,7 @@ def _reply(c, s, channel, said):
         kind = FAULTS[words]
         if channel == "person" and kind != "nothing":
             s.fail('A person\'s reply is a text, or "Nothing." when there is nothing more to read.', s.toks[0],
-                   teach="example")
+                   teach="example_block")
         return ("reply", None) if kind == "nothing" else (kind, None)
     if channel == "judge" and s.peek().kind != "WORD" and s.toks[-2].kind == "WORD":
         return "reply", _chances(c, s, said)
@@ -622,9 +628,16 @@ def carry_out(program, block, chosen, seed, watching=None):
     held = {}
 
     def watch(env):
-        held["world"], held["ask"] = env.world, env.world.ask
+        held["world"], ask = env.world, env.world.ask
+
+        def heard(question):
+            held.setdefault("asked", question)
+            return ask(question)
+        held["ask"] = heard
         if watching is not None:
             watching(env.world)
+        if env.world.ask is ask:
+            env.world.ask = heard
 
     def begin(env):
         run.started = True
@@ -641,15 +654,18 @@ def carry_out(program, block, chosen, seed, watching=None):
     try:
         ready.test(seed)
     except EnglishError as error:
-        run.problem = error
+        run.problem = _shown.quiet(c, error)
     world = held.get("world")
     if world is None:
         return run
     run.outcomes = list(world.testing or ())
     run.observations = world.observations
     if not run.started and run.problem is None:
-        run.outcomes.append(Example(block.file, block.line.number, block.line.text.strip(), False,
-                                    "The program ended before this example began."))
+        why = "The program ended before this example began."
+        if "asked" in held:
+            why = (f'The program\'s own sentences ask a person "{held["asked"]}" before this example begins, and the '
+                   "replies an example lists go only to what is under it, so the program ended first.")
+        run.outcomes.append(Example(block.file, block.line.number, block.line.text.strip(), False, why))
     elif run.problem is None and "finished" not in held:
         checked = {one.line for one in run.outcomes}
         for line in _checks(block.line):
@@ -700,7 +716,7 @@ def run_all(program, seed=None, only=()):
         try:
             report.base = list(program.test(seed=seed))
         except EnglishError as error:
-            report.base_problem = error
+            report.base_problem = _shown.quiet(program.compiler, error)
             return report
     for block in program.compiler.examples:
         try:

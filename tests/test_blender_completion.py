@@ -223,6 +223,24 @@ class SavedState(unittest.TestCase):
         self.assertEqual(saved.forked, len(sentences))
 
 
+class UnfinishedForms(unittest.TestCase):
+    def test_a_form_it_cannot_finish_is_not_called_invalid(self):
+        for name, line, written in (("hanoi.english", 37, "  The answer "), ("four_systems.english", 9, "  By ")):
+            path = EXAMPLES / name
+            rows = path.read_text(encoding="utf-8").split("\n")
+            self.assertTrue(rows[line - 1].startswith(written), rows[line - 1])
+            found = complete("\n".join(rows), line, len(written) + 1, folder=EXAMPLES, name=str(path), **BUDGET)
+            self.assertNotEqual(found["status"], "invalid", (name, found["explanation"]))
+
+    def test_the_block_around_the_cursor_is_never_blanked(self):
+        source = ('To work out the double (number) of a value (number):\n'
+                  '  The answer is the value * 2.\n'
+                  'Say 1.')
+        at = _Position(source, 2, None)
+        self.assertIsNone(at.settle(None, None, None))
+        self.assertEqual(at.skipped, [])
+
+
 class DroppedText(unittest.TestCase):
     def test_lines_under_the_cursor_go_when_the_rest_of_the_file_is_dropped(self):
         def trial(oracle, lines, probe=False):

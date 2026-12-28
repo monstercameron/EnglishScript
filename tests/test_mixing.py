@@ -5,7 +5,7 @@ A new refusal, a listed one that has gone, a wrong value, a crash and a hang all
 
 REFUSALS has the message, the outer features and the inner ones. OPEN has faults that are known and not fixed yet, by
 their number in the list of findings: take a line out when it is fixed. DEEPER has refusals that only three features
-together can meet; the last, about the square root, is part of finding 154. LATER has what is given later: a kept value at the end of the turn, and a reaction that asks a model
+together can meet. LATER has what is given later: a kept value at the end of the turn, and a reaction that asks a model
 once the reply has come.
 """
 
@@ -18,12 +18,13 @@ from tests.mixing import FEATURES, every, result_of
 
 
 BLOCKS = ("if, otherwise, try, recovery, step, one change, at the same time, every, wait, for each, repeat, while, "
-          "depending on, decided question, allowance, generator, verb, passed verb, held verb, reaction")
+          "depending on, decided question, open question, allowance, generator, verb, passed verb, held verb, reaction")
 WAITING = "wait, every, at the same time, each at the same time"
 
 REFUSALS = (
     (r"You cannot store private data \(.* private code\) in .*not marked private or confidential\.",
-     BLOCKS + ", each at the same time, suppose, look ahead, kept value, record, relation, undecided way", "private value"),
+     BLOCKS + ", each at the same time, suppose, look ahead, kept value, record, relation, undecided way, paired, estimate",
+     "private value"),
     (r"You cannot send private data \(.* private code\) to a model\.", "opinion", "private value"),
     (r"Sending to a failure message runs only when the private check .* would reveal private information\.",
      "text, dated property, queue, find", "private value"),
@@ -34,28 +35,25 @@ REFUSALS = (
     (r'Inside "Together as one change:", you cannot wait or start concurrent strands', "one change", WAITING),
     (r'Inside "Together as one change:", you cannot perform an external action: line \d+ asks a model\.', "one change", "opinion"),
     (r'A reaction is carried out at once, so ".*" can\'t be used inside one\.', "reaction", WAITING),
-    (r'Two strands of this loop could clash over ("[a-z ]+"|what a verb it is given does): ', "each at the same time",
-     BLOCKS + ", dated property, relation, undecided way, kept value"),
+    (r"Two strands of this loop could clash over (\"[a-z ']+\"|what a verb it is given does): ", "each at the same time",
+     BLOCKS + ", dated property, relation, undecided way, kept value, paired"),
     (r'Inside "(Suppose|Imagine|Look ahead):", a program may not contact the web, write files, wait,',
      "suppose, imagine, look ahead", WAITING),
     (r'Inside "(Suppose|Imagine):" nothing is real, but the steps for an open question would act on the real world',
-     "suppose, imagine", "undecided way"),
+     "suppose, imagine", "undecided way, open question"),
     (r'Inside "Look ahead:", options and rules must be pure .* without model', "look ahead", "opinion"),
-    (r"Cannot adapt an imagined value to reality inside an imaginary world\.", "imagine", "imagine"),
+    (r"Two strands of this loop could clash over which things there are: ", "each at the same time", "estimate"),
+    (r'Inside "(Suppose|Imagine|Look ahead):", a program may not contact the web, write files, wait,',
+     "suppose, imagine, look ahead", "sandbox"),
+    (r"Cannot adapt an imagined value to reality inside an imaginary world\.", "imagine", "imagine, forecast, comparison"),
     (r'This sentence names ".*" but may be put back while a question is open',
-     "variable, returning verb, opinion, approximate, known value, list, record, chapter verb", "undecided way"),
+     "variable, returning verb, opinion, approximate, known value, list, record, chapter verb, estimate, forecast, comparison, sandbox",
+     "undecided way"),
     (r"The active allowance cannot call a listener without a declared execution profile\.", "allowance", "opinion"),
-    (r"A fill-in can't contain quotes", "opinion", "map"),
+    (r"A fill-in can't contain quotes", "opinion", "map, comparison"),
 )
 
 OPEN = (
-    (150, r'More than one is meant here, so write "trays"\.', "known value", BLOCKS),
-    (151, r'"Otherwise" has to come straight after an "If" block\.', "otherwise", "dated property"),
-    (151, r'A "Try:" block needs an "If that fails:"', "recovery", "dated property"),
-    (152, r"Historical property names collide across their generated logs\.", "dated property", "dated property"),
-    (153, r'Inside "Look ahead:", a program cannot read external sources\.', "look ahead", "dated property"),
-    (154, r"A bracket was opened but not closed", "dated property", "approximate"),
-    (154, r"A bracket was opened but not closed", "approximate", "dated property"),
 )
 
 DEEPER = (
@@ -69,7 +67,6 @@ DEEPER = (
     r'Inside "Together as one change:", (it uses .*, which|a change can trigger a reaction .* that) (waits|asks a model)',
     r'Inside "Look ahead:", options and rules cannot call a (model|verb or workout that asks a model) or judge\.',
     r'Inside "Look ahead:" nothing is real, but the steps for an open question would act on the real world',
-    r'Nothing has a property called "square root"\.',
 )
 
 LATER = {(outer, "kept value"): "0" for outer in (BLOCKS + ", imagine, look ahead").split(", ")}
@@ -123,6 +120,11 @@ class MixingTests(unittest.TestCase):
             faults = [f"{' > '.join(names)}: {fault}" for names, (kind, detail) in zip(programs, results)
                       if (fault := fault_in(names, kind, detail, messages))]
         self.assertEqual(faults, [], "\n" + "\n".join(faults))
+
+    def test_every_feature_in_the_cases_of_an_example(self):
+        for name in FEATURES:
+            with self.subTest(name):
+                self.assertEqual(result_of((name,), table=True), ("runs", ""))
 
     def test_the_lists_name_only_features(self):
         self.assertLessEqual({name for pair in (*expected(), *LATER) for name in pair}, set(FEATURES))

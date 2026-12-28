@@ -8,12 +8,17 @@ in tests/test_mixing.py.
 from __future__ import annotations
 
 import argparse
+import atexit
+import functools
 import itertools
 import re
+import shutil
 import signal
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from englishscript import EnglishError, compile_source
 
@@ -99,6 +104,9 @@ around("repeat", "Repeat 1 time:")
 around("while", "Let colour left be 1.\nWhile colour left is more than 0:\n  Subtract 1 from colour left.")
 around("depending on", 'Depending on "colour":\n  For "colour":', depth=2)
 around("decided question", "If colour days count:", top="It is decided that colour days count.")
+around("open question",
+       'Try:\n  If colour weekends count:\n    Fail because "wrong branch".\nIf that fails because of an open question:',
+       top='It is undecided whether:\n  COLOUR weekends count.\nUntil decided:\n  Fail because "wrong: nothing caught it".')
 around("allowance", "Within an allowance of $5:")
 around("generator", "For each coloureach in colourproduce:",
        top="To colourproduce, giving each (number):\n  Give the next value 1.")
@@ -210,6 +218,48 @@ valued("undecided way", "(the colour age of COLOUR Folder)",
            "  By first days, use the colour file's first count.\n  By second days, use the colour file's second count.\n"
            "Until decided, if they disagree:\n  Now the colour file is parked.",
        steps="Set COLOUR Folder's first count to VALUE.\nSet COLOUR Folder's second count to VALUE.")
+valued("paired", "the colour reading of COLOUR Vessel",
+       top="A colour jar has a level (number) and a tag (text).\n"
+           "To work out the colour reading (number) of a colour jar:\n"
+           "  Changing only the colour jar's tag may never change the answer.\n"
+           "  The answer is the colour jar's level.\n"
+           "There is a colour jar called COLOUR Vessel whose level is 0 and whose tag is \"a\".",
+       steps="Set COLOUR Vessel's level to VALUE.")
+valued("estimate", "((colour habit's mean or else $0) / $1)",
+       top="A colour order has a permanent sent day (date).\n"
+           "A colour purchase has a permanent source (colour order) and a permanent day (date) and a permanent value (money).\n"
+           'There is a colour order called COLOUR First whose sent day is the date "2025-01-01".',
+       steps="Let colour bought be a new colour purchase whose source is COLOUR First and whose day is the date "
+             '"2025-01-05" and whose value is (VALUE * $1).\n'
+             'Let colour habit be an estimate, as known on the date "2025-06-01":\n'
+             "  Follow each colour order for 90 days from its sent day, entered on its sent day.\n"
+             "  Look for colour purchases whose source is the colour order, dated by their day and entered on their day.\n"
+             "  Average the value of those colour purchases for each colour order.\n"
+             '  The records are complete through the date "2025-06-01".\n  Require at least 1 case.')
+FORECAST = """Imagine colour NAME over 30 days:
+  Spend $0 today.
+  Within 30 days, a return contributes (AMOUNT * $1).
+  Consider these outcomes:
+    100% have a return.
+  Call the forecast colour NAME forecast.
+"""
+OUTLOOK = FORECAST.replace("NAME", "outlook").replace("AMOUNT", "VALUE")
+valued("forecast", "(colour return / $1)",
+       steps=OUTLOOK + "Adapt colour outlook forecast's expected contribution to reality using (the smaller of colour "
+                       "outlook forecast's expected contribution and $100) and let colour return be the result.")
+valued("comparison", "(colour length - the number of letters in \"colour outlook forecast\" + 7)",
+       steps=OUTLOOK + FORECAST.replace("NAME", "rest").replace("AMOUNT", "6") + """
+Compare colour outlook forecast and colour rest forecast over 30 days:
+  Prefer the greatest expected contribution.
+  When tied, prefer the lower cost today.
+  Call the recommendation the colour advice.
+Let colour letters be the number of letters in (the choice of the colour advice or else "none").
+Adapt colour letters to reality using (the smaller of colour letters and 100) and let colour length be the result.""")
+valued("sandbox", "colour told", top="Lend the shelf \"SHELF\".",
+       steps="Let colour figure sent be VALUE.\n"
+             "Let colour script be \"Use the carrying chapter.{new line}Carry {colour figure sent} and let sent be the "
+             "result.{new line}Say sent.\".\n"
+             "Let colour told be ((the run output of colour script) as a number or else 0).")
 valued("chapter verb", "colour carried", steps="Carry VALUE and let colour carried be the result.")
 
 
@@ -222,15 +272,32 @@ To carry a sum (number), giving (number):
 '''
 
 
-def program_of(names):
-    """The program with the last feature innermost."""
+@functools.cache
+def shelf():
+    """A folder with the chapter in it, to lend to a program that this one runs."""
+    folder = tempfile.mkdtemp()
+    atexit.register(shutil.rmtree, folder, True)
+    Path(folder, "carrying.english").write_text(CHAPTER, encoding="utf-8")
+    return folder
+
+
+def program_of(names, table=False):
+    """The program with the last feature innermost, or with its steps in an "Example" with two cases."""
     piece = Piece()
     for name, colour in reversed(tuple(zip(names, COLOURS))):
         piece = FEATURES[name](piece, colour)
-    head = "Use structured English.\n" if "dated property" in names else "EnglishScript 1.41.\n"
+    head = "EnglishScript 1.41.\n" + ("Use structured English.\n" if "dated property" in names else "")
     if "chapter verb" in names:
         head += "Use the carrying chapter.\n"
-    return head + START + "\n".join((*piece.top, *piece.steps, f"Say {piece.value}.")) + "\n"
+    if "sandbox" in names:
+        head += "Use the sandbox library.\n"
+    steps = (*piece.steps, f"Say {piece.value}.")
+    if table:
+        replies = ("The model replies:", '  "7".') if "opinion" in names else ()
+        steps = ("Let the tried cases be a list of 1, 2.", 'Example "Carried" for each tried case in the tried cases:',
+                 *indented((*replies, *piece.steps, f"Expect {piece.value} to be 7.")))
+    text = "\n".join((*piece.top, *steps)).replace("SHELF", shelf())
+    return head + START + text + "\n"
 
 
 class TooSlow(Exception):
@@ -241,7 +308,7 @@ def model(question, state, shape, complaint):
     return re.search(r"-?\d+", question).group()
 
 
-def result_of(names):
+def result_of(names, table=False):
     """"runs", or what went wrong: ("refused", message), ("wrong", what it said), ("crash", what) or ("slow", "")."""
     said = []
 
@@ -251,10 +318,18 @@ def result_of(names):
     before = signal.signal(signal.SIGALRM, late)
     signal.alarm(LIMIT)
     try:
-        source = program_of(names)
+        source = program_of(names, table)
         program = compile_source(source, folder="/", name="/main.english",
                                  read=lambda path: CHAPTER if str(path).endswith("carrying.english") else None)
-        program.run(out=said.append, model=model, testing=True)
+        if table:
+            report = program.test_report()
+            problem = report.base_problem or next((run.problem for run in report.runs if run.problem), None)
+            if problem is not None:
+                raise problem
+            if [run.status for run in report.runs] == ["passed"] * 2 and all(run.outcomes for run in report.runs):
+                said = [ANSWER]
+        else:
+            program.run(out=said.append, model=model, testing=True)
     except EnglishError as error:
         return "refused", error.message
     except TooSlow:

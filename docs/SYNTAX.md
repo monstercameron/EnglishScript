@@ -194,6 +194,7 @@ Changing a list:
 | Sentence | Does |
 |---|---|
 | `Add <value> to <list>.` | Puts the value at the end. |
+| `Add each of <list> to <list>.` | Puts the items of the first at the end of the second, one at a time, in order. It is the same as `For each` over the first with `Add` inside, so the same privacy and other checks apply. |
 | `Remove <value> from <list>.` | Takes out the first item equal to it. If there is none, nothing happens. |
 | `Set item <number> of <list> to <value>.` | Replaces that item. If there is no such item, that is a problem a `Try` can recover from (section 8.5). |
 
@@ -1640,6 +1641,7 @@ Example "<title>" for each <kind of record> in the file "<path>" [and each ...].
   Report whether <condition>.
   The model replies:
   The judge replies:
+  The person replies:
 ```
 
 - An `Example` runs only with `--test`. Each one starts the program again in a fresh world, and so does each of its cases. `Expect` and `For example` inside it are checked as they are elsewhere.
@@ -1682,12 +1684,12 @@ Summary: Refunds — all cases: 4 cases, 4 passed; 0 of 4 expectations failed
   the request's day is at most the request's deadline: 2/2 (2 not applicable)
 ```
 
-**Replies for the model and the judge.** An `Example` can list what the model or the judge (section 7.8) replies, one line for each call, in order. No real model is ever asked.
+**Replies for the model, the judge and a person.** An `Example` can list what the model or the judge (section 7.8) replies, and what a person types when the program asks with `Ask` (section 7.6), one line for each call or question, in order. No real model is ever asked, and nobody is asked.
 
 | Line | What the call gets |
 |---|---|
-| a text | that reply, read and checked as a model's is |
-| `Nothing.` | no reply |
+| a text | that reply, read and checked as a model's is; for a person, as what was typed is |
+| `Nothing.` | no reply; for a person, there is nothing more to read, so the program ends |
 | `A timeout.` | the listener took too long to answer |
 | `No model.` | nothing is listening |
 | `40%.` (judge) | that chance; `140%.` or a text is a malformed one |
@@ -1715,7 +1717,24 @@ Example "The model does not answer":
   Expect notice to be "Someone will write to you.".
 ```
 
-The list says how many calls there are. One call more fails the example, even if the program recovers from the problem, and so does a reply that was never used. A question answered from the same run's earlier answer is not a call. If only one of the two is listed, a question to the other fails the example too. Two things done at once may not both use the list, because the order of their calls isn't settled.
+The list says how many calls there are. One call more fails the example, even if the program recovers from the problem, and so does a reply that was never used. A question answered from the same run's earlier answer is not a call. If an example lists replies for one of the three, a call to another fails it unless that one's replies are listed too. Two things done at once may not both use the list, because the order of their calls isn't settled.
+
+A person's line is a text or `Nothing.`; the other lines of the table are for a model or a judge. A text that is not what the question needs, such as `"many"` where a number is asked for, is turned down as it would be at the keyboard, and the question is asked again, which takes the next line.
+
+```englishscript
+To count loaves, giving (text):
+  Ask "How many loaves?" and let the loaves (number) be the reply.
+  The answer is "{the loaves} loaves".
+
+Example "A word is turned down and the question asked again":
+  The person replies:
+    "a couple".
+    "2".
+  Count loaves and let slip be the result.
+  Expect slip to be "2 loaves".
+```
+
+An example that the program ends before it is finished, with `End the program.` or with nothing more to read, has not checked what was left. Each `Expect` or `For example` it did not come to does not hold.
 
 A reply may come from the case, as in `The request's reply.`
 
@@ -3179,6 +3198,8 @@ Capitalize each chapter name in the bare `Use` form. A source library is a folde
 
 `python -m englishscript main.english --outline` prints JSON without running the program. The same information is available from `program.outline()`. It lists the entry, files, direct imports, aliases, sharing, original section and paragraph line spans in structured sources, and action relationships. The read and change lists summarize stored targets found by the compiler. They can include effects of calls and are not proof that a particular path executes. Use explicit permissions and proof obligations to state what must hold.
 
+`python -m englishscript main.english --context "approve refund"` follows one declaration instead: what it changes, what those changes set off, and what can set it off, across chapters and without running anything. See [What a change reaches](EDITORS.md#what-a-change-reaches).
+
 #### Standard chapter imports
 
 A program can be split over several files. A **chapter** is a file `<name>.english`, and a **book** is a folder of chapters.
@@ -3407,7 +3428,8 @@ python -m englishscript debug desk.english --example "Duplicate charge"
 - `Watch Ada's balance is more than 5.` reads a stored property or a variable of the whole program, and may compare it with one value. A watch that would need to run part of the program is refused.
 - `--model replay:FILE` gives the recorded answers of a model or judge. Without it, no model is listening.
 - The recording ends early, and says why, at a question with no recorded answer, at an effect outside the program, or after `--limit` sentences (20,000).
-- If a program holds private data, its private properties, variables, output and answers are shown as `(hidden)`. `--show-private` shows them on this screen only: a file written by `--output` never has them.
+- If a program holds private data, the debugger shows only what that data can't decide: a sentence of the program's own, outside any block, verb or reaction; a sentence that changes something public or asks a model; and the sentences that lead to those. Other sentences are left out, so that neither their number nor their order tells anything. Private properties, variables, output, answers and problems are shown as `(private)`. `--show-private` shows everything on this screen only: a file written by `--output` never has it.
+- `record-run` keeps to the same rule. It records no place or words for a problem, and it can't be told from the record which private change was made. Whether the run finished or stopped is still shown, as running the program would show it.
 - Programs that wait, do several things at once or rewrite their own verbs are refused for now.
 - With `--json`, each command is answered by one line of JSON, for an editor.
 
@@ -3429,6 +3451,7 @@ python -m englishscript reduce --replay-folder repro
 - A failure that changes from run to run is refused before anything is removed. `--seed` steadies random choices.
 - After `--limit` trials (150), it stops with the best program found so far, marked `incomplete`.
 - The new folder holds the program, `failure.json` and `reduction.json`. The second lists the files it needs, the files it could not find, and the original line of each line. `--redact TEXT` hides a text in all of them, as is done for anything that looks like a key, and the failure is then checked again.
+- For a program whose words speak of private information, it only looks at what the compiler says without running it. To reduce a failure of a run, add `--show-private`: what is shown and written may then hold private values, or what they decide.
 
 ### The linter
 
@@ -4335,7 +4358,7 @@ python -m englishscript my_program.english --certificate --format markdown
 - `--write-case` saves the first failing case: a replayable transcript for `Judge` failures (usable with `--model replay:case.txt`) or plain-English case notes for verb and value failures.
 - `--write-cases` saves every promise that failed or couldn't be decided, in order. Each case has the promise, where it stands, the typed inputs and starting values that break it, the replies of the judge, the model or a person, and what was seen when it was run. A person's replies are not kept when the program holds private data. Fractions, currencies and missing values are kept exactly. `assumed` lists the inputs the proof left open, which are filled with plain values. The case's `status` is `reproduced` when running it broke the promise, `symbolic only` when it couldn't be run or didn't break it, `inconclusive` when the prover couldn't tell, and then no inputs are given, or `private` when it would show private data, which is left out.
 - `--recheck-cases` runs those cases against the program as it is now, with nothing asked, sent or written. A kept reply goes to the same question. A question the case has no reply for makes it `skipped`. When a case is about a verb, any questions the program's own sentences ask before it get plain replies, such as `0`. A case `still fails`, `holds`, is `unmatched` because its promise, verb or roles are gone or different, is `skipped` with a reason, or is `inconclusive` because it didn't finish. A case that holds is one input, not a proof. The exit status is 0 when every case holds, 1 when any still fails or the program or the file of cases can't be read, and 3 when none fails but some couldn't be judged. Add `--json` for data.
-- `--recheck-cases FILE --as-examples` prints each reproduced case as an `Example` (section 7.4) to review and add to the program. A promise among the program's own sentences becomes one too, when verbs are called just before it: the example sets back what the program had changed by then, repeats those sentences and checks the promise. Otherwise the reason is printed. An example can't list a person's reply, so a case that needs one is not written. It changes no file. The exit status is 0 when it printed any.
+- `--recheck-cases FILE --as-examples` prints each reproduced case as an `Example` (section 7.4) to review and add to the program. A promise among the program's own sentences becomes one too, when verbs are called just before it: the example sets back what the program had changed by then, repeats those sentences and checks the promise. Otherwise the reason is printed. A person's replies are written under `The person replies:`. An example's replies go only to what is under it, so a case is not written when the program's own sentences ask a person before it could begin. It changes no file. The exit status is 0 when it printed any.
 - `--prover {simplex,lean,auto}` selects the built-in simplex prover (default), Lean 4, or automatic Lean 4 escalation for obligations the built-in prover cannot settle. `--emit-lean FILE` writes a self-contained core Lean 4 module for the program's definitions and promises. With `--prover lean` or `--prover auto`, `--model SPEC` lets a model suggest proof steps that Lean could not find; Lean checks every suggestion, and steps outside a fixed list of proof words never reach Lean.
 - `--certificate` emits a tiered Guarantee Certificate (with `--format markdown`, `json`, `openapi`, or `mcp-tools`). Add `--strict-guarantees` (with `--prove` or `--certificate`) to exit non-zero if any guarantee relies on an assumption or declassification, and `--allow-assumptions [FILE]` to allow all assumptions or only those listed in `FILE`.
 
@@ -4618,6 +4641,51 @@ To bridge complete collect a sale (Source's sale):
 - Private properties, permissions, and verbs that use a model, a judge, the web or files are refused. Each chapter joins one verb to one other. Longer exchanges, in which the programs wait for each other, are not worked out.
 
 Without `--adapter`, `--connect` only reports.
+
+### What something may never depend on
+
+A rule may name a result and say what may never have a part in deciding it:
+
+```englishscript
+An applicant has a nickname (text) and a spend (money).
+A loan has a status (text).
+A loan can be approved.
+There is an applicant called Alice whose nickname is "Al" and whose spend is $5.
+There is a loan called Home whose status is "new".
+
+A loan's status may never depend on the applicant's nickname.
+Whether a loan is approved may never depend on:
+  The applicant's nickname.
+  An imagined outcome.
+  An unconfirmed opinion.
+
+If Alice's spend is more than $1:
+  Set Home's status to "big".
+  Now Home is approved.
+```
+
+Before `may never depend on` write one result:
+
+- a property of a kind, such as `A loan's status`
+- `Whether a loan is approved`
+- a variable of the program, such as `The total`
+- `The answer`, at the head of a verb or a worked-out value
+
+After it name one or more of these, joined by commas, `and` or `or`, on the same line or one to a line in a block:
+
+- a property of a kind, such as `the applicant's nickname`
+- a variable of the program
+- a value given to the verb whose head holds the rule
+- `an imagined outcome`
+- `an unconfirmed opinion`
+
+The program is refused before it runs if what you named can reach the result by any route. It need not be copied there. Choosing which branch runs, how many times a loop goes round, the order of a loop, how many things there are, how long a wait is, whether a verb stops early or fails, and what a reaction does all count. The message names the sentences the value goes through.
+
+The rule is about reading, so it is stricter than `Changing only` below: a branch on the nickname is refused even if both sides do the same.
+
+It is also about every thing of a kind at once, not one named thing, and every call of a verb is judged together. A program that keeps the two apart only by which thing or which call is meant can be refused although it is safe.
+
+Where the compiler has no record of what a sentence reads or changes, such as the text of a file, it says that it can't tell and refuses the program.
 
 ### Changing one input may never change what is named
 
@@ -6095,6 +6163,8 @@ Say "x = {x}, y = {y}".
 
 The exact solution is `x = 20, y = 30`. The solver can handle the supported linear constraints and objectives. It refuses nonlinear expressions such as multiplying two unknown decision values. A mathematically valid optimum only meets the model that was written.
 
+A limit or a goal can use a count, such as `n is at least the number of open firms.` The things are counted once, when the search starts. A count that reads a value being found, such as `the number of firms whose size is more than n`, is worked out again for each candidate, so every value in that limit or goal needs a whole-number range or a list of choices. Over a continuous range, or in a weighted goal, it is refused.
+
 #### Limits that hold only sometimes
 
 Inside `Find ... where:`, `When <condition>:` holds the limits under it only where the condition is true. Every other limit still applies. A plan that includes a courtesy credit must fit the ordinary limit, but any plan may use the emergency limit.
@@ -6163,7 +6233,7 @@ Say planned budget.  #> $7
 Say budget.          #> $4
 ```
 
-List proposals before requirements. Values in a wish can have different units. A weight sets the cost of one unit of change in that proposal. A dollar and a minute can each have a cost, but you cannot add a dollar to a minute. Each requirement must be a closed linear condition with compatible types. It can read a stored property, such as `Require planned budget is at most Acme's budget.`, as a limit in `Find` can. Exact numbers, money, percentages and time are supported. Plain percentages can exceed 100% or be negative. Bounded whole-number refinements retain their bounds and integrality. Other refinements and optional values are refused. Each stored value can appear in only one proposal, including through aliases.
+List proposals before requirements. Values in a wish can have different units. A weight sets the cost of one unit of change in that proposal. A dollar and a minute can each have a cost, but you cannot add a dollar to a minute. Each requirement must be a closed linear condition with compatible types. It can read a stored property, such as `Require planned budget is at most Acme's budget.`, as a limit in `Find` can. It can use a count, such as `the number of open firms`, unless the count depends on a value that the wish proposes or proposes to change. Exact numbers, money, percentages and time are supported. Plain percentages can exceed 100% or be negative. Bounded whole-number refinements retain their bounds and integrality. Other refinements and optional values are refused. Each stored value can appear in only one proposal, including through aliases.
 
 An impossible wish raises a recoverable problem that `Try` can handle. The solver checks whether removing each requirement would resolve the conflict. If the search runs out of time or checks, the report can include extra requirements. A proposal leaves the original value alone. Each later write needs its usual permissions.
 
@@ -7138,6 +7208,76 @@ Line 40: revision "bikes first" for "dispatch"
 Add `--json` to either to read the report from another program. It carries a format number, the digest of the program file and the step limit for one call, and it lists every call that differs. What it reports was observed on the recorded calls; nothing in it is proved about other calls. `--check-revisions` exits with status 1 if a revision was refused, `--compare-revisions` if the comparison did not finish, and both if the program stopped or no such sentence was reached.
 
 Because these reports show what each call was given, private values can't be passed to a verb that is replayed.
+
+#### Saying what may differ, and choosing the best revision
+
+`Install the best revision of <verb> only when, replaying the last <number> calls:` considers the revisions declared for the verb above that sentence. It first refuses every revision that breaks a requirement, then ranks those that are left.
+
+```englishscript-standalone
+A delivery has a slot (number), a fee (money), a due (number) and a recipient (text).
+A depot has a stock (number).
+There is a depot called North whose stock is 9.
+There is a delivery called Book whose slot is 0, whose fee is $0, whose due is 2 and whose recipient is "Ada".
+There is a delivery called Lamp whose slot is 0, whose fee is $0, whose due is 1 and whose recipient is "Bo".
+
+To schedule a delivery (delivery) from a depot (depot):
+  This verb may be rewritten.
+  This verb changes only the delivery's slot, the delivery's fee and the depot's stock.
+  This verb produces no external effects.
+  This verb never fails.
+  By the end, the delivery's fee is at least $0.
+  Subtract 1 from the depot's stock.
+  Set the delivery's slot to 3.
+  Set the delivery's fee to $5.
+
+A revision called same day for schedule:
+  Subtract 1 from the depot's stock.
+  Set the delivery's slot to 1.
+  Set the delivery's fee to $9.
+
+A revision called prompt for schedule:
+  Set the delivery's fee to $4.
+  Set the delivery's slot to the delivery's due.
+  Subtract 1 from the depot's stock.
+
+Schedule Book from North.
+Schedule Lamp from North.
+
+Install the best revision of schedule only when, replaying the last 100 calls:
+  Consider at most 5 revisions.
+  Each delivery's slot may differ.
+  Each delivery's fee may differ.
+  Let the late count be the number of deliveries whose slot is more than 2.
+  Let the spend be the total fee of all deliveries.
+  No promise is broken.
+  The late count is at most the old late count.
+  Prefer:
+    The smallest late count.
+    The smallest spend.
+
+Let current be the active revision of schedule.
+Say current.
+#> 1
+```
+
+Nothing is installed here, because nobody has reviewed the result yet. `--check-revisions` shows what each revision did, says that `prompt` is the best of them, and gives the sentence that installs it, such as `The review digest is "427b82ee9881b9a4".` With that sentence in the block, the same run installs `prompt`.
+
+What may differ:
+
+- Everything the verb changes and gives back has to stay the same, unless a sentence allows it: `Each delivery's slot may differ.` covers that property of every delivery, and of every kind of delivery. `The answers may differ.` covers what the verb gives back. A permission can only name a property the verb says it changes.
+- A revision is compared by what each call changed altogether, so `Subtract 1` and `Set x to x - 1`, or the same steps in another order, are the same. The order in which new things are made can be seen, and counts.
+- A promise is never waived. No permission allows a revision to break a rule, a `By the end` promise or a condition in the block.
+- While `Whenever` or `Keep` sentences are in force nothing may be allowed to differ, because a replay does not run them again.
+
+How they are ranked:
+
+- Only revisions that meet every requirement are ranked. The lines under `Prefer:` are used in the order written, as in `Find`: a later one decides only between revisions equal in the earlier ones. Each names a measure that is a number, money, a date or a time.
+- A revision is chosen only if it is strictly better than the version in use. If two or more are equally best, the report names them and none is chosen.
+- `Consider at most <number> revisions.` looks at that many, from the first declared, and at most 20. The report names those it did not look at. "Best" always means best of those considered: nothing is claimed about revisions that were not, or about calls that were not recorded.
+
+The review digest stands for what was compared: the verb, the version in use, each revision considered and what it did, the recorded calls, the requirements, the permissions, the preferences and the limit. If any of these changes, the digest written in the program is out of date, the version in use stays, and the report gives the new one.
+
+Only revisions written in the program are considered. EnglishScript does not make up new ones, such as other orders of a verb's steps: write each one you want tried.
 
 #### Upgrading reactions, properties and chapters while the program runs
 

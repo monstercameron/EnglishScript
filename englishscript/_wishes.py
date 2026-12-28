@@ -109,6 +109,7 @@ def ahead(compiler, line):
 def compile_wish(compiler, lines, index):
     from . import _fallbacks
     from . import _find_syntax
+    from . import _fixed_counts
     from . import _policy_syntax
     from .compiler import Binding, Expr, Scope, Sentence, base, is_opt
     from .lexer import EnglishError
@@ -206,8 +207,12 @@ def compile_wish(compiler, lines, index):
                 if not changes:
                     sentence.fail('List a changeable value before its conditions.', teach='sentence_form')
                 compiler.scope = decisions
-                condition = compiler.condition(sentence)
+                with _fixed_counts.in_a_limit(compiler):
+                    condition = compiler.condition(sentence)
                 compiler.end(sentence)
+                _fixed_counts.refuse_moving(sentence, condition, {entry[2] for entry in changes},
+                                            'a wish needs a count that stays the same')
+                _fixed_counts.refuse_proposed(compiler, sentence, condition, [entry[3] for entry in changes])
                 if not condition_allowed(condition.sym):
                     sentence.fail('A wish needs closed linear conditions.', teach='arith')
                 _find_syntax._check_nonlinear_sym(condition.sym, {entry[2] for entry in changes},
@@ -225,7 +230,8 @@ def compile_wish(compiler, lines, index):
     compiler.propagate_privacy(metadata, *(entry[3] for entry in changes), *rules)
     if metadata.origin_parts:
         decision_origin_keys = {f'${entry[2]}' for entry in changes}
-        metadata.origin_parts = tuple(part for part in metadata.origin_parts if part not in decision_origin_keys)
+        metadata.origin_parts = tuple(part for part in metadata.origin_parts
+                                      if not (isinstance(part, str) and part in decision_origin_keys))
     compiler.record_oracle_dep(*(entry[3] for entry in changes), *rules)
     if metadata.protected:
         _policy_syntax.mark_try_protected(compiler, metadata.protected_from or 'a wish', line.number)

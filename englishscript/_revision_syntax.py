@@ -92,6 +92,11 @@ def ahead(compiler, s):
     if _replace_chapter_ahead(compiler, s):
         return True
     revision_names = getattr(compiler, '_authored_revisions', {})
+    if s.at_words('install', 'the', 'best', 'revision', 'of'):
+        if compiler.verbs_ahead(s):
+            s.fail('This revision action could also be a user verb. Rename one so it reads one way.',
+                   teach='ambiguous_name')
+        return True
     install_name, _ = _install_target_name(s.toks, s.i + 1, revision_names)
     restore_form = any(
         s.toks[i].is_word('to') and (s.toks[i + 1].is_word('revision')
@@ -247,6 +252,48 @@ def _replayed_install(compiler, s, candidate):
         if error:
             raise EnglishError(str(error), spec.line, stage='run', recoverable=True, teach='promise_broken')
         env.world.settle(spec.line)
+
+    from .prover import SRevisionAction
+    compiler.record_effect('revision', spec.line)
+    compiler.affects('set', ('library', 'revision'))
+    step.sym = SRevisionAction(verb, None, spec.line)
+    return step
+
+
+def _best_install(compiler, s):
+    from . import _replay
+    from ._live_upgrades import normalize_candidate_source, slot_id_for_target
+
+    for word in ('the', 'best', 'revision', 'of'):
+        s.expect_word(word, teach='sentence_form')
+    verb = _target(compiler, s, _words_until(s, 'only'))
+    slot_id = slot_id_for_target(compiler, verb)
+    declared = {
+        name: (candidate, normalize_candidate_source(compiler, candidate.target, candidate.source))
+        for name, candidate in getattr(compiler, '_authored_revisions', {}).items()
+        if candidate.source and candidate.target in compiler.procs
+        and slot_id_for_target(compiler, candidate.target) == slot_id
+    }
+    if not declared:
+        s.fail(f'No revision of "{verb}" is declared before this sentence.', teach='unknown')
+    spec = _replay.compile_block(compiler, s, None, slot_id, None, best=True)
+    spec.candidates.extend((name, source, candidate.line.number) for name, (candidate, source) in declared.items())
+
+    def step(env):
+        world = env.world
+        report = _replay.choose(world, env, spec)
+        world.replay_reports.append(report)
+        if getattr(world.replay_reports, 'compare', False):
+            report['accepted'] = False
+            return
+        if not report['accepted']:
+            world.revision_rollback_reasons[slot_id] = _replay.verdict(report)
+            return
+        candidate, source = declared[report['winner']]
+        error = _install_action(candidate, slot_id, source)(world)
+        if error:
+            raise EnglishError(str(error), spec.line, stage='run', recoverable=True, teach='promise_broken')
+        world.settle(spec.line)
 
     from .prover import SRevisionAction
     compiler.record_effect('revision', spec.line)
@@ -428,6 +475,8 @@ def statement(compiler, s):
         registry[name] = Candidate(name, target, source, s.line)
         return None
     if s.eat_word('install'):
+        if s.at_words('the', 'best', 'revision', 'of'):
+            return _best_install(compiler, s)
         registry = getattr(compiler, '_authored_revisions', {})
         name, is_trial = _install_target_name(s.toks, s.i, registry)
         if not name:

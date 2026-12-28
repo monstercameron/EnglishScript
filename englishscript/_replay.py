@@ -11,6 +11,18 @@ from .lexer import EnglishError
 
 
 SHOWN_CASES = 20
+MOST_REVISIONS = 20
+BEST_HEAD = '"Install the best revision of <verb> only when, replaying the last N calls:"'
+
+
+@dataclass(frozen=True)
+class Choice:
+    limit: int = MOST_REVISIONS
+    free: frozenset = frozenset()
+    free_answers: bool = False
+    preferences: tuple = ()
+    reviewed: str | None = None
+    policy: tuple = ()
 
 
 class Reports(list):
@@ -34,6 +46,7 @@ class Acceptance:
     field_types: dict = field(default_factory=dict)
     candidates: list = field(default_factory=list)
     gives_type: str | None = None
+    choice: Choice | None = None
 
 
 def _state(thing, keys, excluded):
@@ -262,7 +275,8 @@ def _replay(world, env, spec, calls, start, invoke, finish, trace=None):
                     answers.append(invoke(world, arguments))
                     if trace is not None:
                         ops, _ = _difference(world, before, log.collecting, log.excluded)
-                        trace.append((arguments, ops, answers[-1]))
+                        left, _ = _difference(world, before, {}, log.excluded)
+                        trace.append((arguments, ops, answers[-1], left))
                 except _RevisionRuntimeFailure as failure:
                     raise _Broken(f"call {number} of {total} {failure.detail}") from None
                 except EnglishError as error:
@@ -392,13 +406,13 @@ def _change_text(spec, op):
 
 
 def _case_key(spec, case):
-    _, ops, answer = case
+    _, _, answer, left = case
     gives = None if spec.answers is None else _plain(answer)
-    return (tuple(sorted((_change_key(op) for op in ops), key=repr)), gives)
+    return (tuple(sorted((_change_key(op) for op in left), key=repr)), gives)
 
 
 def _case_side(spec, case):
-    _, ops, answer = case
+    _, ops, answer, _ = case
     side = {"changes": [_change_text(spec, op) for op in ops]}
     if spec.answers is not None:
         side["gives"] = _said(answer, spec.gives_type)
@@ -565,6 +579,142 @@ def compare(world, env, spec):
     return report
 
 
+def _sha(text):
+    return hashlib.sha256(textwrap.dedent(text).strip().encode("utf-8")).hexdigest()
+
+
+def _kept(spec, thing_kind, fields):
+    return {name: _plain(value) for name, value in fields.items() if (thing_kind, name) not in spec.choice.free}
+
+
+def _not_allowed(spec, current, other):
+    """What the revision does differently that no "may differ" sentence allows."""
+    found = []
+    for number, (before, after) in enumerate(zip(current.cases, other.cases), 1):
+        sides = []
+        for _, _, answer, left in (before, after):
+            changes = []
+            for op in left:
+                if op[0] == "field" and (op[1].kind, op[2]) in spec.choice.free:
+                    continue
+                if op[0] == "new":
+                    fields, marks, *_ = op[2]
+                    changes.append((op[1].serial, "new", op[1].kind, op[1].name,
+                                    tuple(_kept(spec, op[1].kind, fields).items()), tuple(sorted(marks))))
+                else:
+                    changes.append(_change_key(op))
+            gives = None if spec.answers is None or spec.choice.free_answers else _plain(answer)
+            sides.append((sorted(changes, key=repr), gives))
+        if sides[0] != sides[1]:
+            found.append(f"call {number} changes or gives something that may not differ")
+    ends = []
+    for run in (current, other):
+        ends.append({serial: (kind, name, _kept(spec, kind, fields), marks)
+                     for serial, (kind, name, fields, marks) in run.final.items()})
+    if ends[0] != ends[1]:
+        found.append("what is left at the end is not the same")
+    return found
+
+
+def choose(world, env, spec):
+    """Replay the calls with each revision considered and rank those that qualify. Nothing is changed."""
+    calls, start, header, current, total = _opened(world, spec)
+    choice = spec.choice
+    considered, left = spec.candidates[:choice.limit], spec.candidates[choice.limit:]
+    report = {**header, "choose": True, "completed": False, "accepted": False, "limit": choice.limit,
+              "not_considered": [name for name, _, _ in left], "current": [], "candidates": [], "winner": None,
+              "tied": [], "review": None, "problems": []}
+    if not total:
+        report["problems"].append("there is no recorded call to replay")
+        return report
+    if (choice.free or choice.free_answers) and (world.reactions or world.keepers or world.settlers):
+        report["problems"].append('nothing may be allowed to differ while "Whenever" or "Keep" sentences are in '
+                                  "force, because a replay does not run them again")
+        return report
+    base = _attempt(world, env, spec, calls, start, current, None, True)
+    if base.problem is not None:
+        report["problems"].append(f"with the version in use, {base.problem}")
+        return report
+    report["current"] = [{"name": name, "value": _said(value, type_)}
+                         for (name, _, type_), value in zip(spec.measures, base.values)]
+    names = [name for name, _, _ in spec.measures]
+
+    def score(run):
+        return tuple(sign * run.values[names.index(name)] for name, sign in choice.preferences)
+
+    scores = {}
+    for name, source, line in considered:
+        entry = {"revision": name, "declared_line": line, "source_sha256": _sha(source), "completed": False,
+                 "qualified": False, "measures": [], "conditions": [], "problems": []}
+        report["candidates"].append(entry)
+        try:
+            invoke = _candidate_invoke(world, replace(spec, revision=name, source=source))
+        except EnglishError as error:
+            entry["problems"].append(f"the revision could not be checked: {error.message}")
+            continue
+        run = _attempt(world, env, spec, calls, start, invoke, base, True)
+        weighed = _weigh(spec, base, run)
+        held = weighed.pop("accepted")
+        entry.update(weighed)
+        if run.problem is not None:
+            continue
+        entry["problems"] = _not_allowed(spec, base, run)
+        entry["qualified"] = held and not entry["problems"]
+        if entry["qualified"]:
+            scores[name] = score(run)
+
+    better = {name: found for name, found in scores.items() if found < score(base)}
+    if better:
+        best = min(better.values())
+        winners = [name for name, found in better.items() if found == best]
+        if len(winners) == 1:
+            report["winner"] = winners[0]
+        else:
+            report["tied"] = winners
+    report["completed"] = True
+    evidence = {
+        "verb": spec.verb, "calls": spec.count, "policy": choice.policy,
+        "in_use": _sha(world.revisions[spec.verb].revisions[world.revisions[spec.verb].active_rev]
+                       ["implementation"].source),
+        "current": report["current"],
+        "workload": [({name: _said(value, spec.given_types.get(name)) for name, value in case[0].items()},
+                      _case_side(spec, case)) for case in base.cases],
+        "candidates": [{key: value for key, value in entry.items() if key != "declared_line"}
+                       for entry in report["candidates"]],
+        "not_considered": [(name, _sha(source)) for name, source, _ in left],
+    }
+    encoded = json.dumps(evidence, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    report["review"] = hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
+    report["accepted"] = report["winner"] is not None and choice.reviewed == report["review"]
+    report["reviewed"] = choice.reviewed
+    return report
+
+
+def verdict(report):
+    """One sentence saying what the search found and whether anything was installed."""
+    if report["problems"]:
+        return "Nothing was installed: " + "; ".join(report["problems"]) + "."
+    if report["winner"]:
+        found = f'"{report["winner"]}" is the best of those considered'
+    elif report["tied"]:
+        found = " and ".join(f'"{name}"' for name in report["tied"]) + " tie for best, so none is chosen"
+    elif any(entry["qualified"] for entry in report["candidates"]):
+        found = "no revision considered is better than the version in use, which stays"
+    else:
+        found = "no revision considered meets the requirements, so the version in use stays"
+    if report["not_considered"]:
+        count = len(report["not_considered"])
+        found += f'; {count} {"revision was" if count == 1 else "revisions were"} not considered'
+    if report["accepted"]:
+        return f"Installed: {found}, and the review digest matches."
+    if report["winner"]:
+        missing = ("the review digest written here is out of date" if report["reviewed"] else
+                   "no review digest is written")
+        return (f'Nothing was installed: {found}, and {missing}. To install it, read the report and then add this '
+                f'sentence to the block: The review digest is "{report["review"]}".')
+    return f"Nothing was installed: {found}."
+
+
 def rejection(report):
     reasons = [*report["problems"],
                *(f'this did not hold: "{item["sentence"]}"' for item in report["conditions"] if not item["holds"])]
@@ -600,6 +750,21 @@ def _outcome_lines(found, indent):
 def format_reports(reports):
     lines = []
     for report in reports:
+        if report.get("choose"):
+            lines.append(f'Line {report["line"]}: the best revision of "{report["verb"]}"')
+            lines.append(f'  Replayed {report["calls_replayed"]} of the last {report["calls_asked"]} calls.')
+            lines += [f'  version in use, {item["name"]}: {item["value"]}' for item in report["current"]]
+            for entry in report["candidates"]:
+                lines.append(f'  revision "{entry["revision"]}" (line {entry["declared_line"]})')
+                lines += _outcome_lines(entry, "    ")
+                lines.append("    Qualifies." if entry["qualified"] else "    Does not qualify.")
+            if report["not_considered"]:
+                named = ", ".join(f'"{name}"' for name in report["not_considered"])
+                lines.append(f'  Not considered (the limit is {report["limit"]}): {named}')
+            if report["review"]:
+                lines.append(f'  Review digest: {report["review"]}')
+            lines.append(f"  {verdict(report)}")
+            continue
         if "candidates" not in report:
             lines.append(f'Line {report["line"]}: revision "{report["revision"]}" for "{report["verb"]}"')
             lines.append(f'  Replayed {report["calls_replayed"]} of the last {report["calls_asked"]} calls.')
@@ -701,7 +866,8 @@ def _check_private(c, s, expr):
 def _read_kinds(c, shape):
     from .compiler import base
 
-    waiting = [param.type for param in shape.params] + [target[1] for target in shape.changes_only or ()]
+    waiting = [param.type for param in shape.params]
+    waiting += [target[1] for target in shape.changes_only or () if target[0] in ("field", "object")]
     found = []
     while waiting:
         name = base(waiting.pop())
@@ -711,7 +877,92 @@ def _read_kinds(c, shape):
     return found
 
 
-def compile_block(c, s, name, verb, source):
+def _choosing(words, child):
+    """Which of the sentences that rank revisions a line of the block is, if it is one."""
+    if words[:3] == ["consider", "at", "most"]:
+        return "limit"
+    if words[-2:] == ["may", "differ"]:
+        return "free"
+    if words[:4] == ["the", "review", "digest", "is"]:
+        return "reviewed"
+    if words == ["prefer"] and child.terminator == ":":
+        return "prefer"
+    return None
+
+
+def _read_limit(c, row, found):
+    for word in ("consider", "at", "most"):
+        row.expect_word(word, teach="sentence_form")
+    number = row.next()
+    if number.kind != "NUMBER" or number.value.denominator != 1 or not 1 <= number.value <= MOST_REVISIONS:
+        row.fail(f"Consider a whole number of revisions from 1 to {MOST_REVISIONS}.", number, teach="count")
+    if not row.eat_word("revisions"):
+        row.expect_word("revision", teach="sentence_form")
+    c.end(row)
+    found["limit"] = int(number.value)
+
+
+def _read_free(c, row, found, shape, verb):
+    if row.at_words("the", "answers"):
+        for word in ("the", "answers", "may", "differ"):
+            row.expect_word(word, teach="sentence_form")
+        c.end(row)
+        if shape.return_type is None:
+            row.fail(f'"{verb}" gives nothing back, so there are no answers to differ.', teach="promise_broken")
+        found["free_answers"] = True
+        return
+    targets = c.parse_change_targets(row)
+    row.expect_word("may", teach="sentence_form")
+    row.expect_word("differ", teach="sentence_form")
+    c.end(row)
+    for target in targets:
+        if target[0] != "field" or target[3] is not None:
+            row.fail('Name a property of a whole kind, such as "Each delivery\'s slot may differ."',
+                     teach="promise_form")
+        _, kind, prop, _ = target
+        if not any(changed[0] in ("field", "object") and changed[1] == kind and
+                   (changed[0] == "object" or changed[2] == prop) for changed in shape.changes_only or ()):
+            row.fail(f'"{verb}" does not say it changes a {c.kinds[kind].word}\'s {prop}, so allowing that to '
+                     'differ would not mean anything.', teach="promise_broken")
+        for name, each in c.kinds.items():
+            above, parent = name, each.parent
+            while above != kind and parent is not None:
+                above, parent = parent, c.kinds[parent].parent
+            if above == kind:
+                found["free"].add((name, prop))
+
+
+def _read_preferences(c, row, child, found, measures):
+    row.expect_word("prefer", teach="sentence_form")
+    types = {title: type_ for title, _, type_ in measures}
+    for item in child.children:
+        from .compiler import Sentence
+
+        c.line = item
+        each = Sentence(item)
+        c.needs_block(each, False)
+        usage = 'Write: "The smallest <measure>." or "The largest <measure>."'
+        each.expect_word("the", hint=usage, teach="sentence_form")
+        way = each.next()
+        if way.low not in ("smallest", "largest"):
+            each.fail(usage, way, teach="sentence_form")
+        words = []
+        while not each.at_end():
+            words.append(each.next())
+        title = " ".join(token.low for token in words)
+        c.end(each)
+        if title not in types:
+            each.fail(f'There is no measure called "{title}". Write "Let the {title or "cost"} be ..." above '
+                      '"Prefer:".', teach="unknown")
+        if c.base_prim(types[title]) not in ("number", "money", "date", "time"):
+            each.fail(f'The {title} has no smallest or largest. Prefer by a number, money or a date.',
+                      teach="counterfactual")
+        if any(name == title for name, _ in found["preferences"]):
+            each.fail(f"The {title} is already preferred by above.", teach="taken")
+        found["preferences"].append((title, 1 if way.low == "smallest" else -1))
+
+
+def compile_block(c, s, name, verb, source, best=False):
     """Read the block of "Install <name> only when, replaying the last N calls:"."""
     from ._counterfactual_syntax import asks_a_model, imagined_block, is_inert_value_type
     from ._horizon import _reject_external_effects
@@ -730,6 +981,8 @@ def compile_block(c, s, name, verb, source):
         s.fail(f'Calls of "{verb}" change nothing and give nothing, so there is nothing to compare.',
                teach="promise_broken")
     measures, conditions, seen_promise, earlier = [], [], False, {}
+    found = {"free": set(), "free_answers": False, "preferences": []}
+    policy, said = [], set()
     saved_scope, saved_line = c.scope, c.line
     c.scope = Scope(saved_scope)
     answers = None
@@ -750,9 +1003,37 @@ def compile_block(c, s, name, verb, source):
             for child in line.children:
                 c.line = child
                 row = Sentence(child)
-                c.needs_block(row, False)
+                words = [token.low for token in row.toks[:-1]]
+                choosing = _choosing(words, child)
+                c.needs_block(row, choosing == "prefer")
                 text = child.text.strip()
-                if " ".join(token.low for token in row.toks[:-1]) == "no promise is broken":
+                if choosing != "reviewed":
+                    policy.append(text)
+                    policy.extend(item.text.strip() for item in child.children)
+                if choosing:
+                    if not best:
+                        row.fail(f"This sentence ranks revisions, so it belongs under {BEST_HEAD}.",
+                                 teach="sentence_form")
+                    if choosing != "free" and choosing in said:
+                        row.fail("This is already said above.", teach="taken")
+                    said.add(choosing)
+                    if choosing == "limit":
+                        _read_limit(c, row, found)
+                    elif choosing == "free":
+                        _read_free(c, row, found, shape, verb)
+                    elif choosing == "prefer":
+                        _read_preferences(c, row, child, found, measures)
+                    else:
+                        for word in ("the", "review", "digest", "is"):
+                            row.expect_word(word, teach="sentence_form")
+                        digest = row.next()
+                        if digest.kind != "STRING" or not digest.value:
+                            row.fail("Give the review digest in quotes, as the report writes it.", digest,
+                                     teach="quotes")
+                        c.end(row)
+                        found["reviewed"] = digest.value
+                    continue
+                if " ".join(words) == "no promise is broken":
                     seen_promise = True
                     continue
                 if row.eat_word("let"):
@@ -802,12 +1083,18 @@ def compile_block(c, s, name, verb, source):
     if not conditions and not seen_promise:
         s.fail('Say what must be true, such as "No promise is broken." or '
                '"The late count is less than the old late count."', teach="sentence_form")
+    if best and not found["preferences"]:
+        s.fail('Say which revision is best, with "Prefer:" and under it sentences such as "The smallest cost."',
+               teach="sentence_form")
     if not hasattr(c, "_replay_targets"):
         c._replay_targets, c._replay_specs = {}, []
     c._replay_targets.setdefault(verb, line)
     spec = Acceptance(name, verb, source, count, tuple(measures), tuple(conditions), answers,
-                      frozenset(target[1] for target in changes), line,
-                      given_types={param.name: param.type for param in shape.params}, gives_type=shape.return_type)
+                      frozenset(target[1] for target in changes if target[0] in ("field", "object")), line,
+                      given_types={param.name: param.type for param in shape.params}, gives_type=shape.return_type,
+                      choice=None if not best else Choice(
+                          found.get("limit", MOST_REVISIONS), frozenset(found["free"]), found["free_answers"],
+                          tuple(found["preferences"]), found.get("reviewed"), tuple(policy)))
     c._replay_specs.append(spec)
     return spec
 
@@ -818,6 +1105,8 @@ def _fill(compiler):
     for spec in compiler._replay_specs:
         for kind_name, kind in compiler.kinds.items():
             spec.field_types.update({(kind_name, name): type_ for name, type_ in kind.fields.items()})
+        if spec.choice is not None:
+            continue
         for name, candidate in getattr(compiler, "_authored_revisions", {}).items():
             if candidate.source and candidate.target in compiler.procs and \
                     slot_id_for_target(compiler, candidate.target) == spec.verb:

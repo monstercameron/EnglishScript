@@ -196,10 +196,9 @@ def _observe(request):
         test(program.steps, None)
         base = list(worlds[-1].testing or ()) if worlds else []
         found += [_example(item, None) for item in base if not item.held]
-        structured = program.compiler.structured
-        if structured and not any(item["kind"] in ("diagnostic", "crash") for item in found):
-            for key, steps in structured.scenarios.items():
-                title = key[-1] if isinstance(key, tuple) else key
+        if not any(item["kind"] in ("diagnostic", "crash") for item in found):
+            from ._examples import scenarios
+            for (_, title), steps in scenarios(program.compiler).items():
                 del worlds[:]
                 test([*program.steps, *steps], title)
                 reached = (worlds[-1].testing or ())[len(base):] if worlds else ()

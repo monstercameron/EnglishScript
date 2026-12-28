@@ -29,6 +29,8 @@ The server has been run and tested on Windows and Linux with Python 3.12 by the 
   | `englishscript/repairName` with a `position` and perhaps a `newName` | `--repair-name PLACE [--new-name NAME] [--json]` | a checked plan to give a refused name another one |
   | `englishscript/scopeAt` with a `position` | `--scope-at PLACE [--json]` | the names in view, what is known about them, and what is refused there |
 
+  A fifth, `englishscript/context`, is described under [What a change reaches](#what-a-change-reaches).
+
   On the command line, a place is `LINE` or `LINE:COLUMN`, counted in characters from 1. The editor's answers add a `range` in UTF-16 beside each place in the document. Every answer has the `revision` of the text it was made for.
 
   `--repair-name` writes nothing. Save its `--json` answer and pass it to `--apply-plan PLAN` to change the file. A plan is refused if the file has changed since, or if the plan is not marked `ready`.
@@ -41,6 +43,54 @@ The server has been run and tested on Windows and Linux with Python 3.12 by the 
   - `englishscript/targets` takes a `textDocument` or a `path`, and otherwise uses the open folder. It gives what `python -m englishscript targets --json` gives, for the text in the editor. `targets` is a list of names, and `aiProxy` the address of a provider.
   - `englishscript/help` takes a `query` and a `textDocument` or `path`, and gives what `python -m englishscript help --json` gives.
   - `englishscript/newProject` takes a `folder` inside the open folder and an `example` (`minimal` or `service`). It only previews unless `preview` is `false`. The answer gives the locations of the first line to edit and of its test.
+
+## What a change reaches
+
+`--context NAME` says what a declaration reads, changes, calls and sets off, and what can do the same to it. It compiles without proofs, so it runs nothing and asks no model. `englishscript/context` gives the same data for the text in the editor.
+
+```text
+$ python -m englishscript desk.english --context "approve refund"
+approve refund  [program/verb/approve refund(for:claim)]
+
+What it sets off:
+  changes the claim's status  (line 7, desk.english)
+    is read by whether the claim is approved  (line 3, desk.english)
+      triggers Whenever a claim becomes approved  (line 9, desk.english)
+        calls settle  (line 10, desk.english)
+          changes the shop's reserve  (line 6, books.english)
+            is checked by A shop's reserve is never less than $0  (line 3, books.english)
+            is read by settle  (line 6, books.english), shown above
+
+What can set it off or feed it:
+  is called by Approve refund for First  (line 12, desk.english)
+```
+
+`NAME` is a verb, a worked-out value, an adjective, a rule, `a claim's status`, or an identity such as the one in square brackets. When a name means two things, both identities are listed and nothing else is answered. `--direction` is `forward`, `reverse` or `both`, `--depth N` stops N steps out, and `--since FILE` compares with a result saved earlier with `--json` and names what was removed or added. A renamed declaration is one removed and one added.
+
+An identity is `<unit>/<sort>/<name><roles>`. The unit is `program`, `chapter:<file>` or `library:<name>`, never an alias. The roles are each linking word and type, with `_` where there is no linking word. Line numbers are reported beside an identity and are no part of it. A rule, a reaction, a promise and a top-level sentence are named by their own words, so editing one removes an identity and adds another.
+
+From an editor, send a `name`, or a `position` inside the declaration:
+
+```json
+{"id": 7, "method": "englishscript/context",
+ "params": {"textDocument": {"uri": "file:///shop/desk.english"},
+            "position": {"line": 6, "character": 4}, "direction": "forward"}}
+```
+
+Positions count from 0, as elsewhere in the protocol. The lines inside the answer count from 1. The answer is `documentVersion` and:
+
+| Field | What it holds |
+|---|---|
+| `format`, `version` | `"englishscript.context"` and 1 |
+| `complete`, `gaps` | `false` when anything couldn't be followed or the walk was cut short, with each `reason`, `declaration` and place `at` |
+| `start`, `direction`, `depth` | the identity asked about and how far it was followed |
+| `nodes` | `id`, `sort`, `name` and `at` (`file`, `line`, `column`, or `null`) |
+| `edges` | `from`, `to`, `type`, `certain`, `at`, and `reason` when not certain. An edge points from what has the effect to what feels it |
+| `groups` | the sets of nodes that each affect all the others |
+| `declarations` | every declared identity, for `--since` |
+| `changes` | with `--since`, the identities `removed` and `added` |
+
+The types are `writes`, `reads`, `calls`, `gives` (a worked-out value or adjective to whoever uses it), `triggers`, `checks`, `promises` and `may call`. Never read an empty list of edges as "nothing depends on this" unless `complete` is `true`. Names and sentences are shown but no stored value is. In a program that holds private data, quoted words and numbers are replaced with `(private)`.
 
 ## What may be written next
 
@@ -57,11 +107,11 @@ To ask for the next word, write the chosen suggestion in place of `replace`, add
 
 | Field | What it holds |
 |---|---|
-| `status` | `complete`: the sentence may end here (`can_end` is `.` or `:`), though more may follow. `incomplete`: more is needed. `invalid`: the compiler refuses a word already written, and `explanation` says why. `unsupported`: nothing can be said either way. |
+| `status` | `complete`: the sentence may end here (`can_end` is `.` or `:`), though more may follow. `incomplete`: more is needed. `invalid`: what is written cannot stand, such as a wrong type, a name out of view or a pronoun with nothing to refer to, and `explanation` says why. `unsupported`: no way to finish was found. `explanation` then passes on any complaint of the compiler's, which may only mean that the form is one this cannot finish. |
 | `suggestions` | each with `text`, `kind` (`name`, `word`, `mark` or `slot`), `what` and `type` for a name, and `lines`: a sentence that compiles, to put in place of the line |
 | `replace` | the line, and the columns from `start` up to `end` that a suggestion replaces |
 | `complete` | `false` when time or compiles ran out, so there may be more |
-| `skipped_lines` | the lines left out of the check: mistaken ones, those under this one, and those that rest on it |
+| `skipped_lines` | the lines left out of the check: mistaken ones, those under this one, and those that rest on it. A block around this line is never left out. |
 | `revision` | of the text the answer was made for |
 
 A status is about one sentence. It never says the whole program is right: run `--lint` or compile for that.

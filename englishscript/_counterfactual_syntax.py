@@ -367,7 +367,10 @@ def check_imagined_effect_calls(c, linting=False):
     from ._timing import waits
     errors = []
     known = {}
-    for proc, marked_args, line in getattr(c, "imagined_call_sites", ()):
+    sites = getattr(c, "imagined_call_sites", ())
+    every = frozenset().union(*(marks.via for _, marked_args, _ in sites for _, _, marks in marked_args))
+    _marks.comes_from_imagined(_marks.Marks(via=every), known)
+    for proc, marked_args, line in sites:
         imagined_args = [(text, span, marks) for text, span, marks in marked_args
                          if _marks.comes_from_imagined(marks, known)]
         if not imagined_args:
@@ -839,9 +842,10 @@ def _rewrite_adapt_sym(node, result_slot, field_slots, field_types):
 
 
 def _adapt_affine(node):
+    from ._fixed_counts import count_of
     from .prover import SBin, SConst, SField, SNeg, SVar
 
-    if isinstance(node, (SVar, SConst, SField)):
+    if isinstance(node, (SVar, SConst, SField)) or count_of(node) is not None:
         return True
     if isinstance(node, SNeg):
         return _adapt_affine(node.inner)
@@ -892,7 +896,7 @@ def _adapt_value_for_type(value, whole):
 
 def _compile_adapt_where(c, s, imagined):
     from fractions import Fraction
-    from . import _find_syntax
+    from . import _find_syntax, _fixed_counts
     from .compiler import Binding, Expr, Scope, Sentence, base, fmt
     from .prover import SAssign, SConst, SFind, SMayFail, SSeq, SUnknown
     from .runtime import RecordValue
@@ -1004,8 +1008,10 @@ def _compile_adapt_where(c, s, imagined):
                 c.lint.capital(child)
             cs = Sentence(child)
             c.needs_block(cs, False)
-            cond = c.condition(cs)
+            with _fixed_counts.in_a_limit(c):
+                cond = c.condition(cs)
             c.end(cs)
+            _fixed_counts.refuse_moving(cs, cond, {result_slot}, "an adaptation needs a count that stays the same")
             if getattr(cond, "imagined", False):
                 cs.fail_span("An adaptation constraint cannot depend on an imagined value.", cond.span, teach="evidence")
             if cond.sym is None:
@@ -1872,10 +1878,18 @@ def check_counterfactual_blocks(c, linting=False):
             for pv, pv_ab, pln in getattr(obj, "direct_counterfactual_providers", ()):
                 provider_queue.append((pv, pv_ab, pln or fallback_line))
 
+        def _check_reads(used, name, cln):
+            read = getattr(used, "direct_reads_beyond_calendar", None)
+            if cb.kind_label == "Look ahead:" and read is not None:
+                errors.append(EnglishError(
+                    f'Inside "Look ahead:", a program cannot read external sources, and {name} does on line {read.number}.',
+                    cln, cln.indent, max(1, len(cln.text.strip())), teach="counterfactual"))
+
         def _walk_proc_transitive(sh, cln):
             if id(sh) in visited_procs:
                 return
             visited_procs.add(id(sh))
+            _check_reads(sh, f'"{sh.verb}"', cln)
             _enqueue_callable_providers(sh, cln)
             for callee, sub_ln in call_adj.get(id(sh), ()):
                 _walk_proc_transitive(callee, sub_ln or cln)
@@ -1886,6 +1900,7 @@ def check_counterfactual_blocks(c, linting=False):
             if id(w) in visited_workouts:
                 return
             visited_workouts.add(id(w))
+            _check_reads(w, f'"the {w.name}"', cln)
             _enqueue_callable_providers(w, cln)
             for cw, sub_ln in getattr(w, "called_workouts", ()):
                 _walk_workout_transitive(cw, sub_ln or cln)
@@ -1912,6 +1927,7 @@ def check_counterfactual_blocks(c, linting=False):
         rx_changed = True
         def _check_and_walk_eff(eff):
             _check_eff_block(cb, eff, frozenset())
+            _check_reads(eff, "a reaction it can set off", getattr(eff, "line", None) or cb.line)
             _enqueue_callable_providers(eff, getattr(eff, "line", None) or cb.line)
             for callee, cln in getattr(eff, "called_procs", ()):
                 _walk_proc_transitive(passed.version(callee, cln), cln or cb.line)

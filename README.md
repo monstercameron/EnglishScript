@@ -226,6 +226,7 @@ python -m englishscript examples/invoices.english
 | `--version` | Prints the parser version in this checkout. The syntax-header ceiling can move during development. |
 | `--pin` | Prints the content pin of a chapter file, for `Use the <name> chapter (pinned "sha256:...").` |
 | `--outline` | Lists the program's chapters, sections, imports, actions and relationships as JSON without running it. |
+| `--context NAME [--direction forward\|reverse\|both] [--depth N] [--since FILE] [--json]` | Says what a declaration reads, changes, calls and sets off, and what can do the same to it, without running anything. It says when the answer is incomplete. See [docs/EDITORS.md](docs/EDITORS.md#what-a-change-reaches). |
 | `--` | Passes the remaining command-line arguments to `the command line arguments` in `Use the system library.`. |
 | `--explain` | Shows how each sentence was read, and runs nothing. |
 | `--check` | Compiles only. |
@@ -346,7 +347,7 @@ Go- and JavaScript-style scaling features make full web applications clean to wr
 | Tagged unions | `A loadstate is one of:` then `ready with a count (number).`, `ready whose count is 4`, narrowed automatically in `Depending on state:` |
 | Inline conditional & JSON | `"yes" if n is more than 0, otherwise "no"`, `x clamped between 0 and 100`, `the json of stock`, `encoded from json as (map from text to number)` |
 | Components & keyed lists | `Inside each taskrow:` (private DOM children, `Keep`, `Whenever`), `Keep a taskrow, dressed as Card, for each open task in order of priority:` |
-| Async & web fetch | `Wait 120 milliseconds.`, `Whenever Query is changed, after 250 milliseconds of stillness, stopping any earlier run:`, `Meanwhile: Every 500 milliseconds:`, `Ask the web for "status.json" and let the report (status) be the reply.` |
+| Async & web fetch | `Wait 120 milliseconds.`, `Whenever Query is changed, after 250 milliseconds of stillness, stopping any earlier run:`, `Meanwhile:` with `Every 500 milliseconds until the rounds is 3:`, `Ask the web for "status.json" and let the report (status) be the reply.` |
 | Arithmetic | `the remainder of 17 divided by 5`, `17 rounded up to the nearest 5`, `2 raised to the power of 10`, `the square root of 81`, `the larger of $5 and $8`, `the absolute value of -4` |
 | A fixed set of choices | `A mood is one of sleepy, grumpy or content.` then `a mood (mood)` |
 | Recover from a problem | `Try:` then `If that fails:` with `the problem`, and `Either way:` for what must be done in any case; `Fail because "..."`, `Fail again.`; `If the problem is a broken rule:` |

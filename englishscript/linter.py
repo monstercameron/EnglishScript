@@ -233,11 +233,13 @@ def _lint(source, folder=None, name=None, read=None, compiler=None):
     compiler = compiler if compiler is not None else Compiler(folder, name, read)
     prepared = compiler.prepare_source(source, compiler.main)
     language = getattr(compiler.main, "source_language", None)
-    collector = Collector(source, language=language)
+    collector = Collector(source, language=language, historical=compiler.historical)
     layout = []
     lines = read_source(prepared, problems=layout, unit=compiler.main, source_map=compiler.main.source_map)
     for error in layout:
         collector.add(error, "error")
+        if error.line is not None:
+            collector.unmade.add((chapter_file(error.line), error.line.number, error.line.text))
     compiler.lint = collector
     steps = compiler.program(lines)
     check_program(compiler, steps, source, folder, name, read)
@@ -266,13 +268,15 @@ UNKNOWN_RULES = {"unknown", "unknown_kind", "unknown_property", "unknown_adjecti
 class Collector:
     """What the compiler reports to while linting (Compiler.lint)."""
 
-    def __init__(self, source, language=None):
+    def __init__(self, source, language=None, historical=()):
         self.raw = source.splitlines()
+        self.historical = historical
         self.language = language
         self.problems = []
         self.hidden = set()  # names (tuples of words) whose definitions were refused
         self.unknown_library = False  # a library that doesn't exist was used
         self.refused_words = set()  # every word of a refused or lost sentence
+        self.unmade = set()  # the refused and lost sentences: (file, line, text)
         self.hidden_by = {}
         self.unread = []
         self.left_out = []
@@ -297,7 +301,9 @@ class Collector:
                 phys_num, _, phys_col, phys_w = where.physical_at(col, error.width)
         else:
             phys_num, _, phys_col, phys_w = where.physical_at(col, error.width)
-        return self.record(kind, phys_num, phys_col, phys_w, error.message, error.hint, chapter_file(where),
+        from ._bitemporal import plainly
+        return self.record(kind, phys_num, phys_col, phys_w, plainly(error.message, self.historical),
+                           plainly(error.hint, self.historical), chapter_file(where),
                            error.key, error.category, fix, where.text, into)
 
     def record(self, kind, number, col, width, message, hint, file=None, teach=None, category=None, fix=None, text=None,
@@ -377,6 +383,7 @@ class Collector:
 
     def lost(self, line, compiler, problem=None):
         """`line` will not be compiled: what it defines is unknown from now on."""
+        self.unmade.add((chapter_file(line), line.number, line.text))
         problem = problem or next((p for p in reversed(self.problems)
                                    if p.kind == "error" and p.line == line.number and p.file == chapter_file(line)), None)
         knew_every_library = not self.unknown_library
@@ -395,11 +402,8 @@ class Collector:
 
     def refused_inside(self, line):
         """Was a sentence of this line's block refused? What the block does is then not known in full."""
-        if not line.children:
-            return False
-        first, last, file = line.children[0].number, self.last_number(line), chapter_file(line)
-        return any(p.kind == "error" and p.file == file and first <= p.line <= last
-                   for p in [*self.problems, *(left for left, _ in self.left_out)])
+        return any((chapter_file(child), child.number, child.text) in self.unmade or self.refused_inside(child)
+                   for child in line.children)
 
     def last_number(self, line):
         while line.children:

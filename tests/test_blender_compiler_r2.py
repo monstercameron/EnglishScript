@@ -440,12 +440,10 @@ The score of a box is:
   10 when its value is at least 5.
   0 otherwise.
 Example "high":
-  There is a box called B whose value is 7.
+  Say "seven".
 '''
-                smap, _ = structured_lower(source, source)
-                emap = equation_lower(smap)
-                self.assertIsNotNone(emap)
-                self.assertEqual(emap.case_maps, smap.case_maps)
+                self.assertIsNotNone(equation_lower(structured_lower(source, source)))
+                self.assertEqual([block.title for block in compile_source(source).compiler.examples], ["high"])
 
 
 class Bug25MemberExprImaginedTests(unittest.TestCase):

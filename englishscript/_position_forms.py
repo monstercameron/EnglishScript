@@ -72,11 +72,22 @@ def _item_type(declarations: str, collection: str) -> str:
 
 def _fresh_name(source: str, base: str) -> str:
     name = base
-    number = 1
     while re.search(rf"\b{re.escape(name)}\b", source, re.IGNORECASE):
-        number += 1
-        name = f"{base} {number}"
+        name = f"further {name}"
     return name
+
+
+_BINDING = re.compile(
+    r"(\s*)Let (?:the )?(.+?) be (.+?) with their positions(?:\s+\(([^()]+)\))?\.?\s*", re.IGNORECASE)
+
+
+def binds(text):
+    """Whether this sentence names a collection's items together with their positions."""
+    return _BINDING.fullmatch(text) is not None
+
+
+def record_sentences():
+    return _POSITIONED_ENTRY.split("\n")
 
 
 def lower(source: str, declarations: str | None = None) -> str:
@@ -101,7 +112,7 @@ def lower(source: str, declarations: str | None = None) -> str:
         )
         if loop:
             indent, alias, collection = loop.groups()
-            occupied = source + "\n" + "\n".join(output)
+            occupied = source + "\n" + inference_source + "\n" + "\n".join(output)
             value_name = _fresh_name(occupied, "position item")
             position_name = _fresh_name(occupied + "\n" + value_name, "position index")
             output.append(f"{indent}For each {value_name} at {position_name} in {collection.strip()}:")
@@ -119,11 +130,7 @@ def lower(source: str, declarations: str | None = None) -> str:
                 index += 1
             continue
 
-        binding = re.fullmatch(
-            r"(\s*)Let (?:the )?(.+?) be (.+?) with their positions(?:\s+\(([^()]+)\))?\.?\s*",
-            line,
-            re.IGNORECASE,
-        )
+        binding = _BINDING.fullmatch(line)
         if binding:
             indent, variable, collection, annotation = binding.groups()
             item_type = annotation.strip() if annotation else _item_type(inference_source, collection.strip())
@@ -134,7 +141,7 @@ def lower(source: str, declarations: str | None = None) -> str:
                     f"{indent}Let {variable} (list of {entries_type}) be an empty list of {entries_type}.",
                 ]
             )
-            occupied = source + "\n" + "\n".join(output)
+            occupied = source + "\n" + inference_source + "\n" + "\n".join(output)
             member = _fresh_name(occupied, "position item")
             position = _fresh_name(occupied + "\n" + member, "position index")
             output.append(f"{indent}For each {member} at {position} in {collection.strip()}:")

@@ -126,8 +126,7 @@ def compare(old, new):
              "lasts": sorted({row["lasts"] for row in rows}),
              "cases": [{side: row[side] and row[side]["event"] for side in SIDES} for row in rows]}
             for rows in groups.values()]
-    hidden = {side: run["withheld"] + sum(WITHHELD in (event.get("before"), event.get("after")) for event in run["events"]
-                                          if event["what"] == "change") for side, run in runs.items()}
+    hidden = {side: bool(run.get("private") or run["withheld"]) for side, run in runs.items()}
     return {
         "kind": "englishscript.run-comparison", "format": 1, "evidence": "observed",
         "verdict": "incomplete" if reasons else "different" if made or at_end else "no difference seen",
@@ -230,9 +229,8 @@ def format_comparison(report, explain=False):
            *report["why_incomplete"]]
     if not report["why_incomplete"]:
         out.append(f"Both had seed {runs['old']['seed']} and {given}. Other inputs weren't tried.")
-    private = max(runs[side]["not_shown"] for side in SIDES)
-    if private:
-        out.append(f"{private} private {'value isn' if private == 1 else 'values aren'}'t shown, and a difference in one can't be seen here.")
+    if any(runs[side]["not_shown"] for side in SIDES):
+        out.append("Private values aren't shown, and a difference in one can't be seen here.")
     groups = report["groups"]
     if groups:
         out += ["", "The first difference:", *_story(report, groups[0]["first"])]

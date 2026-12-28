@@ -22,6 +22,8 @@ def fire_due(world, now):
         if not math.isfinite(now):
             raise _obligations._error('A scheduler deadline must use an exact finite time.')
         now = Fraction.from_float(now)
+    if not _obligations.items(world):
+        return 0
     instant = _obligations._instant(now)
     if world.ended or world.busy or world.hold is not None:
         return 0

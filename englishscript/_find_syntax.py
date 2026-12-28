@@ -7,6 +7,7 @@ from . import _marks
 from . import _policy_syntax as policy_syntax
 from . import _priority_syntax as priority_syntax
 from . import solver as solver_mod
+from ._fixed_counts import count_of, in_a_limit, refuse_moving, what_moves
 from .lexer import EnglishError
 from .runtime import ESMap, ESSet, Env, alive
 
@@ -130,20 +131,23 @@ def _parse_find_guidance(c, lines, i, taint_acc):
     return question, count
 
 
-def _sym_mentions_any(node, slots):
+def _sym_mentions_any(node, slots, in_counts=True):
     if node is None:
         return False
     from .prover import SVar
     if isinstance(node, SVar):
         return node.slot in slots
     if isinstance(node, (tuple, list)):
-        return any(_sym_mentions_any(x, slots) for x in node)
+        return any(_sym_mentions_any(x, slots, in_counts) for x in node)
+    count = count_of(node) if in_counts else None
+    if count is not None and what_moves(count, slots) is not None:
+        return True
     fields = getattr(node, "__dataclass_fields__", None)
     if fields:
         for fn in fields:
             if fn in ("line", "proc", "workout", "op", "type_", "name", "slot", "kind", "prop", "adj", "quant", "domain", "kind_name", "adjs", "var_slot", "eq_prop", "fmt"):
                 continue
-            if _sym_mentions_any(getattr(node, fn), slots):
+            if _sym_mentions_any(getattr(node, fn), slots, in_counts):
                 return True
     return False
 
@@ -159,8 +163,8 @@ def _check_nonlinear_sym(node, slots, s, span, _seen_workouts=None):
     if isinstance(node, SBin):
         _check_nonlinear_sym(node.left, slots, s, span, _seen_workouts)
         _check_nonlinear_sym(node.right, slots, s, span, _seen_workouts)
-        l_has = _sym_mentions_any(node.left, slots)
-        r_has = _sym_mentions_any(node.right, slots)
+        l_has = _sym_mentions_any(node.left, slots, in_counts=False)
+        r_has = _sym_mentions_any(node.right, slots, in_counts=False)
         if node.op == "*" and l_has and r_has:
             s.fail_span(
                 '"Find ... where:" supports linear arithmetic and discrete choices; multiplying two unknown decision values is not supported here.',
@@ -252,7 +256,7 @@ def linear_shape(node, slots):
     if isinstance(node, SBin):
         return node.op in ("+", "-", "*", "/") and linear_shape(node.left, slots) and linear_shape(node.right, slots)
     known = (SAbs, SCollLen, SField, SMapGet, SMinMax, SRound, SWorkout)
-    return isinstance(node, known) and not _sym_mentions_any(node, slots)
+    return (isinstance(node, known) or count_of(node) is not None) and not _sym_mentions_any(node, slots)
 
 
 def _resolve_sym_val(node, env, c=None):
@@ -293,6 +297,8 @@ def _eval_const_sym(node, env, c=None):
     from .runtime import rounded
     if node is None:
         return None
+    if count_of(node) is not None:
+        return count_of(node).fn(env) if count_of(node).fixed else None
     if isinstance(node, SConst):
         return Fraction(node.value) if isinstance(node.value, (int, Fraction)) and not isinstance(node.value, bool) else None
     if isinstance(node, SVar):
@@ -1284,7 +1290,8 @@ def _compile_where_lines(c, lines, var_defs, scalar_slots, decision_slots, taint
             continue
 
         saved_effects = len(c.workout.direct_effects) if c.workout is not None else (len(c.verb.direct_effects) if c.verb is not None else 0)
-        cond = c.condition(cs)
+        with in_a_limit(c):
+            cond = c.condition(cs)
         c.end(cs)
         cur_eff = len(c.workout.direct_effects) if c.workout is not None else (len(c.verb.direct_effects) if c.verb is not None else 0)
         if cur_eff != saved_effects or c.asking:
@@ -1294,6 +1301,7 @@ def _compile_where_lines(c, lines, var_defs, scalar_slots, decision_slots, taint
                 teach="working_out",
             )
         _check_nonlinear_sym(cond.sym, decision_slots, cs, cond.span)
+        _check_counts(cs, cond, {vd.slot for vd in var_defs if vd.solver_kind == "rat"}, decision_slots)
         taint_acc.append(cond)
         if guards:
             sub_syms = []
@@ -1319,9 +1327,17 @@ def _compile_where_lines(c, lines, var_defs, scalar_slots, decision_slots, taint
     return entries, all_diff_groups
 
 
-def _parse_objective_expr(c, s, decision_slots, scalar_slots, has_rat, taint_acc):
+def _check_counts(s, value, rat_slots, decision_slots):
+    if _sym_mentions_any(value.sym, rat_slots):
+        refuse_moving(s, value, decision_slots, "a rule or goal over a continuous range needs a count that stays the same",
+                      hint="Count with a value that is already known, or give every value being found a whole-number "
+                           "range, so that each candidate can be tried.")
+
+
+def _parse_objective_expr(c, s, decision_slots, scalar_slots, rat_slots, taint_acc, weighted=False):
     s.toks = _expand_math_products(s.toks, set(scalar_slots.values()))
-    val = c.expr(s)
+    with in_a_limit(c):
+        val = c.expr(s)
     c.end(s)
     c.need(s, val)
     bp = c.base_prim(val.type)
@@ -1332,6 +1348,9 @@ def _parse_objective_expr(c, s, decision_slots, scalar_slots, has_rat, taint_acc
             teach="fit",
         )
     _check_nonlinear_sym(val.sym, decision_slots, s, val.span)
+    if weighted:
+        refuse_moving(s, val, decision_slots, "a weighted goal needs a count that stays the same")
+    _check_counts(s, val, rat_slots, decision_slots)
     taint_acc.append(val)
     return val
 
@@ -1559,7 +1578,7 @@ def find_chain(c, lines, i):
                     _sentence(objective_line).fail(str(exc), objective_line.tokens[0], teach="count")
                 objective_sentence = _sentence(objective_line, expression_tokens)
                 objective = _parse_objective_expr(
-                    c, objective_sentence, decision_slots, scalar_slots, bool(rat_slots), taint_acc,
+                    c, objective_sentence, decision_slots, scalar_slots, rat_slots, taint_acc, weighted=True,
                 )
                 tier.append((direction, weight, objective, objective_line))
             if not tier:
@@ -1588,7 +1607,7 @@ def find_chain(c, lines, i):
             if oline.tokens[0].is_word("maximize", "minimize"):
                 direction = "max" if oline.tokens[0].is_word("maximize") else "min"
                 os.next()
-                oexpr = _parse_objective_expr(c, os, decision_slots, scalar_slots, bool(rat_slots), taint_acc)
+                oexpr = _parse_objective_expr(c, os, decision_slots, scalar_slots, rat_slots, taint_acc)
                 objectives_spec.append((direction, oexpr, oline))
                 i += 1
             else:
@@ -1629,7 +1648,7 @@ def find_chain(c, lines, i):
                     if needs_the:
                         from .compiler import Sentence
                         ps = Sentence(pline, [the_tok] + ps.toks[ps.i:])
-                    pexpr = _parse_objective_expr(c, ps, decision_slots, scalar_slots, bool(rat_slots), taint_acc)
+                    pexpr = _parse_objective_expr(c, ps, decision_slots, scalar_slots, rat_slots, taint_acc)
                     objectives_spec.append((pdir, pexpr, pline))
                 i += 1
             if i < len(lines) and is_find_objective_line(lines[i]):

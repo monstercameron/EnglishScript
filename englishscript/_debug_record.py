@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass, field
 
+from . import _examples
 from ._reduce_worker import _Guard
 from .lexer import EnglishError
 from .runtime import RECURSION_LIMIT, Thing
@@ -346,7 +347,7 @@ def record(program, example=None, *, seed=None, replay=None, limit=HISTORY, stop
         raise ValueError("This program rewrites its own verbs as it runs. Its steps can't be recorded one by one yet.")
     steps = program.steps
     if example is not None:
-        scenarios = compiler.structured.scenarios if compiler.structured else {}
+        scenarios = _examples.scenarios(compiler)
         names = {key[-1].casefold(): value for key, value in scenarios.items()}
         if example.casefold() not in names:
             known = ", ".join(f'"{key[-1]}"' for key in scenarios)

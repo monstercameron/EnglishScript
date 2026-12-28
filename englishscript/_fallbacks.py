@@ -44,17 +44,17 @@ def _origin_owner(env, slot):
 
 
 def store_origin(env, slot, origin):
-    owner = _origin_owner(env, slot)
-    key = ("method", slot)
-    if origin is None:
-        owner.provenance.pop(key, None)
-    else:
-        owner.provenance[key] = origin
+    known = _origin_owner(env, slot).provenance
+    if origin is not None:
+        known[("method", slot)] = origin
         env.world.has_origins = True
+    elif known:
+        known.pop(("method", slot), None)
 
 
 def lookup_origin(env, slot):
-    return _origin_owner(env, slot).provenance.get(("method", slot))
+    known = _origin_owner(env, slot).provenance
+    return known.get(("method", slot)) if known else None
 
 
 def origin_of(env, expr, value=...):
@@ -63,6 +63,8 @@ def origin_of(env, expr, value=...):
         return None
     if expr.method_origin_slot is not None:
         return lookup_origin(env, expr.method_origin_slot)
+    if not expr.origin_parts:
+        return expr.method_origin
     found = {_part_origin(env, part) for part in expr.origin_parts}
     if "model_inferred" in found:
         return "model_inferred"

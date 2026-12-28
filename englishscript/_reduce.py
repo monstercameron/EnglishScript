@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import _reduce_tree as tree
+from . import _shown
 from ._command_line import line_of, recorded_answers
 
 FAILURE = "englishscript.failure"
@@ -583,7 +584,21 @@ def arguments():
     parser.add_argument("--model", type=recorded_answers, metavar="replay:FILE", help="recorded answers for a model or judge")
     parser.add_argument("--reply", metavar="TEXT", help="a fixed answer to every question to a model")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--show-private", action="store_true",
+                        help="run a program with private information; what is shown and written may hold or tell private values")
     return parser
+
+
+_RUNNING = ("This program has private information, so reduce only looks at what the compiler says about it without running "
+            "it. A run could put private values, or what they decide, into what is shown and written. "
+            "Add --show-private to reduce a failure of a run.")
+
+
+def must_not_run(args, phase, sources, bench):
+    """Refuse to look at what a run did when the program's words speak of private information."""
+    if phase not in ("check", "prove") and not args.show_private and any(map(_shown.names_private, sources.values())):
+        bench.close()
+        raise ReductionError(_RUNNING)
 
 
 def find_failure(args, options, package):
@@ -593,6 +608,7 @@ def find_failure(args, options, package):
     for phase in phases:
         gathered = gather(args.file, replace(options, phase=phase), package, bench)
         bench, result = gathered[0], gathered[3]
+        must_not_run(args, phase, gathered[4], bench)
         found = observations(result)
         if result.get("stopped") == "timeout":
             bench.close()
@@ -655,6 +671,7 @@ def _reduce(args, say, package):
         if data["failure"]["kind"] == "crash" and not args.crash:
             raise ReductionError("This failure is a crash of the compiler itself. Add --crash to reduce it.")
         bench, program, origins, result, sources = gather(args.file, options, package)
+        must_not_run(args, saved["phase"], sources, bench)
         chosen = [data["failure"]]
     else:
         bench, program, origins, result, sources, chosen = find_failure(args, options, package)

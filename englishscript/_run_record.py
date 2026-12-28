@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sys
 
+from . import _shown
 from ._command_line import recorded_answers
 from ._debug_record import _MISSING, record as record_steps
 from .lexer import EnglishError
@@ -16,7 +17,7 @@ from .runtime import Thing, said
 KIND = "englishscript.run"
 FORMAT = 1
 MOST_SENTENCES = 10_000
-WITHHELD = "(private)"
+WITHHELD = _shown.PRIVATE
 
 
 class Privacy:
@@ -25,9 +26,12 @@ class Privacy:
     def __init__(self, compiler):
         self.fields = {(kind.name, name) for kind in compiler.kinds.values() for name in kind.private_fields}
         self.values = {name for name, binding in compiler.globals.names.items() if binding.protected}
-        self.any = bool(self.fields or self.values)
+        self.any = _shown.holds_private(compiler)
         self.words = {tuple(name.split()) for _, name in self.fields} | {tuple(name.split()) for name in self.values}
         self.withheld = 0
+
+    def redacted(self, text):
+        return re.sub(r'"[^"]*"|\d[\d,.]*(?=\d)|\d', "...", text)
 
     def sentence(self, text):
         """A sentence that names something private may state its value, and any other may pass one on."""
@@ -35,13 +39,12 @@ class Privacy:
             return text
         words = [word.strip('.,:;"(){}').removesuffix("'s") for word in text.lower().split()]
         named = any(tuple(words[at:at + len(name)]) == name for name in self.words for at in range(len(words)))
-        return WITHHELD if named else re.sub(r'"[^"]*"|\d[\d,.]*(?=\d)|\d', "...", text)
+        return WITHHELD if named else self.redacted(text)
 
     def said(self, text, sentence):
         """In a program with private information, only words the sentence itself writes out are shown."""
         if not self.any or f'"{text}"' in sentence and "{" not in sentence and self.sentence(sentence) != WITHHELD:
             return text
-        self.withheld += 1
         return WITHHELD
 
 
@@ -49,8 +52,10 @@ class Telling:
     """Turns a recording of the debugger into events, each with the sentence and the reaction it came from."""
 
     def __init__(self, recording):
+        self.privacy = Privacy(recording.compiler)
+        if self.privacy.any:
+            recording = _shown.public_run(recording)
         self.recording, self.compiler, self.sentences = recording, recording.compiler, recording.sentences
-        self.privacy = Privacy(self.compiler)
         self.state, self.names, self.headings = {}, {}, []
         latest, counts = {}, {}
         for each in self.sentences:
@@ -70,7 +75,8 @@ class Telling:
                 found.append((each.ended, "stopped" if each.problem is self.recording.error else "failed", each.index, each.problem.message))
         error = self.recording.error
         if error is not None and all(each.problem is not error for each in self.sentences):
-            found.append((float("inf"), "stopped", self.sentences[-1].index if self.sentences else None, error.message))
+            at = self.sentences[-1].index if self.sentences and not self.privacy.any else None
+            found.append((float("inf"), "stopped", at, error.message))
         told = [self.event(*each) for each in sorted(found, key=lambda each: each[0])]
         return [{"event": number, **event} for number, event in enumerate(filter(None, told), 1)]
 
@@ -80,6 +86,8 @@ class Telling:
             more = self.change(said, text)
             if more is None:
                 return None
+        elif what == "stopped" and self.privacy.any:
+            more = {"text": WITHHELD}
         elif what == "asked":
             more = {"text": str(said)}
         else:
@@ -172,8 +180,8 @@ def record(source, folder, name, *, seed=0, answers=None, limit=MOST_SENTENCES):
         "ended": "cut short" if full else "stopped" if recording.error is not None else "finished",
         "complete": full is None,
         "why_incomplete": f"Only the first {len(recording.sentences):,} sentences were recorded: {full.reason}." if full else None,
-        "sentences": len(recording.sentences), "withheld": telling.privacy.withheld, "private": telling.privacy.any,
-        "ran": list({(each.file or "", each.line): telling.place(each) for each in recording.sentences}.values()),
+        "sentences": len(telling.sentences), "withheld": telling.privacy.withheld, "private": telling.privacy.any,
+        "ran": list({(each.file or "", each.line): telling.place(each) for each in telling.sentences}.values()),
         "events": events,
         "final": [{"kind": kind, "subject": subject, "value": value}
                   for (kind, subject), value in sorted(telling.state.items()) if value is not None],

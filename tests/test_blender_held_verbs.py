@@ -2,7 +2,7 @@
 
 import unittest
 
-from englishscript import EnglishError, compile_source
+from englishscript import EnglishError, compile_source, prove_source
 
 
 WORLD = '''A seat has a row (number).
@@ -272,6 +272,50 @@ To guess a n (number), giving (number):
             with self.subTest(text):
                 self.refused(world + source, f"depends on an unconfirmed opinion ({text})")
 
+    def test_the_answer_of_a_verb_that_never_asks_a_model_is_no_opinion(self):
+        world = '''A tray has an amount (number).
+There is a tray called Tin whose amount is 0.
+A tray's amount may never depend on an unconfirmed opinion.
+To twice a n (number), giving (number):
+  The answer is the n * 2.
+To guess a n (number), giving (number):
+  Ask the model "Echo {the n}" and let heard (number) be the reply.
+  The answer is heard.
+To relay a n (number), giving (number):
+  Guess the n and let g be the result.
+  The answer is g.
+'''
+        perform = "Perform {} with 7 and let r be the result.\nSet Tin's amount to r.\nSay Tin's amount.\n"
+        held = "Let job be the verb {}.\n" + perform.format("job")
+        self.assertEqual(run(world + held.format("twice")), ["14"])
+        self.assertEqual(run(world + "A desk has a job (verb taking (number), giving (number)).\n"
+                             "There is a desk called D whose job is the verb twice.\n" + perform.format("D's job")), ["14"])
+        for verb in ("guess", "relay"):
+            self.refused(world + held.format(verb), "depends on an unconfirmed opinion")
+        self.refused(world + "A desk has a job (verb taking (number), giving (number)).\n"
+                     "There is a desk called D whose job is the verb twice.\n" + perform.format("D's job")
+                     + "Set D's job to the verb guess.\n", ".")
+        self.refused(world + "To apply a job (verb taking (number), giving (number)):\n  Perform the job with 7 and let r be the "
+                     "result.\n  Set Tin's amount to r.\nApply the verb twice.\n", "depends on an unconfirmed opinion")
+
+    def test_a_verb_chosen_by_an_opinion(self):
+        world = '''A tray has an amount (number).
+There is a tray called Tin whose amount is 0.
+A tray's amount may never depend on an unconfirmed opinion.
+To fill:
+  Set Tin's amount to 7.
+To empty:
+  Set Tin's amount to 0.
+{}Let job be the verb fill.
+If heard is more than 5:
+  Set job to the verb empty.
+Perform job.
+Say Tin's amount.
+'''
+        self.assertEqual(run(world.format("Let heard be 9.\n")), ["0"])
+        self.refused(world.format('Ask the model "Echo 9" and let heard (number) be the reply.\n'),
+                     "depends on an unconfirmed opinion")
+
     def test_an_opinion_given_to_a_held_verb(self):
         self.refused('''A tray has an amount (number).
 There is a tray called Tin whose amount is 0.
@@ -354,6 +398,85 @@ A box has a rule (pure verb taking (person), giving (number)).
 There is a box called B whose rule is the worked-out value pay.
 Say the result of B's rule with Ann.
 ''', "private")
+
+
+class ProofTests(unittest.TestCase):
+    START = """EnglishScript 1.41.
+To work out the gauge (number) for a sum (number):
+  The answer is the sum.
+Let r be the worked-out value gauge.
+Let t be an empty {0}.
+To fill:
+  By the end, {1}.
+  Set t to an empty {0}.
+  {2}
+Fill.
+"""
+
+    def proved(self, *parts):
+        return [result.status for result in prove_source(self.START.format(*parts))[0]]
+
+    def test_a_result_the_prover_cannot_follow_may_be_any_value(self):
+        given = "(the result of r with 7)"
+        entry = "(the entry for 7 in t or else 0) is 0"
+        self.assertNotIn("holds", self.proved("list of numbers", "7 is not in t", f"Add {given} to t."))
+        self.assertNotIn("holds", self.proved("set of numbers", "7 is not in t", f"Add {given} to t."))
+        self.assertNotIn("holds", self.proved("map from number to number", entry, f"Set the entry for {given} in t to 1."))
+        self.assertEqual(["holds"], self.proved("list of numbers", "the number of items in t is 1", f"Add {given} to t."))
+
+    def test_an_entry_set_to_such_a_result_can_be_read_with_or_else(self):
+        self.assertEqual(["unknown"], self.proved("map from number to number", "(the entry for 7 in t or else 0) is 0",
+                                                  "Set the entry for 7 in t to (the result of r with 7)."))
+
+
+class ImaginedTests(unittest.TestCase):
+    """A verb that imagines inside is no imagined verb, and "Perform" is held to what a call by name is."""
+
+    WORLD = '''A tray has an amount (number).
+There is a tray called Tin whose amount is 0.
+To plan:
+  Imagine guess (number):
+    The answer is 3.
+  Let near be guess + 1.
+  Adapt near to reality using (the smaller of near and 5) and let real be the result.
+  Set Tin's amount to real.
+To guess wildly, giving (number):
+  Imagine guess (number):
+    The answer is 3.
+  The answer is guess.
+To fill:
+  Set Tin's amount to 9.
+To calm:
+  Set Tin's amount to 1.
+To hand a job (verb taking nothing):
+  Perform the job.
+'''
+
+    def refused(self, source):
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(self.WORLD + source)
+        self.assertRegex(caught.exception.message, "Adapt it to reality first")
+
+    def test_a_verb_that_imagines_inside_can_be_held(self):
+        for use in ("Let job be the verb plan.\nPerform job.\n", "Hand the verb plan.\n",
+                    "Let jobs be a list of the verb plan.\nFor each job in jobs:\n  Perform job.\n"):
+            with self.subTest(use):
+                self.assertEqual(run(self.WORLD + use + "Say Tin's amount.\n"), ["4"])
+
+    def test_an_imagined_answer_stays_imagined(self):
+        self.refused("Let job be the verb guess wildly.\nPerform job and let k be the result.\nSet Tin's amount to k.\n")
+        self.refused("Let jobs be a list of the verb guess wildly.\nFor each job in jobs:\n"
+                     "  Perform job and let k be the result.\n  Set Tin's amount to k.\n")
+
+    def test_an_imagined_condition_cannot_perform(self):
+        go = "To go:\n  Imagine guess (number):\n    The answer is 3.\n  Let job be the verb fill.\n"
+        for body in ("  If guess is 3:\n    Perform job.\n",
+                     "  If guess is 4:\n    Say \"no\".\n  Otherwise:\n    Perform job.\n",
+                     "  If guess is 3:\n    Set job to the verb calm.\n  Perform job.\n",
+                     "  If guess is 3:\n    Hand job.\n",
+                     "  Let jobs be a list of job.\n  If guess is 3:\n    For each each one in jobs:\n      Perform each one.\n"):
+            with self.subTest(body):
+                self.refused(go + body.replace("each one", "chore") + "Go.\n")
 
 
 if __name__ == "__main__":

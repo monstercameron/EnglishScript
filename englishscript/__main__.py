@@ -119,6 +119,14 @@ def program_parser():
     parser.add_argument("--apply-plan", metavar="PLAN",
                         help="make the changes of a plan saved from --repair-name --json, if the file is still the same")
     parser.add_argument("--outline", action="store_true", help="show files, sections, imports and action relationships as JSON without running")
+    parser.add_argument("--context", metavar="NAME",
+                        help="say what NAME reads, changes, calls and sets off, and what does the same to it; "
+                             "don't run it")
+    parser.add_argument("--direction", metavar="WAY",
+                        help="with --context: \"forward\" for what it sets off, \"reverse\" for what can set it off, or \"both\"")
+    parser.add_argument("--depth", type=int, metavar="N", help="with --context: stop N steps out, and say so")
+    parser.add_argument("--since", metavar="FILE",
+                        help="with --context: a result saved earlier with --json; name what was removed or added")
     parser.add_argument("--pin", action="store_true",
                         help="print the content pin for a chapter file, ready for 'Use the ... chapter (pinned \"...\").'")
     parser.add_argument("--prove", action="store_true", help="check every promise and never/always rule; don't run it")
@@ -862,6 +870,13 @@ def _carry_out(parser, argv):
         return prove_file(args.file, source, folder, args.write_case,
                           strict_guarantees=args.strict_guarantees, allow_assumptions=args.allow_assumptions,
                           prover=args.prover, proved=proved, model=proof_helper, write_cases=args.write_cases)
+    if args.context is not None:
+        from . import _context
+        said, code = _context.command(source, args.context, folder=folder, name=args.file,
+                                      direction=args.direction or "both", depth=args.depth, since=args.since,
+                                      as_json=args.json)
+        print(said, file=sys.stderr if code else sys.stdout)
+        return code
     if args.partial:
         from . import _placeholders
         report = _placeholders.check(source, folder, args.file)
@@ -1623,6 +1638,7 @@ def prove_file(filename, source, folder,write_case=None, *, strict_guarantees=Fa
     for text in unsettled:
         printed = True
         print(f'CAN\'T TELL for every change: "{text}"')
+        print("    It is still checked while running: a change that would break it is refused.")
     if write_cases:
         from ._cases import write_file
         try:

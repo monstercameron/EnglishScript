@@ -9,6 +9,7 @@ import hmac
 import json
 from pathlib import Path
 
+from ._examples import scenarios as _scenarios
 from .runtime import fmt
 
 
@@ -947,10 +948,7 @@ def _public_scenario_expression(compiler, symbol, slots):
 
 
 def _scenario_candidates(compiler, proc):
-    structured = getattr(compiler, "structured", None)
-    scenarios = getattr(structured, "scenarios", None)
-    if not isinstance(scenarios, dict):
-        return ()
+    scenarios = _scenarios(compiler)
     found = []
     safe_cache = {}
     for key, steps in scenarios.items():

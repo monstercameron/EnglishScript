@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import hashlib
 import inspect
 import math
@@ -20,7 +21,7 @@ from .lexer import EnglishError
 from ._allowance import charged_since, forget_charges, put_back_charges, refund
 from ._intervals import Interval as _Interval
 from ._real import RealValue
-from . import _sandbox
+from . import _exact, _sandbox
 from ._step_changes import _same as _untouched
 
 
@@ -44,6 +45,21 @@ def no_digit_limit():
         sys.set_int_max_str_digits(saved)
 
 
+@contextmanager
+def unhurried_collection():
+    """Look for unused objects less often. Nearly all that compiling makes is kept until it is done."""
+    saved = gc.get_threshold()
+    if not 0 < saved[0] < COMPILING_COLLECTION:
+        yield
+        return
+    gc.set_threshold(COMPILING_COLLECTION, *saved[1:])
+    try:
+        yield
+    finally:
+        gc.set_threshold(*saved)
+
+
+COMPILING_COLLECTION = 10_000
 REACTION_LIMIT = 200
 ANSWERS = ("\0relations", None)  # where World.indexes keeps the relations already worked out
 RECURSION_LIMIT = 20_000
@@ -209,6 +225,8 @@ def join(items):
 
 def alive(thing):
     """The thing itself, or a problem if it has been removed."""
+    if type(thing) is Thing and not thing.removed:
+        return thing
     if isinstance(thing, RecordValue):
         return thing
     if thing.removed:
@@ -704,6 +722,8 @@ class World:
         return index.get(self._key(value), ())
 
     def ancestors(self, kind):
+        if kind is not None and self.superkinds.get(kind) is None:
+            return (kind,)
         chain = []
         cur = kind
         while cur is not None:
@@ -718,6 +738,8 @@ class World:
 
     def rules_for(self, kind):
         found = []
+        if not self.rules:
+            return found
         for k in self.ancestors(kind):
             found.extend(self.rules.get(k, ()))
         return found
@@ -838,17 +860,10 @@ class World:
         table one level deep is enough. The serial count is not put back.
         """
         things = {kind: list(items) for kind, items in self.things.items()}
-        seen = set()
-        states = []
-        for items in self.things.values():
-            for thing in items:
-                if id(thing) not in seen:
-                    seen.add(id(thing))
-                    states.append((thing, dict(thing.fields), set(thing.marks), thing.removed))
+        every = {id(thing): thing for items in things.values() for thing in items}
         for thing in extra_things:
-            if id(thing) not in seen:
-                seen.add(id(thing))
-                states.append((thing, dict(thing.fields), set(thing.marks), thing.removed))
+            every[id(thing)] = thing
+        states = [(thing, thing.fields.copy(), set(thing.marks), thing.removed) for thing in every.values()]
         tables = []
         while env is not None:
             tables.append((env, dict(env.vars), dict(env.provenance)))
@@ -1047,6 +1062,8 @@ class World:
                 self.unique_index.setdefault((rk, rp), {})[self._key(val)] = thing
 
     def check_and_update_unique(self, thing, prop, old_val, new_val):
+        if not self.unique_rules:
+            return
         ancs = set(self._thing_ancestors(thing.kind))
         matching = [(rk, rp, rtext, vtype) for rk, rp, rtext, vtype in self.unique_rules if rp == prop and rk in ancs]
         if not matching:
@@ -1147,6 +1164,8 @@ class World:
                 for order, reaction in enumerate(self.reactions):
                     if reaction.becomes in (None, now) and reaction.watches() == key:
                         due.append((thing.serial, order, thing, reaction))
+        if not due:
+            return
         due.sort(key=lambda entry: (entry[0], entry[1]))
         if due and self.trace is not None and hasattr(self.trace, "queued"):
             self.trace.queued([(thing, reaction) for _, _, thing, reaction in due])
@@ -1476,7 +1495,7 @@ class HeldChanges:
             known.add(id(thing))
             for name, value in thing.fields.items():
                 old = fields.get(name)
-                if not _untouched(value, old):
+                if value is not old and not _untouched(value, old):
                     changes.append(("field", thing, name) + self.change((thing, name), old, value))
             if thing.marks != marks:
                 changes.append(("marks", thing, thing.marks - marks, marks - thing.marks))
@@ -1842,11 +1861,11 @@ class Strands:
         wait = strand.wait
         if wait is None:
             return True
-        if any(limit.deadline is not None and limit.deadline <= now for limit in strand.limits):
+        if strand.limits and any(limit.deadline is not None and limit.deadline <= now for limit in strand.limits):
             return True
         kind = wait[0]
         if kind == "time":
-            return wait[1] <= now
+            return _exact.at_most(wait[1], now)
         if kind == "until":
             return self.holds(strand, wait[1])
         if kind == "join":
@@ -2061,12 +2080,13 @@ class Strands:
     def strands_due(self):
         due = None
         for strand in self.strands:
-            times = [limit.deadline for limit in strand.limits if limit.deadline is not None]
-            if strand.wait is not None and strand.wait[0] == "time":
-                times.append(strand.wait[1])
-            if strand.wait is not None and times:
-                soonest = min(times)
-                due = soonest if due is None else min(due, soonest)
+            if strand.wait is None:
+                continue
+            for limit in strand.limits:
+                if limit.deadline is not None and (due is None or limit.deadline < due):
+                    due = limit.deadline
+            if strand.wait[0] == "time" and (due is None or _exact.less(strand.wait[1], due)):
+                due = strand.wait[1]
         return due
 
     def next_due(self):

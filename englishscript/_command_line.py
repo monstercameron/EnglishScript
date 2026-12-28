@@ -51,6 +51,9 @@ GOES_WITH = {
     "--change": ("--diff",),
     "--maintaining": ("--change",),
     "--accept": ("--change",),
+    "--direction": ("--context",),
+    "--depth": ("--context",),
+    "--since": ("--context",),
 }
 
 ALONE = {
@@ -59,6 +62,7 @@ ALONE = {
     "--scope-at": (),
     "--repair-name": ("--new-name",),
     "--apply-plan": (),
+    "--context": ("--direction", "--depth", "--since"),
     "--recheck-cases": ("--as-examples",),
     "--check-revisions": ("--seed",),
     "--compare-revisions": ("--seed",),
@@ -67,7 +71,7 @@ ALONE = {
 WITH_JSON = ("--lint", "--partial", "--test", "--explain-proof", "--proof-profile", "--continue-at", "--read-at",
              "--scope-at", "--repair-name", "--recheck-cases", "--check-revisions", "--compare-revisions", "--diff",
              "--connect", "--simplify", "--questions", "--why", "--what-if-removed", "--eval", "--challenge", "--outline",
-             "--describe", "--certificate")
+             "--describe", "--certificate", "--context")
 
 IN_PROJECTS = {
     "check": ("--partial", "--strict-a11y", "--json"),
@@ -257,8 +261,8 @@ IN_FULL = (
               "--no-proof-cache --explain-cache --proof-profile --proof-work-limit --prover --emit-lean --certificate "
               "--strict-guarantees --allow-assumptions"),
     ("Challenge", "--challenge --runs --max-depth --red-team --replay-case --check-revisions --compare-revisions"),
-    ("Understand", "--explain --outline --describe --actor --ask --format --decision --questions "
-                   "--critic --why --what-if-removed"),
+    ("Understand", "--explain --outline --context --direction --depth --since --describe --actor --ask --format "
+                   "--decision --questions --critic --why --what-if-removed"),
     ("Write and repair", "--read-at --scope-at --continue-at --repair-name --new-name --apply-plan --simplify --synthesize "
                          "--target --candidate --write"),
     ("Compare", "--diff --baseline-pin --samples --change --maintaining --accept --connect --adapter --choice --choices"),
