@@ -17,6 +17,7 @@ from dataclasses import dataclass, fields, is_dataclass, replace
 from pathlib import Path
 
 from . import prover as P
+from ._articles import article_for
 from ._cases import pin
 from ._unasked import Limit
 from .compiler import PREPOSITIONS, PRONOUNS, POSSESSIVES, prove_source
@@ -231,7 +232,13 @@ def _parse_role(text):
 
 
 def _article(name):
-    return 'an' if name[0].lower() in 'aeiou' else 'a'
+    return article_for(name.split()[0]) or ('an' if name[0].lower() in 'aeiou' else 'a')
+
+
+def _free_name(said, refused):
+    """A name for a role that nothing refuses."""
+    tries = [f'{word} {said}' for word in ('given', 'chosen', 'stated', 'handed')]
+    return next((name for name in tries if refused(name) is None), None)
 
 
 def _name_roles(roles, wanted, vocabulary, reserved, locals_):
@@ -241,24 +248,31 @@ def _name_roles(roles, wanted, vocabulary, reserved, locals_):
         raise ExtractRefused(f'"{unknown[0]}" is not something these sentences need. They need {names}.')
     said = {key.lower(): value for key, value in wanted.items()}
     links, taken = {None}, set()
+
+    def refused(name):
+        words = tuple(name.lower().split())
+        try:
+            refuse_reserved(words, name, reserved)
+            refuse_taken(words, name, vocabulary)
+        except RenameRefused as problem:
+            return problem
+        return f'"{name}" is already a name inside the new verb.' if words in taken or words in locals_ else None
+
     for role in roles:
-        link, name = _parse_role(said[role.said.lower()]) if role.said.lower() in said else (None, f'given {role.said}')
-        spare = f'given {role.said}'
+        link, name = _parse_role(said[role.said.lower()]) if role.said.lower() in said else (
+            None, _free_name(role.said, refused) or f'given {role.said}')
         role.name, role.article = name, _article(name)
         if link is not None and link in links:
             other = next(one for one in LINKS if one not in links)
             raise ExtractRefused(f'"{link}" already links another role.', suggestion=f'{other} {role.article} {name}')
         role.link = link
         links.add(link)
-        words = tuple(name.lower().split())
-        try:
-            refuse_reserved(words, name, reserved)
-            refuse_taken(words, name, vocabulary)
-            if words in taken or words in locals_:
-                raise RenameRefused(f'"{name}" is already a name inside the new verb.')
-        except RenameRefused as refused:
-            raise ExtractRefused(f'{refused} Use "{spare}" for the role instead.', suggestion=spare) from None
-        taken.add(words)
+        why = refused(name)
+        if why is not None:
+            spare = _free_name(role.said, refused)
+            advice = f' Use "{spare}" for the role instead.' if spare else ''
+            raise ExtractRefused(f'{why}{advice}', suggestion=spare) from None
+        taken.add(tuple(name.lower().split()))
     left = [link for link in LINKS if link not in links]
     for role in roles[1:]:
         if role.link is None:

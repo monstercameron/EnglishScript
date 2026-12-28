@@ -52,6 +52,7 @@ class Version:
     constants: tuple = ()
     name: str | None = None
     unfinished: bool = False
+    named_examples: dict = field(default_factory=dict)
 
     @property
     def all_proved(self):
@@ -73,8 +74,11 @@ def read_version(source, folder, name=None):
             version.examples = list(version.world.testing)
         except EnglishError as error:
             problem = error.message
+        if limit.said is None:
+            _run_named_examples(version, program, limit)
         if limit.said is not None:
             problem, version.world, version.examples, version.unfinished = limit.said, None, [], True
+            version.named_examples = {}
     version.run_problem = problem
     if version.world is None:
         version.world = World(out=lambda _text: None, ask=lambda _question: None, testing=True)
@@ -82,6 +86,20 @@ def read_version(source, folder, name=None):
         version.world.superkinds = {name: kind.parent for name, kind in compiler.kinds.items() if kind.parent}
     version.constants = _constants(compiler)
     return version
+
+
+def _run_named_examples(version, program, limit):
+    from ._examples import example_findings
+    from ._sections import place
+
+    def watching(world):
+        world.trace = limit
+
+    outside = {(one.file, one.line, one.sentence) for one in version.examples}
+    for block in program.compiler.examples:
+        found = example_findings(program, block, 0, watching, outside)
+        version.named_examples[block.file, place(block.line)] = found
+        version.examples += found
 
 
 def _constants(compiler):

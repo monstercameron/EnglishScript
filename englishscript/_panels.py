@@ -305,14 +305,18 @@ def _display_choice(choice_set, canonical):
     return choice_set.displays[choice_set.choices.index(canonical)]
 
 
-def _provider_choice(world, panel, perspective, question, state, choice_set, binding):
-    from .compiler import _NeedAnswer, judgement_of, judge_request, metered_call, metered_answer
+def _provider_choice(world, panel, perspective, question, state, choice_set, judge, scripted=None):
+    from .compiler import _NeedAnswer, bad_judgement, judgement_of, judge_request, metered_call, metered_answer
     validation_request = judge_request(question, state, choice_set, False)
     meanings = validation_request["meanings"]
     request = perspective_request(panel, perspective, question, state, choice_set.displays,
-                                  meanings, handler=binding.judge)
+                                  meanings, handler=judge)
     key = request.cache_key
+    if scripted is not None:
+        world.asked_about(scripted, "asked")
     if key in world.answers:
+        if scripted is not None:
+            world.asked_about(scripted, "cached")
         return world.answers[key]
 
     def choice_from(answer):
@@ -322,21 +326,22 @@ def _provider_choice(world, panel, perspective, question, state, choice_set, bin
             for display in validation_request["choices"]:
                 if _choice_text(answer) == _choice_text(display):
                     return display
-            raise PanelError(f'Perspective "{perspective.name}" returned a choice outside the panel choices.')
+            raise bad_judgement(f"it should be one of {', '.join(validation_request['choices'])}", answer)
         return judgement_of(answer, validation_request)[0]
 
-    if world.awaiting:
+    if world.awaiting and scripted is None:
         async def fetch():
-            answer = await metered_answer(world, "judge", binding.judge, request)
+            answer = await metered_answer(world, "judge", judge, request)
             world.answers[key] = choice_from(answer)
         raise _NeedAnswer(fetch)
-    answer = metered_call(world, "judge", binding.judge, request)
+    answer = metered_call(world, "judge", judge, request)
     choice = choice_from(answer)
     world.answers[key] = choice
     return choice
 
 
 def assess_statement(c, s):
+    from ._examples import named_judge
     from .compiler import Sentence, is_opt, base, is_map, map_types, no_model, judgement_group, judge_request, ask_judge
     from .prover import (SAssign, SBin, SCmp, SCollUpdate, SCond, SConst, SJudge, SMapGet, SMapLit, SOrElse,
                          SPanelCountInputs, SSeq, SUnknown, SVar)
@@ -488,10 +493,14 @@ def assess_statement(c, s):
         def vote_step(env, slot=slot, question=qtext, perspective=perspective):
             world = env.world
             active_judge = world.active_handler("judge")
-            if perspective.provider_spec is not None and active_judge is None:
+            script = None if perspective.provider_spec is None else named_judge(world, perspective.provider_spec)
+            if script is not None:
+                env.vars[slot] = _provider_choice(world, panel, perspective, question, env.vars[state_slot],
+                                                  choice_set, script.reply, script.channel)
+            elif perspective.provider_spec is not None and active_judge is None:
                 binding = world.panel_providers[perspective.provider_spec]
                 env.vars[slot] = _provider_choice(world, panel, perspective, question,
-                                                   env.vars[state_slot], choice_set, binding)
+                                                   env.vars[state_slot], choice_set, binding.judge)
             else:
                 env.vars[slot] = ask_judge(world, question, env.vars[state_slot], choice_set)[0]
 

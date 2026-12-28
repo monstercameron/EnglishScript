@@ -171,7 +171,8 @@ def _edits_of(source, c, unit, pinned, path):
             if number > len(rows):
                 continue
             row = rows[number - 1]
-            shift = len(row) - len(row.lstrip()) - line.indent
+            own = len(row) - len(row.lstrip())
+            shift = 0 if line.split else own - line.indent
             if any(row[token.col + shift:token.end + shift] != (token.source_text or token.text) for token in tokens):
                 continue
             if line.end_number != line.number or line.source_map is not None and not _whole(row, line):
@@ -193,7 +194,8 @@ def _edits_of(source, c, unit, pinned, path):
             if part == "rule":
                 add("omission", owner, line, line.indent, len(row.rstrip()) - shift, "")
             elif (alone is not None and words[:2] != ["the", "answer"] and words[:1] != ["let"]
-                    and (line.terminator == "." and not line.children or line.split and row.rstrip().endswith("."))):
+                    and (line.terminator == "." and not line.children and not line.split
+                         or line.split and line.indent == own and row.rstrip().endswith("."))):
                 add("omission", owner, line, line.indent, len(row.rstrip()) - shift, _STAND_IN if alone else "")
     return list(found.values())
 

@@ -65,7 +65,7 @@ def _texts(tree):
     """{path inside the program's folder: text} for the program's file and each chapter it uses."""
     compiler = prove_source(tree.source, folder=tree.folder, name=tree.name)[2]
     if getattr(compiler, "project", None) is not None:
-        raise EnglishError("I can't combine the files of a project by myself.", teach="chapter",
+        raise EnglishError("I can't combine the files of a project by myself.", teach="merge",
                            hint="Combine them, and give the combined version as the fourth file.")
     root, found = Path(tree.folder).resolve(), {}
     for unit in units_of(compiler):
@@ -106,12 +106,12 @@ def combine(base, left, right, folder):
         else:
             where = path or base.name
             if None in (before, one, two):
-                raise EnglishError(f"Both changes add or remove {where}, so I can't combine them.", teach="chapter",
+                raise EnglishError(f"Both changes add or remove {where}, so I can't combine them.", teach="merge",
                                    hint="Combine them, and give the combined version as the fourth file.")
             text, line = combine_text(before, one, two)
             if text is None:
                 raise EnglishError(f"Both changes edit {where} at line {line} of the base, so I can't combine them.",
-                                   teach="chapter",
+                                   teach="merge",
                                    hint="Combine them, and give the combined version as the fourth file.")
         if text is not None:
             target = Path(folder, path or base.name)
@@ -639,7 +639,7 @@ def check_merge(base, left, right, combined=None, pin=None, *, reviewed=None, sa
         wanted = None if pin is None else parse_pin(pin)
         if wanted != pins["base"]:
             error = EnglishError("Changes are combined onto a pinned base." if pin is None else
-                                 "The base does not match its pin.", teach="promise_unknown",
+                                 "The base does not match its pin.", teach="pin",
                                  hint=f"As it is now, its pin is {pins['base']}. Use that only if you have reviewed it.")
             error.origin = "base"
             raise error

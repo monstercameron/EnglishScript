@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from fractions import Fraction
@@ -358,6 +359,10 @@ RULES = {
     "promise_broken": ("promises", "A promise holds for every answer a judge, a model or a person could give, and "
                                    "for every value a verb is given.", "15.1"),
     "promise_unknown": ("promises", "A promise must be provable from what the program says.", "15.1"),
+    "pin": ("evidence", "A change is judged against the version that was reviewed, so that version has to match its pin.",
+            "18.9"),
+    "merge": ("running", "Changes that don't go together by themselves are combined by a person, and then the combined "
+                         "version is checked.", "18.9"),
     "promise_changes": ("promises", 'A verb with "This verb changes only" may change only the targets it lists, '
                                     "including through verbs it uses and reactions it sets off.", "15.2"),
     "promise_precondition": ("promises", 'Every use of a verb or worked-out value that has "works only when" must '
@@ -530,12 +535,24 @@ def _where_in(row, text, col, width):
     if first is not None:
         matcher = SequenceMatcher(None, [word[0].lower() for word in read], [word[0].lower() for word in written],
                                   autojunk=False)
+        last = max(k for k, word in enumerate(read) if word.start() < col + max(1, width or 1))
         for block in matcher.get_matching_blocks():
             if block.size > 1 and block.a <= first < block.a + block.size:
                 at = written[block.b + first - block.a]
-                return at.start(), at.end() - at.start()
+                end = written[block.b + min(last, block.a + block.size - 1) - block.a]
+                return at.start(), end.end() - at.start()
     found = list(re.finditer(rf"(?<!\w){re.escape(part)}(?!\w)", row, re.IGNORECASE))
     return (found[0].start(), len(found[0][0])) if len(found) == 1 else None
+
+
+@contextmanager
+def first_of_two():
+    """Marks an error of the first of two programs that a tool reads."""
+    try:
+        yield
+    except EnglishError as error:
+        error.in_first = True
+        raise
 
 
 class EnglishError(Exception):
@@ -742,7 +759,14 @@ class Line:
         """The line as the person wrote it, with its indent, where `text` is only part of it or stands for it."""
         return (self.raw if self.raw is not None else self.text) if self.split or self.rewritten else self.text
 
+    def sentence_col(self, col):
+        """`col`, or where this sentence's words begin when `col` is the indent of a body that follows a comma."""
+        if self.split and col == self.indent and self.tokens and self.tokens[0].col > col:
+            return self.tokens[0].col
+        return col
+
     def physical_at(self, col, width=1):
+        col = self.sentence_col(col)
         default_text = self.raw if self.raw is not None else self.text
         if self.rewritten:
             found = None if col is None else _where_in(default_text, self.text, col, width)
@@ -1004,6 +1028,10 @@ CONTRACTIONS = {
 def swap(line, start, end, new):
     """The line as written, with its characters from `start` to `end` replaced by `new`."""
     text = line.raw if getattr(line, "raw", None) is not None else line.text
+    if getattr(line, "split", False) and line.sentence_col(start) != start:
+        start = line.sentence_col(start)
+        if text[start:start + 1].islower() and "'" not in new.split(" ", 1)[0]:
+            new = new[:1].lower() + new[1:]
     return text[:start] + new + text[end:]
 
 

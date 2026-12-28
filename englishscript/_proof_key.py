@@ -249,7 +249,7 @@ class Reading:
         self.say(*(f"{name} {bool(getattr(value, name, None))}" for name in sorted(skipped)))
         whole = is_dataclass(value) and kind.__module__ == __package__ + ".prover"
         names = {spec.name for spec in dataclass_fields(value)} if whole else ()
-        found = [(name, self.keys.named(part) if name.endswith("_call_deps") else part)
+        found = [(name, self.keys.named(part) if name.endswith("call_deps") else part)
                  for name, part in sorted(_attributes(value).items())
                  if (name in self.keys.names or name in names) and name not in skipped]
         self.say(kind.__module__, kind.__qualname__, len(found), *(name for name, _ in found))

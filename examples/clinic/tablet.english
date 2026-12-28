@@ -1,0 +1,62 @@
+# The tablet on the ward. It asks the front desk, and says what the desk answered.
+
+This chapter shares only plan the week, report sick, report well and change the guard.
+Use the people and rota chapters.
+
+To plan the week:
+  Let the news be "".
+  On the ward tablet:
+    Try:
+      On the front desk:
+        Acting as Maren:
+          Settle the week.
+        Set the news to "Ivo has {Ivo's nights} nights and Tove has {Tove's nights}".
+    If that fails because of a network outage:
+      Set the news to "the front desk doesn't answer".
+  Say "The week: {the news}.".
+
+To report sick for a reason (text):
+  Let the news be "".
+  On the ward tablet:
+    Try:
+      On the front desk:
+        There is a new absence whose nurse is Ivo, whose night is "Tuesday" and whose reason is the reason.
+        Acting as Maren:
+          Do as a step called "Tuesday moves":
+            Consider these possibilities:
+              Possibility "Tove takes it":
+                Give Tuesday to Tove.
+              Possibility "Maren takes it":
+                Give Tuesday to Maren.
+            Carry out the possibility with the smallest (the largest nights of all nurses or else 0).
+        Set the news to "Tuesday belongs to {the name of Tuesday's nurse}".
+    If that fails because of a network outage:
+      Set the news to "the front desk doesn't answer".
+  Say "Ivo is away: {the news}.".
+
+To report well:
+  Let the news be "".
+  On the ward tablet:
+    Try:
+      On the front desk:
+        Try:
+          Acting as Maren:
+            Undo the step called "Tuesday moves".
+          Set the news to "Tuesday belongs to {the name of Tuesday's nurse}.".
+        If that fails:
+          Set the news to "{the problem}".
+    If that fails because of a network outage:
+      Set the news to "the front desk doesn't answer.".
+  Say "Ivo feels better: {the news}".
+
+To change the guard:
+  Let the news be "".
+  On the ward tablet:
+    Try:
+      On the front desk:
+        Now Tove is senior.
+        Now Maren is not senior.
+        Set the news to "Tove is in charge now".
+    If that fails because of a network outage:
+      Set the news to "the front desk doesn't answer".
+  Say "At noon: {the news}.".

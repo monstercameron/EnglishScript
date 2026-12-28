@@ -146,11 +146,41 @@ class StepsSayBeforeRunning(unittest.TestCase):
             compile_source(source)
 
 
+class RestoreSaysWhatItCannotWrite(unittest.TestCase):
+    def test_a_private_property_changed_since_the_snapshot(self):
+        source = ('A safe has a private code (text).\nThere is a safe called Box whose code is "0".\n'
+                  "Try:\n  Let saved be a snapshot of the world.\n  Set Box's code to \"b\".\n"
+                  "  Restore the world to saved.\nIf that fails:\n  Say the problem.\n")
+        out = []
+        compile_source(source).run(out=out.append, simulated=True)
+        self.assertEqual(len(out), 1)
+        self.assertIn("such as a private property", out[0])
+
+
 RACE = """Let count be 0.
 To bump the count:
   Add 10 to count.
 """
+LAST_IN_TRY = RACE + """Try:
+  Whichever finishes first:
+    Bump the count.
+    Wait 90 seconds.
+If that fails:
+  Say the problem.
+Say count.
+"""
+RACE_THEN = RACE + """Try:
+  Whichever finishes first:
+    Bump the count.
+    Wait 90 seconds.
+  {}
+If that fails:
+  Say the problem.
+Say count.
+"""
 OVER_HELD = {
+    "a Try that then fails": RACE_THEN.format('Fail because "no".'),
+    "a Try that then waits": RACE_THEN.format("Wait 1 second."),
     "a Try that waits": RACE + """Try:
   Add 1 to count.
   Whichever finishes first:
@@ -176,6 +206,12 @@ Say count.
 
 @unittest.skipUnless(_find_compiler(None), "A local C compiler is required for native programs")
 class BuiltRaces(unittest.TestCase):
+    def test_a_race_that_ends_a_waiting_try_is_built(self):
+        with tempfile.TemporaryDirectory() as folder:
+            made = built(Path(folder), "last", LAST_IN_TRY)
+        self.assertEqual((made.returncode, made.stdout), (0, "10\n"))
+        self.assertEqual(run(LAST_IN_TRY), ["10"])
+
     def test_a_race_over_held_changes_stops_a_built_program(self):
         with tempfile.TemporaryDirectory() as folder:
             for number, (name, source) in enumerate(OVER_HELD.items()):

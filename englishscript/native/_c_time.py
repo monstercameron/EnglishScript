@@ -525,6 +525,8 @@ class Time:
                 )
             else:
                 self.put(f"es_limit_t *{lim_var} = NULL;")
+            begins, outside = len(self.now.lines), dict(self._captured_locals())
+            self.written.append(set())
             self.put(f"es_hold_guard {hold_var} = es_time_hold_begin({'true' if use_hold else 'false'});")
             attempt = self.fresh("attempt")
             self.put(f"es_attempt {attempt};")
@@ -537,6 +539,9 @@ class Time:
                 self.now.trying += 1
                 self.put(f"es_time_limit_check({lim_var});")
                 self.statements(step.body, line)
+                changed = self.written.pop()
+                before = [(place, self.now.local()) for slot, place in outside.items()
+                          if use_hold and not cleanup and slot in changed]
                 self.now.trying -= 1
                 self.now.leaving = self.now.leaving[:-1]
                 self.put(f"es_tried(&{attempt});")
@@ -551,6 +556,7 @@ class Time:
                         self.put("break;")
                     with self.indented_again():
                         self.put(f"es_failed(&{cguard});")
+                        self._put_back(before)
                         self.put(f"{commit_fail} = true;")
                 else:
                     self.put("break;")
@@ -559,12 +565,19 @@ class Time:
                 self.put(f"es_time_limit_pop({lim_var});")
                 if use_hold:
                     self.put(f"es_time_hold_end({hold_var}, {'true' if cleanup else 'false'});")
+                    self._put_back(before)
                 self.put("if (es_time_is_abandoned() || !es_now.recoverable) es_raise_now();")
                 self.put(f"if (!es_time_matches_limit({lim_var})) es_raise_now();")
                 self.put(f"{commit_fail} = true;")
+            indent = "    " * self.now.depth
+            self.now.lines[begins:begins] = [f"{indent}es_set(&{kept}, {place});" for place, kept in before]
             with self.indented(f"if ({commit_fail}) {{"):
                 self._emit_retry_or_handle(step, tidx, max_tries, delay_var, line)
             self.put(f"(void){lim_var}; (void){hold_var};")
+
+    def _put_back(self, before):
+        for place, kept in before:
+            self.put(f"es_set(&{place}, {kept});")
 
     def _emit_retry_or_handle(self, step, tidx, max_tries, delay_var, line):
         msg_var = self.now.local()

@@ -239,6 +239,22 @@ class ReuseTests(ProofCase):
         self.assertIn("edited", report.off)
         self.assertEqual(self.prove()[1].reused, [])
 
+    def test_a_retry_anywhere_ends_what_rested_on_one_answer_for_each_question(self):
+        asking = ('To compare, giving (percent):\n  By the end, the answer is 0%.\n'
+                  '  Judge "It is good." about "tea" and let first (percent) be the chance.\n{0}'
+                  '  Judge "It is good." about "tea" and let third (percent) be the chance.\n'
+                  '  The answer is third - first.\n')
+        retry = "  Try up to 3 times:\n    Say 1.\n  If that fails:\n    Say 2.\n"
+        for again, elsewhere in ((retry, ""), ("", "To insist:\n" + retry)):
+            with self.subTest(elsewhere=elsewhere):
+                self.project.write(asking.format(""))
+                found, _, _ = self.prove()
+                self.assertEqual([one[0] for one in found[0]], ["holds"])
+                self.project.write(elsewhere + asking.format(again))
+                found, _, _ = self.prove()
+                self.assertEqual([one[0] for one in found[0]], ["unknown"])
+                self.assertEqual(found, self.project.verdicts())
+
     def test_names_that_the_compiler_makes_up_may_shift(self):
         start = "A shelf has some prices (list of numbers).\n"
         summing = ("To {0} a shelf:\n"

@@ -289,6 +289,13 @@ def _layout(source, line, problems):
     return None
 
 
+def _stands(rows, entry):
+    """Whether a phrase's words are written where it says, not only in a sentence read in their place."""
+    row = rows[entry["line"] - 1] if 0 < entry["line"] <= len(rows) else ""
+    start = entry["column"] - 1
+    return row[start:start + entry["width"]].lower() == entry["text"].lower()
+
+
 def read_at(source, line, column=None, folder=None, name=None, read=None, until=None):
     """How the sentence at a line (from 1) was read. Compiles; never runs anything."""
     rows = source.splitlines()
@@ -321,6 +328,13 @@ def read_at(source, line, column=None, folder=None, name=None, read=None, until=
             if reading.line.unit is compiler.main and not reading.line.library and line in lines_of(reading.line)
             and (reading.entered or reading.nodes)]
     if not mine:
+        mine = [reading for reading in observer.order
+                if reading.line.unit is compiler.main and not reading.line.library and int(reading.line.number) == line
+                and not lines_of(reading.line) and (reading.entered or reading.nodes)]
+        for reading in mine:
+            reading.line.source_map, reading.line.raw = None, text
+            reading.line.rewritten, reading.line.segments = True, []
+    if not mine:
         own = next((p for p in problems if p.kind == "error" and p.file is None and p.line == line), None)
         later = [problem for problem, _ in compiler.lint.left_out] if compiler.lint is not None else []
         around = next((first for first in [*problems, *later] for lines in [compiler.lint.unchecked.get(id(first))]
@@ -350,6 +364,7 @@ def read_at(source, line, column=None, folder=None, name=None, read=None, until=
                      and not any(old["column"] == entry["column"] and old["width"] == entry["width"] for old in kept)]
         result["phrases"] = sorted(kept, key=lambda entry: entry["column"])
         result["roles"] = [role for part in parts for role in part["roles"]]
+    result["phrases"] = [entry for entry in result["phrases"] if _stands(rows, entry)]
     result["blocks"] = _blocks(mine[0], observer)
     if result["refusal"] is not None and compiler.lint is not None:
         result["refusal"]["may_come_from"] = [

@@ -62,10 +62,12 @@ def _line_number(line):
     return getattr(line, "number", line) or 0
 
 
-def _fail(message, line=None, *, hint=None, stage="compile", recoverable=False):
-    raise EnglishError(message, line if hasattr(line, "text") else None, hint=hint, stage=stage, recoverable=recoverable,
-                       teach="forbidden_policy" if stage == "run" else "policy",
-                       problem="forbidden policy action" if stage == "run" else None)
+def _fail(message, line=None, *, hint=None, stage="compile", recoverable=False, as_written=False):
+    error = EnglishError(message, line if hasattr(line, "text") else None, hint=hint, stage=stage,
+                         recoverable=recoverable, teach="forbidden_policy" if stage == "run" else "policy",
+                         problem="forbidden policy action" if stage == "run" else None)
+    error.as_written = as_written
+    raise error
 
 
 def _check_pure_effects(effects, params, line):
@@ -308,7 +310,7 @@ def run_policy(policy, context):
             if not rule.reason:
                 _fail(refused, rule.line, stage="run", recoverable=True)
             _fail(rule.reason if rule.reason[-1] in ".!?" else f"{rule.reason}.", rule.line, hint=refused,
-                  stage="run", recoverable=True)
+                  stage="run", recoverable=True, as_written=True)
     for tier in (OVERRIDE, CONDITION, DEFAULT):
         for rule in by_tier[tier]:
             if _evaluate(rule, context):

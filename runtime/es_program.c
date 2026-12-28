@@ -1263,7 +1263,7 @@ static size_t number_length(const char *message, size_t start) {
 }
 
 static void hide_values(void) {
-    if (!own_names) return;
+    if (!own_names || es_now.written) return;
     const char *message = bytes_of(es_now.message);
     size_t length = strlen(message), used = 0;
     char *said = malloc(length * 11 + 1);
@@ -1349,8 +1349,15 @@ _Noreturn void es_fail_as(esv message, const char *kind, int own) {
     es_raise(&problem, message, es_nothing());
 }
 
+_Noreturn void es_fail_written(esv message, const char *kind, int own) {
+    es_problem problem = {.line = es_line, .teach = ES_T_FAIL, .own = own,
+                          .problem = kind ? kind : es_teachings[ES_T_FAIL].kind, .recoverable = true, .written = true};
+    es_raise(&problem, message, es_nothing());
+}
+
 _Noreturn void es_fail_again(esv message, esv hint, const es_problem *before) {
-    es_problem problem = {.line = es_line, .teach = before->teach, .own = before->own, .problem = before->problem, .recoverable = true};
+    es_problem problem = {.line = es_line, .teach = before->teach, .own = before->own, .problem = before->problem, .recoverable = true,
+                          .written = before->written};
     es_raise(&problem, message, hint);
 }
 

@@ -249,6 +249,7 @@ typedef struct {
     size_t add_count;
     esv **sets;
     size_t set_count;
+    size_t leaks;
 } hold_mark_t;
 
 typedef struct es_hold {
@@ -268,6 +269,7 @@ typedef struct es_hold {
     hold_mark_t *marks;
     size_t mark_count;
     size_t mark_cap;
+    size_t leaks;
 } es_hold_t;
 
 typedef struct {
@@ -303,8 +305,7 @@ typedef struct {
     es_strand_t **strands;
     size_t count;
     es_strand_t *winner;
-    bool in_hold;
-    bool refused;
+    es_hold_t *parent;
 } es_race_t;
 
 struct es_strand {
@@ -716,6 +717,7 @@ static size_t hold_push_mark(es_hold_t *h) {
         h->marks = (hold_mark_t *)xrealloc(h->marks, h->mark_cap * sizeof *h->marks);
     }
     hold_mark_t *m = &h->marks[h->mark_count];
+    m->leaks = h->leaks;
     m->changes = hold_diff(h);
     m->add_count = h->add_count;
     m->adds = h->add_count ? (hold_add_t *)xcalloc(h->add_count, sizeof(hold_add_t)) : NULL;
@@ -965,8 +967,17 @@ static void trigger_abandon_unwind(void) {
     es_raise(&p, es_nothing(), es_nothing());
 }
 
+static _Noreturn void refuse_race(void) {
+    g_current->fatal = true;
+    es_fail(es_words("A built program can't run \"Whichever finishes first\" over changes that a waiting \"Try\" or "
+                     "another race is still holding yet. Run it with \"python -m englishscript\", or race before "
+                     "that block or after it."),
+            es_nothing(), ES_T_STRANDS, false);
+}
+
 static void pause_self(wait_kind_t kind) {
     es_strand_t *self = g_current;
+    if (self->hold && self->hold->leaks) refuse_race();
     if (self->hold) hold_leave(self->hold);
     self->since = clock_now();
     self->wait_kind = kind;
@@ -1681,24 +1692,12 @@ static void racer_fn(void *raw) {
         if (h) hold_discard(h);
         return;
     }
-    if (h && re->race->in_hold && hold_has_changes(h)) {
-        re->race->refused = true;
-        hold_discard(h);
-    } else if (h) {
-        hold_commit(h);
-    }
+    if (h && re->race->parent && hold_has_changes(h)) re->race->parent->leaks++;
+    if (h) hold_commit(h);
     re->race->winner = self;
     for (size_t i = 0; i < re->race->count; i++) {
         if (re->race->strands[i] != self) strand_abandon_locked(re->race->strands[i]);
     }
-}
-
-static _Noreturn void refuse_race(void) {
-    g_current->fatal = true;
-    es_fail(es_words("A built program can't run \"Whichever finishes first\" over changes that a waiting \"Try\" or "
-                     "another race is still holding yet. Run it with \"python -m englishscript\", or race before "
-                     "that block or after it."),
-            es_nothing(), ES_T_STRANDS, false);
 }
 
 void es_time_race(const es_strand_work *works, size_t count) {
@@ -1707,8 +1706,8 @@ void es_time_race(const es_strand_work *works, size_t count) {
     es_race_t *race = (es_race_t *)xcalloc(1, sizeof(es_race_t));
     race->strands = (es_strand_t **)xcalloc(count, sizeof(es_strand_t *));
     race->count = count;
-    race->in_hold = self->hold != NULL;
-    if (race->in_hold && hold_has_changes(self->hold)) {
+    race->parent = self->hold;
+    if (race->parent && hold_has_changes(race->parent)) {
         free(race->strands);
         free(race);
         refuse_race();
@@ -1756,11 +1755,9 @@ void es_time_race(const es_strand_work *works, size_t count) {
         es_let_go(hint);
         es_raise(&err, msg, hint);
     }
-    bool refused = race->refused;
     for (size_t i = 0; i < count; i++) strand_release(race->strands[i]);
     free(race->strands);
     free(race);
-    if (refused) refuse_race();
 }
 
 es_limit_t *es_time_limit_push(bool has_seconds, esv seconds, bool (*cond)(void *env), void *cond_env,
@@ -1837,6 +1834,8 @@ void es_time_hold_end(es_hold_guard guard, bool kept) {
     if (!guard.active || !g_current) return;
     es_strand_t *self = g_current;
     es_hold_t *h = (es_hold_t *)guard.hold;
+    size_t leaked_before = guard.mark == (size_t)-1 || guard.mark >= h->mark_count ? 0 : h->marks[guard.mark].leaks;
+    if (!kept && h->leaks > leaked_before && !self->fatal) refuse_race();
     if (guard.mark != (size_t)-1) {
         hold_pop_mark(h, guard.mark, kept);
         return;

@@ -557,7 +557,7 @@ def _carry_out(parser, argv):
             print(f"Choice refused: {error}", file=sys.stderr)
             return 1
         except EnglishError as error:
-            print("\n" + error.render(right_path), file=sys.stderr)
+            print("\n" + error.render(left_path if getattr(error, "in_first", False) else right_path), file=sys.stderr)
             return 1
         if args.json:
             print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -592,7 +592,7 @@ def _carry_out(parser, argv):
                     from .describe import semantic_diff
                     report = semantic_diff(old_source, new_source, **comparison_args)
             except EnglishError as error:
-                print("\n" + error.render(new_path), file=sys.stderr)
+                print("\n" + error.render(old_path if getattr(error, "in_first", False) else new_path), file=sys.stderr)
                 return 1
         except (OSError, UnicodeError) as error:
             path = getattr(error, "filename", None) or old_path
@@ -922,6 +922,8 @@ def _carry_out(parser, argv):
             print("\n" + error.render(args.file), file=sys.stderr)
             return 1
         print(f"Built web app in {args.build_web} ({len(written)} files).")
+        for note in getattr(artifact, "notes", ()):
+            print(f"  {note}")
         return 0
     if args.build_hybrid:
         from .web_targets import build_hybrid_site, write_build_artifact
@@ -935,6 +937,8 @@ def _carry_out(parser, argv):
             print("\n" + error.render(args.file), file=sys.stderr)
             return 1
         print(f"Built hybrid site in {args.build_hybrid} ({len(written)} files, {len(artifact.routes)} routes).")
+        for note in getattr(artifact, "notes", ()):
+            print(f"  {note}")
         for warning in artifact.warnings:
             print(f"Warning: {warning}", file=sys.stderr)
         return 0
@@ -948,7 +952,7 @@ def _carry_out(parser, argv):
             print("\n" + error.render(args.file) if isinstance(error, EnglishError) else f"I couldn't build the places: {error}", file=sys.stderr)
             return 1
         print(f"Built places in {args.build_places} ({len(written)} files, {len(artifact.routes)} places).")
-        for note in artifact.notes:
+        for note in getattr(artifact, "notes", ()):
             print(f"  {note}")
         for warning in artifact.warnings:
             print(f"Warning: {warning}", file=sys.stderr)
@@ -967,6 +971,9 @@ def _carry_out(parser, argv):
             print("\n" + error.render(args.file), file=sys.stderr)
             return 1
         print(f"Built {out_path} ({out_path.stat().st_size:,} bytes).")
+        from . import _shown
+        for note in _shown.carried_note(compile_source(source, folder, args.file).compiler, out_path.name):
+            print(f"  {note}")
         return 0
     try:
         if args.explain:
@@ -1682,11 +1689,10 @@ def prove_file(filename, source, folder,write_case=None, *, strict_guarantees=Fa
         else:
             printed = True
             print("(No failing case to write.)")
-    if not promises and not proved_rules and not rule_warns and not unsettled:
-        print(("\n" if printed else "") + "No promises or rules to check.")
-        return 0
     summary = f"{len(held)} held, {len(failed)} did not hold, {len(unknown) + len(unsettled)} couldn't tell."
-    if proved_rules or rule_warns:
+    if not promises and not proved_rules and not rule_warns and not unsettled:
+        summary = "No promises or rules to check."
+    elif proved_rules or rule_warns:
         rule_parts = []
         if proved_rules:
             noun = "rule" if len(proved_rules) == 1 else "rules"
@@ -1703,7 +1709,8 @@ def prove_file(filename, source, folder,write_case=None, *, strict_guarantees=Fa
     if decls:
         print("\nDeclassification Ledger:")
         for entry in decls:
-            print(f'  line {entry["line"]}: released "{entry["name"]}" because "{entry["reason"]}"')
+            where = f'{entry["file"]}, line' if entry.get("file") else "line"
+            print(f'  {where} {entry["line"]}: released "{entry["name"]}" because "{entry["reason"]}"')
     has_conditional = any(getattr(r, "assumptions", ()) for r in promises)
     if has_conditional:
         print("\nAssumptions:")

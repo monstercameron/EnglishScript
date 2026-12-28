@@ -1,0 +1,47 @@
+# Checks for the rota. Each example starts with the week as it was planned.
+
+Use the people, rota and tablet chapters.
+
+Acting as Maren:
+  Settle the week.
+
+Example "The week is shared out":
+  Expect Ivo's nights to be 2.
+  Expect Tove's nights to be 1.
+  Expect Maren's nights to be 0.
+
+Example "The nurse with the fewest nights takes over":
+  Report sick for "a cold".
+  Expect Tuesday's nurse to be Maren.
+  Expect Ivo's nights to be 1.
+
+Example "A night given away comes back":
+  Report sick for "a cold".
+  Report well.
+  Expect Tuesday's nurse to be Ivo.
+  Expect Maren's nights to be 0.
+
+Example "Only a senior nurse gives a night away":
+  Try:
+    Acting as Ivo:
+      Give Tuesday to Tove.
+  If that fails:
+    Say the problem.
+  Expect what is said to be "Ivo is not allowed to give.".
+  Expect Tuesday's nurse to be Ivo.
+
+Example "Nobody works more nights than they can":
+  Try:
+    Acting as Maren:
+      Give Monday to Tove.
+      Give Tuesday to Tove.
+  If that fails:
+    Say "Too many.".
+  Expect what is said to be "Too many.".
+  Expect Tove's nights to be 1.
+
+Example "After the change of guard, Maren can't take the night back":
+  Report sick for "a cold".
+  Change the guard.
+  Report well.
+  Expect Tuesday's nurse to be Maren.

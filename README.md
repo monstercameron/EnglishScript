@@ -411,6 +411,9 @@ Types are `number`, `money`, `text`, `percent`, `yes or no`, `date`, `time`, mea
 | `examples/web_candle_rock.english` | The same chapters worked by hand on a page, with the log kept in the browser. |
 | `examples/seed_library.english` | A Saturday at a seed library: seed weighed in grams, two ways of judging a jar that nobody has chosen between, and a loan that only a librarian can take back. Its chapters and their checks are in `examples/seed_library/`. |
 | `examples/seed_desk.english` | The library's loan book on a server and a tablet that writes in it, built into two programs that talk over HTTP. |
+| `examples/auction.english` | An evening of sealed bids. The bids never leave the auction house, only the winning price is read out, and two callers race for the last lot. It can be built into a program for the telephone and one for the house. |
+| `examples/clinic.english` | A clinic's night rota: two ways of covering for a sick nurse are tried before one is carried out, and a change can be taken back only by a nurse who may still make it. It can be built for the front desk and the ward tablet. |
+| `examples/tool_shed.english` | A tool library whose rule for late tools changes while it is open, with a notice board in another place. |
 | `examples/web_almanac.english` | The same chapters set out as a web page: a menu of years, a table of feasts and a link. |
 | `examples/triage.english` | Sorting the post: a model judges which team each letter belongs to and how upset the customer is, and the program decides in three bands. It replays recorded answers with `--model replay:examples/triage_answers.txt`, and with no model it keeps every letter for a person. |
 | `examples/web_counters.english` | Three counters on one page, built by one verb: how to make several of something, and keep what a program is about apart from how it is shown. |

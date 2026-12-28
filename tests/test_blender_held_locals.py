@@ -1,8 +1,14 @@
 """A failed "Try" that waits puts a verb's own variables back too, whatever other strands there are."""
 
+import os
+import shutil
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 from englishscript.compiler import compile_source
+from englishscript.native.c_program import build_c_program
 
 FAILS = """To go:
   Let the copy be 0.
@@ -88,6 +94,16 @@ class HeldLocals(unittest.TestCase):
                     said = []
                     compile_source(program + begun + "Go.\n").run(out=said.append, simulated=True)
                     self.assertEqual(said, expected)
+
+    @unittest.skipUnless(shutil.which("cc") or shutil.which("clang") or shutil.which("gcc"), "no C compiler")
+    def test_built_programs(self):
+        for name, (program, expected) in CASES.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                built = Path(folder) / "program"
+                build_c_program(compile_source(program + OTHERS["beside another strand"] + "Go.\n"), built)
+                ran = subprocess.run([str(built)], env={**os.environ, "ES_SIMULATED_TIME": "1"},
+                                     capture_output=True, text=True, timeout=30, check=False)
+                self.assertEqual((ran.stdout.splitlines(), ran.stderr), (expected, ""))
 
 
 if __name__ == "__main__":

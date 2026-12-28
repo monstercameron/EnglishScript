@@ -1,0 +1,23 @@
+# Checks for the tool shed.
+
+Use the tools and desk chapters.
+
+There is a member called Ann whose street is "Hill Road".
+There is a member called Bo whose street is "Quay Street".
+
+Example "A tool goes to one member at a time":
+  Lend Drill to Ann.
+  Lend Drill to Bo.
+  Expect Drill's borrower to be Ann.
+  Expect what is said to contain "Drill is out already.".
+
+Example "A late tool costs a dollar for each day":
+  Lend Drill to Ann.
+  Give back Drill with 30.
+  Expect Ann's fees to be $30.
+  Expect Drill to be not out.
+
+Example "A tool in time costs nothing":
+  Lend Drill to Ann.
+  Give back Drill with 0.
+  Expect Ann's fees to be $0.

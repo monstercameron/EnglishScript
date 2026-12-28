@@ -19,7 +19,7 @@ class ARefusalShowsWhatWasWritten(unittest.TestCase):
         self.assertEqual(rows[at][len(under) - len(under.lstrip()):len(under)], marked)
         found = [problem for problem in lint(source) if problem.kind == "error"][0]
         self.assertEqual(found.sentence.strip(), sentence)
-        self.assertTrue(found.sentence[found.col:].startswith(marked), (found.col, found.width, found.sentence))
+        self.assertEqual(found.sentence[found.col:found.col + found.width], marked)
 
     def test_a_queue_sentence(self):
         for head, take, marked in (
@@ -32,7 +32,7 @@ class ARefusalShowsWhatWasWritten(unittest.TestCase):
 
     def test_an_agreement(self):
         self.assert_marks("Let chosen day be 1.\n" + AGREEMENT.format("chosen day"),
-                          "Let chosen day be the result.", "chosen")
+                          "Let chosen day be the result.", "chosen day")
         self.assert_marks(AGREEMENT.format("the best day of all"), "Let the best day of all be the result.", "of")
 
     def test_a_sentence_after_a_comma(self):

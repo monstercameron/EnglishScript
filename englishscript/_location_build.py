@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-from . import compile_source
+from . import _shown, compile_source
 from ._locations import (
     _kind_residence,
     from_wire_value,
@@ -29,6 +29,7 @@ from ._residency import (
     _close_schema,
     _freeze_schema,
 )
+from ._expected import _guard
 from ._place_needs import File, Needs, spot_of
 from .compiler import (KEYWORDS, article, base, carry_out, is_list, is_map, is_opt, is_set, item_type, join_words,
                        map_types, may_wait, set_item_type)
@@ -40,6 +41,7 @@ from .web_targets import BuildArtifact, build_web_app
 
 SECONDS_TO_WAIT_FOR_A_TURN = 30
 MAIN_FILE = "program.english"
+_CONDITION = re.compile(r"this verb works only when\b", re.I)
 
 
 class StateFileError(Exception):
@@ -361,6 +363,7 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
     owned |= {spot: _only_place(workout_touches, workout) for spot, workout in workout_at.items()}
     needs = Needs(compiler, files_read, crossings, kind_places, never_leave_by_kind, entry_place, program.steps)
     parts = needs.settle(owned)
+    needs.refuse_a_revision_made_elsewhere(program.steps)
 
     def written(piece):
         if piece.said is not None:
@@ -404,6 +407,7 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
 
         sig = " " + " ".join(param_parts) if param_parts else ""
         target_lines.append(f"To {handler_verb}{sig}:")
+        target_lines += _conditions_on_what_is_sent(frame, files_read, verb_at, needs, set(input_names) - out_name_set)
         for local_name, param_name, t_text in mutable_copies:
             target_lines.append(f"  Let {local_name} ({t_text}) be {param_name}.")
         in_name_set = set(input_names)
@@ -412,15 +416,13 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
                 target_lines.append("  " + _placeholder(compiler, out_name, out_type))
 
         body_lines = needs.as_written(frame.line).children
-        base_indent = min((ch.indent for ch in body_lines), default=2)
+        deeper = 4 - min((ch.indent for ch in body_lines), default=4)
+        target_lines.append(f"  On the {frame.to_place}:")
         for child in body_lines:
             if spot_of(child) in crossing_at:
-                inner_frame = crossing_at[spot_of(child)]
-                target_lines.append(_render_cross_sentence(inner_frame, child.indent + (2 - base_indent)))
+                target_lines.append(_render_cross_sentence(crossing_at[spot_of(child)], child.indent + deeper))
             else:
-                target_lines.extend(
-                    _render_with_crossings(child, crossing_at, indent_delta=2 - base_indent)
-                )
+                target_lines.extend(_render_with_crossings(child, crossing_at, indent_delta=deeper))
         for out_name, _, _ in frame.output_specs:
             target_lines.append(f"  Set {reply_vars[out_name]} to {out_name}.")
 
@@ -443,6 +445,7 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
 
     place_files = {}
     web_places = {}
+    web_notes: list[str] = []
     files: dict[str, bytes] = {}
     warnings: list[str] = []
     forbidden_markers = _extract_forbidden_markers(compiler, files_read, never_leave_by_kind)
@@ -480,6 +483,7 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
                 else:
                     web_prefix = f"{slug}/web"
                     web_places[place] = f"{web_prefix}/index.html"
+                    web_notes += [f"{web_prefix}/{note}" for note in web_art.notes]
                     empty_page = lru_cache(lambda: build_web_app("", place_peers=peers_map).files)
                     for wrel, wbytes in web_art.files.items():
                         decoded = wbytes.decode("utf-8", errors="ignore")
@@ -507,7 +511,7 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
                                   own_names=partial(needs.names_at, place))
         files[f"{slug}/manifest.json"] = text.encode("utf-8")
 
-    notes = [f"{place}: {_where_lines_are([piece.group.line for piece in parts[place]])}" for place in places]
+    notes = [f"{place}: {_where_lines_are([piece.group.line for piece in parts[place]])}" for place in places] + web_notes
     left_out = needs.left_out(parts)
     if left_out:
         notes.append(f"in no part, because no place needs it: {_where_lines_are(left_out)}")
@@ -538,6 +542,19 @@ def _where_the_program_begins(compiler, crossings, begins_at):
             waiting = calls.get(id(verb), []) + waiting
     crossed = (frame.from_place for frame in crossings if frame.parent_crossing_id is None and frame.from_place)
     return next(crossed, None) or next(iter(begins_at.values()), None)
+
+
+def _conditions_on_what_is_sent(frame, files_read, verb_at, needs, sent) -> list[str]:
+    """What the verb around a crossing needs of its roles, for the other place to check what reaches it."""
+    file = next(file for file in files_read if file.unit is frame.line.unit)
+    head = file.group_at[frame.line.number].line
+    verb = verb_at.get(spot_of(head))
+    if verb is None:
+        return []
+    kept_back = [param.name for param in verb.params if param.name not in sent]
+    return [f"  {line.text.strip()}" for line in head.children
+            if _CONDITION.match(line.text.strip()) and not line.children and not needs.used[spot_of(line)]
+            and not any(re.search(rf"\b{re.escape(name)}\b", line.text, re.I) for name in kept_back)]
 
 
 def _refuse_a_crossing_from_several_places(crossings):
@@ -1150,6 +1167,7 @@ class PlaceServerState:
                 call_env.vars[param.name] = from_wire_value(
                     self.compiler, decoded_inputs[in_spec["name"]], in_spec["type"]
                 )
+            _guard(proc)(call_env)
             if may_wait(proc.body):
                 world.strands = Strands(world, simulated=True)
                 world.strands.begin(carry_out(proc.body, call_env))
@@ -1237,9 +1255,18 @@ class PlaceServerState:
         return {
             "place": self.place,
             "execution_counts": dict(self.execution_counts),
-            "idempotency_keys": sorted(self.idempotency_store.keys()),
             "things": things,
         }
+
+
+def _told(compiler, error) -> str:
+    """What a caller is told of a request that failed. The private values of the place are hidden here too,
+    whatever the checks before this one let through."""
+    if isinstance(error, EnglishError):
+        return _shown.quiet(compiler, error).message
+    if isinstance(error, KeyError) or not _shown.holds_private(compiler):
+        return str(error)
+    return _shown.words_without_values(compiler, str(error))
 
 
 def serve_place(
@@ -1307,7 +1334,7 @@ def serve_place(
                     raise ValueError("Missing idempotency_key.")
                 outputs, cached, drop_now = state.handle_crossing(crossing_id, idem_key, data.get("inputs", {}))
             except Exception as error:
-                body = json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False).encode("utf-8")
+                body = json.dumps({"ok": False, "error": _told(state.compiler, error)}, ensure_ascii=False).encode("utf-8")
                 self.send_response(400)
                 self._cors()
                 self.send_header("Content-Type", "application/json")

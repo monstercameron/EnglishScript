@@ -12,6 +12,7 @@ from typing import Iterable
 
 from . import _hybrid, app_builder, compile_source, prover
 from . import _omission
+from . import _shown
 from .lexer import EnglishError, Line
 from .libraries import _web_style as web_style
 from .libraries import page as page_lib
@@ -445,9 +446,8 @@ def _all_program_syms(program, *, skip_proofs: bool = False):
     for entry in getattr(compiler, "reactions_sym", ()) or ():
         if len(entry) >= 2:
             yield from _walk_sym(entry[1], skip_proofs=skip_proofs)
-    for entry in getattr(compiler, "keepers_sym", ()) or ():
-        if len(entry) >= 4:
-            yield from _walk_sym(entry[3], skip_proofs=skip_proofs)
+    for _, sym, _ in compiler.kept_sym:
+        yield from _walk_sym(sym, skip_proofs=skip_proofs)
     for entry in getattr(compiler, "settled_sym", ()) or ():
         yield from _walk_sym(entry, skip_proofs=skip_proofs)
     lib_units = set(getattr(compiler, "library_units", {}).values())
@@ -502,7 +502,7 @@ def _line_around(program, wanted):
     places += [(getattr(item, "sym_body", None), getattr(item, "line", None))
                for item in (*compiler.procs.values(), *compiler.workouts.values())]
     places += [(entry[1], entry[2]) for entry in getattr(compiler, "reactions_sym", ()) or () if len(entry) >= 3]
-    places += [(entry[3], entry[-1]) for entry in getattr(compiler, "keepers_sym", ()) or () if len(entry) >= 7]
+    places += [(sym, line) for _, sym, line in compiler.kept_sym]
     places += [(entry[0], entry[1]) for entry in getattr(compiler, "settled_sym", ()) or () if len(entry) >= 2]
     return next((found for sym, line in places if (found := search(sym, line)) is not None), None)
 
@@ -2363,77 +2363,6 @@ def _emit_sym_steps(
     return out
 
 
-def _compile_simple_cond_text(cond_text: str, *, compiler=None, line=None) -> str:
-    text = cond_text.strip().rstrip(".")
-    if " and " in text:
-        parts = text.split(" and ")
-        return "(" + " && ".join(_compile_simple_cond_text(p, compiler=compiler, line=line) for p in parts) + ")"
-    if " or " in text:
-        parts = text.split(" or ")
-        return "(" + " || ".join(_compile_simple_cond_text(p, compiler=compiler, line=line) for p in parts) + ")"
-
-    def _val_js(tok: str) -> str:
-        t = tok.strip()
-        low = t.lower()
-        if low == "yes":
-            return "true"
-        if low == "no":
-            return "false"
-        if low == "nothing":
-            return "void 0"
-        if len(t) >= 2 and t[0] == '"' and t[-1] == '"':
-            return json.dumps(t[1:-1])
-        if re.match(r"^-?\d+(?:\.\d+)?$", t):
-            return f"Rat.from({json.dumps(t)})"
-        if "'s " in t:
-            owner, prop = t.split("'s ", 1)
-            owner_low = owner.strip().lower()
-            if owner_low.startswith("the "):
-                owner_low = owner_low[4:].strip()
-            return f"w.getField(w.resolveTarget({json.dumps(owner_low)}, self), {json.dumps(prop.strip().lower())})"
-        return f"w.getVar({json.dumps(low)})"
-
-    ops = [
-        (" is at least ", ">="),
-        (" is at most ", "<="),
-        (" is more than ", ">"),
-        (" is less than ", "<"),
-        (" is not ", "!="),
-        (" is ", "=="),
-    ]
-    adj_names = getattr(compiler, "adjective_names", None) or ()
-    known_globals = _known_vars_for_compiler(compiler)
-    for phrase, op in ops:
-        if phrase in text:
-            lhs, rhs = text.split(phrase, 1)
-            rhs_clean = rhs.strip()
-            rhs_low = rhs_clean.lower()
-            if (
-                op in ("==", "!=")
-                and re.match(r"^[A-Za-z][A-Za-z0-9_-]*$", rhs_clean)
-                and rhs_low not in ("yes", "no", "nothing")
-                and rhs_low in adj_names
-                and rhs_low not in known_globals
-            ):
-                lhs_low = lhs.strip().lower()
-                if lhs_low.startswith("the "):
-                    lhs_low = lhs_low[4:].strip()
-                tref = "self" if lhs_low in ("it", "itself") else f"w.resolveTarget({json.dumps(lhs_low)}, self)"
-                check = f"w.hasMark({tref}, {json.dumps(rhs_low)})"
-                return check if op == "==" else f"(!{check})"
-            ljs = _val_js(lhs)
-            rjs = _val_js(rhs)
-            if op == "==":
-                return f"w.eq({ljs}, {rjs})"
-            if op == "!=":
-                return f"(!w.eq({ljs}, {rjs}))"
-            return f"(w.cmp({ljs}, {rjs}) {op} 0)"
-    _fail_unsupported_web(
-        f'The rule condition "{text}" is not supported in --build-web. Use --build-hybrid or --build-app instead.',
-        line,
-    )
-
-
 def _parse_reaction_header(line_text: str) -> tuple[str | None, str | None, str, bool]:
     clean = line_text.strip().rstrip(":").strip()
     m = re.match(
@@ -2458,8 +2387,41 @@ def _number_files_by_order(compiler, text: str) -> str:
     return re.sub(r"(?<!\\)\\u0000(\d+)", lambda found: "\\u0000" + order.get(found[1], found[1]), text)
 
 
+def _refuse_what_a_page_would_drop(compiler):
+    """A page answers what a person does. It has no part yet for a sentence that something else sets off."""
+    if "page" not in compiler.library_units:
+        return
+    answers = {id(effects.line): effects for _, effects in compiler.reaction_effects}
+    named = {name.lower() for name, _ in compiler.names.every()}
+    kinds = {kind.word.lower() for kind in compiler.kinds.values()}
+    other = "Use --build-hybrid or --build-app instead."
+    for _, _, line in compiler.reactions_sym:
+        if getattr(line, "route_block", None) is not None:
+            continue
+        kind, thing, _, _ = _parse_reaction_header(line.text)
+        effects = answers.get(id(line))
+        marks = {mark for _, mark in getattr(effects, "momentary_marks", None) or ()}
+        if not marks or not marks <= {"pressed", "changed", "entered"}:
+            _fail_unsupported_web(
+                f"A page built with --build-web runs a \"Whenever\" only when a person presses, changes or enters "
+                f"something, so this one would never run. Write what it does in the answer to that. {other}", line)
+        if kind not in kinds and thing not in named:
+            _fail_unsupported_web(
+                f"A page built with --build-web can't run this \"Whenever\" yet: it has to name one thing or one kind, "
+                f"outside every \"Inside each ...:\". {other}", line)
+    for _, line in compiler.settled_sym:
+        _fail_unsupported_web(
+            f"A page built with --build-web doesn't carry out \"Whenever everything has settled:\" yet. {other}", line)
+    for _, sym, line in compiler.kept_sym:
+        if sym is None:
+            _fail_unsupported_web(
+                f"A page built with --build-web can't keep this up to date yet, because it is about the parts of "
+                f"something. {other}", line)
+
+
 def _compile_web_app_js(program, world, *, ai_proxy: str | None = None, place_peers: dict[str, str] | None = None) -> str:
     compiler = program.compiler
+    _refuse_what_a_page_would_drop(compiler)
     initial_data = _capture_initial_world_data(world, compiler)
     initial_json = json.dumps(initial_data, ensure_ascii=False).replace("<", "\\u003c")
     proxy_js = json.dumps(ai_proxy) if ai_proxy else "void 0"
@@ -2510,61 +2472,24 @@ def _compile_web_app_js(program, world, *, ai_proxy: str | None = None, place_pe
                 f"  }});"
             )
     else:
-        for entry in getattr(compiler, "keepers_sym", ()) or ():
-            kind_name, fname, thing_slot, val_sym, _want, _vtext, _line = entry
-            val_js = _emit_sym_val(val_sym, {}, "self", compiler=compiler, line=_line)
-            if thing_slot:
-                tkey = json.dumps(str(thing_slot).lower())
-                keeper_defs.append(
-                    f"  w.addKeeper(() => {{\n"
-                    f"    const _t = w.resolveTarget({tkey});\n"
-                    f"    if (_t && !_t.removed) w.setField(_t, {json.dumps(str(fname))}, {val_js});\n"
-                    f"  }});"
-                )
-            else:
-                keeper_defs.append(
-                    f"  w.addKeeper(() => {{\n"
-                    f"    for (const self of w.thingsOfKind({json.dumps(str(kind_name))})) {{\n"
-                    f"      w.setField(self, {json.dumps(str(fname))}, {val_js});\n"
-                    f"    }}\n"
-                    f"  }});"
-                )
-        for step in program.steps:
-            line = getattr(step, "line", None)
-            if line is None:
+        named = {id(line): slot for (slot, _), line in compiler.kept_things.items()}
+        for effects, sym, line in compiler.kept_sym:
+            section, kind_name, kept_name = effects.changes[0][0][:3]
+            if sym is None or section not in ("field", "mark"):
                 continue
-            raw = line.text.strip().rstrip(".")
-            m = re.match(
-                r"^Keep\s+(?:(each)\s+)?(.+?)\s+(?:(not)\s+)?([A-Za-z][A-Za-z0-9_-]*)\s+(when|unless)\s+(.+)$",
-                raw,
-                re.IGNORECASE,
+            value = _emit_sym_val(sym, {str(kind_name): "self"}, "self", compiler=compiler, line=line)
+            store = f"setField(self, {json.dumps(str(kept_name))}, {value})" if section == "field" else (
+                f"setMark(self, {json.dumps(str(kept_name))}, {value})")
+            things = f"w.thingsOfKind({json.dumps(str(kind_name))})"
+            if id(line) in named:
+                things = f"[w.resolveTarget({json.dumps(str(named[id(line)]).lower())})]"
+            keeper_defs.append(
+                f"  w.addKeeper(() => {{\n"
+                f"    for (const self of {things}) {{\n"
+                f"      if (self && !self.removed) w.{store};\n"
+                f"    }}\n"
+                f"  }});"
             )
-            if not m:
-                continue
-            is_each, target_name, neg_adj, adj, mode_kw, cond_raw = m.groups()
-            cond_js = _compile_simple_cond_text(cond_raw, compiler=compiler, line=line)
-            if mode_kw.lower() == "unless":
-                cond_js = f"(!({cond_js}))"
-            if neg_adj:
-                cond_js = f"(!({cond_js}))"
-            tkey = target_name.strip().lower()
-            adj_lit = json.dumps(adj.lower())
-            if is_each:
-                keeper_defs.append(
-                    f"  w.addKeeper(() => {{\n"
-                    f"    for (const self of w.thingsOfKind({json.dumps(tkey)})) {{\n"
-                    f"      w.setMark(self, {adj_lit}, !!({cond_js}));\n"
-                    f"    }}\n"
-                    f"  }});"
-                )
-            else:
-                keeper_defs.append(
-                    f"  w.addKeeper(() => {{\n"
-                    f"    const _t = w.resolveTarget({json.dumps(tkey)});\n"
-                    f"    const self = _t;\n"
-                    f"    if (_t && !_t.removed) w.setMark(_t, {adj_lit}, !!({cond_js}));\n"
-                    f"  }});"
-                )
 
     reaction_defs: list[str] = []
     for entry in getattr(compiler, "reactions_sym", ()) or ():
@@ -3956,6 +3881,7 @@ def build_web_app(source: str, *, folder=None, name=None, ai_proxy: str | None =
         routes=routes,
         target="web",
         warnings=_dead_internal_link_warnings(program, [world], set(routes)),
+        notes=_shown.carried_note(program.compiler, "app.js"),
     )
 
 
@@ -4125,6 +4051,7 @@ def build_hybrid_site(
         routes=routes,
         target="hybrid",
         warnings=tuple(warnings),
+        notes=_shown.carried_note(program.compiler, "es-app.json") if "es-app.json" in files else (),
     )
 
 

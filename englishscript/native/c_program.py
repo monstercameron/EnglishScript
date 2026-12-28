@@ -143,6 +143,7 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
         self.problems = {}
         self.done = {}
         self.functions = []
+        self.written = []
         self.declarations = []
         self.now = None
 
@@ -394,6 +395,8 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
             self.put(f"es_write(&{self.place(slot, line)}, {value});")
             return
         place = self.make_local(slot) if new else self.place(slot, line)
+        for written in self.written:
+            written.add(slot)
         self.put(f"es_{'write_local' if self.now.trying else 'set'}(&{place}, {value});")
 
     def constant(self, value, type_, line=None):
@@ -1419,7 +1422,10 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
         if detail.get("said") is None:
             refuse("this kind of failure", line)
         said, problem = self.value(detail["said"], line), detail.get("problem")
-        if problem is None:
+        if detail.get("written"):
+            kind, own = ("NULL", -1) if problem is None else (quoted(problem[0]), self.problem_id(problem[1]))
+            self.put(f"es_fail_written({said}, {kind}, {own});")
+        elif problem is None:
             self.put(f"es_fail({said}, es_nothing(), ES_T_FAIL, true);")
         else:
             self.put(f"es_fail_as({said}, {quoted(problem[0])}, {self.problem_id(problem[1])});")

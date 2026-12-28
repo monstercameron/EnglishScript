@@ -302,6 +302,7 @@ EDITOR_SECONDS = 3.0
 LOOP_OR_PROMISE = re.compile(r"\s*(while|repeat|for each|every|in every case|by the end)\b", re.IGNORECASE)
 REPAIR_SECONDS = 5.0
 RESERVED_RULE = RULES["reserved"][1]
+CALCULATING = {"let", "set", "add", "subtract", "multiply", "divide", "if", "otherwise", "#"}
 WHAT_KIND = {"plural of a kind": "plural", "worked-out property": "value", "worked-out value": "value",
              "set of choices": "choices"}
 SYMBOL_KIND = {"kind": 5, "property": 7, "adjective": 17, "thing": 19, "verb": 6, "value": 12, "variable": 13,
@@ -1155,7 +1156,7 @@ class Server:
         if asked and asked["start"] != asked["end"] and wanted("refactor.extract"):
             begin, end = self.selected_lines(asked)
             chosen = [text.split() for text in doc.text.lines[begin:end + 1] if text.strip()]
-            if chosen and all(words[0].lower() in ("let", "set", "#") for words in chosen):
+            if chosen and all(words[0].lower() in CALCULATING for words in chosen):
                 found = self.extract_verb({"textDocument": {"uri": doc.uri}, "range": asked})
                 if found["edit"] is not None:
                     actions.append({"title": f"Extract the verb “{found['verb']}”", "kind": "refactor.extract",

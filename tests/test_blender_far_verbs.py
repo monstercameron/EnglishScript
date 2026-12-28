@@ -7,8 +7,8 @@ from pathlib import Path
 
 from englishscript._location_build import HttpPlaces, PlaceServerState, build_places
 from englishscript._locations import SimulatedPlaces
-from englishscript.compiler import compile_file, compile_source
-from englishscript.lexer import EnglishError
+from englishscript.compiler import Compiler, compile_file, compile_source
+from englishscript.lexer import EnglishError, read_source
 
 THINGS = """A tally has a count (number).
 A tally lives on the server.
@@ -140,6 +140,29 @@ class FarVerbTests(unittest.TestCase):
         for name, program in UNTRIED.items():
             with self.subTest(name), self.assertRaisesRegex(EnglishError, "can fail because of a network outage"):
                 compile_source(THINGS + program)
+
+    def test_the_refusal_shows_what_to_write(self):
+        inside = "To go:\n  On the customer device:\n    On the server:\n      Add 1 to Log's count.\nGo.\n"
+        for name, program in {**UNTRIED, "a block in a block": inside}.items():
+            with self.subTest(name):
+                source = THINGS + program
+                with self.assertRaises(EnglishError) as refused:
+                    compile_source(source)
+                first, *shown = refused.exception.hint.split("\n")
+                self.assertEqual(first, "Write:")
+                lines, at = source.splitlines(), refused.exception.line.number - 1
+                indent = lines[at][:len(lines[at]) - len(lines[at].lstrip())]
+                end = at + 1
+                while end < len(lines) and lines[end].startswith(indent + " "):
+                    end += 1
+                followed = [*lines[:at], *(indent + each[2:] for each in shown), *lines[end:]]
+                compile_source("\n".join(followed) + "\n").run(out=[].append, simulated=True)
+
+    def test_a_program_that_cannot_be_read_ahead(self):
+        lines = read_source(THINGS + RECORD + device("Record 1.") + "Go.\n")
+        with self.assertRaisesRegex(EnglishError, "only tell that after reading the whole program") as refused:
+            Compiler(Path("."), "main", None).program(lines)
+        self.assertEqual(refused.exception.hint, "Run the whole program from its file.")
 
     def test_a_verb_of_a_chapter(self):
         with tempfile.TemporaryDirectory() as folder:

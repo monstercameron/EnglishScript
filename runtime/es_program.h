@@ -53,6 +53,7 @@ typedef struct {
     const char *problem;
     bool recoverable;
     void *limit_owner;
+    bool written;
 } es_problem;
 
 typedef struct es_frame {
@@ -254,6 +255,7 @@ void es_tried(es_attempt *attempt);
 void es_failed(es_attempt *attempt);
 _Noreturn void es_fail(esv message, esv hint, int teach, bool recoverable);
 _Noreturn void es_fail_as(esv message, const char *problem, int own);
+_Noreturn void es_fail_written(esv message, const char *kind, int own);
 _Noreturn void es_fail_again(esv message, esv hint, const es_problem *before);
 _Noreturn void es_raise(const es_problem *problem, esv message, esv hint);
 _Noreturn void es_raise_now(void);

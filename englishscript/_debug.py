@@ -120,6 +120,9 @@ class Session:
     def said(self, text):
         return HIDDEN if self.private and not self.show_private else text
 
+    def said_problem(self, error):
+        return error.message if getattr(error, "as_written", False) else self.said(error.message)
+
     def visible(self, key):
         return key[0] != "variable" or key[1] in self.compiler.globals.names and "\0" not in self.label(key)
 
@@ -218,7 +221,7 @@ class Session:
             {"kind": kind, "question": self.said(question), "answer": self.said(str(answer)),
              "asked_again_because": self.said(complaint) if complaint else None}
             for sentence in window for at, kind, question, answer, complaint in sentence.answers if self.since < at <= self.seq]
-        view["problems"] = [{**self.where(sentence), "problem": self.said(sentence.problem.message)}
+        view["problems"] = [{**self.where(sentence), "problem": self.said_problem(sentence.problem)}
                             for sentence in window if sentence.problem is not None and self.since < sentence.ended <= self.seq]
         view["failed"] = [{**self.where(sentence), "fact": self.said(item.fact or "")}
                           for sentence in window if sentence.ended and self.since < sentence.ended <= self.seq
@@ -249,7 +252,7 @@ class Session:
             return self.view(f"The recording stops here, because {boundary.reason}.", start)
         error = self.recording.error
         if error is not None:
-            return self.view(f"The run stopped with a problem: {self.said(error.message)}", start)
+            return self.view(f"The run stopped with a problem: {self.said_problem(error)}", start)
         return self.view("The run is over.", start)
 
     def after(self, wanted):

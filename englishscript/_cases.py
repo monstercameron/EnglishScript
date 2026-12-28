@@ -83,8 +83,8 @@ def _default(c, type_):
 class _Reader:
     """Reads the inputs and the starting facts of a failed proof as plain typed data."""
 
-    def __init__(self, c, witness, shown):
-        self.c, self.shown = c, shown
+    def __init__(self, c, witness, shown, secrets=False):
+        self.c, self.shown, self.secrets = c, shown, secrets
         self.state, self.model = witness.state, witness.model
         self.env = witness.state.old_env or witness.state.env
         self.fields = witness.state.old_fields or witness.state.fields
@@ -113,7 +113,7 @@ class _Reader:
             self.things[tid] = label
             kind = self.state.thing_kinds.get(tid, kind)
         described = self.c.kinds[kind]
-        if described.private_fields or self.c.forgettable_fields(kind):
+        if (described.private_fields or self.c.forgettable_fields(kind)) and not self.secrets:
             raise Private
         fields = {name: self.value(self.fields.get((tid, name)), type_, f"{label}'s {name}", depth + 1)
                   for name, type_ in described.fields.items()}
@@ -126,14 +126,14 @@ class _Reader:
             if slot in roles or binding is None or binding.fixed or binding.type in self.c.kinds:
                 continue
             if {f"the {binding.name}", binding.name} & set(self.shown):
-                if binding.protected:
+                if binding.protected and not self.secrets:
                     raise Private
                 found.append({"name": binding.name, **self.value(symbolic, binding.type, binding.name)})
         for (tid, name), symbolic in self.fields.items():
             label, kind = self.state.thing_labels.get(tid), self.state.thing_kinds.get(tid)
             if tid in self.things or f"{label}'s {name}" not in self.shown or kind not in self.c.kinds:
                 continue
-            if name in self.c.kinds[kind].private_fields:
+            if name in self.c.kinds[kind].private_fields and not self.secrets:
                 raise Private
             type_ = self.c.kinds[kind].fields.get(name)
             if type_ is not None:
@@ -380,6 +380,11 @@ class _Writer:
                    for field in getattr(self.c.kinds.get(base(_type(self.c, item["type"]))), "fields", ())]
         targets += [name for fact in self.case["facts"] for name in (f"the {fact['name']}", fact["name"])]
         targets += [f"the {b.name}" for b in self.c.globals.names.values()] + [b.name for b in self.c.globals.names.values()]
+        targets += [f"{b.name}'s {field}" for b in self.c.globals.names.values()
+                    for field in getattr(self.c.kinds.get(b.type), "fields", ())]
+        for target in sorted(set(targets), key=len, reverse=True):
+            condition = re.sub(rf"(?<!\w)({re.escape(target)}) stayed the same\b", r"\1 is \1 as it was", condition,
+                               flags=re.I)
         for target in sorted(set(targets), key=len, reverse=True):
             kept = "earlier " + re.sub(r"^the (given )?", "", target).replace("'s ", " ")
             changed = re.sub(rf"(?<!\w){re.escape(target)} as (?:it was|before)\b", f"the {kept}", condition, flags=re.I)

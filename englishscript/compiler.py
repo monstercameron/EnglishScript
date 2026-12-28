@@ -528,6 +528,11 @@ def full_stop(sentence):
     return sentence if sentence.endswith("...") else sentence + "."
 
 
+def _told_as_written(error, written):
+    error.as_written = written
+    return error
+
+
 def cap(text):
     """Capitalise the first letter, for a message that opens with a quoted phrase."""
     return text[:1].upper() + text[1:]
@@ -925,11 +930,13 @@ def metered_call(world, kind, listener, *args):
     reservation = allowance_syntax.reserve_call(world, listener, kind, args)
     dispatched = False
     budget = None
+    again = _tries.asks_again(world)
 
     def invoke_listener(*listener_args):
         nonlocal dispatched
         dispatched = True
-        return call_listener(listener, *listener_args)
+        with _tries.asking(again):
+            return call_listener(listener, *listener_args)
 
     try:
         budget = profile_syntax.reserve_call(world, listener, kind, args)
@@ -947,11 +954,13 @@ async def metered_answer(world, kind, listener, *args):
     reservation = allowance_syntax.reserve_call(world, listener, kind, args)
     dispatched = False
     budget = None
+    again = _tries.asks_again(world)
 
     def invoke_listener(*listener_args, **kwargs):
         nonlocal dispatched
         dispatched = True
-        return listener(*listener_args, **kwargs)
+        with _tries.asking(again):
+            return listener(*listener_args, **kwargs)
 
     invoke_listener.timed = getattr(listener, "timed", False)
     try:
@@ -1316,6 +1325,7 @@ def keep_answers(world, results, requests, keys, lines):
             world.answers[key] = judgement_of(result, request)
         except EnglishError as error:
             error.line = line
+            _tries.note(world, key)
             world.given[key] = error
 
 
@@ -2778,6 +2788,7 @@ class Compiler:
                              lambda key, entry: (entry[0].unit, entry[0].name))  # -> (Pattern, plural)
         self.match_kinds = {}  # the kinds of what patterns match -> their Pattern
         self.strand_summaries = {}
+        self.asks_again = False
         self.problem_kinds = View(lambda key, kind: self.can_see(kind.unit, key))
         self.keep_match = None  # (sentence, place) of a value that keeps a pattern's match as it is (as_text)
         self.failing = None
@@ -7794,6 +7805,13 @@ class Compiler:
             if name and later is not None:
                 hint = f"It is made further down, on line {later}. Move that sentence above the one that uses it."
             problem = f'I don\'t know "the {" ".join(name)}": no sentence before this one has made it.'
+            kept = name and self.made_in_a_block(s.line, made)
+            if kept:
+                problem = (f'"the {" ".join(name)}" is made on line {kept[1].number}, inside the block of line '
+                           f"{kept[0].number}, and lasts only until that block ends.")
+                hint = (f'To use it after the block, make it before line {kept[0].number}, such as: Let the '
+                        f'{" ".join(name)} be {start}. Inside the block, change it with "Set the {" ".join(name)} to '
+                        '...".')
             if not name:
                 meaning = reserved_meaning(tok.low)
                 meant = f" ({meaning})" if meaning else ""
@@ -14994,12 +15012,20 @@ class Compiler:
             return self.one_line_row(line, lambda head: len(head) == 4)
         if not opens or any(name.split()[0] == first for name in self.procs.all):
             return line
-        depth = 0
+        depth, commas = 0, []
         for at, word in enumerate(words[:-1]):
             depth += word.is_punct("(") - word.is_punct(")")
-            if at and not depth and word.is_punct(",") and self.starts_sentence(words[at + 1:]):
-                return self.one_line_row(line, lambda head: len(head) == at)
-        return line
+            if at and not depth and word.is_punct(","):
+                commas.append(at)
+        at = next((at for at in commas if self.starts_sentence(words[at + 1:])), None)
+        if at is None:
+            at = next((at for at in commas if self.borrowed_start(words[at + 1:])), None)
+        return line if at is None else self.one_line_row(line, lambda head: len(head) == at)
+
+    def borrowed_start(self, words):
+        """Whether the words begin a sentence written as another language writes it, to be refused with what to say."""
+        return (words[0].low in BORROWED and not self.defined_word(words[0].low)
+                or len(words) > 1 and words[1].text == "=")
 
     def one_line_row(self, line, fits):
         """"If <condition>, <sentence>." and its kin, turned in place into the blocks they stand for.
@@ -15599,6 +15625,7 @@ class Compiler:
             s.next()
             retry_count = self.primary(s)
             self.need(s, retry_count)
+            self.asks_again = True
             if self.base_prim(retry_count.type) != "number":
                 s.fail_span(f'"Try up to" needs a whole number of attempts, not {self.describe(retry_count.type)}.',
                             retry_count.span, teach="count")
@@ -15856,7 +15883,7 @@ class Compiler:
             tries = _tries.enter(env.world)
             try:
                 for idx in range(max_tries):
-                    _tries.begin_attempt(tries)
+                    _tries.begin_attempt(env.world, tries)
                     restore = None if deferred_cleanup else env.world.snapshot(env)
                     try:
                         run(tried, env)
@@ -15873,13 +15900,13 @@ class Compiler:
                                 inner = Env(env)
                                 inner.vars[PROBLEM] = self.said_problem(error)
                                 inner.vars[PROBLEM_ERROR] = error
-                                _tries.begin_handling(tries)
+                                _tries.begin_handling(env.world, tries)
                                 for inner_step in fallback:
                                     inner_step(inner)
                                 return
                         raise
             finally:
-                _tries.leave(tries)
+                _tries.leave(env.world, tries)
 
         waiting = may_wait(tried) or any(may_wait(fallback) for _, fallback in clauses) or \
             (either is not None and may_wait(either)) or seconds is not None or cond is not None or rw_fn is not None
@@ -15892,7 +15919,7 @@ class Compiler:
             tries = _tries.enter(world)
             try:
                 for idx in range(max_tries):
-                    _tries.begin_attempt(tries)
+                    _tries.begin_attempt(env.world, tries)
                     limit = None
                     if seconds is not None or cond is not None:
                         length = await awaited(seconds, env) if seconds is not None else None
@@ -15928,7 +15955,7 @@ class Compiler:
                                 inner = Env(env)
                                 inner.vars[PROBLEM] = self.said_problem(error)
                                 inner.vars[PROBLEM_ERROR] = error
-                                _tries.begin_handling(tries)
+                                _tries.begin_handling(env.world, tries)
                                 await carry_out(fallback, inner)
                                 return
                         raise
@@ -15962,13 +15989,13 @@ class Compiler:
                                     inner = Env(env)
                                     inner.vars[PROBLEM] = self.said_problem(error)
                                     inner.vars[PROBLEM_ERROR] = error
-                                    _tries.begin_handling(tries)
+                                    _tries.begin_handling(env.world, tries)
                                     await carry_out(fallback, inner)
                                     return
                             raise
                     return
             finally:
-                _tries.leave(tries)
+                _tries.leave(env.world, tries)
 
         async def either_waiting(env):
             try:
@@ -22404,11 +22431,27 @@ class Compiler:
                          by_kind=p.by_kind, span=block_span(s.line.children) or (s.line.number, s.line.number))
         return scope
 
+    def made_in_a_block(self, line, made):
+        """(the block's first line, the sentence) where an earlier block, now ended, made a variable."""
+        waiting = [(None, other) for other in getattr(self, "analogy_unit_lines", {}).get(self.unit, ())]
+        found = None
+        while waiting:
+            head, other = waiting.pop()
+            waiting += [(other, child) for child in other.children]
+            if head is not None and other.number < line.number and made.match(other.text.strip()) \
+                    and (found is None or other.number > found[1].number):
+                found = head, other
+        return found
+
     def name_is_new(self, s, name, tok, local=False, hint=None, shared_as=None):
         """Refuse a name for a thing, a variable, a worked-out value or a kind's plural
         that already means something. A variable of a block need only be new where it
         is. A top-level name must be new among the names this file may say, and, if
         this file shares it, among the names every file shares (name_clash)."""
+        words = name.lower().split()
+        at = next((k for k, found in enumerate(s.toks) if found is tok), None) if len(words) > 1 else None
+        if at is not None and [word.low for word in s.toks[at:at + len(words)]] == words:
+            tok = replace(tok, span_end=s.toks[at + len(words) - 1].end)
         if local:
             taken = self.scope.find(name) or name in self.names or self.value_named(name)
             if taken:
@@ -22528,13 +22571,20 @@ class Compiler:
                 before = s.toks[s.toks.index(ptok) - 1]
                 if ptok.is_punct("(") and not params and before.kind == "WORD" and before is not s.toks[1]:
                     role = article(before.text)
-                    listed = re.match(r"\((?:list|set) of [^()]*\)", s.line.text[ptok.col:])
+                    some = s.toks[s.toks.index(before) - 1]
+                    if some.is_word("some") and not self.looks_plural(before.low):
+                        plain = role.split(" ")[0]
+                        s.fail(f'"{before.text}" is one value, so it takes "{plain}", not "some".', some,
+                               teach="some_plural", fix=s.replace(some, plain))
+                    listed =re.match(r"\((?:list|set) of [^()]*\)", s.line.text[ptok.col:])
                     if listed and before.low.endswith("s"):
                         named = before.text
                         if self.nouns.get(before.low, ("", False))[1]:
                             named = f"chosen {named}"
                         s.fail(f'A list given to a verb under a plural name takes "some", as in '
                                f'"some {named} {listed[0]}".', before, teach="article")
+                    if self.looks_plural(before.low):
+                        role = f"some {before.text}"
                     s.fail(f'A role takes an article: "{role}".', before, teach="article",
                            fix=swap(s.line, before.col, before.end, role))
                 s.fail(
@@ -22643,14 +22693,15 @@ class Compiler:
 
     @staticmethod
     def some_list_ahead(s):
-        """Is this "some <words> (list of ...)", the article of a list given to a verb?"""
+        """Is this "some <words> (list of ...)" or "some days (number)", a role taking "some" as a property would?"""
         if not s.at_word("some"):
             return False
         end = 1
         while s.peek(end).kind == "WORD":
             end += 1
-        return (end > 1 and s.peek(end).is_punct("(") and s.peek(end + 1).is_word("list", "set", "queue")
-                and s.peek(end + 2).is_word("of"))
+        listed = s.peek(end + 1).is_word("list", "set", "queue") and s.peek(end + 2).is_word("of")
+        return (end > 1 and s.peek(end).is_punct("(")
+                and (listed or s.peek(end - 1).low.endswith("s") and not s.peek(end - 1).low.endswith(("ss", "us", "is"))))
 
     def verbs_ahead(self, s):
         """Every verb whose words start the sentence, longest first: (its words, how many)."""
@@ -23367,6 +23418,8 @@ class Compiler:
             item_slot = f"\0kept_item:{self.uid()}"
             item_scope.names[item_name] = Binding(item_name, item_type_name, fixed=True, focus=item_type_name in self.kinds, slot=item_slot)
             bound_fields = dict(static_values)
+            shared_reads = self.flow.frame.marks.deps
+            own_reads = {}
             saved_scope = self.scope
             self.scope = item_scope
             try:
@@ -23374,7 +23427,10 @@ class Compiler:
                     self.line = child_line
                     cs = Sentence(child_line)
                     self.needs_block(cs, False)
-                    if web_syntax.parse_inline_dressed_as(self, cs, W, bound_fields, {}):
+                    with self.flow.value() as read:
+                        dressed = web_syntax.parse_inline_dressed_as(self, cs, W, bound_fields, {})
+                    if dressed:
+                        shared_reads |= read.marks.deps
                         self.end(cs)
                         continue
                     match = self.match_words(cs, W.fields)
@@ -23392,7 +23448,9 @@ class Compiler:
                         cs.next()
                     else:
                         cs.expect_word("is", teach="thing_form")
-                    val = self.whole_value(cs, W.fields[fname])
+                    with self.flow.value() as read:
+                        val = self.whole_value(cs, W.fields[fname])
+                    own_reads[fname] = read.marks.deps
                     self.end(cs)
                     want = W.fields[fname]
                     if not self.fits(val.type, want):
@@ -23409,6 +23467,7 @@ class Compiler:
         finally:
             self.current_reaction_effects = saved_rx_kl
         self.dependencies.kept.update(("field", W.name, fname) for fname in bound_fields)
+        self.dependencies.kept_parts[self.dependencies.key(s.line)] = (W.name, shared_reads, own_reads)
         self.keeper_effects.append(keep_list_eff)
         self.kept_sym.append((keep_list_eff, None, s.line))
         missing = [f for f, t in W.fields.items()
@@ -27646,8 +27705,9 @@ class Compiler:
 
             def step(env):
                 error = env.get(PROBLEM_ERROR)
-                raise EnglishError(error.message, stage="run", recoverable=True, teach=error.key, hint=error.hint,
-                                   problem=error.kind, own=error.own)
+                raise _told_as_written(EnglishError(
+                    error.message, stage="run", recoverable=True, teach=error.key, hint=error.hint,
+                    problem=error.kind, own=error.own), getattr(error, "as_written", False))
             step.answers = step.leaves = True
             step.sym = SFail("again", s.line)
             self.record_oracle_dep()
@@ -27678,30 +27738,40 @@ class Compiler:
         if owner is not None:
             self.flow.wrote(("fails", owner.summary))
         step.sym = detailed(SFail(None, s.line, getattr(raise_it, "message", None)), said=raise_it.said,
-                            problem=getattr(raise_it, "problem", None))
+                            problem=getattr(raise_it, "problem", None), written=getattr(raise_it, "written", False))
         return step
 
     def failure(self, s):
         """What follows "fail because": a text, or "of <kind>[, saying <text>]". Gives env -> the problem."""
         if not s.eat_word("of"):
+            written = self.written_in_full(s)
             reason = self.reason(s)
             rf = reason.fn
-            raised = lambda env: EnglishError(rf(env), stage="run", recoverable=True, teach="fail")  # noqa: E731
-            raised.message, raised.said = reason.sym, reason.sym
+            raised = lambda env: _told_as_written(  # noqa: E731
+                EnglishError(rf(env), stage="run", recoverable=True, teach="fail"), written)
+            raised.message, raised.said, raised.written = reason.sym, reason.sym, written
             return raised
         key, said, _ = self.problem_named(s, raised=True)
         name, slot = said.split(" ", 1)[1], key[1]
         if s.eat_punct(","):
             s.expect_word("saying", hint=f'For example: "Fail because of {said}, saying "what went wrong"."',
                           teach="problem_kind_form")
+            written = self.written_in_full(s)
             reason = self.reason(s)
             rf, told = reason.fn, reason.sym
         else:
+            written = True
             text = cap(said) + "."
             rf, told = (lambda env: text), SConst(text, "text")
-        raised = lambda env: EnglishError(rf(env), stage="run", recoverable=True, teach="fail", problem=name, own=slot)  # noqa: E731
-        raised.said, raised.problem = told, (name, slot)
+        raised = lambda env: _told_as_written(EnglishError(  # noqa: E731
+            rf(env), stage="run", recoverable=True, teach="fail", problem=name, own=slot), written)
+        raised.said, raised.problem, raised.written = told, (name, slot), written
         return raised
+
+    def written_in_full(self, s):
+        """Whether the reason that starts here is one quoted text with no hole in it, so that no value decides it."""
+        first, after = s.peek(), s.peek(1)
+        return first.kind == "STRING" and "{" not in str(first.value) and (after.kind == "END" or after.is_punct("."))
 
     def reason(self, s):
         reason = self.expr(s)

@@ -98,6 +98,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
+from . import _tries
 from .lexer import RULES, EnglishError
 from .runtime import Arrival, ImageState
 from ._allowance import ExecutionProfile, MeteredReply
@@ -378,6 +379,7 @@ class Transcript:
         self.inner = inner  # (model, judge) when recording, None when replaying
         self.f4_profile = f4_profile
         self.kept = []
+        self.given_out = []
         self.asked = 0  # questions asked so far, which numbers them
         self._pending = {}
         self._next_number_to_write = 1
@@ -596,16 +598,27 @@ class Transcript:
             raise problem("Recording a code swap requires its old revision and sealed contract and source hashes.")
         self.record_code_swaps((event,))
 
-    def _next(self, key, number):
+    def _asked_once(self, key):
+        """The answer already given to a question that a new attempt asks again, if the recording has it only once:
+        when it was made, an attempt used the answer of the one before."""
+        if not _tries.ASKED_AGAIN.get() or any(self._answers(entry, key) for entry in self.kept):
+            return None
+        return next((entry for entry in reversed(self.given_out) if self._answers(entry, key)), None)
+
+    @staticmethod
+    def _answers(entry, key):
+        # Legacy transcripts contain only kind, question, state and answer.
         formerly = {**key, "request": as_formerly_asked(key["request"])}
+        return any(all(_same_transcript_value(entry.get(k), v)
+                       for k, v in wanted.items() if k != "request" or k in entry)
+                   for wanted in (key, formerly))
+
+    def _next(self, key, number):
         for index, entry in enumerate(self.kept):
             if "number" in entry and number is not None and entry["number"] != number:
                 continue
-            # Legacy transcripts contain only kind, question, state and answer.
-            if any(all(_same_transcript_value(entry.get(k), v)
-                       for k, v in wanted.items() if k != "request" or k in entry)
-                   for wanted in (key, formerly)):
-                self.kept.pop(index)
+            if self._answers(entry, key):
+                self.given_out.append(self.kept.pop(index))
                 if "error" in entry:
                     error = entry["error"]
                     teach = error.get("teach") if error.get("teach") in RULES else None
@@ -621,6 +634,9 @@ class Transcript:
                "state": state.fingerprint() if isinstance(state, ImageState) else state, "request": request}
         if self.inner is None:
             number = None
+            once = self._asked_once(key)
+            if once is not None and "error" not in once:
+                return once["answer"] if once.get("usage") is None else MeteredReply(once["answer"], 0, 0)
             if clock is not None:
                 self.asked += 1
                 number = self.asked

@@ -179,6 +179,7 @@ class Records:
         self.ran, self.asked, self.through, self.made, self.units = [], [], [], [], []
         self.reactions = []
         self.kept = set()
+        self.kept_parts = {}
         self.settled = []
         self.held = []
         self.parents = {}
@@ -676,17 +677,30 @@ class Records:
                 targets += [("field-of", place[1])]
             if owner is not None and place[0] in STATE:
                 targets.append(("by", owner, place))
-            for source in sources:
-                if frame.confirmed and source[0] in ("opinion", "report"):
+            parts = self.kept_parts.get(id(line))
+            if parts is None or place != ("things", parts[0]):
+                self.written_from(flow, frame, line, targets, sources)
+                continue
+            kind, shared, own = parts
+            shared = shared | (frozenset(sources) - frozenset().union(*own.values()))
+            self.written_from(flow, frame, line, targets, shared)
+            for name, read in own.items():
+                field = ("field", kind, name)
+                owned = [field] if owner is None else [field, ("by", owner, field)]
+                self.written_from(flow, frame, line, owned, shared | read)
+
+    def written_from(self, flow, frame, line, targets, sources):
+        for source in sources:
+            if frame.confirmed and source[0] in ("opinion", "report"):
+                continue
+            where = None
+            for target in targets:
+                if target == source:
                     continue
-                where = None
-                for target in targets:
-                    if target == source:
-                        continue
-                    known = self.edges.setdefault(target, {})
-                    if source not in known:
-                        where = where or (line, flow.origin_of(source))
-                        known[source] = where
+                known = self.edges.setdefault(target, {})
+                if source not in known:
+                    where = where or (line, flow.origin_of(source))
+                    known[source] = where
 
     def call(self, caller, callee, arguments, pc, line, caught=False):
         if caller is not None:

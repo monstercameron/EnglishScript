@@ -226,6 +226,25 @@ class NothingChanges(unittest.TestCase):
                 self.assertEqual([p.as_dict() for p in one], [p.as_dict() for p in two])
                 self.assertEqual(plain.notes, watched.notes)
 
+    def test_a_sentence_read_as_another_names_only_words_that_are_written(self):
+        source = ('Let waiting be an empty queue of text.\n'
+                  'Add "Ada" to the back of waiting.\n'
+                  'Take the first of waiting as person.\n'
+                  'Let nums be a list of 1 and 2.\n'
+                  'Let spare be an empty list of numbers.\n'
+                  'Add each of nums to spare.\n'
+                  'Remove each of nums from spare.\n')
+        rows = source.splitlines()
+        for line, named in ((3, {"waiting", "person"}), (6, {"nums", "spare"}), (7, {"nums", "spare"})):
+            with self.subTest(rows[line - 1]):
+                found = read_at(source, line)
+                self.assertEqual(found["status"], "read")
+                for phrase in found["phrases"]:
+                    start = phrase["column"] - 1
+                    self.assertEqual(rows[line - 1][start:start + phrase["width"]], phrase["text"])
+                self.assertEqual(named, {p["text"] for p in found["phrases"] if p["as"] not in ("grammar",
+                                                                                                "not explained")})
+
     def test_the_ordinary_linter_uses_no_observer(self):
         with mock.patch("englishscript._observer.Observer.__init__", side_effect=AssertionError):
             self.assertEqual(linter.lint("Say 1.\n"), [])

@@ -424,7 +424,7 @@ class Graph:
         """The nodes `asked` names: an identity, or the name of one thing."""
         if asked in self.nodes:
             return [asked]
-        wanted = " ".join(asked.lower().replace("’", "'").split()).strip('."')
+        wanted = " ".join(self._said(asked).lower().replace("’", "'").split()).strip('."')
         bare = re.sub(r"^(the|a|an) ", "", wanted)
         dotted = bare.replace("'s ", ".")
         found = [identity for identity, node in self.nodes.items()

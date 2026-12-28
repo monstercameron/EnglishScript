@@ -424,7 +424,7 @@ def dry_run(world, env, extra_things=()):
     hosts = ("out", "err", "web", "ask", "model", "judge", "judges", "model_tainted")
     kept = {name: getattr(world, name) for name in hosts}
     names = [(thing, thing.name) for things in (*world.things.values(), extra_things) for thing in things]
-    answers, traces, actors = dict(world.answers), list(world.tool_traces), list(world.actor_stack)
+    answers, traces, actors = world.answers.copy(), list(world.tool_traces), list(world.actor_stack)
     handlers = {effect: list(stack) for effect, stack in world.handler_stacks.items()}
     world.out = world.err = lambda _: None
     world.web = world.ask = world.model = world.judge = world.judges = None
@@ -697,7 +697,7 @@ def stmt_suppose(c, s):
         from .runtime import _NeedAnswer
         world = env.world
         restore = world.imagined(env)
-        saved_answers = dict(world.answers)
+        saved_answers = world.answers.copy()
         saved_traces = list(world.tool_traces)
         saved_handlers = {k: list(v) for k, v in world.handler_stacks.items()}
         saved_actors = list(world.actor_stack)
@@ -1571,7 +1571,7 @@ def consider_chain(c, lines, i):
         world = env.world
         restore_initial = world.imagined(env)
         initial_things = tuple(thing for things in world.things.values() for thing in things)
-        saved_answers = dict(world.answers)
+        saved_answers = world.answers.copy()
         saved_traces = list(world.tool_traces)
         saved_handlers = {hk: list(hv) for hk, hv in world.handler_stacks.items()}
         saved_actors = list(world.actor_stack)
@@ -1586,7 +1586,7 @@ def consider_chain(c, lines, i):
             for idx, (label, bsteps, slot_remap) in enumerate(compiled_branches):
                 if idx > 0:
                     restore_initial()
-                    world.answers = dict(saved_answers)
+                    world.answers = saved_answers.copy()
                     world.tool_traces = list(saved_traces)
                     world.handler_stacks = {hk: list(hv) for hk, hv in saved_handlers.items()}
                     world.actor_stack = list(saved_actors)
@@ -1648,7 +1648,7 @@ def consider_chain(c, lines, i):
                         score_val,
                         idx,
                         apply_winner,
-                        dict(world.answers),
+                        world.answers.copy(),
                         list(out_buf),
                         list(err_buf),
                         list(world.tool_traces),

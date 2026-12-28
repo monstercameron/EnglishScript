@@ -61,7 +61,10 @@ def _own_case_or_another(compiler, steps, result):
     if result.witness.owner is None:
         return not (result.is_top_level and _program_holds(program, result))
     edges, reached = _edges(compiler, steps), []
-    first = next(_verb_cases(compiler, result, edges), None)
+    try:
+        first = next(_verb_cases(compiler, result, edges), None)
+    except _cases.Private:
+        first = next(_verb_cases(compiler, result, edges, secrets=True), None)
     if first is None:
         return True
     verdict, seen = _cases.replay(program, first, _Budget().sentences, reached)
@@ -177,7 +180,7 @@ class _Budget:
         return self.cases >= 0 and not self.sentences.reached
 
 
-def _verb_cases(compiler, result, edges):
+def _verb_cases(compiler, result, edges, secrets=False):
     from . import _cases
     from ._witness import Witness
     witness, owner = result.witness, result.witness.owner
@@ -188,7 +191,8 @@ def _verb_cases(compiler, result, edges):
     given, first = set(), None
     for model in _other_models(witness, edges):
         try:
-            reader = _cases._Reader(compiler, Witness(owner, witness.state, model), dict(result.counterexample or {}))
+            reader = _cases._Reader(compiler, Witness(owner, witness.state, model), dict(result.counterexample or {}),
+                                    secrets)
             case = {**made, 'inputs': {one.name: reader.value(reader.env.get(one.name), one.type, one.name) for one in owner.params},
                     'facts': reader.facts(names)}
         except _cases.Unsupported:
@@ -234,20 +238,26 @@ def _is_number(value):
 
 def _breaks_verb(program, result, edges):
     from . import _cases
-    budget = _Budget()
     try:
-        for case in _verb_cases(program.compiler, result, edges):
-            if not budget.next_case():
-                return False
-            verdict, seen = _cases.replay(program, case, budget.sentences)
-            result.cases_run += verdict != _cases.SKIPPED
-            if _broke(result, verdict, seen):
-                result.shown_case = case['inputs'], case['facts']
-                _say_what_happened(result, _plainly(program.compiler, {**case['inputs'], **{one['name']: one for one in case['facts']}}),
-                                   seen)
-                return True
+        return _some_case_breaks(program, result, edges, False)
     except _cases.Private:
-        pass
+        return _some_case_breaks(program, result, edges, True)
+
+
+def _some_case_breaks(program, result, edges, secrets):
+    from . import _cases
+    budget = _Budget()
+    for case in _verb_cases(program.compiler, result, edges, secrets):
+        if not budget.next_case():
+            return False
+        verdict, seen = _cases.replay(program, case, budget.sentences)
+        result.cases_run += verdict != _cases.SKIPPED
+        if _broke(result, verdict, seen):
+            if not secrets:
+                result.shown_case = case['inputs'], case['facts']
+                _say_what_happened(
+                    result, _plainly(program.compiler, {**case['inputs'], **{one['name']: one for one in case['facts']}}), seen)
+            return True
     return False
 
 

@@ -49,6 +49,29 @@ def holds_private(compiler):
             or any(binding.protected for binding in compiler.globals.names.values()))
 
 
+def carried_note(compiler, file):
+    """What to say when a built file that others can read holds what the program calls private."""
+    from ._locations import _kind_residence
+    from .compiler import article, join_words
+    things, homes = [], set()
+    for name, kind in compiler.kinds.items():
+        above = {field for each in compiler.ancestors(name) if each != name and each in compiler.kinds
+                 for field in compiler.kinds[each].private_fields}
+        for field in sorted(set(kind.private_fields) - above):
+            things.append(f"{article(name)}'s {field}")
+            homes.add(_kind_residence(compiler, name)[0])
+    things += [binding.name for binding in compiler.globals.names.values()
+               if not binding.name.startswith("\0") and compiler.is_value_protected(binding)]
+    if not things:
+        return ()
+    away = sorted(homes - {None, "customer device"})
+    advice = (f"The program says where it lives: build with --build-places, and what lives on "
+              f"{join_words([f'the {place}' for place in away])} stays there." if away else
+              'To keep it on a computer of yours, say that it lives there, as in "A clerk lives on the server.", '
+              "and build with --build-places.")
+    return (f"{file} holds what is private, and anyone who has the file can read it: {join_words(things)}. {advice}",)
+
+
 def names_private_value(compiler, label):
     """Whether what a label names, such as "Ada's pin" or "the secret code", is private."""
     names = {field for kind in compiler.kinds.values() for field in kind.private_fields}
@@ -66,7 +89,7 @@ def value_of(compiler, label, shown):
 def quiet(compiler, error):
     """The error, without the values it took from the run of a program with private information. The names
     the program gives its verbs, kinds and properties stay, as do its sentences and line numbers."""
-    if getattr(compiler, "show_private", False) or not holds_private(compiler):
+    if getattr(compiler, "show_private", False) or getattr(error, "as_written", False) or not holds_private(compiler):
         return error
     message = words_without_values(compiler, error.message)
     if message != error.message:
@@ -153,7 +176,28 @@ def _problem(recording):
     """What stopped the run, when private data can't have decided that it stopped."""
     if not may_tell_whether_it_stopped(recording.compiler):
         return EnglishError(PRIVATE)
+    if getattr(recording.error, "as_written", False):
+        return EnglishError(recording.error.message)
     return EnglishError(words_without_values(recording.compiler, recording.error.message))
+
+
+def _reaction_headings(recording, wanted, changes):
+    """{index: what set it off} for the heading of each reaction that has a sentence in `wanted`. The thing is
+    named only if a public change of the sentence that set the reaction off names it."""
+    named = {}
+    for change in changes:
+        if change.key[0] == "field":
+            named.setdefault(change.sentence, set()).add(recording.things[change.key[1]][0])
+    latest, found = {}, {}
+    for each in recording.sentences:
+        block = each.parent, each.reactions
+        if each.cause is not None:
+            latest[block] = each
+        elif each.index in wanted and each.reactions and block in latest:
+            heading = latest[block]
+            told = any(heading.cause.startswith(f"{name} ") for name in named.get(heading.parent, ()))
+            found[heading.index] = heading.cause if told else "something changed"
+    return found
 
 
 def public_run(recording):
@@ -173,8 +217,11 @@ def public_run(recording):
         while sentences[index].parent is not None and sentences[index].parent not in wanted:
             index = sentences[index].parent
             wanted.add(index)
+    headings = _reaction_headings(recording, wanted, changes)
+    wanted |= headings.keys()
     number = {old: new for new, old in enumerate(sorted(wanted))}
     kept = [replace(sentences[old], index=new, parent=number.get(sentences[old].parent), problem=None,
+                    cause=headings.get(old, sentences[old].cause),
                     said=sentences[old].said[:1] if old in unconditional else [])
             for old, new in number.items()]
     boundary = recording.boundary

@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 from .compiler import prove_source
-from .lexer import EnglishError
+from .lexer import EnglishError, first_of_two
 from .prover import SUnknown, Verifier, _CantTell
 
 
@@ -495,7 +495,8 @@ def compare_pinned_baseline(old_source, new_source, baseline_pin, *, old_folder=
     if pin is None:
         raise EnglishError('A baseline pin is "sha256:" followed by exactly 64 hexadecimal digits.',
                            stage="compile", teach="promise_unknown")
-    _, _, old_compiler = prove_source(old_source, folder=old_folder, name=old_name)
+    with first_of_two():
+        _, _, old_compiler = prove_source(old_source, folder=old_folder, name=old_name)
     old_hash = compute_ast_sha256(old_source, folder=old_folder, program=old_compiler)
     if old_hash != pin.removeprefix("sha256:"):
         raise EnglishError(

@@ -1,0 +1,20 @@
+# A Sunday at the tool shed. The rule for late tools changes over lunch, without closing the shed.
+#
+# What is lent is written down in the shed, and the notice board hangs in the village hall:
+#   python -m englishscript examples/tool_shed.english --build-places built
+#   python -m englishscript._location_build serve built --place "village hall" --port 8080
+#   python -m englishscript._location_build run built --place "shed" --peer "village hall=http://127.0.0.1:8080"
+
+Use the tools and desk chapters of the tool shed book.
+
+There is a member called Olu whose street is "Hill Road".
+There is a member called Pia whose street is "Quay Street".
+
+Lend Ladder to Olu.
+Lend Drill to Pia.
+Lend Drill to Olu.
+Give back Ladder with 30.
+
+Install fair fee.
+
+Give back Drill with 30.

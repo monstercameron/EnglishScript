@@ -1,6 +1,7 @@
 import unittest
 
 from englishscript import EnglishError, compile_source, lint, prove_source
+from englishscript._check_tests import edits
 from englishscript.rename import rename
 
 HEAD = ('A dragon has an age (number).\n'
@@ -128,6 +129,29 @@ class OneSentenceAfterAComma(unittest.TestCase):
                 with self.assertRaises(EnglishError) as caught:
                     compile_source(box + f'{opening}, say "a".\n')
                 self.assertIn("takes a block", caught.exception.message)
+
+    def test_a_word_of_another_language_is_answered_after_any_opening(self):
+        box = "A dog has a bark (text).\nLet n be 1.\n"
+        for row, mended in (("Repeat 2 times, increase n by 1.", "Repeat 2 times, add 1 to n."),
+                            ("If n is 1, increase n by 1.", "If n is 1, add 1 to n."),
+                            ("Repeat 2 times, print n.", None),
+                            ("For each dog, print its bark.", None),
+                            ("Repeat 2 times, n = n + 1.", None)):
+            with self.subTest(row=row):
+                found = [problem for problem in lint(box + row + "\n") if problem.kind == "error"][0].as_dict()
+                self.assertNotIn("colon", found["message"])
+                self.assertEqual(found["col"], row.index(", ") + 2)
+                if mended:
+                    self.assertEqual(found["fix"], {"line": 3, "text": mended})
+
+    def test_check_tests_changes_what_stands_after_the_comma(self):
+        source = ("Let till be 0.\nTo pay:\n  If till is 0, add 2 to till.\nPay.\n"
+                  'Example "the till":\n  Pay.\n  Expect till to be 2.\n')
+        compiler = compile_source(source).compiler
+        row = source.splitlines()[2]
+        found = [(edit.column, edit.before, edit.kind) for edit in edits(source, compiler) if edit.line == 3]
+        self.assertIn((row.index("2") + 1, "2", "amount"), found)
+        self.assertEqual([column for column, before, kind in found if kind == "omission"], [3])
 
     def test_a_name_is_renamed_in_the_short_form(self):
         source = "Let total be 0.\nRepeat 2 times, add 1 to total.\nSay total.\n"

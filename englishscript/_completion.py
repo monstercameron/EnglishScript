@@ -66,7 +66,7 @@ _NAMED_AS = re.compile(r"\b(called |^Let the |^Let a |^Let an )[^\W\d_][\w-]*(?:
 _QUOTED = re.compile(r'"([A-Za-z]+)"')
 _MISSING = re.compile(r"is missing something: ([a-z]+) ")
 _CERTAIN = re.compile(r"doesn't refer to anything|but that would make it|may be nothing|wants .+, but |"
-                      r"has a property called|no sentence before this one has made it")
+                      r"has a property called|no sentence before this one has made it|lasts only until that block ends")
 _PIECE = re.compile(r"\"(?:[^\"]|\"\")*\"|'s\b|[^\W\d_][\w-]*|[$€£]?\d[\d.,]*%?|\S")
 
 

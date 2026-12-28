@@ -1,0 +1,18 @@
+# The notice board hangs in the village hall, at the other end of a bad telephone line.
+
+This chapter shares only pin up.
+
+A notice board has some notices (list of text).
+A notice board lives on the village hall.
+There is a notice board called Corkboard.
+
+To pin up a notice (text):
+  Let the count be 0.
+  On the shed:
+    Try:
+      On the village hall:
+        Add the notice to Corkboard's notices.
+        Set the count to the number of items in Corkboard's notices.
+    If that fails because of a network outage:
+      Say "The hall can't be reached.".
+  Say "On the board ({the count}): {the notice}".

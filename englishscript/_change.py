@@ -13,6 +13,7 @@ import re
 
 from . import _maintenance
 from ._change_compare import Claim, Finding, answering, case_for, clash, read_version, relate
+from ._examples import heading as _named_example
 from ._intent import _goal_heading
 from ._sections import (
     Sentence, divide, flat as _flat, moved_sentences, outline as _outline, place as _place,
@@ -276,7 +277,7 @@ class Program:
     def topic(self, line):
         """(what sort of obligation this sentence is or "", the text of the rule it states)."""
         words = _maintenance.words_of(line)
-        if words[:2] == ("for", "example"):
+        if words[:2] == ("for", "example") or _named_example(line):
             return "example", None
         known = self.obligations.get((id(line.unit), line.number))
         if known is not None:
@@ -299,6 +300,8 @@ class Program:
 
     def example_at(self, line):
         file = _unit_of(line) or None
+        if _named_example(line):
+            return self.version.named_examples.get((file, _place(line)), [])
         return [example for example in self.version.examples if example.line == line.number and example.file == file]
 
 
@@ -717,7 +720,7 @@ class Assessment:
                 continue
             for before in old[start:stop]:
                 topic, _ = self.old.topic(before.line)
-                if topic == "example" and not before.line.children:
+                if topic == "example" and (not before.line.children or _named_example(before.line)):
                     self.examples_to_check.append((before.line, None))
                     continue
                 again = any(one.text == before.text for one in new)
@@ -726,7 +729,7 @@ class Assessment:
                          topic=topic)
             for after in new[begin:end]:
                 topic, _ = self.new.topic(after.line)
-                if topic == "example" and not after.line.children:
+                if topic == "example" and (not after.line.children or _named_example(after.line)):
                     self.new_examples.append(after.line)
                     continue
                 if any(one.text == after.text for one in old):
@@ -788,8 +791,11 @@ class Assessment:
         old_examples = [line for line, _ in self.examples_to_check]
         retired = set()
         for asked in self.request.retired:
-            wanted = read_source(f"For example, {asked.tokens[2].value.rstrip('.')}.")[0]
-            matching = [line for line in old_examples if _written(line) == _written(wanted)]
+            called = asked.tokens[2].value
+            matching = [line for line in old_examples if _named_example(line) and line.tokens[1].value == called]
+            if not matching:
+                wanted = read_source(f"For example, {called.rstrip('.')}.")[0]
+                matching = [line for line in old_examples if _written(line) == _written(wanted)]
             if not matching:
                 raise EnglishError("The earlier version has no such example.", asked, teach="example")
             retired.update(map(id, matching))
@@ -806,6 +812,10 @@ class Assessment:
                          "The boundaries don't allow new examples.", topic="example")
                 continue
             runs = self.new.example_at(line)
+            if not runs and self.new.version.run_problem is not None:
+                self.say(_plain(line), "new version", line, "undecided", UNKNOWN,
+                         f"The new version wasn't run to its end: {self.new.version.run_problem}", topic="example")
+                continue
             self._ran(_plain(line), "new version", line, runs, True)
 
     def _example(self, old_line, new_line):
@@ -909,7 +919,7 @@ class Assessment:
         for entry in self.boundaries.may:
             if entry.topic == "change":
                 granted[self._key(self.old, _maintenance.find_part(self.old.compiler, entry.target, entry.line))] = entry
-            elif entry.topic is None:
+            elif entry.topic is None and self.added:
                 self.say(f"Maintenance may {entry.text}.", "boundaries", entry.line, "note", PERSON,
                          "This can't be checked, so it allows nothing.")
         for key in sorted({*self.requested, *self.rewritten}, key=str):
@@ -1010,7 +1020,7 @@ def assess(old_source, new_source, change_source, pin, *, old_folder=None, new_f
         said = ("A change is checked against a pinned earlier version." if pin is None else
                 'A baseline pin is "sha256:" followed by exactly 64 hexadecimal digits.' if wanted is None else
                 f"The earlier version does not match its pin ({wanted}).")
-        error = EnglishError(said, teach="promise_unknown",
+        error = EnglishError(said, teach="pin",
                              hint=f"As it is now, its pin is {actual}. Use that only if you have reviewed it.")
         error.origin = "old"
         raise error

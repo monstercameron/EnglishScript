@@ -5,6 +5,7 @@ import hashlib
 import re
 
 from . import compile_source
+from .lexer import first_of_two
 from ._connect_adapter import (
     ChoiceSet,
     ConnectChoiceError,
@@ -116,7 +117,8 @@ def connect_sources(
         if isinstance(choices, ChoiceSet)
         else parse_choices(choice_texts=choices, choices_file=choices_file)
     )
-    program_a = _compile_checked(source_a, folder_a, path_a)
+    with first_of_two():
+        program_a = _compile_checked(source_a, folder_a, path_a)
     program_b = _compile_checked(source_b, folder_b, path_b)
     comp_a, comp_b = program_a.compiler, program_b.compiler
     has_private = _program_has_private(comp_a) or _program_has_private(comp_b)

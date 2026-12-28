@@ -6,7 +6,23 @@ All notable changes to EnglishScript are documented in this file.
 
 These changes came after the recorded 1.13.0 release. They are in `main` and have no release number yet. `python -m englishscript --version` prints 1.41.0, the newest syntax header that the compiler accepts.
 
-- Fixed: a native build, and `the problem` in any run, could name private values in the words of a failure. Both now say `(private)`, as an uncaught failure already did. A program with private information is built by the plain C11 translation; `--backend llvm` and `lean` refuse it.
+- **A change that can alter what a program does:** a new attempt of `Try up to <n> times` asks the model or the judge again instead of using the answer that the last attempt failed with. The call counts towards allowances, and a recording keeps each answer in order. Recordings made before this still replay as they did.
+- **A change that can refuse a change:** `--diff --change` and `check-merge` run the `Example "...":` blocks of the new version. A change that made one fail was accepted. A new block is accepted if it holds and the boundaries allow new examples; it was always refused. `The example "<title>" no longer applies.` retires one.
+- Fixed: in a sentence after a comma, an automatic fix could delete the opening words, a mistake could be underlined at the wrong place, `check-tests` didn't try changes there, and a word such as `print` after `Repeat 2 times,` was answered with "ends with a colon".
+- Fixed: `--read-at` had nothing to say about `Take the first of ...`, and named words that aren't written for `Add each of` and `Remove each of`.
+- An `Example` can list the replies of a judge that a review panel names, as in `The second reader replies:`. A call to a named judge that isn't listed fails the example.
+- Fixed: a named judge of a panel that answered with something outside the choices ended the run with a Python traceback. It is now `a bad reply`.
+- Fixed: `--repair-name` gave no repair when the name wasn't used yet, or when it brought to light a problem that was there already. It now shows such problems apart.
+- Fixed: in a program with private information, the debugger passed over reactions, and `--context` didn't find a rule by its own words. Values stay `(private)`.
+- Fixed: `extract` wrote "an unit cost", and could advise a name that was in use. Editors also offer it for `Add`, `Subtract`, `Multiply`, `Divide` and `If`.
+- Fixed: a line under `An assistant maintaining ... may:` that can't be checked made every change need a person. It now does so only when the change adds a definition.
+- Fixed: `Changing only ... may never change the answer.` didn't try the texts written in chapters, so it could say "can't tell" where there is a counterexample.
+- Two changes to one line, a pin that doesn't match and a forecast with a missing chance are now said in words of their own.
+- A built page, a `--build-app` file and a hybrid site hold the program's state or sentences, so anyone who has the file can read what is private. The build now says so, and names what is private and the file that holds it.
+- Fixed: a served place answered a failed request with the error text as it was. In a program with private information the values are now `(private)` there too.
+- **A change that can refuse older programs:** a private value written after `keyed by` went to the other place, and its state page showed it to anyone. Private data can't be the key of a request now.
+- Fixed: a served place listed the keys of the requests it had answered on its state page, and anyone who sent one of them again was given the reply that belonged to someone else. The page no longer lists them.
+- Fixed: a native build, and `the problem` in any run, could name private values in the words of a failure. Both now say `(private)`, as an uncaught failure already did. A reason written out in full, with no hole in it, is shown as written, numbers and all. A program with private information is built by the plain C11 translation; `--backend llvm` and `lean` refuse it.
 - Where a block's sentences are carried out one after another, one sentence may follow the opening words after a comma, as for `If`: `For each dragon, say the dragon.` `At the same time`, `On the server` and the like say to write the block. `For example, ...` may also follow the comma.
 - A refusal shows the sentence as it was written, and marks the word at its own column, also where the compiler reads other sentences in its place (a queue, an agreement, a sentence after a comma). A queue item may be called `first item`.
 - `Expect` takes `is` as well as `to be`, as `Require` does. `When ...:`, `Once ...:` and `Every time ...:` name `Whenever`, `After 1 second:` and `Within 1 second:` name `Wait` and `Try within`, and `Wait for 1 second.` and `For example, X to be Y.` show the accepted words.
@@ -15,8 +31,10 @@ These changes came after the recorded 1.13.0 release. They are in `main` and hav
 - **A change that can refuse older programs:** `--build-places` built programs whose promises the parts didn't keep. It now refuses a forgettable or expiring property, and an allowance or authorization around a crossing that charges. It says when a permission is left out of every part.
 - **A change that can refuse older programs:** `On the server:` in a verb was carried out as if the caller were there already, so a call from another place had no request, delay or outage, and a later failure took back what the server had done. It now crosses from where the verb is used, also through other verbs, reactions and chapters. A call that crosses this way needs a `Try:` that handles a network outage, around the call or in the verb. A reaction runs on the place where what it watches lives. `--build-places` builds such a verb, and refuses one that is called from several places.
 - Fixed: when a `Try up to ... times:` ran again, a request made in a `Try:` inside it was carried out twice, and a request whose values had changed was given the old answer. A request is now asked again only if everything it sends is the same.
-- Fixed: in a program with other strands, a `Try` that waited and failed didn't put back the variables of the verb it was in.
+- Fixed: in a program with other strands, a `Try` that waited and failed didn't put back the variables of the verb it was in, run or built.
 - Fixed: with places, a strand that tried a request again could be given the answer to another strand's request. On a page built for a place, two quick presses could mix their requests the same way, and the result of one could be lost. A page now carries out one press, typed change or change of address at a time, in order.
+- **A change that can refuse older programs:** a page built with `--build-web` left out a `Whenever` that something other than a person sets off, `Whenever everything has settled:`, and a `Whenever` or `Keep` about the parts in `Inside each ...:`. The page then showed wrong values. The build now refuses them by name.
+- Fixed: a page built with `--build-web` didn't keep `Keep each crate's size as its weight * 2.` up to date, failed to load with `Keep Pine's size as Pine's weight * 2.`, and could get the condition of a kept adjective wrong.
 - Fixed: a page built for a place didn't load when one block went to another place twice, or asked a model or a judge twice.
 - Fixed: an `Undo` in a `Try:` that waited overwrote what another strand had changed in the meantime. The `Try:` now fails and says what it could clash over.
 - Fixed: when a `Try:` that doesn't wait failed inside one that does, an item that another strand had added to the same list, set or map was lost.
@@ -53,6 +71,12 @@ These changes came after the recorded 1.13.0 release. They are in `main` and hav
 - Fixed: a page that makes a record in a verb or worked-out value stopped the build with a Python error, and a private kind called `box` or `safe` couldn't be built.
 - `--build-places` takes programs with chapters. Each place gets only the sentences it needs of each file, and a chapter it doesn't need isn't mentioned there. Pinned chapters, constitutions, projects and chapters used with Spanish or structured sentences are refused by name.
 - `--build-places` takes a verb or a `Whenever` whose own sentences cross to another place, such as `To record: On the server: ...`. When it is reached from more than one place, the build stops and names them, since each part must know where its crossing begins.
+- Fixed: `--build-places` refused a value worked out from what may never leave a place, even when it was released there with `Release ... as public`.
+- With `--build-places`, a place checks the `This verb works only when` of what is sent to it. Before, a program whose far side relied on such a condition couldn't be built.
+- `--build-places` refuses an `Install` or `Restore` of a verb that another place uses, since the old version would stay in use there.
+- Fixed: `--prove` listed a `Release` twice when it stood in a loop. It now also names the chapter.
+- SYNTAX.md explains who may do what (`Only`, `Nobody may`, `Acting as`, `Authorize`, `Revoke`) and how to try something out (`Suppose:`, `Consider these possibilities:`).
+- Added `examples/auction.english`, `examples/clinic.english` and `examples/tool_shed.english`, each with the chapters of its book and their checks. Each can be built for two places.
 - Fixed: `--build-places` sent a constant that only one place used to another place too, when a property there had the same name. It also refused a program with a version header, and one that used a library outside the place where it begins.
 - Fixed: a web page of a program with chapters could differ each time it was built.
 - Fixed: a chapter that shares a kind by name, as in `This chapter shares only box.`, couldn't be used with an alias.

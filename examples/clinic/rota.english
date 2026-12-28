@@ -1,0 +1,24 @@
+# The rota. A night belongs to one nurse, and only a senior nurse may give it away.
+
+This chapter shares only night shift, give, settle the week, Monday and Tuesday.
+Use the people chapter.
+
+A night shift has a nurse (nurse, if any).
+A night shift lives on the front desk.
+There is a night shift called Monday.
+There is a night shift called Tuesday.
+There is a night shift called Wednesday.
+
+To give a night shift to a nurse:
+  If the night shift's nurse is not nothing:
+    Subtract 1 from the night shift's nurse's nights.
+  Set the night shift's nurse to the nurse.
+  Add 1 to the nurse's nights.
+
+A nurse may give when the nurse is senior.
+
+To settle the week:
+  This verb needs an actor.
+  Give Monday to Ivo.
+  Give Tuesday to Ivo.
+  Give Wednesday to Tove.

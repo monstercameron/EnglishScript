@@ -30,6 +30,7 @@ class Stale:
             if line is not None and key[0] in PLACES:
                 kept = self.reads if how is None else self.changes
                 kept.setdefault(spot(line), {})[key, how] = None
+        self.put_back_only_what_is_written()
         for line, callee, tags, variables in records.ran:
             self.calls.setdefault(spot(line), {})[id(callee), *variables.items()] = callee, tags, variables
         for line, asked in records.asked:
@@ -49,6 +50,21 @@ class Stale:
         for kind, effects, adjectives in compiler.reaction_integrity_records:
             self.triggers.setdefault(id(effects), []).extend((kind, adjective) for adjective in adjectives)
         self.running = self.runs_while_keeping()
+
+    def put_back_only_what_is_written(self):
+        """An "Undo" is noted as changing every property there is, but a step holds only what some sentence changes."""
+        undoing = {spot(line) for line in getattr(self.c, "undo_lines", ())}
+        if not undoing:
+            return
+        written = {key for how, key, line in self.c.dependencies.touched
+                   if how is not None and key[0] in ("field", "mark") and (line is None or spot(line) not in undoing)}
+
+        def is_written(key):
+            return any(key[0] == each[0] and key[2] == each[2] or "*" in (key[2], each[2]) for each in written
+                       if key[1] == each[1] or self.c.is_subkind(key[1], each[1]) or self.c.is_subkind(each[1], key[1]))
+        for each in undoing & self.changes.keys():
+            self.changes[each] = {(key, how): None for key, how in self.changes[each]
+                                  if key[0] not in ("field", "mark") or is_written(key)}
 
     def fired_by(self, effects):
         """The kept values whose working out sets this reaction off, or None when something else can too."""

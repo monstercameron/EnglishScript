@@ -77,6 +77,7 @@ def _ensure_state(c):
         c.location_open_blocks = {}
         c.location_open_crossings = []
         c.location_reaction_homes = {}
+        c.location_blocks_met = []
         c.location_verb_last_place = {}
         c.location_verb_entry_place = {}
         c.location_verb_crosses = {}
@@ -624,6 +625,33 @@ def _places_calling(c, verb):
     return found.get(_spot(verb.line), frozenset()) if verb.line is not None else frozenset()
 
 
+def _check_calls_foreseen(c):
+    """Refuse a verb whose "On <place>:" was compiled for other places than those it turns out to be called from."""
+    if c.lint is not None:
+        return
+    places = _called_from(c)
+    for verb, foreseen, place, line in c.location_blocks_met:
+        found = places.get(_spot(verb.line), frozenset()) if verb.line is not None else frozenset()
+        unforeseen = sorted(each for each in found - foreseen if each not in (None, place))
+        if unforeseen:
+            raise EnglishError(
+                f'"{verb.verb}" is used on the {unforeseen[0]}, so this has to cross to the {place}, but here I can '
+                f"only tell that after reading the whole program.", line, teach="place_values",
+                hint="Run the whole program from its file.")
+
+
+def _in_a_try(line, place):
+    """How to write this sentence, with what it holds, inside a "Try:" that handles an outage."""
+    def written(each, indent):
+        yield f"{indent}{each.text.strip()}"
+        for child in each.children:
+            yield from written(child, indent + "  ")
+    held = list(written(line, "    "))
+    held = held if len(held) < 6 else [*held[:4], "      ..."]
+    return "\n".join(["Write:", "  Try:", *held, "  If that fails because of a network outage:",
+                      f'    Say "The {place} can\'t be reached.".'])
+
+
 def note_workout_call(c, workout, expr, line):
     _ensure_state(c)
     current = c.location_stack[-1] if c.location_stack else None
@@ -712,6 +740,12 @@ class CrossingFrame:
     entry_state: dict = field(default_factory=dict)
     from_places: tuple = ()
     called_from: tuple = ()
+
+
+def _check_key(c, s, key_expr, place: str):
+    """A request's key goes to the other place, which lists the keys it has answered to anyone who asks."""
+    if key_expr is not None:
+        c.check_disclosure_sink(s, key_expr, f"the {place} as the key of a request")
 
 
 def _parse_on_header(c, s):
@@ -1146,10 +1180,11 @@ class SimulatedPlaces:
 
 def _compile_on_block(c, s):
     from .compiler import Scope, carry_out, may_wait
-    from .prover import SOpaque, SSeq
+    from .prover import SOpaque, SSeq, detailed
 
     _ensure_state(c)
     place, key_expr = _parse_on_header(c, s)
+    _check_key(c, s, key_expr, place)
     c.needs_block(s, True)
     _register_place(c, place)
 
@@ -1170,6 +1205,8 @@ def _compile_on_block(c, s):
         from_place = far[0]
     is_crossing = from_place is not None and from_place != place
     reading_ahead = getattr(c, "location_reading_ahead", False)
+    if enclosing_place is None:
+        c.location_blocks_met.append((c.verb, callers, place, s.line))
     if enclosing_place is None and c.try_outage_depth == 0:
         c.location_open_blocks.setdefault(verb_id, []).append((place, s.line))
 
@@ -1183,6 +1220,7 @@ def _compile_on_block(c, s):
                 f'Put it inside a "Try:" block with an "If that fails because of a network outage:" handler.',
                 s.toks[0],
                 teach="try",
+                hint=_in_a_try(s.line, place),
             )
         c.timed = True
         c.location_has_wait_crossings = True
@@ -1372,7 +1410,8 @@ def _compile_on_block(c, s):
             env.set(slot, from_wire_value(c, decoded_reply[name], type_key))
 
     crossing_step.waits = crossing_waits
-    crossing_step.sym = SOpaque("place_crossing", s.line)
+    crossing_step.sym = detailed(SOpaque("place_crossing", s.line),
+                                 far=SSeq(tuple(getattr(st, "sym", None) for st in inner_steps)))
     return crossing_step
 
 
@@ -1399,6 +1438,7 @@ def _compile_cross_stmt(c, s):
         s.expect_word("by")
         key_expr = c.expr(s)
         c.need(s, key_expr)
+        _check_key(c, s, key_expr, place)
 
     send_bindings = []
     if s.eat_word("sending"):
@@ -1448,6 +1488,7 @@ def _compile_cross_stmt(c, s):
                 f'Put it inside a "Try:" block with an "If that fails because of a network outage:" handler.',
                 s.toks[0],
                 teach="try",
+                hint=_in_a_try(s.line, place),
             )
         if c.verb is None or c.location_stack:
             refuse()
@@ -1562,11 +1603,11 @@ def _check_outages(c):
                 return reached[0], line
         return None
 
-    def refuse(what, line):
+    def refuse(what, line, place):
         raise EnglishError(
             f'{what} can fail because of a network outage. '
             f'Put it inside a "Try:" block with an "If that fails because of a network outage:" handler.',
-            line, teach="try")
+            line, teach="try", hint=_in_a_try(line, place))
 
     untried = {}
     called = {id(callee) for _, callee, _, _, _ in calls}
@@ -1587,12 +1628,13 @@ def _check_outages(c):
     for _, callee, place, tried, line in calls:
         reached = exposed(callee, place, set()) if place is not None and not tried else None
         if reached is not None:
-            refuse(f'On the {place}, calling "{callee.verb}" crosses to the {reached[0]} and', line)
+            refuse(f'On the {place}, calling "{callee.verb}" crosses to the {reached[0]} and', line,
+                   reached[0])
     for home, body in c.location_reaction_homes.values():
         reached = exposed(body, home, set())
         if reached is not None:
             refuse(f"This reaction runs on the {home}, where what it watches lives, so crossing to the "
-                   f"{reached[0]}", reached[1])
+                   f"{reached[0]}", reached[1], reached[0])
 
 
 def finalize(c):
@@ -1600,6 +1642,7 @@ def finalize(c):
     _ensure_state(c)
     if getattr(c, "location_reading_ahead", False):
         raise _PlacesRead(_called_from(c))
+    _check_calls_foreseen(c)
     if not c.location_specs and not c.location_crossings:
         return
 

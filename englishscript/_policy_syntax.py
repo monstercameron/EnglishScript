@@ -316,12 +316,14 @@ def stmt_release(c, s):
     binding.role_deps = frozenset()
     binding.global_deps = frozenset()
     binding.call_deps = frozenset()
-    c.declassifications.append({
+    released = {
         "file": c.unit.file if c.unit else None,
         "line": s.line.number,
         "name": vname,
         "reason": reason,
-    })
+    }
+    if released not in c.declassifications:
+        c.declassifications.append(released)
 
     def step(env):
         return None

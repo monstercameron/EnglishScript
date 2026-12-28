@@ -7615,6 +7615,9 @@ class Verifier:
                     q_key = (q_val, s_val, cset_key, step.scale)
                     if q_key in nst.known_judges:
                         val, lval, prev_line = nst.known_judges[q_key]
+                        if self.compiler.asks_again:
+                            raise _CantTell(f"the judgements on lines {prev_line.number} and {step.line.number} ask the "
+                                            "same question, and an attempt that is made again gets a new answer", step.line)
                         nst.env[step.slot] = val
                         result_type = "percent" if step.cset is None else step.cset.name
                         if step.may_abstain and step.cset is not None:
@@ -10286,6 +10289,8 @@ class Verifier:
                 found.add((step.kind, "*"))
             elif isinstance(step, SOpaque) and "makes" in detail_of(step):
                 found |= {(kind, "*") for kind in detail_of(step)["makes"]}
+            elif isinstance(step, SOpaque) and "far" in detail_of(step):
+                found |= self._changes_in((detail_of(step)["far"],))
             elif isinstance(step, SRemove):
                 found |= {(kind, prop) for kind, K in self.compiler.kinds.items()
                           for prop, type_ in K.fields.items() if self._held_kinds(type_)}

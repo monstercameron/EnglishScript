@@ -150,7 +150,7 @@ class MoneyFields(CompletionCase):
     def test_what_does_not_fit_is_refused_with_the_reason(self):
         for written, reason in (("Set Atlas's balance to the note", "money"),
                                 ("Set Atlas's balance to Atlas's refund", "may be nothing"),
-                                ("Set Atlas's balance to the secret amount", "no sentence before this one")):
+                                ("Set Atlas's balance to the secret amount", "lasts only until that block ends")):
             answer = check(BANK, END, 1, written, seconds=600)
             self.assertEqual(answer["status"], "invalid", written)
             self.assertIn(reason, answer["explanation"], written)

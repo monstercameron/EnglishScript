@@ -242,6 +242,18 @@ Grow.
 ''')
         self.assertEqual(said, ["2"])
 
+    def test_an_undo_does_not_press_the_button_it_answers(self):
+        page = "Use the page library.\n" + CARDS.replace("card", "chip") + '''There is a heading called Banner whose wording is "".
+There is a button called Launch whose label is "Go".
+Do as a step called "first":
+  Set M's size to 5.
+Whenever Launch is pressed:
+'''
+        read, undo = '  Set Banner\'s wording to "{M\'s rank}".\n', '  Undo the step called "first".\n'
+        compile_source(page + read + undo)
+        with self.assertRaisesRegex(EnglishError, OLD):
+            compile_source(page + undo + read)
+
     def test_a_kept_variable_is_fresh_at_once(self):
         said = ran('''Let width be 1.
 Let double be 0.

@@ -1,0 +1,9 @@
+# Sealed bids. They stay in the locked box at the auction house, and no bidder learns another's bid.
+
+This chapter shares only sealed bid and serious.
+Use the lots chapter.
+
+A sealed bid has a paddle (number), a lot (lot) and an amount (money).
+A sealed bid lives on the auction house.
+A sealed bid may never leave the auction house.
+A sealed bid is serious when its amount is at least its lot's reserve.

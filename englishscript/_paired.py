@@ -565,7 +565,8 @@ def _search(program, rule, varied, observed, enough):
     clock, so that one program always gets one answer."""
     c = program.compiler
     seed = int(hashlib.sha256(rule.line.text.strip().encode()).hexdigest()[:12], 16)
-    values = _Values(c, c.main.source, random.Random(seed))
+    sources = dict.fromkeys(unit.source for unit in (c.main, *c.chapters.values()) if isinstance(unit.source, str))
+    values = _Values(c, "\n".join(sources), random.Random(seed))
     runner = _Runner(program, rule, varied, observed)
     compared, refused, why, left = 0, 0, None, BUDGET
     with using_currencies(c.currencies):

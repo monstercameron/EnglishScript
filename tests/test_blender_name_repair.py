@@ -45,6 +45,15 @@ class Plans(unittest.TestCase):
         self.assertEqual([entry["line"] for entry in plan["preview"]["resolved"]], [1, 2])
         self.assertEqual([item["text"] for item in plan["blocked"]], ["to"])
 
+    def test_problems_that_were_there_already_do_not_hold_the_repair_back(self):
+        plan, _ = self.ready("Let open to credit (number) be 1.\n")
+        self.assertEqual(plan["preview"]["introduced"], [])
+        self.assertIn("never used", plan["preview"]["uncovered"][0]["message"])
+        plan, changed = self.ready("Let open to credit be 1.\nLet total be 3 + $2.\n"
+                                   'Say "{open to credit} {total}".\n')
+        self.assertEqual(changed.splitlines()[2], 'Say "{credit welcome} {total}".')
+        self.assertIn("total", plan["preview"]["uncovered"][0]["message"])
+
     def test_quoted_text_stays_and_its_fill_in_is_repaired(self):
         source = "Let open to credit (number) be 3.\nSay \"open to credit: {open to credit}\".\n"
         self.assertEqual(self.ready(source)[1],
@@ -118,9 +127,6 @@ class Withheld(unittest.TestCase):
     def test_a_name_declared_twice(self):
         self.withheld("Let open to credit be 1.\nLet open to credit be 2.\nSay open to credit.\n", 1, "late fee",
                       "again on line 2")
-
-    def test_a_new_problem(self):
-        self.withheld("Let open to credit (number) be 1.\n", 1, "late fee", "never used")
 
     def test_a_declaration_wrong_in_another_way_too(self):
         self.withheld("Let open to credit (number) be $3.\nSay open to credit.\n", 1, "late fee", "still refused")

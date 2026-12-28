@@ -377,8 +377,9 @@ class World:
         self.judges = judges
         self.web = web
         # Every answer a model has given in this run, by its question: the same question about
-        # the same state is asked once. Outside the world: a failed "Try" does not forget them.
-        self.answers = {}
+        # the same state is asked once. Outside the world: a failed "Try" does not forget them, though
+        # its next attempt asks again.
+        self.answers = _tries.Answers(self)
         self.things = {}  # kind -> [Thing], in order of creation; removed things leave
         self.named = {}  # lowercased name -> Thing
         self.made = {}  # kind -> how many have been made, for default names

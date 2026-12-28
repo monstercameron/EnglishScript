@@ -1215,6 +1215,7 @@ def compile_undo(c, s):
     execute.sym = SUndoStep(line)
     c.forget_after_verb()
     _record_effects(c)
+    _bucket(c, "undo_lines", list).append(line)
     return execute
 
 

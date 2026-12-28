@@ -53,7 +53,7 @@ from ._intent import goal_questions, review_notes
 from ._memory import (compare_pinned_examples, incident_changes, original_behavior, replay, replay_incident,
                       read_with_reasons, reasons_in, replay_safety_reason, separate_rule_metadata)
 from .imports import import_parts
-from .lexer import EnglishError, chapter_of, read_source
+from .lexer import EnglishError, chapter_of, first_of_two, read_source
 from ._walk import walk as walk_nodes, walk_statements
 from ._semantic_proof import SSemanticFilter
 from .prover import (
@@ -3566,7 +3566,8 @@ def semantic_diff(old_source, new_source, *, old_folder=None, new_folder=None, o
         shapes_moved,
     )
 
-    old_results, old_proved_rules, old_compiler = prove_source(old_source, folder=old_folder, name=old_name)
+    with first_of_two():
+        old_results, old_proved_rules, old_compiler = prove_source(old_source, folder=old_folder, name=old_name)
     new_results, new_proved_rules, new_compiler = prove_source(new_source, folder=new_folder, name=new_name)
     old_sha = compute_ast_sha256(old_source, folder=old_folder, program=old_compiler)
     new_sha = compute_ast_sha256(new_source, folder=new_folder, program=new_compiler)

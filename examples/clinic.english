@@ -1,0 +1,15 @@
+# The night rota of a small clinic, for the week when Ivo falls ill.
+#
+# The rota is kept at the front desk, and the tablet on the ward asks for changes:
+#   python -m englishscript examples/clinic.english --build-places built
+#   python -m englishscript._location_build serve built --place "front desk" --port 8080
+#   python -m englishscript._location_build run built --place "ward tablet" --peer "front desk=http://127.0.0.1:8080"
+
+Use the tablet chapter of the clinic book.
+
+Plan the week.
+Report sick for "a sore throat".
+Report well.
+Report sick for "a sore throat, again".
+Change the guard.
+Report well.

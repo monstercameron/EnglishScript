@@ -345,6 +345,29 @@ class Needs:
             f"sentences are carried out by {self.entry}.", group.line,
             hint=f'Put it in a verb, under "On the {min(homes - {self.entry})}:".', stage="compile", teach="place_values")
 
+    def refuse_a_revision_made_elsewhere(self, steps):
+        """The program's own sentences install a revision where the program begins, and only there."""
+        for step in carried_out_steps(self.compiler, steps):
+            change = getattr(step, "sym", None)
+            if type(change).__name__ != "SRevisionAction":
+                continue
+            verbs = [group for group in self.groups for name in group.defines
+                     if name.what == "verb" and " ".join(name.words) == str(change.target).lower()]
+            places = {place for place in self._places() for group in verbs if group in self.needed[place]}
+            if places == {self.entry}:
+                continue
+            if places:
+                there = join_words([f"the {place}" for place in sorted(places - {self.entry})])
+                raise EnglishError(
+                    f'"{change.target}" is used at {there}, and this sentence is carried out by the {self.entry}, so the '
+                    "old version would stay in use there.", change.line,
+                    hint=f"Use the verb only at the {self.entry}, or keep what may change in a property of a thing that "
+                         "lives where the verb is used.", stage="compile", teach="place_values")
+            raise EnglishError(
+                f'The parts can\'t follow this change of "{change.target}" yet.', change.line,
+                hint="Only a verb that is used where the program begins can be revised in a program built into parts.",
+                stage="compile", teach="place_values")
+
     def _places(self):
         return sorted(self.compiler.location_places)
 

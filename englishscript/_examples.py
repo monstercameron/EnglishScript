@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 import itertools
 import json
+import re
 from pathlib import Path
 
 from . import _expected, _shown, _undecided
@@ -368,8 +369,19 @@ def _row_fault(c, raw, type_, within=""):
     return None
 
 
+NAMED_LISTENER = re.compile(r"The (\S.*) replies:")
+
+
+def _named_listener(s):
+    """The name in "The second reader replies:", or None."""
+    found = NAMED_LISTENER.fullmatch(s.line.text.strip()) if s.line.terminator == ":" else None
+    return None if found is None or found.group(0) in CHANNELS.values() else found.group(1)
+
+
 def ahead(c, s):
     if s.line.terminator == ":" and s.line.text.strip() in CHANNELS.values():
+        return True
+    if c.example_block is not None and _named_listener(s) is not None:
         return True
     return _expected.ahead(s) or s.at_word("report") and not c.verbs_ahead(s)
 
@@ -427,6 +439,7 @@ class Script:
         self.strand = None
         self.faults = []
         self.turned_down = None
+        self.reply = self.answer
 
     def fault(self, message, line):
         self.faults.append((message, line))
@@ -438,7 +451,7 @@ class Script:
                     f'"{CHANNELS["person"]}" with one reply on each line.')
         listed = [name for name, script in self.world.scripts.items() if script.replies is not None]
         return (f"The {self.channel} was asked, but this example lists only what the "
-                f"{' and the '.join(listed)} replies.")
+                f"{' and the '.join(listed)} {'reply' if len(listed) > 1 else 'replies'}.")
 
     def answer(self, *asked):
         if self.channel == "person":
@@ -467,7 +480,7 @@ class Script:
         self.used += 1
         if kind == "timeout":
             from .models import problem
-            who = "writer" if self.channel == "model" else "judge"
+            who = "writer" if self.channel == "model" else self.channel
             raise problem(f"The {who} could not answer (TimeoutError).")
         if kind == "no model":
             from .compiler import no_model
@@ -484,7 +497,11 @@ class Script:
 def _script(c, s):
     line = s.line
     text = line.text.strip()
-    channel = next(name for name, sentence in CHANNELS.items() if sentence == text)
+    named = _named_listener(s)
+    if named is None:
+        channel = kind = next(name for name, sentence in CHANNELS.items() if sentence == text)
+    else:
+        channel, kind = _declared_judge(c, s, named), "judge"
     _only_in_example(c, s, f'"{text}"')
     from .compiler import Scope, Sentence
     if c.scope.parent is not c.globals:
@@ -495,20 +512,44 @@ def _script(c, s):
         s.fail("List at least one reply underneath, each on its own line.", teach="example_block")
     c.example_block.scripts[channel] = line
     said = []
-    replies = [(*_reply(c, Sentence(child), channel, said), child) for child in line.children]
+    replies = [(*_reply(c, Sentence(child), kind, said), child) for child in line.children]
     c.line = line
 
     def step(env):
         world = env.world
-        listed = [(kind, fn(env) if fn else None, child) for kind, fn, child in replies]
+        listed = [(how, fn(env) if fn else None, child) for how, fn, child in replies]
         world.scripts[channel] = script = Script(world, channel, line, listed)
-        _install(world, channel, script)
+        if named is None:
+            _install(world, channel, script)
         for other in ("model", "judge"):
             if other not in world.scripts:
                 _install(world, other, Script(world, other, line, None), world.scripts)
     from .prover import SNoop
     step.sym = SNoop(exprs=tuple(sym for sym in said if sym is not None))
     return step
+
+
+def _declared_judge(c, s, named):
+    """The alias, as a review panel declares it, of the judge that this example lists replies for."""
+    aliases = sorted({each.provider_spec for _, panel, _ in c.panel_definitions for each in panel.perspectives
+                      if each.provider_spec is not None})
+    found = next((alias for alias in aliases if alias == named), None) or next(
+        (alias for alias in aliases if alias.casefold() == named.casefold()), None)
+    if found is None:
+        hint = f'The review panels here use {" and ".join(chr(34) + alias + chr(34) for alias in aliases)}.' \
+            if aliases else 'Write "The model replies:", "The judge replies:" or "The person replies:".'
+        s.fail(f'No review panel here uses a judge called "{named}".', s.toks[0], hint=hint, teach="example_block")
+    return found
+
+
+def named_judge(world, alias):
+    """What answers as the judge `alias` in an example that lists replies by a judge's name, or None."""
+    active = world.active_handler("judge")
+    if not (isinstance(active, tuple) and active[0] == "example:judge") or world.scripts.keys() <= CHANNELS.keys():
+        return None
+    if alias not in world.scripts:
+        world.scripts[alias] = Script(world, alias, world.scripts["judge"].line, None)
+    return world.scripts[alias]
 
 
 def _install(world, channel, script, scripts=None):
@@ -763,7 +804,25 @@ class Report:
                 or any(run.status in ("failed", "stopped") or (run.labels and not run.started) for run in self.runs))
 
 
-def run_block(program, block, seed=None, only=()):
+def example_findings(program, block, seed, watching, outside=frozenset()):
+    """What each check of an example found, as runtime.Example, or one for the whole example if it has no checks.
+    `outside` has the (file, line, sentence) of the program's own checks, which a run may pass on its way."""
+    def whole(held, fact=None):
+        return Example(block.file, block.line.number, block.line.text.strip(), held, fact)
+
+    try:
+        runs, _ = run_block(program, block, seed, watching=watching)
+    except EnglishError as error:
+        return [whole(False, _shown.quiet(program.compiler, error).message)]
+    found = []
+    for run in runs:
+        found += [one for one in run.outcomes if (one.file, one.line, one.sentence) not in outside]
+        if run.problem is not None:
+            found.append(whole(False, run.problem.message))
+    return found or [whole(True)]
+
+
+def run_block(program, block, seed=None, only=(), watching=None):
     """(the runs, how many were left out) of one example."""
     runs, skipped = [], 0
     for chosen in itertools.product(*_rows(program, block, seed)):
@@ -771,7 +830,7 @@ def run_block(program, block, seed=None, only=()):
         if any(word.casefold() not in names for word in only):
             skipped += 1
             continue
-        runs.append(carry_out(program, block, chosen, seed))
+        runs.append(carry_out(program, block, chosen, seed, watching))
     return runs, skipped
 
 

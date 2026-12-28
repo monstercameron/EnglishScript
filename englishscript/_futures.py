@@ -492,7 +492,9 @@ def _breakdown(name, horizon, amount_type, values, events, units, table, gaps):
         often = sum((row["chance"] * row["counts"].get(event, 0) for row in table if row["chance"] is not None),
                     Fraction(0))
         total = None if gaps or units[event] is None else often * units[event] * info["sign"]
-        said.append(f"{event.capitalize()} within {info['days']} days: {_percent(often)} expected, "
+        unknown = any(row["chance"] is None and row["counts"].get(event, 0) for row in table)
+        said.append(f"{event.capitalize()} within {info['days']} days: "
+                    f"{'an unknown number' if unknown else _percent(often)} expected, "
                     f"{_money(units[event], amount_type)} each, {_money(total, amount_type)}.")
     for row in table:
         chance = "an unknown chance" if row["chance"] is None else _percent(row["chance"])

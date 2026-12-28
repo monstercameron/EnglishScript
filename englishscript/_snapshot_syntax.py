@@ -492,8 +492,9 @@ def check_reactions(compiler):
 
 def _restore_refused():
     from .lexer import EnglishError
-    raise EnglishError("Snapshot restoration contains a change outside the authorized field boundary.",
-                       stage="run", recoverable=True, teach=None)
+    raise EnglishError("This snapshot can't be put back here: what changed since includes something a sentence "
+                       "written here may not change, such as a private property or one that only certain verbs "
+                       "may change.", stage="run", recoverable=True, teach=None)
 
 
 def _patch_step(compiler, line, patch, inverse, target_snapshot=None, sentence=None):

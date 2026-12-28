@@ -1767,7 +1767,7 @@ Example "The model does not answer":
   Expect notice to be "Someone will write to you.".
 ```
 
-The list says how many calls there are. One call more fails the example, even if the program recovers from the problem, and so does a reply that was never used. A question answered from the same run's earlier answer is not a call. If an example lists replies for one of the three, a call to another fails it unless that one's replies are listed too. Two things done at once may not both use the list, because the order of their calls isn't settled.
+The list says how many calls there are. One call more fails the example, even if the program recovers from the problem, and so does a reply that was never used. A question answered from the same run's earlier answer is not a call; a new attempt of `Try up to <n> times` asks again, so it takes the next reply. If an example lists replies for one of the three, a call to another fails it unless that one's replies are listed too. Two things done at once may not both use the list, because the order of their calls isn't settled.
 
 A person's line is a text or `Nothing.`; the other lines of the table are for a model or a judge. A text that is not what the question needs, such as `"many"` where a number is asked for, is turned down as it would be at the keyboard, and the question is asked again, which takes the next line.
 
@@ -2024,6 +2024,8 @@ Both `Ask the model` and `Judge` accept `about the image in the file <text>`. Th
 The meanings attached to the choices are part of a judgment's identity. Two chapters may have private choices with identical names and different meanings. Each gets its own judgment. A choice word shared by two sets keeps the meaning given for each set. In the same way, a reply typed by a pattern is told apart by which pattern it is, its file and name, not by its words: two patterns written alike are two questions. Recorded questions also distinguish reply types, verdicts and ordered grades. A recording preserves recoverable provider errors and their order, so repeating a failed question inside a fallback replays the same branch. Transcripts written before typed request metadata was introduced can still be replayed in their original order.
 
 Within one run, the same question to a model about the same state, wanting the same type of reply, is asked once: a later asking gets the earlier answer, and the model is not asked again. The same holds for a judgement: the same question, about the same state, with the same choices and of the same sort (chance, verdict or grade). The question and the state are compared as they were worked out, after the fill-ins. A reply that could not be read and was asked for again is not kept; only the answer that was finally read. A failed `Try` does not forget an answer: like a file written, an answer is outside the world. One sentence means one thing, and a question asked twice about the same thing should not get two answers in one run. A program that wants a fresh answer asks a different question, or about a different state.
+
+The exception is `Try up to <n> times`. A new attempt is made because the last one didn't do, so a question that an earlier attempt used is asked again and gets a new answer. That call counts towards allowances and limits as any other does, and a recording keeps each answer in order. Within one attempt a question is still asked once, and `If that fails:` and the sentences after the block use the newest answer. A recording made before attempts asked again has only one answer for such a question, and a replay uses it for each attempt, as the recorded run did.
 - A choice may be given a meaning for the judge, at the top level, after its set is described: `For a team, returns means "the customer wants to send something back".` Each choice may have one meaning, in plain text without braces; each is optional. The meanings are handed to whoever judges, with the choices. They change nothing else.
 
 One question per judgement, and ordinary code around it: that is the whole design. A judgement gives a figure; the program decides, in sentences anyone can read, what is likely enough to act on, what a person should look at, and what to hand over. With nothing listening, as when this document is checked, each of these takes its `If that fails:` way:
@@ -2591,7 +2593,7 @@ Say BackRow's holder.                     #> Grace
 - **Who may undo.** Inside `Acting as ...:`, someone may undo a step only if they are allowed every call in it that an `Only ... may ...` or similar rule governs, including the verb the step is written in. A rule's condition is asked of the world as the undo leaves it, no delegated limit is spent, and a rule that depends on private information counts as not allowing it. A model can't undo a step. To let only some people undo, put `Undo` in a verb and write a rule for that verb.
 - **A step can be done again** once it has been undone, for example when a person presses the same button twice. The name still belongs to one sentence of the program.
 - **Forgotten data stays forgotten.** After `Forget`, the steps done before it can no longer be undone, because their records would hold what was forgotten.
-- A step that makes an obligation, records an assessment or changes a historical value is refused before the program runs, also when a verb or a reaction does it, because none of these can be taken back. Discharging, waiving or escalating an obligation can be undone.
+- A step that makes an obligation, records an event or an assessment, or changes a historical value is refused before the program runs, also when a verb or a reaction does it, because none of these can be taken back. Discharging, waiving or escalating an obligation can be undone.
 - What a `Whenever everything has settled:` block does comes after the step, so it stays. It is refused when the block changes something that the step changes too.
 
 `causes FILE --event N --propose-repair` shows, without running anything again, which changes an undo would have to put back.
@@ -2743,6 +2745,12 @@ Several sentences undo or drop what a block did. They agree on what is in the pr
 
 `Look ahead` only recommends and carries nothing out. A step (`Do as a step called "...":`) keeps what it did until it is undone.
 
+The table holds at every depth. An inner block puts back or drops only what it did, and the one around it everything it did, the inner block included. A problem no inner `Try` catches goes outward, and so what it leaves behind is decided by the first block around it that catches it. A step can't be done or undone inside another step.
+
+`Restore` writes only what a sentence written there could: it is refused in a program with `Whenever` or `Keep`, and when something changed that may not be written there, such as a private property or one only certain verbs may change.
+
+A program built with `python -m englishscript native` can't yet hold a race's changes inside those of a waiting `Try` or of another race. It stops and says so when that would show: the block around the race had changed something before it, or, after a winner that changed something, that block waits or fails.
+
 ## 9. Verbs
 
 ### 9.1 Teaching a verb
@@ -2757,6 +2765,8 @@ A role is written in one of two ways:
 <kind>               the role is called by the kind's name
 <name> (<type>)      the role has its own name and any type
 ```
+
+As with a property, a role whose name looks plural takes `some`: `To wait some days (number):`.
 
 - The first role, if it has no preposition, is the verb's object.
 - After a typed role, `within` can introduce another role, as in `To review a quote (number) within a period (time):`. It stays available in names such as `the cost within budget`.
@@ -5174,7 +5184,7 @@ Set Badge One's code to "B-2".
 - **Data disclosure boundaries (`private` / `confidential`):** Marking a stored property, record field, or tagged-union payload `private` or `confidential` (exact synonyms) tracks protected values statically through expressions, local variables, loops, verbs, and worked-out values. Non-private properties on the same thing remain readable (`customer's full title`), while protected values are statically refused at external disclosure sinks (`Judge`, `Ask the model`, `Ask the web`, `Send`, file writes, `the json of`, `Fail because`, and non-private storage).
 - **What happens only because of private data:** Whether something happens can tell as much as a value, so it counts as private too. A reaction to a private change, to an adjective worked out from private data, or to private knowledge expiring, may change only private data. `Keep` can't store a private condition in an adjective. A `never` or `always` rule about a private property, and `No two ... may have the same` private property, make it private whether a change succeeds. So does a step that can fail on private data, such as dividing by it, wherever it is written: in the block, or in a verb, a worked-out value, an adjective, a reaction or a `Continuously` sentence that the block uses. A `Try:` that could fail that way may not change public data or send anything, in its block or in `If that fails:`, and what `Look ahead` picks among options that could is private. Two things are still allowed, because every run does the same whatever the private data is. A change inside a `Suppose:` never lasts. A send written directly in the `Try:`, before anything that can fail on private data, is always made. This holds only when the `Try:` keeps its failure: `If that fails:` handles every kind of problem, and its handlers have no `Fail`, ending or stopping sentence, run no verb and use nothing that can fail on private data. It does not hold for a send inside a loop, or when the `Try:` is repeated, has a condition, or has a private time limit. A failure with no `Try:` stops the program, so what would have been sent afterwards shows whether it happened. A send that comes after something that can fail on private data is therefore refused, as it is after `If Ann's code is 0: End the program.`. This counts a broken private rule, a verb or reaction that can fail, and an earlier round of a loop. Put the step in a `Try:` whose `If that fails:` carries on, so the same is sent either way. A step is not counted when what is known rules the failure out: a division or wait inside an `If` or after an `Otherwise` that excludes the failing value, after a `works only when`, or under a rule on the property, with nothing in between that could change it; a change that no rule can refuse, such as adding to an amount that is never less than $0; and a wait on a stored time that is only ever given lengths written out. A call under a private condition to a verb that can fail still counts. A `Whenever everything has settled:` block runs only at the end of a turn that changed something. When such a block changes public data or sends, private data may not decide whether, or when, anything changes in a turn. In a verb, first make a change that always happens, and the block runs either way.
 - **Which one private data picked:** Changing a thing tells which thing it was. So a thing picked by private data, such as the first of the members ordered by a private property, can't be changed, marked or removed (except for its private properties), and can't be stored in a property that isn't private, even a property that holds things with private properties. A thing you name, such as `Ann`, is as before. A simulation length or step that comes from private data is refused, since what changes shows it. A failed `Expect` or `For example` about private data shows no value in a test report. A property of a thing that may never leave its place may be worked out from itself.
-- **What a tool shows of private data:** A tool shows only what private data cannot decide. In a program with private information, a run's own problem, a test report and a record hide the values and quoted text taken from the run, and keep the names of verbs, kinds and properties, the program's own sentences and line numbers. A proof's counterexample names a private property or variable and says "(private)" where its value would be. `--show-private` shows them. A record, and `--test --json`, do not say whether a run or a case stopped when private data can decide that. `challenge` runs verbs from the program's own values, so it needs `--show-private` unless `--runs 0` is given. The digest that names a version of such a source is keyed with the secret that signs kept proofs, so nobody can test guesses against it; machines that must agree set `ENGLISHSCRIPT_PROOF_SECRET`.
+- **What a tool shows of private data:** A tool shows only what private data cannot decide. In a program with private information, a run's own problem, a test report and a record hide the values and quoted text taken from the run, and keep the names of verbs, kinds and properties, the program's own sentences and line numbers. A reason written out in full, with no hole in it, as in `fail because "More than 60 days old."`, is shown as written, numbers and all. A proof's counterexample names a private property or variable and says "(private)" where its value would be. `--show-private` shows them. A record, and `--test --json`, do not say whether a run or a case stopped when private data can decide that. `challenge` runs verbs from the program's own values, so it needs `--show-private` unless `--runs 0` is given. The digest that names a version of such a source is keyed with the secret that signs kept proofs, so nobody can test guesses against it; machines that must agree set `ENGLISHSCRIPT_PROOF_SECRET`.
 - **Atomic blocks (`Together as one change:`):** Snapshots mutable world state (things, properties, adjectives, collections, uniqueness indices, component parts, variables, and PRNG state) on entry and atomically rolls back every change if any recoverable problem arises inside the block, whether or not an enclosing `Try:` catches it. External effects, waiting, and concurrency are statically refused inside `Together as one change:` (directly or transitively).
 
 ```englishscript
@@ -5224,6 +5234,113 @@ To stay quiet:
   This verb produces no external effects.
   Say "noisy".
 ```
+
+#### Who may do what
+
+Rules say who may use a verb, and `Acting as <someone>:` says who is acting. The someone is a thing.
+
+```englishscript-standalone
+A person (plural people) has some errands (number).
+A keeper is a kind of person.
+A shed has a stock (number).
+There is a shed called Barn whose stock is 9.
+There is a keeper called Wren whose errands is 0.
+There is a person called Moss whose errands is 0.
+
+To hand out an amount (number):
+  Subtract the amount from Barn's stock.
+  Say "{the amount} handed out, {Barn's stock} left.".
+
+Only a keeper may hand out.
+Nobody may hand out when the amount is more than 5.
+
+To hand out twice:
+  This verb needs an actor.
+  Hand out 1.
+  Hand out 1.
+
+Acting as Wren:
+  Hand out twice.
+Try:
+  Acting as Moss:
+    Hand out 1.
+If that fails:
+  Say the problem.
+Acting as Wren:
+  Authorize Moss on behalf of Wren to hand out.
+Acting as Moss:
+  Hand out 1.
+Acting as Wren:
+  Revoke Moss's authorization from Wren to hand out.
+Try:
+  Acting as Moss:
+    Hand out 1.
+If that fails:
+  Say the problem.
+#> 1 handed out, 8 left.
+#> 1 handed out, 7 left.
+#> Moss is not allowed to hand out.
+#> 1 handed out, 6 left.
+#> Moss is not allowed to hand out.
+```
+
+| Rule | Meaning |
+|---|---|
+| `Only a keeper may hand out.` | No other kind may. `when <condition>` may follow. |
+| `A person may hand out when the person is trusted.` | A person may if the condition holds. An adjective goes in the condition: `Only a trusted person may ...` can't be written. |
+| `Wren may hand out.` | One thing is named. |
+| `Nobody may hand out when the amount is more than 5.` | Nobody may, whatever another rule says. A call that could break this is refused before the program runs. |
+
+- As soon as one rule names a verb, the verb can only be used where someone is acting: inside `Acting as`, or in a verb that says `This verb needs an actor.` at its head and passes its own actor on.
+- The condition may use the roles of the verb, such as `the amount`, and the kind of the person acting, such as `the person`.
+- `Authorize <someone> on behalf of <someone> to <verb>.` lends a permission, and `Revoke <someone>'s authorization from <someone> to <verb>.` takes it back. `until tomorrow` may end the first, after `up to $50` if the verb says what it spends. Only the one whose permission it is can lend it.
+- The permission is looked at when the verb is used. If Wren stops being allowed later, what was done stays done.
+
+#### Try something out without doing it
+
+`Suppose:` carries out its block and then puts everything back. What it says is still said. With `giving`, one plain value is handed out of it.
+
+```englishscript-standalone
+A shop has a cash (money).
+There is a shop called Corner whose cash is $100.
+
+Suppose:
+  Subtract $30 from Corner's cash.
+  Say "That would leave {Corner's cash}.".
+Say "There is still {Corner's cash}.".
+
+Suppose, giving (money) and let the rest be the result:
+  Subtract $30 from Corner's cash.
+  The answer is Corner's cash.
+Say the rest.
+#> That would leave $70.
+#> There is still $100.
+#> $70
+```
+
+`Consider these possibilities:` tries each one from the same beginning, and the sentence after it carries out one of them:
+
+```englishscript-standalone
+A shop has a cash (money).
+There is a shop called Corner whose cash is $100.
+
+Consider these possibilities:
+  Possibility "Repair the sign":
+    Subtract $60 from Corner's cash.
+    Say "The sign is repaired.".
+  Possibility "Paint the door":
+    Subtract $25 from Corner's cash.
+    Say "The door is painted.".
+Carry out the possibility with the smallest Corner's cash, provided Corner's cash is at least $50.
+Say Corner's cash.
+#> The door is painted.
+#> $75
+```
+
+- After `smallest` or `largest` comes one value, looked at as each possibility would leave it. Put brackets round a value that has to be worked out, as in `the smallest (the largest load of all vans or else 0)`.
+- `provided <condition>` leaves out the possibilities that don't fulfil it. A possibility that fails is left out too. When two are equal, the one written first is carried out.
+- When none is left, that is a problem, which a `Try` can catch. Only what the chosen one says is said.
+- Neither block may reach the web, a file or another place.
 
 ### 18.4 Deep System 3 verification: outcomes, termination, quantification, uniqueness, and prover upgrades
 
@@ -5794,6 +5911,8 @@ There is a paragraph called Body whose wording is "Read the policy before procee
 ```
 
 Build a static page with `python -m englishscript guide.english --build-hybrid dist`. A page with no interactive route has no browser runtime in its output. To request hydration, add `--interactive-routes /` to the build command and define an interactive control on that route. Other web build targets are `--build-static DIR` (zero-JavaScript static site), `--build-web DIR` (standalone HTML/CSS/JS app, with optional `--ai-proxy URL` for browser model calls), and `--build-app HTML` (single-HTML Pyodide app; both `--build-app` and `--build-hybrid` accept `--pyodide URL_OR_PATH`). Generated browser code is not a System 3 proof.
+
+A built page can't keep a secret. `app.js`, a `--build-app` file and the `es-app.json` of a hybrid site with an interactive route hold the program's state or its sentences, so anyone who has one can read what the program marks private. The build still goes ahead, and names what is private and the file that holds it. What should stay on a computer of yours has to live there: say so, as in `A clerk lives on the server.`, and build with `--build-places`. The part for another place then leaves it out.
 
 **Verified calculations and rules (1.19)** let a model propose an expression over named inputs. The compiler rejects extra variables, loops and effects. The prover checks the expression against the declared input bounds and result promise. If the prover finds a counterexample or cannot decide, the model can try again. After three failed attempts the caller receives a recoverable problem. Reusing an accepted expression checks the inputs again and requires no further model call.
 
@@ -6905,7 +7024,7 @@ The map includes every choice, even those with zero votes. An abstention adds no
 
 The proof checks how the program counts votes. It says nothing about the quality or independence of the judgments. Ask for vote counts to make a consensus rule available to the prover. It can follow individual outcomes through 1,024 combinations. For larger panels it checks the possible vote totals, including any allowed abstentions. A count alone cannot reconstruct an individual vote.
 
-By default, one judge supplies all three perspectives. To request a particular provider, write `"customer advocate" using "second reader".` in the declaration. The host gives `program.run` or `program.run_async` a `panel_providers` dictionary keyed by the exact alias. Each `PanelJudgeBinding` receives a perspective request and returns a declared choice, a distribution over the choices or `None` to abstain. A missing binding stops the assessment before any provider call. An explicitly scoped mock takes precedence. The certificate reports the aliases the program asks for. It cannot establish who answered at runtime.
+By default, one judge supplies all three perspectives. To request a particular provider, write `"customer advocate" using "second reader".` in the declaration. The host gives `program.run` or `program.run_async` a `panel_providers` dictionary keyed by the exact alias. Each `PanelJudgeBinding` receives a perspective request and returns a declared choice, a distribution over the choices or `None` to abstain. A missing binding stops the assessment before any provider call. An explicitly scoped mock takes precedence. In an `Example`, `The second reader replies:` lists that judge's own replies, written as for `The judge replies:`; `Nothing.` is an abstention. Once one named judge has a list, a call to another without one fails the example. With only `The judge replies:`, that list answers for every perspective. The certificate reports the aliases the program asks for. It cannot establish who answered at runtime.
 
 #### Check rules over a finite request lifecycle
 
@@ -6980,9 +7099,9 @@ The example "the refund for Ann from $100 is $50" no longer applies.
 python -m englishscript --diff old.english new.english --baseline-pin sha256:... --change change.english
 ```
 
-`the answer` is what the new version gives, and `the old answer` is what the earlier one gives for the same inputs. The value's own name could mean either, so `the refund` is refused there. A sentence that uses another value whose answers may change too is not settled. For a verb, write `Change how to <verb>:`. A condition under the heading says where a difference is allowed and what has to hold there. `If ..., ...` allows it only in those cases. Everywhere else the answer has to be the old answer, whether or not `Keep everything else the same.` is written. What follows `In particular:` is also required and allows nothing. The last sentence retires an old example that the change contradicts. A sentence that isn't an exact condition is a note for a person and allows nothing.
+`the answer` is what the new version gives, and `the old answer` is what the earlier one gives for the same inputs. The value's own name could mean either, so `the refund` is refused there. A sentence that uses another value whose answers may change too is not settled. For a verb, write `Change how to <verb>:`. A condition under the heading says where a difference is allowed and what has to hold there. `If ..., ...` allows it only in those cases. Everywhere else the answer has to be the old answer, whether or not `Keep everything else the same.` is written. What follows `In particular:` is also required and allows nothing. The last sentence retires an old example that the change contradicts, by its words or by the title of its `Example "...":` block. A sentence that isn't an exact condition is a note for a person and allows nothing.
 
-Every other sentence of the program has to stay the same, in the same order. New examples are allowed, and so is a new worked-out value that only the changed one uses. Removing or rewording a promise, a rule, a permission, a privacy marking or an example is refused, even when the new steps still keep it. Putting them in another order is refused too, because the first one that doesn't hold is the one a failure names. So is refusing or accepting other inputs than before.
+Every other sentence of the program has to stay the same, in the same order. New examples are allowed, both `For example` and `Example "...":`, and so is a new worked-out value that only the changed one uses. Each example is run in the new version, the old ones too, and one that doesn't hold is refused. Removing or rewording a promise, a rule, a permission, a privacy marking or an example is refused, even when the new steps still keep it. Putting them in another order is refused too, because the first one that doesn't hold is the one a failure names. So is refusing or accepting other inputs than before.
 
 The report lists each requirement with how it was established: `proved`, `checked statically`, `tested on N samples`, a counterexample that was run through both versions, `needs a person` or `unestablished`. Samples are not proof, so a requirement that was only sampled leaves the change unaccepted. The results of a verb that changes things can't be compared yet, so new steps for one are not accepted either. If a sentence in the change file can't be checked, the report suggests up to three sentences that can. A rule that names a recorded incident is listed with it.
 
@@ -8823,6 +8942,8 @@ What another place has carried out stays done. A `Try:` around the crossing that
 
 `On the server:` means the same in a verb as in the sentence that uses the verb: it crosses from the place where the verb is used, and stays put if that is the server already. The `Try` may stand in the verb or around its use. A `Whenever` runs on the place where what it watches lives. When a `Try up to 3 times:` starts again, a request that sends the same as before gets the answer it had, and any other is a new request.
 
+`On the server, keyed by the order code:` names a request yourself. A place that has already answered a request under that name sends the same answer again and does nothing, whoever asks and whatever the request says, so choose names that others can't guess. The name goes to the other place, which keeps it, so private data can't be one.
+
 On one computer, `python -m englishscript` plays all the places itself. To run them apart, build one part for each place:
 
 ```bash
@@ -8839,7 +8960,9 @@ Numbers, amounts, measures, texts, dates, choices, records, lists and sets can b
 
 A program that uses chapters is built the same way. Each place gets the same files with only the sentences it needs, such as `built/server/program.english` and `built/server/stock.english`, and `This chapter shares only` lists only what is left there. A chapter that a place doesn't need isn't mentioned in its part, not even by name. The build doesn't yet divide a pinned chapter, a constitution, a program with a `project.english`, or chapters used with Spanish or structured sentences; it says which it found.
 
-Some promises can't be kept once a program is split, so the build refuses the program and says why. A property that is forgettable or that expires is one. A `Within an allowance` or `authorize` around a crossing whose far side charges is another, since the limit stays at its own place. A permission that no part runs is left out, and the build says so.
+Some promises can't be kept once a program is split, so the build refuses the program and says why. A property that is forgettable or that expires is one. A `Within an allowance` or `authorize` around a crossing whose far side charges is another, since the limit stays at its own place. A permission that no part runs is left out, and the build says so. `Install` is carried out where the program begins, so a verb that another place uses can't be revised that way.
+
+When a verb says `This verb works only when the amount is more than $0.` and sends the amount to another place, that place checks it again on every request, since anybody could send one.
 
 A served place carries out one request at a time, and each one either happens whole or not at all. When a request is refused (a rule would be broken, something fails, its reply or the state file can't be written, or it reaches `Stop.` or `End the program.`), the things, the values, what the rules have learned and what was charged are as they were before it. As with a failed `Try`, what it had already sent, written or had done at another place stays done, and stays charged.
 

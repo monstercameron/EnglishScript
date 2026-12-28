@@ -45,6 +45,25 @@ Grow B to 2.
 """
 
 
+COUNTED = """A box has a size (number), and a {secret}code (number).
+There is a box called B whose size is 1 and whose code is 4711.
+A tally has a count (number).
+There is a tally called T whose count is 0.
+
+To grow a box:
+  By the end, T's count {claim}.
+{steps}
+Grow B.
+"""
+CANNOT_FAIL = """  Try:
+    Set the box's size to 0.
+  If that fails:
+    Add 1 to T's count."""
+COUNTS = """  If the box's code is more than 2:
+    Set the box's code to 0.
+  Add 1 to T's count."""
+
+
 def claims(source):
     results, _, compiler = prove_source(source)
     return [one for one in results if one.line is not None and one.rule_text is None], compiler
@@ -77,6 +96,24 @@ class CounterexamplesHappen(unittest.TestCase):
     def test_the_end_of_a_verb_comes_before_what_is_kept_is_worked_out_again(self):
         (result,), _ = claims(STALE)
         self.assertEqual(result.status, "fails", result.message)
+
+    def test_a_case_with_a_private_value_or_an_unchanged_one_is_run_too(self):
+        for secret in ("", "private "):
+            for claim in ("stayed the same", "is T's count as it was"):
+                with self.subTest(secret=secret, claim=claim):
+                    (open_,), _ = claims(COUNTED.format(secret=secret, claim=claim, steps=CANNOT_FAIL))
+                    self.assertEqual(open_.status, "unknown", open_.message)
+                    self.assertIn("breaks nothing when it is run", open_.message)
+                    (broken,), _ = claims(COUNTED.format(secret=secret, claim=claim, steps=COUNTS))
+                    self.assertEqual(broken.status, "fails", broken.message)
+                    if secret:
+                        self.assertIn("the box's code is (private)", broken.message)
+
+    def test_a_case_about_an_unchanged_value_can_be_written_and_run_again(self):
+        source = COUNTED.format(secret="", claim="stayed the same", steps=COUNTS)
+        (result,), compiler = claims(source)
+        case, = collect(source, [result], compiler)["cases"]
+        self.assertEqual(case["status"], REPRODUCED, case)
 
     def test_a_confirming_run_that_goes_wrong_keeps_the_proved_failure(self):
         with mock.patch.object(_cases, "replay", side_effect=AttributeError("inside the run")):

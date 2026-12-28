@@ -5,12 +5,13 @@ import json
 import re
 import sys
 import time
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import rename as renaming
 from ._command_line import source_at
-from ._diagnosis import OutOfTime, preview, revision, summary
+from ._diagnosis import OutOfTime, _said, preview, revision, summary
 from ._observer import Observer, observe
 from ._reading import lines_of, read_line, written
 from .compiler import KEYWORDS, reserved_meaning
@@ -281,11 +282,36 @@ def plan_repair(source, line, new=None, folder=None, name=None, read=None, secon
     if delta["status"] != "checked":
         return {**result, "status": "withheld", "reason": delta["reason"]}
     if delta["introduced"]:
+        _set_uncovered_apart(repair, delta, until)
+    if delta["introduced"]:
         first = delta["introduced"][0]
         where = f"{first['file']}, line {first['line']}" if first["file"] else f"line {first['line']}"
         return {**result, "status": "withheld",
                 "reason": f"The repair would bring a new problem, on {where}: {first['message']}"}
     return {**result, "status": "ready"}
+
+
+def _set_uncovered_apart(repair, delta, until):
+    """Move the problems that any new name would bring to light from "introduced" to "uncovered"."""
+    unrelated = "qzname"
+    while unrelated in repair.source.lower():
+        unrelated += "z"
+    changed = apply_edits(repair.source, [replace(edit, text=unrelated) for edit in repair.edits])
+    other = preview(repair.source, {None: changed}, repair.folder, repair.name, repair.read,
+                    max(0.1, until - time.monotonic()), phrases=[repair.old, unrelated])
+    if other["status"] != "checked":
+        return
+
+    def told(entry, name):
+        return entry["file"], entry["line"], entry["kind"], entry["code"], _said(entry["message"], [name])
+
+    anyway = Counter(told(entry, unrelated) for entry in other["introduced"])
+    introduced, uncovered = [], []
+    for entry in delta["introduced"]:
+        key = told(entry, repair.new)
+        (uncovered if anyway[key] > 0 else introduced).append(entry)
+        anyway[key] -= 1
+    delta.update(introduced=introduced, uncovered=uncovered)
 
 
 def _plan(repair, at, candidate, result):
@@ -369,6 +395,9 @@ def describe(plan):
     lines += [f"  {item['line']}:{item['column']}  {item['old']} is left: {item['why']}" for item in plan["left"]]
     if plan["preview"] is not None:
         lines.append(summary(plan["preview"]))
+        for entry in plan["preview"].get("uncovered", ()):
+            where = f"{entry['file']}, line {entry['line']}" if entry["file"] else f"line {entry['line']}"
+            lines.append(f"This was there already, on {where}: {entry['message']}")
     if plan["status"] != "ready":
         lines.append(f"Not offered: {plan['reason']}" if plan["status"] == "withheld" else plan["reason"])
     elif plan["candidate_from"] == "suggestion":
