@@ -1,4 +1,4 @@
-"""Named examples: their cases, scripted replies, records and reports."""
+"""Named examples: their cases, scripted replies, figures and reports."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import itertools
 import json
 from pathlib import Path
 
+from . import _undecided
 from .lexer import EnglishError, Line
 from .runtime import (
     Example, RecordValue, _MISSING_JSON, _from_json_typed, _lookup_json_field, _norm_field_key, fmt, read_file, said,
@@ -112,6 +113,7 @@ def compile_body(c, block, lines, line=None):
     try:
         if line is not None:
             _read_parts(c, block, line, scope)
+        _undecided.starting(c, lines)
         block.steps = c.block(lines, scope)
     finally:
         c.example_block, c.scope = outer
@@ -151,18 +153,24 @@ def _read_part(c, s, scope):
     words = s.toks[first:s.i]
     if not words:
         s.fail('Name the case after "each".', s.peek(), teach="loop_form")
-    name = " ".join(token.low for token in words)
+    group = _group(c, s, words)
+    name = c.kinds[group.kind].word if group is not None else " ".join(token.low for token in words)
     if c.globals.find(name) or name in scope.names or name in c.names or name in c.workouts:
         s.fail(f'"{name}" already means something here, so "the {name}" would mean two things.', words[0],
                hint="Choose another name for the case.", teach="taken")
     declared = c.bracket_type(s) if s.eat_punct("(") else None
     part = Part(name, None, f"\0case {name}", s.line)
     source = None
-    if s.at_end():
+    if group is not None:
+        source, part.type = group, group.kind
+        part.items = lambda env: list(group.fn(env))
+        if group.protected:
+            s.fail(f"The report names each {name}, and which ones there are is private.", words[0], teach="privacy")
+    elif s.at_end():
         chosen = declared or getattr(c.choice_names.get(name), "name", None)
         choices = c.choice_sets.get(chosen)
         if choices is None:
-            s.fail(f'"{name}" is not a set of choices, so say where its cases come from.', words[0],
+            s.fail(f'"{name}" is not a set of choices or a kind of thing, so say where its cases come from.', words[0],
                    hint=f'For example: "each {name} in the {name}s"', teach="unknown")
         if any((choices.payloads or {}).values()):
             s.fail(f'The choices of "{name}" have properties, so list the cases.', words[0], teach="types")
@@ -186,7 +194,7 @@ def _read_part(c, s, scope):
             part.choices = part.type in c.choice_sets
     binding = Binding(name, part.type, focus=part.type in c.kinds, slot=part.slot)
     if source is not None:
-        binding.marks = source.marks
+        binding.marks = getattr(source, "marks", binding.marks)
         binding.integrity, binding.integrity_from = source.integrity, source.integrity_from
     if (source is not None and source.protected) or c.type_contains_protected(part.type):
         binding.protected, binding.protected_from = True, c._protected_reason_for_type(part.type)
@@ -194,6 +202,24 @@ def _read_part(c, s, scope):
             s.fail(f"The report names each {name}, and that would show private data.", words[0], teach="privacy")
     scope.names[name] = binding
     return part
+
+
+def _group(c, s, words):
+    """The things of a kind, when the part ends with a kind and names no list: "each dragon", "each sleepy dragon"."""
+    from .compiler import Sentence
+    if not s.at_end():
+        return None
+    nouns = [c.nouns.get(" ".join(token.low for token in words[at:])) for at in range(len(words))]
+    noun = next((found for found in nouns if found is not None and not found[1]), None)
+    if noun is None or noun[0] not in c.kinds:
+        return None
+    if c.kinds[noun[0]].is_record:
+        s.fail(f'"{words[-1].low}" is a kind of record, and records are not kept, so say which list or file they are in.',
+               words[0], teach="loop_form")
+    asked = Sentence(s.line, [*words, s.toks[-1]])
+    group = c.collection(asked, plural=False)
+    c.end(asked)
+    return group
 
 
 def _file_part(c, s, part, words, declared):
@@ -325,7 +351,7 @@ def _row_fault(c, raw, type_, within=""):
 def ahead(c, s):
     if s.line.terminator == ":" and s.line.text.strip() in CHANNELS.values():
         return True
-    return s.at_word("record") and not s.at_words("record", "that") and not c.verbs_ahead(s)
+    return s.at_word("report") and not c.verbs_ahead(s)
 
 
 def _only_in_example(c, s, what):
@@ -334,13 +360,13 @@ def _only_in_example(c, s, what):
 
 
 def statement(c, s):
-    if s.at_word("record"):
-        return _record(c, s)
+    if s.at_word("report"):
+        return _figure(c, s)
     return _script(c, s)
 
 
-def _record(c, s):
-    _only_in_example(c, s, '"Record"')
+def _figure(c, s):
+    _only_in_example(c, s, '"Report"')
     c.needs_block(s, False)
     start = s.next()
     label = s.line.text[start.end:].strip().rstrip(".")
@@ -352,7 +378,7 @@ def _record(c, s):
         type_ = value.type
         plain = c.base_prim(type_).rstrip("?")
         if plain not in ("number", "money", "yes or no") and plain not in c.currencies:
-            s.fail_span(f"Record takes a number, an amount of money or whether something is so, but {value.text} is "
+            s.fail_span(f"Report takes a number, an amount of money or whether something is so, but {value.text} is "
                         f"{c.describe(type_)}.", value.span, teach="types")
         type_ = plain
     c.end(s)
@@ -505,7 +531,7 @@ def _said(c, value, type_):
     if isinstance(value, RecordValue) or type_ in c.kinds:
         name = _identity(c, type_)
         if name is None:
-            return None
+            return None if isinstance(value, RecordValue) else value.name
         found = value.field(name) if isinstance(value, RecordValue) else value.fields.get(name)
         return None if found is None else said(found, c.kinds[type_].fields[name])
     return said(value, type_)
@@ -535,6 +561,8 @@ def _rows(program, block, seed):
         rows, names = [], {}
         for index, (value, where) in enumerate(values):
             label = _said(c, value, part.type) or str(index + 1)
+            if label in names and part.type in c.kinds and _identity(c, part.type) is None:
+                label = f"{label} {index + 1}"
             if label in names:
                 message = f'two cases are called "{label}".'
                 if where:
@@ -687,7 +715,7 @@ def summaries(report):
                 "passed": statuses.count("passed"), "failed": statuses.count("failed"),
                 "stopped": statuses.count("stopped"), "not_started": statuses.count("not started"),
                 "expectations": len(checks), "expectations_failed": sum(not one.held for one in checks),
-                "records": [_record_summary(line, *details, group) for line, details in sorted(block.records.items())],
+                "figures": [_record_summary(line, *details, group) for line, details in sorted(block.records.items())],
             })
     return found
 
@@ -708,7 +736,7 @@ def as_data(report, filename=None):
     runs = [{
         "example": run.block.title, "file": run.block.file, "line": run.block.line.number,
         "case": dict(run.labels), "status": run.status, "outcomes": [_outcome(one) for one in run.outcomes],
-        "records": [{"line": one.line, "label": run.block.records[one.line][0],
+        "figures": [{"line": one.line, "label": run.block.records[one.line][0],
                      "value": None if one.value is None else one.value if isinstance(one.value, bool)
                      else str(Fraction(one.value))} for one in run.observations],
         "calls": run.calls, "problem": _problem(run.problem) if run.problem else None,
@@ -734,7 +762,7 @@ def summary_lines(report):
         noun = "case" if row["cases"] == 1 else "cases"
         lines.append(f"Summary: {row['example']} — {group}: {row['cases']} {noun}, {', '.join(parts)}; "
                      f"{row['expectations_failed']} of {row['expectations']} expectations failed")
-        for record in row["records"]:
+        for record in row["figures"]:
             if record["type"] == "yes or no":
                 value = record["rate"] or "no rate"
             else:

@@ -1177,7 +1177,10 @@ class EnglishParser(BaseParser):
             count = self.expression()
             if self.type_of(count) != "number":
                 self.fail("'Repeat' requires a number of times", "'Repita' requiere un número de veces", teach_key="count")
-            self.take_word_text("times", "expected 'times' after the repeat count", "se esperaba 'veces'", teach_key="loop_form")
+            if count == Integer(1) and self.is_word_text("time"):
+                self.i += 1
+            else:
+                self.take_word_text("times", "expected 'times' after the repeat count", "se esperaba 'veces'", teach_key="loop_form")
             colon = self.take(":", "expected ':' after 'Repeat <n> times'", "se esperaba ':'", teach_key="colon")
             self.loop_depth += 1
             try:
@@ -2143,7 +2146,7 @@ class _EnglishPrinter:
         if isinstance(stmt, RepeatStmt):
             self.emit(f"{pad}Repeat ", sp)
             self.emit_expr(stmt.count, 0, loop_kinds, sp)
-            self.emit(" times:\n", sp)
+            self.emit(" time:\n" if stmt.count == Integer(1) else " times:\n", sp)
             for inv in stmt.invariants:
                 self.emit(f"{' ' * (indent + 2)}Each time round, ", self.span_of(inv, sp))
                 self.emit_condition(inv, loop_kinds, sp)

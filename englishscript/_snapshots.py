@@ -89,6 +89,9 @@ class WorldSnapshot:
     history_guard: str = ""
     _owner_ref: Any = field(default=None, repr=False, compare=False)
     past: Any = field(default=None, compare=False)
+    shapes: tuple[tuple[str, int], ...] = ()
+    charges: tuple[tuple[Any, Any], ...] = field(default=(), repr=False, compare=False)
+    steps: tuple[int, ...] = field(default=(), repr=False, compare=False)
 
     def __repr__(self):
         return "WorldSnapshot()"
@@ -292,10 +295,9 @@ def _guard(world, entities):
     history_guard = _history_guard(world, entities)
     library_states, library_modules = _library_guard(world)
     values = (
-        world.authorizations,
+        [{key: value for key, value in grant.items() if key != "remaining"} for grant in world.authorizations],
         world.answers,
         world.given,
-        world.external_spend,
         world.provenance_log,
         world.tool_traces,
         library_states,
@@ -424,8 +426,22 @@ def capture(world):
         _freeze(world.kept_order, registry, world_id=id(world), token=token), _freeze(world.kept_lists, registry, world_id=id(world), token=token), bool(world.changed),
         bool(world.keepers or world.reactions or world.settlers), beliefs_present, beliefs,
         getattr(world, "belief_clock", None), tuple(sorted(registry.items())), _guard(world, registry), _SEAL,
-        token, retention_guard(world), registered, history_slots, history_guard, ref(world), past,
+        token, retention_guard(world), registered, history_slots, history_guard, ref(world), past, _shapes(world),
+        tuple(world.charges.items()), _steps_done(world),
     )
+
+
+def _steps_done(world):
+    from ._undo_syntax import steps_done
+
+    return steps_done(world)
+
+
+def _shapes(world):
+    """Which revision of its properties each kind of thing is on, for the kinds that have left their first."""
+    live = getattr(world, "live_upgrades", None)
+    return tuple(sorted((kind, slot.active_rev) for kind, slot in getattr(live, "shapes", {}).items()
+                        if slot.active_rev != 1))
 
 
 def _validate(world, snapshot, authorize, *, allow_callbacks=False):
@@ -450,6 +466,9 @@ def _validate(world, snapshot, authorize, *, allow_callbacks=False):
         _fail("Restoring this world snapshot is not authorized.")
     if not allow_callbacks and (snapshot.has_callbacks or world.keepers or world.reactions or world.settlers):
         _fail("A world with Keep or Whenever callbacks cannot be restored from a snapshot.")
+    if _shapes(world) != snapshot.shapes:
+        _fail("A schema revision has changed which properties things have since this snapshot was taken, so "
+              "putting the world back would lose values. Take the snapshot after the revision is installed.")
     current_entities = _registry_for(world)
     current_guard = _guard(world, current_entities)
     current_history_guard = _history_guard(world, current_entities)
@@ -582,6 +601,11 @@ def _check_rules(world, snapshot, prepared):
 def restore(world, snapshot, authorize=None, *, allow_callbacks=False):
     prepared = _validate(world, snapshot, authorize, allow_callbacks=allow_callbacks)
     _install(world, snapshot, prepared)
+    from ._allowance import charged_since, refund
+    refund(world, {entry: amount for entry, amount in charged_since(world, dict(snapshot.charges)).items()
+                   if not entry[2]})
+    from ._undo_syntax import give_nothing_back_twice
+    give_nothing_back_twice(world, snapshot.steps)
     world.remember_changes(())
     return None
 

@@ -139,6 +139,12 @@ class DebugTests(unittest.TestCase):
         self.assertIn("at most 10 sentences", end["reason"])
         self.assertEqual(len(debug.sentences), 10)
 
+    def test_a_history_with_too_much_to_look_through_stops(self):
+        with mock.patch("englishscript._debug_record.SCANS", 5):
+            recording = record(compile_source("Let n be 0.\nRepeat 50 times:\n  Add 1 to n.\n"))
+        self.assertEqual(recording.boundary.reason, "the history it keeps is full")
+        self.assertLess(len(recording.sentences), 10)
+
     def test_an_effect_outside_the_program_ends_the_recording(self):
         program = compile_source('Let n be 1.\nTry:\n  Let prices be the lines of the file "prices.txt".\nIf that fails:\n'
                                  '  Set n to 2.\nSay n.\n')

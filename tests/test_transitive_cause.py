@@ -129,5 +129,52 @@ class TransitiveCauseTests(unittest.TestCase):
         self.assertEqual(observer.causal_edges, ())
 
 
+class CreditTests(unittest.TestCase):
+    """The first two cases of Recording in test_blender_compare_runs.py, asked of `causes`."""
+
+    def observe(self, source):
+        program, observer = compile_source(source), TraceObserver()
+
+        async def run():
+            observer.finish(await program.run_async(
+                out=observer.observe_output, err=lambda *_: None, trace=observer, on_world=observer.bind_world,
+                simulated=True))
+
+        asyncio.run(run())
+        lines = {each.event_id: each.line for each in observer.observations}
+        return ([each.line for each in observer.observations if each.state_changed],
+                [(lines[edge.cause_id], lines[edge.consequence_id]) for edge in observer.causal_edges])
+
+    def test_a_change_belongs_to_the_sentence_that_made_it_and_not_to_the_answer_it_used(self):
+        changed, edges = self.observe('''Let the count be 0.
+To work out the fee (number) of a size (number):
+  If the size is more than 3:
+    The answer is 7.
+  The answer is the size.
+To tally a size (number), giving (number):
+  Add 1 to the count.
+  The answer is the count.
+Set the count to the fee of 5.
+Let the other be 0.
+Tally 3 and set the other to the result.
+''')
+        self.assertEqual(changed, [1, 9, 10, 7, 11])
+        self.assertEqual(edges, [(11, 7)])
+
+    def test_a_sentence_after_a_reaction_is_not_part_of_it(self):
+        changed, edges = self.observe('''A door has a tint (text).
+A door can be open.
+There is a door called Front whose tint is "red".
+Let the count be 0.
+Whenever a door becomes open:
+  Add 1 to the count.
+If the count is 0:
+  Now Front is open.
+  Add 10 to the count.
+''')
+        self.assertEqual(changed, [3, 4, 8, 6, 9])
+        self.assertEqual(edges, [(7, 8), (8, 6)])
+
+
 if __name__ == '__main__':
     unittest.main()

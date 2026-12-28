@@ -149,7 +149,8 @@ class Checkpoint(Recompile):
 
     def has_block(self):
         rows = self.source.split("\n")
-        return self.line <= len(rows) and block_end(rows, self.line - 1) > self.line
+        below = range(self.line, block_end(rows, self.line - 1) if self.line <= len(rows) else 0)
+        return any(rows[at].strip() and at + 1 not in self.skipped for at in below)
 
     def session(self, search):
         if not self.possible() or self.has_block():

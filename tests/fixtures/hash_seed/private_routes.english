@@ -1,0 +1,16 @@
+A patient has a private stay (time) and a private dose (number) and a private illness (text).
+There is a patient called Ann whose stay is 2 seconds and whose dose is 3 and whose illness is "flu".
+Let late be no.
+Let ticks be 0.
+Let tally be 0.
+To note a mark (number) with a delay (time):
+  Wait the delay.
+  Add the mark to the tally.
+  Add 1 to ticks.
+Try within 1 second:
+  Note 1 with Ann's stay.
+  Wait Ann's stay.
+If that fails:
+  Set late to yes.
+  Add Ann's dose to ticks.
+Ask the model "{late} {ticks} {tally}" and let r (text) be the reply.

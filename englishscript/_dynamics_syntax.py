@@ -819,6 +819,12 @@ def _compile_simulate(compiler, s):
             compiler.structured.writer_guard.authorize(
                 writer_kinds, fname, compiler.unit, compiler.verb, f"{article(kind.word)}'s {fname}",
                 (start.col, start.end), s.fail_span)
+        if fname not in kind.private_fields:
+            described = f"{article(kind.word)}'s {fname}"
+            for length in (dur_expr, step_expr):
+                compiler.check_store_privacy(s, length, False, kind.fields[fname], described, span=length.span)
+            if not is_collection:
+                compiler.check_picked_change(s, target_expr, described, target_expr.span)
         compiler.affects("set", ("field", kind.name, fname, None))
     compiler.record_atomic_mutation(kind=kind.name)
 

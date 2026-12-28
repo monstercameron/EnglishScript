@@ -1387,7 +1387,7 @@ class Server:
         return items
 
     def checked_items(self, doc, number, col):
-        """The words and names that may be written here, each checked by the core `--complete` uses."""
+        """The words and names that may be written here, each checked by the core `--continue-at` uses."""
         from ._completion import complete
         found = complete(doc.text.text, number + 1, col + 1, folder=doc.folder, name=doc.name, read=self.read_file,
                          seconds=EDITOR_SECONDS, kinds=("name", "word"))

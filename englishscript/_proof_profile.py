@@ -208,7 +208,7 @@ def _number(count, noun):
 
 def _title(one):
     name = f'"{one["of"]}"' if one["of"] else {"top level": "The top level", "reactions": "Reactions and kept values",
-                                               "elsewhere": "Contracts and laws"}.get(one["part"], one["part"])
+                                               "examples": "The examples", "elsewhere": "Contracts and laws"}.get(one["part"], one["part"])
     where = f', {one["at"]["file"] + " " if one["at"]["file"] else ""}line {one["at"]["line"]}' if one["at"] else ""
     return name + where
 

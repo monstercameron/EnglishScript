@@ -6,7 +6,8 @@ import unittest
 from pathlib import Path
 
 from englishscript import compile_source
-from englishscript.extract import ExtractRefused, extract, main
+from englishscript.compiler import prove_source
+from englishscript.extract import ExtractRefused, extract, main, render
 from englishscript.server import Refused, Server
 
 HEADER = 'EnglishScript 1.41.\n'
@@ -39,6 +40,16 @@ def said(source):
     lines = []
     compile_source(source).run(lines.append)
     return lines
+
+
+CAPPED = HEADER + '''An account has a balance (USD) and a fee (USD).
+To settle an account, giving (USD):
+  This verb works only when the account's fee is at most $5 and the account's balance is at most $10.
+  By the end, the answer is at most {}.
+  Let base be the account's balance * 2.
+  Let owed be base + the account's fee.
+  The answer is owed.
+'''
 
 
 class Extracted(unittest.TestCase):
@@ -111,6 +122,31 @@ class Extracted(unittest.TestCase):
     def test_a_promise_that_would_be_lost_is_refused(self):
         error = self.refused(ORDER + 'In every case, total is $14.\n', 5, 6)
         self.assertEqual(error.sentence, 'In every case, total is $14.')
+
+    def test_a_promise_that_needs_one_from_the_new_verb_gets_it_in_the_preview(self):
+        report = extract(CAPPED.format('$25'), 6, 7, 'charge', {'account': 'a holder'})
+        self.assertEqual(report['promise'], "By the end, the answer is the holder's balance * 2 + the holder's fee.")
+        self.assertIn(f"  {report['promise']}\n  Let base be the holder's balance * 2.\n", report['text'])
+        self.assertIn(report['promise'], render(report))
+        self.assertEqual(prove_source(CAPPED.format('$25'))[0][0].status, 'holds')
+        self.assertTrue(all(one.status == 'holds' for one in prove_source(report['text'])[0]))
+
+    def test_a_promise_is_offered_only_where_it_is_needed(self):
+        self.assertIsNone(extract(ORDER, 5, 6)['promise'])
+
+    def test_the_offered_promise_keeps_its_brackets(self):
+        source = HEADER + ('Let n be 4.\nLet m be n + 1.\nLet k be 9 - (m - 2) * 2.\nLet j be (k - (n - 1)) / 2.\n'
+                           'In every case, j is 0.\n')
+        report = extract(source, 3, 5, 'work', {'n': 'a start'})
+        self.assertEqual(report['promise'], 'By the end, the answer is (9 - (the start + 1 - 2) * 2 - (the start - 1)) / 2.')
+
+    def test_a_rule_that_depends_on_the_sentences_stays_proved(self):
+        source = HEADER + ("A tank has a level (number).\nA tank's level is provably never more than 9.\n"
+                           "There is a tank called Red whose level is 0.\nLet n be 4.\nLet m be n * 2.\nLet k be m - 1.\n"
+                           "Set Red's level to k.\n")
+        report = extract(source, 6, 7, 'work')
+        self.assertIsNotNone(report['promise'])
+        self.assertTrue(prove_source(report['text'])[1])
 
     def test_line_endings_stay(self):
         text = extract(ORDER.replace('\n', '\r\n'), 5, 6)['text']

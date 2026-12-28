@@ -47,7 +47,7 @@ class PassedVerbs:
 
     def settle(self, compiler):
         """Work out every call again now that each verb's block has been read."""
-        if self.edges or not self.calls:
+        if self.edges or not self.calls and not any(map(self._filled_later, compiler._all_procs())):
             return self.edges or compiler.call_edges
         for edge in compiler.call_edges:
             self._own_edges.setdefault(id(edge[0]), []).append(edge)
@@ -65,7 +65,7 @@ class PassedVerbs:
                 verbs = self._verbs_of(value, roles or {})
                 given[name] = None if verbs is None or given.get(name, ()) is None else (*given.get(name, ()), *verbs)
         given = {name: verbs for name, verbs in given.items() if verbs is not None}
-        if not given:
+        if not given and not self._filled_later(proc):
             return proc
         key = id(proc), frozenset((name, frozenset(map(id, verbs))) for name, verbs in given.items())
         if key not in self._by_verbs:
@@ -74,6 +74,10 @@ class PassedVerbs:
             self._versions.setdefault(id(proc), []).append(version)
             self._use_given(proc, version, given)
         return self._by_verbs[key]
+
+    def _filled_later(self, proc):
+        """Whether this verb runs one from a list, table or property whose verbs are known now that all is read."""
+        return any(self._verbs_of(perform.given, {}) is not None for perform in proc.unknown_performs)
 
     def versions(self, proc=None):
         if proc is not None:
@@ -120,6 +124,8 @@ class PassedVerbs:
                 if verbs is None:
                     return None
                 found.extend(verbs)
+            elif getattr(binding, "empty", False):
+                continue
             elif binding.verb_opaque or not (binding.verb_targets or binding.verb_source_bindings):
                 return None
             else:

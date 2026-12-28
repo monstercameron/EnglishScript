@@ -2,6 +2,7 @@ import unittest
 import unittest.mock
 
 from englishscript import EnglishError, compile_source
+from englishscript._timing import Timing
 from englishscript.compiler import Compiler
 
 ANN = '''A patient has a private stay (time), a private illness (text) and a private dose (number).
@@ -97,7 +98,7 @@ class StrandMarkTests(unittest.TestCase):
                      "    Add 1 to n.\n  Set x to 1.\n", "private dose")
         self.refused(ANN + X + "Try while Ann's dose is 2:\n  Wait 1 second.\nIf that fails:\n  Set x to 1.\n", "private dose")
         self.refused(ANN + X + "Meanwhile:\n  Every Ann's stay until x is 3:\n    Add 1 to x.\n", "private stay")
-        self.assertEqual(self.said(ANN + X + "Try within 5 seconds:\n  " + ASK + "  Wait Ann's stay.\nIf that fails:\n"
+        self.assertEqual(self.said(ANN + X + "Try within 5 seconds:\n  Wait Ann's stay.\nIf that fails:\n"
                                    "  Say \"late\".\nSay \"ok\".\n"), ["ok"])
 
     def test_a_reaction_after_a_private_stillness(self):
@@ -125,7 +126,8 @@ class StrandMarkTests(unittest.TestCase):
         rest = "To rest:\n  Wait stay.\n  " + ASK + "To tell:\n  Wait 1 second.\n  " + ASK
         self.imagined(X + STAY + rest + "At the same time:\n  Rest.\n  Tell.\n", "stay")
         self.imagined(DOCK + X + STAY + "For each dock at the same time:\n  Wait stay.\n  " + ASK, "stay")
-        with unittest.mock.patch.object(Compiler, "real_wait", lambda *_: None):
+        with unittest.mock.patch.object(Compiler, "real_wait", lambda *_: None), \
+                unittest.mock.patch.object(Timing, "leaving", lambda *_: None):
             self.imagined(X + STAY + rest + "At the same time:\n  Rest.\n  Tell.\n", "stay", "sends", "Wait stay")
 
     def test_every_pause_a_sentence_makes_is_a_real_wait(self):
@@ -158,6 +160,45 @@ class StrandMarkTests(unittest.TestCase):
         self.assertEqual(self.said(DOCK + "Try:\n" + imagine + adapt.replace("least 0", "least 5 and forecast is at most 4")
                                    + "  Set East's load to forecast.\n" + handled), ["9"])
         self.imagined(DOCK + "Try:\n" + imagine + "  Let m be 1 / best.\n" + handled, "best")
+
+    def test_an_imagine_that_fails_on_a_value_imagined_before_it(self):
+        fail = 'Fail because "no".'
+        fill = "To fill a dock with an amount (number):\n  Set the dock's load to the amount.\n"
+        half = "To work out the half (number) of a count (number):\n  The answer is 1 / the count.\n"
+        probe = f"To probe a dock:\n  If guess is 2:\n    {fail}\n"
+        test = "To test a dock:\n  Probe the dock.\n"
+        handled = "To test a dock:\n  Try:\n    Probe the dock.\n  If that fails:\n    Say \"a\".\n"
+
+        def program(body, before=""):
+            return (DOCK + GUESS + before + "Try:\n  Imagine best (number):\n"
+                    + "".join(f"    {line}\n" for line in body.splitlines())
+                    + "  Adapt best to reality and let forecast be the result where:\n    Forecast is at least 0.\n"
+                    "If that fails:\n  Set East's load to 9.\nSay East's load.\n")
+
+        own = (("Set East's load to 4.\nThe answer is 8 / East's load.", ""),
+               (f"Let m be East's load.\nIf m is 4:\n  {fail}\nThe answer is 1.", ""),
+               ("Let m be guess + 1.\nThe answer is m.", ""),
+               ("Fill East with 3.\nThe answer is 1 / East's load.", fill),
+               ("Let m be East's load + 1.\nTry:\n  Set m to 1 / m.\nIf that fails:\n  Set m to 1.\nThe answer is 1 / m.", ""),
+               ("Test East.\nThe answer is 1.", probe + handled))
+        for body, before in own:
+            with self.subTest(body):
+                self.said(program(body, before))
+        outer = ((f"If guess is 2:\n  {fail}\nThe answer is 1.", ""), ("The answer is 1 / guess.", ""),
+                 (f"Let m be guess + 1.\nIf m is 3:\n  {fail}\nThe answer is 1.", ""),
+                 ("Set East's load to guess.\nThe answer is 1 / East's load.", ""),
+                 ("Fill East with guess.\nThe answer is 1 / East's load.", fill),
+                 ("The answer is the half of guess.", half), ("Probe East.\nThe answer is 1.", probe),
+                 ("Test East.\nThe answer is 1.", probe + test))
+        for body, before in outer:
+            with self.subTest(body):
+                self.imagined(program(body, before), "guess", "fails")
+
+    def test_a_verb_that_fails_on_an_imagined_value_it_reads_itself(self):
+        after = "Try:\n  Probe East.\nIf that fails:\n  Set East's load to 9.\nSay East's load.\n"
+        probe = "To probe a dock:\n  If guess is 2:\n    "
+        self.imagined(DOCK + GUESS + probe + 'Fail because "no".\n' + after, "guess", 'whether "probe" fails')
+        self.assertEqual(self.said(DOCK + GUESS + probe + 'Say "two".\n' + after), ["two", "0"])
 
     def test_an_imagined_race(self):
         self.imagined(DOCK + STAY + "To rest:\n  Wait stay.\nTo fill:\n  Wait 1 second.\n  Set East's load to 9.\n"

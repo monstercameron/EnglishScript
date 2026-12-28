@@ -1,7 +1,7 @@
 import unittest
 
 from englishscript import EnglishError, compile_source
-from englishscript._structured import logical, lower_with_map, refinements
+from englishscript._structured import logical, lower_with_map
 
 
 class StructuredLiteralTests(unittest.TestCase):
@@ -30,20 +30,12 @@ Say note.
         compile_source(source).run(output.append)
         self.assertEqual(output, ["First line.\nSecond line?"])
 
-    def test_refinements_leave_quoted_text_unchanged(self):
-        source = (
-            '"A private note is a whole number from 1 through 9."\n'
-            'A permitted amount is a whole number from 1 through 9.\n'
-            '"An age is a whole number of at least 18."\n'
-            'An eligible age is a whole number of at least 18.\n'
-        )
-        self.assertEqual(
-            refinements(source),
-            '"A private note is a whole number from 1 through 9."\n'
-            'A permitted amount is a whole number between 1 and 9.\n'
-            '"An age is a whole number of at least 18."\n'
-            'An eligible age is a whole number that is at least 18.\n',
-        )
+    def test_a_range_leaves_quoted_text_unchanged(self):
+        source = ('A permitted amount is a whole number from 1 through 9.\n'
+                  'Say "A permitted amount is a whole number from 1 through 9.".\n')
+        output = []
+        compile_source(source).run(output.append)
+        self.assertEqual(output, ["A permitted amount is a whole number from 1 through 9."])
 
     def test_tallies_change_only_in_interpolations(self):
         source = '''A supply is one of pen or pencil.

@@ -84,6 +84,28 @@ Proves both versions and reports each guarantee of the new one, what it was befo
 
 Nothing is skipped: every guarantee is proved again, and the report says so. The explanation of what a change affects is a reading of shared names and is not used to leave out any proof.
 
+## Reviewing what was left unsaid
+
+`python -m englishscript bank.english --questions --review` takes each gap that `--missing-guarantees` finds, and each lookup or `Find` with nothing to do when it finds nothing, and asks it as a choice. Where it can, it makes up a small public case, such as an account holding $30 and a request for $35, and shows how each choice ends. `--json` gives the same as data.
+
+A person records a choice with `--answer ID=A`, using the ID and letter shown. `ID=B:100` gives a choice its limit. `ID=open` puts the question off and `ID=dismiss` drops it. Answering again replaces the choice. After reading what changed in a reopened one, `ID=keep` says it still stands. `--because TEXT` keeps the reason. Choices go into `bank.decisions.json` beside the program, or into the file named by `--record`. No command here edits the program, and `--critic` cannot be used with `--review`, so no model advice becomes a decision.
+
+A recorded choice has a status, worked out again on every run:
+
+| Status | What it means |
+|---|---|
+| `open` | Nothing is recorded. |
+| `draft` | A choice was made, and its sentences are not all in the program. It changes nothing and proves nothing. |
+| `accepted` | A person has put its sentences into the program, and its example, if it has one, still holds. Each rule says how far it is proved. |
+| `deferred` | Put off. |
+| `dismissed` | Dropped. |
+| `closed` | It was put off or dropped, and the program no longer raises it. |
+| `reopened` | The verb, the kinds it is given, who may use it or a rule about them changed. The report names which, and the command ends with status 1. |
+
+Comments, blank lines and changes elsewhere in the program reopen nothing. Sentences that a recorded choice drafted do not count as changes.
+
+For refusing or allowing a change to an amount, the draft is a rule together with an `Example` that expects the refusal and the unchanged amounts, so a verb that does nothing and reports success does not pass it. Choices about who may act, what must be recorded and what to do when nothing is found have no case yet, and say so.
+
 ## Fast rechecks
 
 | Command | What it does |

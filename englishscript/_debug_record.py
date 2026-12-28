@@ -51,6 +51,7 @@ class Sentence:
     answers: list = field(default_factory=list)
     problem: object = None
     imagined: bool = False
+    level: int = 0
 
 
 @dataclass
@@ -82,15 +83,20 @@ def _guard(recorder):
     return _guards[0]
 
 
+class _Full(Exception):
+    """Ends a run whose recording is full, when nothing after that is wanted."""
+
+
 class Recorder:
-    def __init__(self, limit=HISTORY):
-        self.limit = limit
+    def __init__(self, limit=HISTORY, stops=False):
+        self.limit, self.stops = limit, stops
         self.clock = 0
         self.scanned = 0
         self.sentences = []
         self.changes = []
         self.blocks = []
         self.boundary = None
+        self.stopping = False
         self.open = []
         self.leaf = None
         self.within = []
@@ -146,9 +152,12 @@ class Recorder:
         return self.open[-1] if self.open else None
 
     def stop(self, reason):
-        if self.boundary is None:
+        if self.boundary is None and not self.stopping:
+            self.stopping = True
             self.look()
             self.boundary = Boundary(self.tick(), reason, self.current())
+            if self.stops:
+                raise _Full
 
     def look(self, cause="sentence"):
         world = self.world
@@ -210,7 +219,7 @@ class Recorder:
             env = env.parent
         return found
 
-    def begin(self, file, number, text, cause=None, env=None):
+    def begin(self, line, cause=None, env=None):
         if self.boundary is None and len(self.sentences) >= self.limit:
             self.stop(f"it keeps at most {self.limit:,} sentences of history")
         if self.boundary is not None:
@@ -218,9 +227,9 @@ class Recorder:
         self.look()
         world = self.world
         sentence = Sentence(
-            len(self.sentences), self.tick(), file, number, text, self.open[-1] if self.open else None, world.depth,
+            len(self.sentences), self.tick(), *_place(line), line.text.strip(), self.open[-1] if self.open else None, world.depth,
             world.reacting + (cause is not None), cause, self.names(env) if env is not None else {},
-            imagined=any(block.imagined for block in self.within))
+            imagined=any(block.imagined for block in self.within), level=getattr(line, "level", 0))
         self.sentences.append(sentence)
         self.leaf = sentence.index
         return sentence
@@ -230,7 +239,7 @@ class Recorder:
 
     def heading(self, line, cause=None, cause_signal=None):
         if not line.library:
-            self.begin(*_place(line), line.text.strip(), cause)
+            self.begin(line, cause)
 
     def queued(self, due):
         if self.boundary is not None:
@@ -245,7 +254,7 @@ class Recorder:
     def carry_out(self, line, fn, env):
         sentence = None
         if not line.library:
-            sentence = self.begin(*_place(line), line.text.strip(), env=env)
+            sentence = self.begin(line, env=env)
         depth, held = len(self.open), len(self.within)
         if sentence is not None:
             self.open.append(sentence.index)
@@ -328,13 +337,13 @@ def _listeners(recorder, path):
     return {"model": transcript.model, "judge": transcript.judge, "judges": transcript.judges}
 
 
-def record(program, example=None, *, seed=None, replay=None, limit=HISTORY):
+def record(program, example=None, *, seed=None, replay=None, limit=HISTORY, stops=False):
     from .compiler import Program
     compiler = program.compiler
     if compiler.timed or compiler.has_detached_work or compiler.keeps_going:
-        raise ValueError("This program waits, or does several things at once. The debugger can't follow that yet.")
+        raise ValueError("This program waits, or does several things at once. Its steps can't be recorded one by one yet.")
     if getattr(compiler, "has_revisions", False):
-        raise ValueError("This program rewrites its own verbs as it runs. The debugger can't follow that yet.")
+        raise ValueError("This program rewrites its own verbs as it runs. Its steps can't be recorded one by one yet.")
     steps = program.steps
     if example is not None:
         scenarios = compiler.structured.scenarios if compiler.structured else {}
@@ -343,7 +352,7 @@ def record(program, example=None, *, seed=None, replay=None, limit=HISTORY):
             known = ", ".join(f'"{key[-1]}"' for key in scenarios)
             raise ValueError(f'There is no example called "{example}". ' + (f"There are {known}." if known else "The program has none."))
         steps = [*steps, *names[example.casefold()]]
-    recorder = Recorder(limit)
+    recorder = Recorder(limit, stops)
     listeners = _listeners(recorder, replay)
     guard = _guard(recorder)
     before = sys.getrecursionlimit()

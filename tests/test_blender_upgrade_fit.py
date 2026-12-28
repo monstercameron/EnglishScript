@@ -135,6 +135,47 @@ To relay a job (pure verb taking (number), giving (number)):
         self.assertEqual(world.live_upgrades.pending_chapters, {})
         self.assertEqual(world.globals.vars, before)
 
+    def test_a_replacement_that_shares_a_name_the_program_has_is_refused(self):
+        self.versions(BUMP.format("", 1), BUMP.format("", 2).replace("only bump", "only bump, quiet")
+                      + 'To quiet:\n  Say "theirs".\n')
+        source = 'Use the calc chapter.\nTo quiet:\n  Say "mine".\nBump.\nQuiet.\n'
+        program = compile_source(source + REPLACE, folder=self.folder, name=str(Path(self.folder, "main.english")))
+        program.steps[:] = program.steps[:-1]
+        output = []
+        world = program.run(out=output.append, testing=True)
+        before = dict(world.globals.vars)
+        chapter = next(iter(world.live_upgrades.chapters))
+        self.assertIn("quiet", stage_chapter_replace(world, chapter, "calc_v2.english", None))
+        self.assertEqual(output, ["1", "mine"])
+        self.assertEqual(world.live_upgrades.chapters[chapter].active_rev, 1)
+        self.assertEqual(world.live_upgrades.pending_chapters, {})
+        self.assertEqual(world.globals.vars, before)
+
+
+class VerbsKeptInPlacesTests(UpgradeCase):
+    """A verb kept in a list or a property is judged again when its chapter is replaced."""
+
+    LIST = "Let jobs be a list of the verb book.\nFor each job in jobs:\n  Perform the job with Front.\n"
+    DESK = "A desk has a job (verb taking (seat)).\nThere is a desk called D whose job is the verb book.\n"
+
+    def test_a_new_effect_nobody_relied_on_is_run(self):
+        self.versions(SEATS, SEATS + '  Say "outside".\n')
+        self.assertEqual(self.run_program(START + self.LIST + REPLACE
+                                          + "For each job in jobs:\n  Perform the job with Front.\n"), ["outside"])
+        self.assertEqual(self.run_program(START + self.DESK + REPLACE + "Perform D's job with Front.\n"), ["outside"])
+
+    def test_a_new_effect_in_one_change_is_refused(self):
+        self.versions(SEATS, SEATS + '  Say "outside".\n')
+        for place, use in ((self.LIST, "For each job in jobs:\n    Perform the job"), (self.DESK, "Perform D's job")):
+            with self.subTest(use=use):
+                self.refused(START + place + REPLACE + f"Together as one change:\n  {use} with Front.\n",
+                             '"book" now talks to the user')
+
+    def test_it_is_still_the_same_verb(self):
+        self.versions(SEATS, SEATS)
+        self.assertEqual(self.run_program(START + self.DESK + REPLACE + 'If D\'s job is the verb book:\n  Say "same".\n'),
+                         ["same"])
+
 
 class ReplacementRunsFullyTests(UpgradeCase):
     def test_what_the_replacement_changes_sets_off_the_programs_reactions(self):

@@ -152,15 +152,15 @@ class TryVerbCommand(unittest.TestCase):
             self.assertEqual((code, program.read_text(encoding="utf-8")), (0, BUDGET))
             review = re.search(r"--accept (\w{64})", out).group(1)
             self.assertIn('+Example "budget $14":', out)
-            self.assertEqual(self.cli(*base, "--draft", 3, "--expect", "$13", "--accept", review)[0], 2)
+            self.assertEqual(self.cli(*base, "--draft", 3, "--expect", "$13", "--accept", review)[0], 1)
             program.write_text(BUDGET + "\n", encoding="utf-8")
-            self.assertEqual(self.cli(*base, "--draft", 4, "--expect", "$13", "--accept", review)[0], 2)
+            self.assertEqual(self.cli(*base, "--draft", 4, "--expect", "$13", "--accept", review)[0], 1)
             program.write_text(BUDGET, encoding="utf-8")
             self.assertEqual(self.cli(*base, "--draft", 4, "--expect", "$13", "--accept", review)[0], 0)
             self.assertIn('Example "budget $14":', program.read_text(encoding="utf-8"))
             self.assertEqual(sorted(path.name for path in Path(folder).iterdir()), ["desk.english", "in.json"])
             inputs.write_text("{", encoding="utf-8")
-            self.assertEqual(self.cli(*base)[0], 2)
+            self.assertEqual(self.cli(*base)[0], 1)
 
 
 class TryVerbInTheEditor(unittest.TestCase):

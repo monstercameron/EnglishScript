@@ -48,6 +48,7 @@ class _ActiveStep:
     uncompensated_effects: list = field(default_factory=list)
     compensated_depth: int = 0
     in_flight: tuple | None = None
+    reacting: int = 0
 
 
 @dataclass
@@ -210,17 +211,17 @@ def enter_verb(world, proc, frame_vars):
     active = getattr(world, "undo_active", None)
     if active is None or getattr(proc, "undo_compensator", None) is None:
         return None
-    if active.compensated_depth > 0:
+    if active.compensated_depth > 0 and world.reacting == active.reacting:
         return None
-    active.compensated_depth = 1
-    active.in_flight = (proc, dict(frame_vars))
-    return (active, proc, dict(frame_vars))
+    outer = active.compensated_depth, active.in_flight, active.reacting
+    active.compensated_depth, active.in_flight, active.reacting = 1, (proc, dict(frame_vars)), world.reacting
+    return (active, proc, dict(frame_vars), outer)
 
 
 def finish_verb(world, token):
     if token is None:
         return
-    active, proc, saved_args = token
+    active, proc, saved_args, _ = token
     if active.in_flight is not None and active.in_flight[0] is proc:
         active.in_flight = None
         active.calls.append((proc, saved_args))
@@ -229,14 +230,31 @@ def finish_verb(world, token):
 def exit_verb(world, token):
     if token is None:
         return
-    active, proc, saved_args = token
+    active, proc, saved_args, outer = token
     if active.in_flight is not None and active.in_flight[0] is proc:
         active.in_flight = None
         arg_summary = _format_args(proc, saved_args)
         label = f"unfinished {proc.verb} ({arg_summary})" if arg_summary else f"unfinished {proc.verb}"
         if label not in active.uncompensated_effects:
             active.uncompensated_effects.append(label)
-    active.compensated_depth = 0
+    active.compensated_depth, active.in_flight, active.reacting = outer
+
+
+def _outside_and_uncompensated(c, effects, compensators):
+    """(what it does, its line) for the first outside effect of a reaction that no compensation covers, or None."""
+    from .compiler import EFFECT_LABELS
+
+    asks = effects.direct_asks_user
+    found = {cat: line for cat, line in effects.direct_effects.items()}
+    for workout, _ in effects.called_workouts:
+        found.update({cat: line for cat, (line, _) in workout.actual_effects.items() if cat not in found})
+    for callee in c.passed_verbs.called_by(effects):
+        if id(getattr(callee, "version_of", callee)) not in compensators:
+            asks = asks or (callee.actual_asks_user or (None,))[0]
+            found.update({cat: line for cat, (line, _) in callee.actual_effects.items() if cat not in found})
+    if asks is not None:
+        return "asks a person for input", asks
+    return next(((EFFECT_LABELS.get(cat, cat), line) for cat, line in found.items()), None)
 
 
 def cannot_be_taken_back(c, line, what):
@@ -701,8 +719,6 @@ def _propagate_undo_effects(c, compensators, step_procs_by_name, all_step_procs,
 
 
 def check_steps(c):
-    from .compiler import EFFECT_LABELS
-
     compensators = _bucket(c, "undo_compensators", dict)
     undo_verbs = _bucket(c, "undo_verbs", dict)
     call_graph = _proc_call_graph(c)
@@ -789,10 +805,8 @@ def check_steps(c):
                     teach="capability",
                 )
             entry = rx_map.get(id(eff))
-            extra = rx_extra.get(id(eff))
             if entry is not None:
-                r_cats, r_waits, r_ends, _, _ = entry
-                _, r_asks = extra if extra is not None else ({}, None)
+                _, r_waits, r_ends, _, _ = entry
                 if r_waits is not None:
                     raise EnglishError(
                         f'This step can set off the reaction on line {rline}, which waits on line {r_waits[0].number} and cannot run inside a reversible step.',
@@ -805,17 +819,10 @@ def check_steps(c):
                         step_line,
                         teach="capability",
                     )
-                if r_asks is not None:
+                stays = _outside_and_uncompensated(c, eff, compensators)
+                if stays is not None:
                     raise EnglishError(
-                        f'This step can set off the reaction on line {rline}, which asks a person for input on line {r_asks[0].number} and has no compensation.',
-                        step_line,
-                        teach="capability",
-                    )
-                if r_cats:
-                    cat, (oln, _) = next(iter(r_cats.items()))
-                    label = EFFECT_LABELS.get(cat, cat)
-                    raise EnglishError(
-                        f'This step can set off the reaction on line {rline}, which {label} on line {oln.number} and has no compensation.',
+                        f'This step can set off the reaction on line {rline}, which {stays[0]} on line {stays[1].number} and has no compensation.',
                         step_line,
                         teach="capability",
                     )
@@ -923,6 +930,17 @@ def check_steps(c):
 
 def _fully_undone(record):
     return record.reversed_done and record.compensated_count >= len(record.calls)
+
+
+def steps_done(world):
+    return tuple(id(record) for record in _bucket(world, "undo_steps", dict).values())
+
+
+def give_nothing_back_twice(world, done_before):
+    """A restored snapshot has given back the charges of the steps done since it, so undoing one gives none back."""
+    for record in _bucket(world, "undo_steps", dict).values():
+        if id(record) not in done_before:
+            record.spent = {}
 
 
 def _forget(record):

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import rename as renaming
+from ._command_line import source_at
 from ._diagnosis import OutOfTime, preview, revision, summary
 from ._observer import Observer, observe
 from ._reading import lines_of, read_line, written
@@ -381,23 +382,15 @@ def _source(path):
 
 
 def cli(path, where, new, as_json):
-    if not path or not re.fullmatch(r"[1-9]\d*", where):
-        print("This takes a file and the number of the line that declares the name.", file=sys.stderr)
-        return 2
-    try:
-        source = _source(path)
-    except (OSError, UnicodeError) as error:
-        print(f"I cannot read {path}: {error}", file=sys.stderr)
-        return 1
-    plan = plan_repair(source, int(where), new, Path(path).parent, str(path))
+    found = source_at(path, where)
+    if isinstance(found, int):
+        return found
+    plan = plan_repair(_source(path), found[1][0], new, Path(path).parent, str(path))
     print(json.dumps(plan, ensure_ascii=False, indent=2) if as_json else describe(plan))
     return 0 if plan["status"] == "ready" else 1
 
 
 def apply_cli(path, plan_path):
-    if not path:
-        print("This takes the file the plan was made for.", file=sys.stderr)
-        return 2
     try:
         plan = json.loads(Path(plan_path).read_text(encoding="utf-8-sig"))
         changed = apply_plan(_source(path), plan)
@@ -407,7 +400,7 @@ def apply_cli(path, plan_path):
         print(f"Refused: {refused}", file=sys.stderr)
         return 1
     except (OSError, ValueError) as error:
-        print(f"I cannot apply {plan_path}: {error}", file=sys.stderr)
+        print(f"I couldn't apply {plan_path}: {getattr(error, 'strerror', None) or error}.", file=sys.stderr)
         return 1
     count = len(plan["edits"])
     print(f"Changed {count} {'place' if count == 1 else 'places'} in {path}.")

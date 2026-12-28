@@ -1,8 +1,9 @@
 """A key for each part of a proof, made from everything that its verdict can depend on.
 
 The key holds every attribute that the loaded proof code can name, so new proof code widens it by itself. What the
-proof code reads from the compiler is listed in `WORLD`; `Watched` notices anything else. What can't be written into a
-key makes the part unrepeatable, and it is proved again."""
+proof code reads from the compiler is listed in `WORLD`, and what it calls there in `ASKED`. `FOLLOWED` are those whose
+part in a verdict the key holds in another form: the calls that start at a part, and the order of the declarations.
+`Watched` notices anything else. What can't be written into a key makes the part unrepeatable, and it is proved again."""
 from __future__ import annotations
 
 import hashlib
@@ -33,7 +34,7 @@ WORLD = frozenset((
 ))
 ASKED = frozenset(("ancestors", "base_prim", "is_subkind", "refinement_ancestors", "set_off_by_program",
                    "with_reactions", "_proc_mutates_world"))
-FOLLOWED = frozenset(("call_edges", "workouts"))
+FOLLOWED = frozenset(("call_edges", "program_order", "workouts"))
 
 
 class Unrepeatable(Exception):
@@ -141,7 +142,9 @@ def _raw(name):
 
 def settled_order(name):
     """Sorts names alike however the numbers in the ones that the compiler made up have shifted."""
-    return (_DIGITS.sub("", name) if "\0" in name else name), name
+    if "\0" not in name:
+        return name, (), name
+    return _DIGITS.sub("", name), tuple(map(int, _DIGITS.findall(name))), name
 
 
 class Reading:
@@ -171,7 +174,7 @@ class Reading:
         said, *made_up = word.split("\0")
         for name in made_up:
             said += "\0" + _DIGITS.sub(
-                lambda found: f"#{self.place_of((_DIGITS.sub('', name[:found.start()]), found[0]))}", name)
+                lambda found: f"#{self.place_of((_DIGITS.sub('', name[:found.start()]), int(found[0]), found[0]))}", name)
         return said
 
     def place_of(self, number):

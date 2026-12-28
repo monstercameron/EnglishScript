@@ -245,6 +245,10 @@ COMMANDS = (
     command('doctor', 'Find out which compiler and project are in use', 'Show the compiler, entry, chapters, locks and limits.',
             'doctor {file}', 'doctor {project}', 'wrong version', 'diagnose my setup', 'why does it fail in my editor',
             'which compiler is running'),
+    command('extract', 'Move calculations into a verb', 'Preview a new verb made from sentences you choose. It is refused unless '
+            'the result is proved the same.', 'extract {file} FIRST-LAST', None, 'extract a verb', 'extract a function',
+            'refactor repeated calculations', 'split a long verb',
+            file_note='FIRST-LAST are the line numbers of the sentences, such as 5-6. Nothing is written until you add --write.'),
 )
 
 PROPOSALS = (

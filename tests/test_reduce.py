@@ -97,7 +97,7 @@ class ReduceTests(unittest.TestCase):
         entry = {"kind": "ask", "question": "How is it?", "state": None, "answer": "wrong"}
         answers = self.program(json.dumps(entry) + "\n", "answers.jsonl")
         before = answers.read_bytes()
-        status, _, err = self.reduce(path, "--prints", "wrong", "--replay", answers, "--output", self.folder / "made")
+        status, _, err = self.reduce(path, "--prints", "wrong", "--model", f"replay:{answers}", "--output", self.folder / "made")
         self.assertEqual((status, err), (0, ""))
         self.assertEqual(self.made()["main.english"].splitlines(),
                          ['Ask the model "How is it?" and let r (text) be the reply.', "Say r."])
@@ -188,7 +188,7 @@ class ReduceTests(unittest.TestCase):
     def test_a_captured_failure_is_reduced_and_checked_against_its_source(self):
         path = self.program('Let x be 5.\nTo greet:\n  Say "hi".\nLet z be x / 0.\n')
         captured = self.folder / "selected.json"
-        self.assertEqual(self.reduce(path, "--capture", captured)[0], 0)
+        self.assertEqual(self.reduce(path, "--write-failure", captured)[0], 0)
         status, _, err = self.reduce(path, "--failure", captured, "--output", self.folder / "made")
         self.assertEqual((status, err), (0, ""))
         self.assertEqual(len(self.made()["main.english"].splitlines()), 2)

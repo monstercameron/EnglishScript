@@ -344,7 +344,11 @@ Every promise gets one of three answers:
 
 **Things the compiler can't tell about, at first:** arbitrary text contents beyond equality, known lengths, word counts (including `Summarize ... in at most N words`), `contains`, `starts with` and `ends with`; general collection contents beyond the tracked forms below, or exact results of a semantic judge; `is divisible by`, remainders and some rounding; uncertified operations on approximate `real` values; how many times `Repeat` goes round without a suitable measure; two unrelated unknowns multiplied together; anything inside a loop without `Each time round`; anything after a sentence that uses a library. Exact collection literals, finite membership, non-empty list tracking, ordering (`is in order of`), quantified index ranges and tracked permutations, semantic-filter bounds, and the specific extraction facts described above are handled where tested. Other unsupported cases remain `I can't tell` rather than being treated as true.
 
-**A case is checked by running it.** It is written as a transcript (section 7.8, record and replay), and the program is run with it before the case is shown. Answers in the transcript are short decimals, because a judge's answer is read as one. A case that can't be written that way, or that doesn't break the promise when run, becomes "I can't tell". The same goes for a case found after a loop or a call to another verb, where the prover knows only what was promised: it is run, and it is called a failure only if the promise breaks. `--prove --write-case case.txt` keeps the transcript, so `--model replay:case.txt` shows the failure happen.
+**A case is checked by running it.** It is written as a transcript (section 7.8, record and replay), and the program is run with it before the case is shown. Answers in the transcript are short decimals, because a judge's answer is read as one. A case that can't be written that way, or that doesn't break the promise when run, becomes "I can't tell". The same goes for a case found after a loop or a call to another verb, where the prover knows only what was promised: it is run, and it is called a failure only if the promise breaks. Rules (`never`, `may never`) and `This verb never fails` are treated the same way. If the first case breaks nothing, up to 60 are tried, with larger and smaller inputs and the numbers the program names, and at most 40,000 sentences are run for one promise. A case that the verb's own `works only when` rules out is never counted.
+
+**A refused change is put back.** A change that breaks a rule stops there, so a sentence after it is checked only for the values that the rule allows, and the `If that fails:` part starts from what was true before the `Try`.
+
+**Showing a case.** `--prove --write-case case.txt` keeps the transcript, so `--model replay:case.txt` shows the failure happen.
 
 **A verb is proved as if it ends.** `By the end` says what holds if the verb ends, not that it does. At runtime, a `While` that passes 1,000,000 rounds ends with a program fault (section 8.3); a static termination proof does not remove that safety cap.
 
@@ -366,7 +370,7 @@ Promise failures use the **Promises** error category in section 10 and the `cate
 
 - `[needed]` marks a fact that the claim no longer follows without. The prover forgets that one fact and tries again.
 - For a claim that fails or can't be told, it names the last sentence before which the claim was still established, and what is still known after it. It says this only when the prover recorded such a point.
-- A failing claim comes with the case that `--cases-json` would write, and says whether that case broke the promise when it was run.
+- A failing claim comes with the case that `--write-cases` would write, and says whether that case broke the promise when it was run.
 - An assumption is shown with the sentence that declares it. A promise that no path reaches is labelled so.
 - An explanation can be cut short, and then says so. The verdict is always the one from the ordinary proof, and an explanation is never evidence for one.
 - `--prover lean` gives only a verdict, so its branches are not made up. In a program with private properties, no values are shown.

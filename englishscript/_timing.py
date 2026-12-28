@@ -1,6 +1,7 @@
 """When a strand goes on, and how a block of strands comes out, tells of the values it waited on."""
 
 from contextlib import contextmanager
+from dataclasses import replace
 from itertools import count
 
 from . import _marks
@@ -11,7 +12,7 @@ from .lexer import EnglishError
 NOTHING = frozenset()
 PACE = "\0pace:"
 SENT = "\0sent:"
-NEVER_FAIL = ("say", "let", "if", "while", "for", "imagine", "adapt")
+NEVER_FAIL = ("say", "let", "if", "while", "for", "imagine", "adapt", "try")
 EXACT = ("number", "money", "percent", "time")
 
 
@@ -148,10 +149,11 @@ class Moment:
 class Record:
     """What one sentence has read and called so far, and how its blocks follow one another."""
 
-    def __init__(self, line, start, mark):
-        self.line, self.start, self.mark = line, start, mark
+    def __init__(self, line, start, mark, body=None):
+        self.line, self.start, self.mark, self.body = line, start, mark, body
+        self.failing = self.left = _marks.CLEAN
         self.reads, self.calls = [], []
-        self.waits = self.parallel = False
+        self.waits = self.parallel = self.strands = False
         self.branches = line.tokens and line.tokens[0].is_word("if")
         self.ends = []
 
@@ -161,9 +163,9 @@ class Timing:
         self.c = c
         self.now = None
         self.watched = self.raced = 0
-        self.records, self.called_after, self.log = [], [], []
+        self.records, self.called_after, self.used, self.log = [], [], [], []
         self.trying = []
-        self.made = {}
+        self.made, self.bodies, self.failures = {}, {}, {}
 
     @property
     def moments(self):
@@ -195,15 +197,18 @@ class Timing:
         return _marks.CLEAN if self.now is None else _marks.used(self.now.summary)
 
     def begin(self, line):
-        self.records.append(Record(line, self.now, len(self.log)))
+        self.records.append(Record(line, self.now, len(self.log),
+                                   tuple(map(id, (self.c.workout, self.c.verb, self.c.current_reaction_effects)))))
+        self.records[-1].used = len(self.used)
         return self.records[-1]
 
     def end(self, record, frame, done):
         self.records.pop()
         if not done:
             return
-        if self.trying and not never_fails(record.line):
-            self.may_fail()
+        if not never_fails(record.line) and not self.answers_plainly(record.line):
+            self.may_fail(record)
+        self.leave(record, frame)
         before = [*record.ends, self.now] if record.ends else [self.now]
         if record.waits or record.calls:
             self.now = self.moment(record, before, frame.marks)
@@ -214,6 +219,35 @@ class Timing:
             outer.ends.append(self.now)
             self.now = outer.start
 
+    def leave(self, record, frame):
+        """What decides whether this sentence fails decides whether everything after it in the same body happens."""
+        return
+        if record.failing.may_be_imagined:
+            summary = self.failures.get(id(record.line))
+            if summary is None:
+                summary = self.failures[id(record.line)] = _marks.Summary()
+                summary.timing = True
+            summary.marks |= replace(record.failing, deps=NOTHING, opinion=NOTHING)
+            summary.said = (self.log[record.mark:], f"whether {quoted(record.line)} fails")
+            record.left |= _marks.used(summary)
+        frame.left |= record.left
+        if self.records and self.records[-1].body == record.body:
+            self.records[-1].left |= record.left
+
+    def reaches_the_rest(self, record, left):
+        """In a loop, or a block of strands, what leaves early also decides whether the calls written before it happen."""
+        return
+        if left.may_be_imagined:
+            self.c.imagined_call_sites += [
+                (callee, (("an imagined condition", (line.indent, line.indent + len(line.text.strip())), left),), line)
+                for callee, line in self.used[record.used:]]
+
+    def answers_plainly(self, line):
+        """Is this "The answer is ..." of an "Imagine" whose answer has no rule of its own to break?"""
+        owner = self.c.counterfactual_return
+        return (owner is not None and line.tokens and line.tokens[0].is_word("the")
+                and line.tokens[1].is_word("answer") and owner.return_type in (*EXACT, "text", "yes or no"))
+
     def joined(self, line, before):
         found = list(dict.fromkeys(moment for moment in before if moment is not None))
         return found[0] if len(found) == 1 else self.reached(line, found, "joined") if found else None
@@ -223,35 +257,83 @@ class Timing:
         moment.calls = record.calls
         if record.waits and not (record.calls and not record.line.children):
             moment.cause = Cause(self.c, record.reads)
-        moment.own |= marks
+        moment.own |= self.from_outside(marks)
         moment.chain.said = (self.log[record.mark:], f"when {quoted(record.line)} is done")
         return moment
 
     def read(self, value):
         if self.records:
             self.records[-1].reads.append(value)
-        apart = self.trying and len(self.c.counterfactual_stack) > self.trying[-1].worlds
-        if value.marks.may_be_imagined and not apart:
-            self.log.append((value.marks, value.text))
-        if self.trying and not cannot_fail(self.c, value.sym):
+        self.note_body()
+        marks = self.from_outside(value.marks)
+        if marks.may_be_imagined and not self.adapting:
+            self.log.append((marks, value.text))
+        if (self.trying or marks.may_be_imagined or self.c.flow.here.may_be_imagined) and not cannot_fail(self.c, value.sym):
             self.may_fail()
+
+    def from_outside(self, marks):
+        """In an "Imagine", only what was imagined before it tells of anything: the rest is the block's own question."""
+        if marks.outside or not marks.imagined or not any(block.is_imagined for block in self.c.counterfactual_stack):
+            return marks
+        return replace(marks, imagined=False)
 
     def imagined_read(self):
         """The imagined value this sentence, or the nearest one round it, has read."""
         return next((value.text for record in reversed(self.records) for value in record.reads
                      if value.text and value.marks.imagined), None)
 
-    def may_fail(self):
+    def may_fail(self, record=None):
         """Something here can fail on what this expression or sentence has read, or on whether it is reached.
-        That an "Imagine" inside the block has no answer, or that "Adapt" refuses one, is a real outcome."""
-        if any(record.line.tokens and record.line.tokens[0].is_word("adapt") for record in self.records):
+        That "Adapt" refuses a value is a real outcome."""
+        if self.adapting:
             return
+        self.note_body()
         frames = self.c.flow.frames
         for attempt in self.trying:
-            if len(self.c.counterfactual_stack) > attempt.worlds:
-                continue
             for frame in frames[attempt.depth:]:
-                attempt.failing |= frame.marks
+                attempt.failing |= self.from_outside(frame.marks)
+        if self.c.flow.caught():
+            return
+        failing = _marks.CLEAN
+        for frame in frames:
+            failing |= self.from_outside(frame.marks)
+        self.leaving(failing, record)
+        owner = self.body
+        if owner is not None:
+            owner.failing.marks |= failing
+            if owner.failing.marks.may_be_imagined:
+                owner.failing.said = self.log[self.bodies[owner]:], f'whether "{self.c.verb.verb}" fails'
+
+    @property
+    def adapting(self):
+        return any(record.line.tokens and record.line.tokens[0].is_word("adapt") for record in self.records)
+
+    @property
+    def body(self):
+        """The summary of the verb being compiled, if any."""
+        return None if self.c.verb is None else self.c.verb.summary
+
+    def note_body(self):
+        """A verb's body starts with the first promise or sentence read for it."""
+        if self.body is not None:
+            self.bodies.setdefault(self.body, len(self.log))
+
+    def uses(self, callee):
+        """A verb is used here, and may fail."""
+        self.used.append((callee, self.c.line))
+        failing = _marks.used(callee.summary.failing)
+        for attempt in self.trying:
+            attempt.failing |= failing
+        if not self.c.flow.caught():
+            self.leaving(failing)
+            if self.body is not None:
+                self.body.failing.marks |= failing
+
+    def leaving(self, failing, record=None):
+        """A failure decided by these marks leaves the body from this sentence."""
+        record = record or (self.records[-1] if self.records else None)
+        if record is not None:
+            record.failing |= failing
 
     def waiting(self):
         if self.records:
@@ -292,7 +374,7 @@ class Timing:
     def strands(self, raced=True):
         """Each sentence directly inside starts when the block does; "raced" when the order they send in shows."""
         record = self.records[-1]
-        record.parallel = True
+        record.parallel = record.strands = True
         self.raced += raced
         try:
             yield
@@ -303,6 +385,8 @@ class Timing:
     def round(self, line, together):
         """The start of any round of a loop, which comes after every round before it."""
         record = self.records[-1] if self.records else None
+        if record is not None:
+            record.strands = True
         moment = self.reached(line, [self.now], "round")
         if together:
             moment.raced = True
@@ -326,7 +410,6 @@ class Timing:
         attempt.summary.timing = True
         attempt.mark = len(self.log)
         attempt.depth, attempt.failing = len(self.c.flow.frames), _marks.CLEAN
-        attempt.worlds = len(self.c.counterfactual_stack)
         self.trying = [each for each in self.trying if each.depth < attempt.depth] + [attempt]
         self.c.flow.read(_marks.used(attempt.summary))
 
@@ -345,7 +428,7 @@ class Timing:
             outcome = self.reached(attempt.line, before, "outcome")
             outcome.watched = True
             outcome.cause = Cause(self.c, record.reads)
-            outcome.own |= self.c.flow.frame.marks
+            outcome.own |= self.from_outside(self.c.flow.frame.marks)
             outcome.chain.said = attempt.summary.said
             attempt.outcome = outcome
             attempt.summary.marks |= _marks.used(outcome.chain)

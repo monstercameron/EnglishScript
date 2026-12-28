@@ -103,6 +103,20 @@ class Boundaries(unittest.TestCase):
             "  This value works only when the price is at most $1,000.\n  By the end, the answer is at most 40%"))
         self.assertIn("Maintenance may never weaken an existing requirement.", broken)
 
+    def test_promises_and_conditions_in_another_order(self):
+        cap = "  By the end, the answer is at most 40% of the price.\n"
+        least = "  By the end, the answer is at least $0.\n"
+        top = "  This value works only when the price is at most $1000.\n"
+        low = "  This value works only when the price is at least $0.\n"
+        old = SHOP.replace(low + cap, low + top + cap + least)
+        new = edit(*TWENTY, source=old)
+        self.assertEqual(check(new, old=old)["verdict"], "accepted")
+        for before, after in ((low + top + cap, top + low + cap), (cap + least, least + cap)):
+            with self.subTest(after):
+                report = check(edit((before, after), source=new), old=old)
+                self.assertEqual(report["verdict"], "rejected")
+                self.assertTrue(any("changed places" in text for text in self.rows(report, "broken").values()), report)
+
     def test_a_promise_made_empty_by_failing(self):
         self.rejected('"the discount" answers exactly', (
             "  The answer is 20% of the price.",
@@ -204,7 +218,160 @@ class Boundaries(unittest.TestCase):
                          {"Maintenance may tidy things up.", "Maintenance may never annoy our customers."})
 
 
+RATES = '''This chapter shares only delivery fee.
+To work out the delivery fee (USD) of a price (USD):
+  This value works only when the price is at least $0.
+  By the end, the answer is at most $5.
+  The answer is $5.
+'''
+LOOSE = RATES.replace("  By the end, the answer is at most $5.\n", "").replace("The answer is $5", "The answer is $90")
+EXTRAS = '''This chapter shares only wrapping fee.
+To work out the wrapping fee (USD) of a price (USD):
+  This value works only when the price is at least $0.
+  The answer is $3.
+'''
+BILL = '''Use structured English.
+Use Rates as Tariff.
+Use Extras as Extra.
+
+An assistant maintaining checkout may:
+  change how to work out the discount.
+It may never:
+  remove an existing promise.
+  weaken an existing requirement.
+
+To work out the discount (USD) of a price (USD):
+  This value works only when the price is at least $0.
+  By the end, the answer is at most 40% of the price.
+  The answer is 10% of the price.
+
+To work out the bill (USD) of a price (USD):
+  This value works only when the price is at least $0.
+  The answer is the price + Tariff's delivery fee of the price.
+'''
+
+
+class Chapters(unittest.TestCase):
+    """Ways to reach other steps while the sentence that uses them stays the same."""
+
+    def verdict(self, new, old=None):
+        """`new` and `old` give files by name. None takes a file away. The discount always gets its allowed change."""
+        old = {"main": BILL, "rates": RATES, "extras": EXTRAS, **(old or {})}
+        new = {**old, **new}
+        new["main"] = new["main"].replace("The answer is 10%", "The answer is 20%")
+        with tempfile.TemporaryDirectory() as before, tempfile.TemporaryDirectory() as after:
+            for folder, files in ((before, old), (after, new)):
+                for name, text in files.items():
+                    if text is not None:
+                        path = Path(folder, f"{name}.english")
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_text(text, encoding="utf-8")
+            pin = "sha256:" + compute_ast_sha256(
+                old["main"], folder=before, program=prove_source(old["main"], folder=before, name="main.english")[2])
+            change = "Change how to work out the discount:\n  The answer is 20% of the price.\n"
+            return assess(old["main"], new["main"], change, pin, old_folder=before, new_folder=after,
+                          old_name="main.english", new_name="main.english", samples=20)["verdict"]
+
+    def refused(self, new, old=None):
+        try:
+            verdict = self.verdict(new, old)
+        except EnglishError:
+            return
+        self.assertEqual(verdict, "rejected")
+
+    def main(self, *changes, source=BILL):
+        return {"main": edit(*changes, source=source)}
+
+    def test_the_allowed_change_alone_is_accepted(self):
+        self.assertEqual(self.verdict({}), "accepted")
+
+    def test_an_alias_for_another_chapter(self):
+        self.refused({**self.main(("Use Rates as", "Use Loose as")), "loose": LOOSE})
+
+    def test_two_aliases_that_change_places(self):
+        twins = {**self.main(("Use Extras as Extra.", "Use Loose as Extra.")), "loose": LOOSE}
+        self.assertEqual(self.verdict({}, twins), "accepted")
+        swapped = self.main(("Use Rates as Tariff.", "Use Loose as Tariff."), ("Use Loose as Extra.", "Use Rates as Extra."),
+                            source=twins["main"])
+        for name, new in (("aliases", swapped), ("files", {"rates": LOOSE, "loose": RATES}),
+                          ("the one used", self.main(("Tariff's delivery", "Extra's delivery"), source=twins["main"]))):
+            with self.subTest(name):
+                self.refused(new, twins)
+
+    def test_a_renamed_alias(self):
+        self.refused(self.main(("as Tariff", "as Charge"), ("Tariff's", "Charge's")))
+
+    def test_a_renamed_chapter(self):
+        for name, text in (("the same steps", RATES), ("other steps", LOOSE)):
+            with self.subTest(name):
+                self.refused({**self.main(("Use Rates", "Use Tariffs")), "rates": None, "tariffs": text})
+
+    def test_other_steps_in_the_same_chapter(self):
+        self.refused({"rates": LOOSE})
+
+    def test_a_chapter_that_passes_another_one_on(self):
+        self.refused({**self.main(("Use Rates as", "Use Wrap as")), "rates": None, "inner": LOOSE,
+                      "wrap": "This chapter shares only delivery fee.\nUse the inner chapter.\n"})
+        self.refused({**self.main(("Use Rates as", "Use Wrap as")), "wrap": RATES})
+
+    def test_a_chapter_of_the_same_name_in_another_book(self):
+        book = {**self.main(("Use Rates as Tariff.", "From House, use Rates."), ("Tariff's delivery", "the delivery")),
+                "rates": None, "house/rates": RATES}
+        self.assertEqual(self.verdict({}, book), "accepted")
+        self.refused({**self.main(("From House", "From Home"), source=book["main"]), "home/rates": LOOSE}, book)
+        self.refused({**self.main(("From House, use Rates", "Use Rates"), source=book["main"]), "rates": LOOSE}, book)
+
+    def test_a_book_inside_a_book_that_takes_the_place_of_another(self):
+        outer = '''This chapter shares only outer fee.
+Use the rates chapter of the shared book.
+To work out the outer fee (USD) of a price (USD):
+  This value works only when the price is at least $0.
+  The answer is the delivery fee of the price.
+'''
+        book = {**self.main(("Use Rates as Tariff.", "From House, use Outer."), ("Tariff's delivery fee", "the outer fee")),
+                "rates": None, "house/outer": outer, "shared/rates": RATES}
+        self.assertEqual(self.verdict({}, book), "accepted")
+        self.refused({"house/shared/rates": LOOSE}, book)
+        self.refused({"house/shared/rates": LOOSE, "shared/rates": None}, book)
+
+    def test_a_chapter_that_shares_or_does_more(self):
+        self.refused({"rates": RATES.replace("This chapter shares only delivery fee.\n", "")})
+        self.refused({"extras": EXTRAS + 'Say "hi".\n'})
+        self.refused({**self.main(("Use Extras as Extra.", "Use Extras as Extra.\nUse Spare.")),
+                      "spare": 'This chapter shares nothing.\nSay "hi".\n'})
+
+    def test_the_allowed_value_moved_to_a_chapter(self):
+        start, end = BILL.index("To work out the discount"), BILL.index("To work out the bill")
+        self.refused({"main": BILL[:start] + BILL[end:],
+                      "rates": RATES.replace("delivery fee.", "delivery fee and discount.", 1) + BILL[start:end]})
+
+    def test_a_private_value_with_the_allowed_name(self):
+        self.refused({"extras": EXTRAS + BILL[BILL.index("To work out the discount"):BILL.index("To work out the bill")]})
+
+
 class Wording(unittest.TestCase):
+    def test_the_changed_value_is_not_named_by_its_own_name(self):
+        new = edit(("The answer is 10% of the price.", "The answer is 30% of the price."),
+                   ("For example, the discount of $100 is $10.", "For example, the discount of $100 is $30."))
+        for said in ("The discount of the price is at most 20% of the price", "The discount is at most 20% of the price"):
+            with self.subTest(said), self.assertRaisesRegex(EnglishError, "could be the new one or the earlier one"):
+                check(new, f"Change how to work out the discount:\n  {said}.\n")
+
+    def test_a_request_measured_against_another_changed_value_is_not_settled(self):
+        change = """Change how to work out the discount:
+  The answer is 20% of the price.
+Change how to work out the final price:
+  The answer is the price - the discount of the price.
+The example "the discount of $100 is $10" no longer applies.
+"""
+        old = SHOP.replace("  change how to work out the discount.\n",
+                           "  change how to work out the discount.\n  change how to work out the final price.\n")
+        report = check(edit(*TWENTY, source=old), change, old=old)
+        self.assertEqual(report["verdict"], "undecided")
+        row = next(row for row in report["requirements"]
+                   if row["requirement"] == "The answer is the price - the discount of the price.")
+        self.assertIn('measured against "discount"', row["detail"])
+
     def test_a_change_to_a_worked_out_value_has_one_spelling(self):
         name = next(line for line in MORE.splitlines() if line.startswith("Change how to work out the ")).split(" the ")[1].rstrip(":")
         new, old = f"how to work out the {name}", f"how the {name} is worked out"

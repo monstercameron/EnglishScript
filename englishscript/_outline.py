@@ -42,7 +42,7 @@ class Outline:
         }
 
 
-def _normalized(name):
+def normalized(name):
     return ' '.join(name.replace('_', ' ').replace('-', ' ').split()).casefold()
 
 
@@ -110,14 +110,14 @@ def read_outline(source, path=None):
             if kind == 'Chapter':
                 if chapter is not None or seen_content:
                     raise EnglishError(f'Chapter heading must come first on line {number}.')
-                if path is not None and _normalized(name) != _normalized(Path(path).stem):
+                if path is not None and normalized(name) != normalized(Path(path).stem):
                     raise EnglishError(f'Chapter {name} does not match the filename on line {number}.')
                 chapter = name
             else:
                 seen_content = True
-                if _normalized(name) in names:
+                if normalized(name) in names:
                     raise EnglishError(f'Duplicate section {name} on line {number}.')
-                names.add(_normalized(name))
+                names.add(normalized(name))
                 if sections:
                     sections[-1].end_line = number - 1
                 sections.append(Section(name, stripped, number, len(lines)))

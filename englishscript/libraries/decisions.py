@@ -30,7 +30,8 @@ To work out the recorded decision (text, if any) for a request id (text) is done
 
 def _store(world):
     if world.offline:
-        raise EnglishError("A test run asks nobody for a decision and records none.", stage="run",
+        who = "A program run by the sandbox" if world.sandboxed else "A test run"
+        raise EnglishError(f"{who} asks nobody for a decision and records none.", stage="run",
                            recoverable=True)
     store = getattr(world, "decision_store", None)
     if store is None:

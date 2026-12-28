@@ -24,9 +24,9 @@ REFUNDS = KINDS + '''Example "Refunds" for each service case in the file "orders
   Serve.
   Expect served to be 1.
   Expect the refund of (the service case's order) under the policy to be at most the service case's refund due.
-  Record the refund of (the service case's order) under the policy.
+  Report the refund of (the service case's order) under the policy.
   If the service case's deadline is not nothing:
-    Record whether the service case's order's day is at most the service case's deadline.
+    Report whether the service case's order's day is at most the service case's deadline.
 '''
 
 
@@ -97,27 +97,27 @@ class CaseTables(Folder):
                   row("D"), row("E"))
         code, out, _ = self.cli(REFUNDS, "--json")
         summary = json.loads(out)["summaries"][0]
-        rate = summary["records"][1]
+        rate = summary["figures"][1]
         self.assertEqual((rate["rate"], rate["not_applicable"]), ("2/3", 2))
         _, text, _ = self.cli(REFUNDS)
         self.assertIn(": 2/3 (2 not applicable)", text)
         self.rows(row("D"))
         _, out, _ = self.cli(REFUNDS, "--json")
-        self.assertIsNone(json.loads(out)["summaries"][0]["records"][1]["rate"])
+        self.assertIsNone(json.loads(out)["summaries"][0]["figures"][1]["rate"])
         _, text, _ = self.cli(REFUNDS)
         self.assertIn("no rate (1 not applicable)", text)
 
     def test_a_stopped_case_leaves_the_others_and_the_totals_exact(self):
         source = KINDS + '''Example "Split" for each service case in the file "orders.json":
   Let share be the service case's order's amount / the service case's order's day.
-  Record share.
+  Report share.
 '''
         self.rows(row("A", 1, 3), row("B", 1, 0), row("C", 2, 3))
         code, out, _ = self.cli(source, "--json")
         found = json.loads(out)
         self.assertEqual(code, 1)
         self.assertEqual([run["status"] for run in found["runs"]], ["passed", "stopped", "passed"])
-        record = found["summaries"][0]["records"][0]
+        record = found["summaries"][0]["figures"][0]
         self.assertEqual((record["total"], record["count"], record["not_reached"]), ("1", 2, 1))
 
     def test_bad_files_name_the_file_and_the_row(self):
@@ -174,27 +174,56 @@ Example "Plain":
 
     def test_test_only_sentences_and_private_cases_are_refused(self):
         refused = (
-            "Record 5.",
-            "To note:\n  Record 5.",
+            "Report 5.",
+            "To note:\n  Report 5.",
+            'Example "A":\n  Record 5.',
             'The model replies:\n  "hi".',
             'To ask:\n  The judge replies:\n    50%.',
-            'Example "A":\n  Record "words".',
+            'Example "A":\n  Report "words".',
+            'A note is a record with a size (number).\nExample "A" for each note:\n  Say 1.',
             'Example "A" for each number in 5:\n  Say 1.',
             'Example "A" for each colour:\n  Say 1.',
             'Example "A":\n  Say 1.\nExample "A":\n  Say 2.',
-            'A patient is a record with a private name (text).\nThe patients are a list of a patient whose name is "Bo".\n'
-            'Example "A" for each patient in the patients:\n  Say 1.',
-            'A patient has a private age (number).\nThere is a patient called Bo whose age is 5.\n'
-            "Example \"A\":\n  Record Bo's age.",
         )
         for source in refused:
             with self.subTest(source=source), self.assertRaises(EnglishError):
                 compile_source(source + "\n")
+        private = (
+            'A patient is a record with a private id (text).\nLet the roster be a list of a patient whose id is "Bo".\n'
+            'Example "A" for each patient in the roster:\n  Say 1.',
+            'A patient has a private age (number).\nA patient is old when its age is more than 60.\n'
+            'There is a patient called Bo whose age is 70.\nExample "A" for each old patient:\n  Say 1.',
+            'A patient has a private age (number).\nThere is a patient called Bo whose age is 5.\n'
+            "Example \"A\":\n  Report Bo's age.",
+        )
+        for source in private:
+            with self.subTest(source=source), self.assertRaisesRegex(EnglishError, "private"):
+                compile_source(source + "\n")
 
-    def test_a_verb_called_record_keeps_its_sentences(self):
+    def test_a_verb_called_report_keeps_its_sentences(self):
         said = []
-        compile_source('To record a note (text):\n  Say the note.\nRecord "x".\n').run(out=said.append)
+        compile_source('To report a note (text):\n  Say the note.\nReport "x".\n').run(out=said.append)
         self.assertEqual(said, ["x"])
+
+    def test_every_thing_of_a_kind_is_a_case(self):
+        source = '''A dragon has a size (number).
+A dragon is big when its size is more than 5.
+There is a dragon called Smaug whose size is 9.
+There is a dragon called Norbert whose size is 1.
+Example "Growth" for each dragon:
+  Add 1 to the dragon's size.
+  Expect the total size of all dragons to be 11.
+  Report the dragon's size.
+Example "Big" for each big dragon:
+  Expect the dragon's size to be 9.
+'''
+        report = self.report(source)
+        self.assertFalse(report.failed)
+        self.assertEqual([run.title for run in report.runs],
+                         ["Growth — dragon Smaug", "Growth — dragon Norbert", "Big — dragon Smaug"])
+        self.assertEqual(len(self.report(source, only=("norbert",)).runs), 1)
+        empty = self.report("A dragon has a size (number).\nExample \"None\" for each dragon:\n  Say 1.\n")
+        self.assertTrue(empty.failed)
 
     def test_an_unknown_case_is_not_a_pass(self):
         self.rows(row("A"))

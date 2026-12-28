@@ -2,11 +2,11 @@
 import heapq
 import json
 import re
-import sys
 import time
 from pathlib import Path
 
 from . import lexer
+from ._command_line import source_at
 from ._trials import PROBE, STAND_IN, Checkpoint, Recompile, block_end, with_sentence
 from .compiler import BASE_TYPES, KEYWORDS, POSSESSIVES, PRONOUNS, ROLE_WORDS, VERB_LINKS, pluralize
 
@@ -24,6 +24,11 @@ TEMPLATES = (
     'Ask "a" and let the gadget (number) be the reply', "Remove {thing}", 'Fail because "a"', "Try",
     'Write 7 to the file "a"', 'Set the {variable} to "a"',
 )
+MONEY_TEMPLATES = (
+    "Set the {variable} to $1", "Add $1 to the {variable}", "Subtract $1 from the {variable}",
+    "Set {thing}'s {property} to $1", "Add $1 to {thing}'s {property}", "If {thing}'s {property} is $1",
+)
+COMPARED = {"more", "less", "greater", "fewer", "bigger", "smaller", "higher", "lower", "older", "younger"}
 EXTENSIONS = (" of 7", " of {thing}", "'s {property}", ' of "a"')
 ENDINGS = (" of 7", ' of "a"', " of {thing}", " 7", ' "a"', " {thing}", " of {list}", "'s {property}", " is 7",
            " is {adjective}")
@@ -40,12 +45,13 @@ ROOT_TRIALS = 60
 LATE_TRIALS = 24
 CHILDREN = 24
 EAGER = 6
-SKIPS = 20
+SKIPS = 30
 TRIALS = 4000
 FORK_FROM = 0.03
 _STRAIGHT = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
 _NAMED_AS = re.compile(r"\b(called |^Let the |^Let a |^Let an )[^\W\d_][\w-]*(?: [A-Z][\w-]*)*")
 _QUOTED = re.compile(r'"([A-Za-z]+)"')
+_MISSING = re.compile(r"is missing something: ([a-z]+) ")
 _PIECE = re.compile(r"\"(?:[^\"]|\"\")*\"|'s\b|[^\W\d_][\w-]*|[$€£]?\d[\d.,]*%?|\S")
 
 
@@ -105,17 +111,22 @@ class _Position:
         self.settling = 0
 
     def settle(self, folder, name, read):
-        """Leave blank the other sentences that are mistaken. Return what stops that, if anything."""
-        stand_ins = [[self.indent + STAND_IN], [""]]
+        """Leave blank the sentences that are mistaken or rest on the one being written.
+
+        The sentence now on the line is kept only when too much rests on it. Return what stops the
+        program compiling, if anything."""
+        rows = self.source.split("\n")
+        below = list(range(self.line + 1, block_end(rows, self.line - 1) + 1)) if self.line <= len(rows) else []
+        stand_ins = [([self.indent + STAND_IN], below), ([""], below)]
         if self.original.endswith((".", ":")):
-            stand_ins.insert(0, [self.indent + self.original])
+            stand_ins.append(([self.indent + self.original], []))
         for cut in (False, True):
             if cut:
                 self.source = "\n".join(self.source.split("\n")[:self.line])
-            self.skipped = []
-            trials = Recompile(self.source, self.line, folder, name, read, self.skipped)
-            for stand_in in stand_ins:
-                while len(self.skipped) <= SKIPS:
+            for stand_in, left in stand_ins:
+                self.skipped = list(left)
+                trials = Recompile(self.source, self.line, folder, name, read)
+                for _ in range(SKIPS):
                     trials.skipped = tuple(self.skipped)
                     began = time.process_time()
                     outcome = trials.trial(stand_in)
@@ -219,6 +230,9 @@ class _Search:
                 if outcome["row"] == self.at.line:
                     break
         self.sentences[prefix] = found
+        missing = found is None and outcome is not None and _MISSING.search(outcome["message"])
+        if missing:
+            self.probe(prefix)["named"].add(missing[1])
         return found
 
     def probe(self, prefix):
@@ -349,6 +363,9 @@ class _Search:
         pool = sorted(STARTS) if not prefix else list(VOCABULARY) + [",", "'s"]
         found += [(word[:1].upper() + word[1:] if not prefix else word, "word" if word.isalpha() else "mark", {})
                   for word in pool if word not in taken]
+        written = self.at.partial.lower()
+        if written and (written in self.next_words or written in {entry[0].lower() for entry in found}):
+            found += [(self.at.partial + mark, "mark", {}) for mark in ("'s", ",")]
         if self.kinds:
             found = sorted((entry for entry in found if entry[1] in self.kinds), key=lambda entry: entry[1] != "name")
         partial = self.at.partial.lower()
@@ -361,7 +378,8 @@ class _Search:
         return prefix + " " + text
 
     def fill(self, pattern, names):
-        usual = sorted(names, key=lambda item: item[2] != "number")
+        wanted_type = "money" if "$" in pattern else "number"
+        usual = sorted(names, key=lambda item: item[2] != wanted_type)
 
         def named(match):
             wanted = match.group(1)
@@ -390,15 +408,19 @@ class _Search:
         renamed = [_NAMED_AS.sub(lambda found: found[1] + NEW_NAME, text) for text in written]
         tried = [text for text in written if follows(text)][:2]
         tried += [text for text, old in zip(renamed, written) if text != old and follows(text)][:2]
-        tried += [text for text in (self.fill(template, names) for template in TEMPLATES) if follows(text)][:2]
+        money = "$" in self.at.source
+        templates = MONEY_TEMPLATES + TEMPLATES if money else TEMPLATES
+        tried += [text for text in (self.fill(template, names) for template in templates) if follows(text)][:2]
         learned = sorted(self.endings.get(kind, {}), key=self.endings.get(kind, {}).get, reverse=True)
         if prefix in self.more:
             tried += [prefix + ending for ending in learned[:3]]
-            endings = ENDINGS[:5] if deep else ()
+            endings = ((" $1",) if money else ()) + ENDINGS[:5] if deep else ()
         else:
             endings = EXTENSIONS if kind == "name" else EXTENSIONS[:1]
         if prefix:
             tried += [prefix + text for text in (self.fill(ending, names) for ending in endings) if text]
+        if low.split()[-1:] and low.split()[-1] in COMPARED:
+            tried = [prefix + " than " + value for value in (("$1", "7") if money else ("7",))] + tried
         for text in dict.fromkeys(tried):
             if self.late():
                 break
@@ -492,7 +514,8 @@ class _Search:
             spent[rank] = oracle.trials - began
         while queue and not self.late() and (self.enough is None or len(found) < self.enough):
             priority, _, rank, depth, node = heapq.heappop(queue)
-            if rank in found or spent.get(rank, 0) >= (LATE_TRIALS if self.endings else ROOT_TRIALS):
+            cap = 2 * ROOT_TRIALS if roots[rank][2].get("what") == "verb" else LATE_TRIALS if self.endings else ROOT_TRIALS
+            if rank in found or spent.get(rank, 0) >= cap:
                 continue
             began = oracle.trials
             kind = roots[rank][1]
@@ -608,17 +631,10 @@ def describe(found):
 
 
 def cli(path, where, seconds=60.0, as_json=True):
-    found = re.fullmatch(r"(\d+)(?::(\d+))?", where)
-    if not path or not found or int(found[1]) < 1 or found[2] == "0":
-        print("This takes a file and LINE or LINE:COLUMN, both counted from 1.", file=sys.stderr)
-        return 2
-    path = Path(path)
-    try:
-        source = path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeError) as error:
-        print(f"I cannot read {path}: {error}", file=sys.stderr)
-        return 1
-    result = complete(source, int(found[1]), int(found[2]) if found[2] else None,
-                      folder=path.parent, name=str(path), seconds=seconds)
+    found = source_at(path, where)
+    if isinstance(found, int):
+        return found
+    source, (line, column) = found
+    result = complete(source, line, column, folder=Path(path).parent, name=str(path), seconds=seconds)
     print(json.dumps(result, ensure_ascii=False, indent=2) if as_json else describe(result))
     return 0

@@ -90,6 +90,9 @@ class Entries(HelpCase):
                     with self.subTest(item['command']):
                         arguments = shlex.split(item['command'])
                         self.assertEqual(arguments[:3], ['python', '-m', 'englishscript'])
+                        if arguments[-1] == 'FIRST-LAST':
+                            Path('sums.english').write_text(f'{HEADER}\nLet n be 2.\nLet m be n * 3.\nSay "{{m}}".\n', encoding='utf-8')
+                            arguments[-2:] = ['sums.english', '3-3']
                         status, output, errors = self.call(*arguments[3:])
                         self.assertEqual(status, 0, output + errors)
 

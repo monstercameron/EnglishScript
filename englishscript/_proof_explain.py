@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, fields, is_dataclass, replace
 
 from ._satisfiable import KnownParts
 from ._cases import collect, pin
+from ._command_line import A_PLACE
 from ._confirm import is_a_guess
 from .lexer import EnglishError, chapter_of
 from .prover import (
@@ -587,9 +588,10 @@ def _file_names(line, filename):
 def explain_proof(source, line, folder=None, name=None, read=None, *, prover='simplex', proof_model=None):
     """What `--explain-proof LINE` says, as data. LINE is a number, or CHAPTER.english:NUMBER."""
     from .compiler import prove_source
-    file, _, number = str(line).rpartition(':')
-    if not number.isdigit():
-        raise EnglishError(f'"{line}" is not a line. Write 10, or rules.english:10 for a line of a chapter.')
+    asked = re.fullmatch(r'(?:(.*\D):)?([1-9]\d*)(?::[1-9]\d*)?', str(line))
+    if asked is None:
+        raise EnglishError(f'{A_PLACE}, not {line}. For a line of a chapter, write rules.english:10.')
+    file, number = asked[1] or '', asked[2]
     results, _, compiler = prove_source(source, folder, name, read, prover=prover, proof_model=proof_model)
     obligations = _obligations(results)
     wanted = [one for one in obligations if int(one.number) == int(number)

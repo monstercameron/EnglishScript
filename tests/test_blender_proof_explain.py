@@ -242,10 +242,12 @@ class Places(unittest.TestCase):
         self.assertIn('rules.english, line 3', output)
 
     def test_options_that_do_not_go_together(self):
-        for extra in (['--explain-proof', '3'], ['--prove', '--explain-proof', '3', '--write-case', 'x.txt']):
+        for extra, said in ((['--explain-proof', '3'], '--explain-proof goes with --prove'),
+                            (['--prove', '--explain-proof', '3', '--write-case', 'x.txt'],
+                             "--explain-proof doesn't go with --write-case")):
             status, _, errors = self.cli(self.main, *extra)
             self.assertEqual(status, 2)
-            self.assertIn('--explain-proof goes with --prove', errors)
+            self.assertIn(said, errors)
 
     def test_the_editor_gets_the_same_report_for_unsaved_text(self):
         server = Server(lambda message: None)

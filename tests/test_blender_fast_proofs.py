@@ -258,6 +258,22 @@ class ReuseTests(ProofCase):
         self.assertIn("rank", {name for _, name, _ in report.proved})
         self.assertIn("fails", [one[0] for one in found[0]])
 
+    def test_the_proof_code_reads_nothing_that_the_key_leaves_out(self):
+        seen = {}
+        real = _proof_cache.Repeats.finish
+
+        def finish(repeats):
+            seen.setdefault(name, set()).update(repeats.view._beyond)
+            return real(repeats)
+        with mock.patch.object(_proof_cache.Repeats, "finish", finish), remembered_proofs(Memory()):
+            for name in ("bank", "sorting", "dragons", "knights", "state_machine", "mini_compiler", "tournament",
+                         "life", "web_todo", "four_systems"):
+                path = ROOT / "examples" / f"{name}.english"
+                verdicts(path.read_text(encoding="utf-8"), path.parent, str(path))
+        self.assertEqual({name: found for name, found in seen.items() if found}, {},
+                         "list what the proof code now reads in WORLD, ASKED or FOLLOWED of _proof_key.py")
+        self.assertGreater(len(seen), 5)
+
     def test_a_part_that_reads_more_than_the_key_holds_is_not_kept(self):
         real = prover.Verifier.verify_procedure
 
@@ -610,7 +626,7 @@ class CommandTests(ProofCase):
     def test_choices_that_disagree_are_refused(self):
         code, _, said = self.run_command("--no-proof-cache", "--proof-cache", str(self.store))
         self.assertEqual(code, 2)
-        self.assertIn("not both", said)
+        self.assertIn("--proof-cache doesn't go with --no-proof-cache", said)
 
 
 class ReasoningTests(unittest.TestCase):

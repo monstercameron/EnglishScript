@@ -1145,6 +1145,7 @@ def declare_shape_revision(compiler, s, name: str, kind_name: str, children):
                     else_expr = m_when.group(3).strip()
                     _fitting_literal(compiler, default_raw, ftype, child)
                     _fitting_literal(compiler, else_expr, ftype, child)
+                    _check_starting_condition(compiler, K, kind_name, fname, ftype, "private" in mods, cond_expr, child)
                 else:
                     _fitting_literal(compiler, default_raw, ftype, child)
             op = ShapeOp(
@@ -1169,7 +1170,7 @@ def declare_shape_revision(compiler, s, name: str, kind_name: str, children):
                 K.permanent_fields.add(fname)
             if op.is_forgettable:
                 if compiler.structured is None:
-                    from .structured import FrontEnd
+                    from ._structured import FrontEnd
                     compiler.structured = FrontEnd(compiler)
                 compiler.structured.forgettable_fields.add((K.word.casefold(), fname))
             K.starts[fname] = None if optional else _fitting_literal(compiler, default_raw, ftype, child)
@@ -1352,13 +1353,39 @@ def declare_shape_revision(compiler, s, name: str, kind_name: str, children):
     return spec
 
 
+_STARTING_CONDITION_RE = re.compile(
+    r"(?:its|the\s+[a-z][a-z0-9 ]*?'s)\s+([a-z][a-z0-9 ]*?)\s+"
+    r"(is at least|is at most|is more than|is less than|is not|is)\s+(.+)",
+    re.I,
+)
+
+
+def _check_starting_condition(compiler, K, kind_name, fname, ftype, private, cond_expr, line):
+    """A starting value chosen by another property tells about it, and must be chosen by one that can be read."""
+    match = _STARTING_CONDITION_RE.fullmatch(cond_expr.strip())
+    source = " ".join(match.group(1).casefold().split()) if match else None
+    against = match.group(3).strip() if match else ""
+    if source is None or source not in K.fields or not re.fullmatch(r'\$?-?[\d,]+(?:\.\d+)?%?|"[^"]*"|yes|no', against):
+        raise EnglishError(
+            f'I can\'t read the condition "{cond_expr}" on the starting value of "{fname}".',
+            line, stage="compile", teach="starts_form",
+            hint=f'Compare one property of the {K.word}, such as "starting as ... when its balance is at least $100, '
+                 'otherwise ...".',
+        )
+    forgettable = source in compiler.forgettable_fields(kind_name)
+    hidden = source in K.private_fields or compiler.type_contains_protected(K.fields[source])
+    if forgettable or (hidden and not private):
+        raise EnglishError(
+            f'The starting value of "{fname}" would tell what the {K.word}\'s {source} is, which is '
+            f'{"forgettable" if forgettable else "private"}.',
+            line, stage="compile", teach="privacy",
+            hint="Choose the starting value by a property anyone may see." if forgettable else
+                 f"Add it as a private property: Add a private {fname} ({ftype}) starting as ... .",
+        )
+
+
 def _eval_default_cond(world, thing, cond_expr: str) -> bool:
-    m = re.fullmatch(
-        r"(?:its|the\s+[a-z][a-z0-9 ]*?'s)\s+([a-z][a-z0-9 ]*?)\s+"
-        r"(is at least|is at most|is more than|is less than|is not|is)\s+(.+)",
-        cond_expr.strip(),
-        re.I,
-    )
+    m = _STARTING_CONDITION_RE.fullmatch(cond_expr.strip())
     if not m:
         return False
     fname = " ".join(m.group(1).strip().casefold().split())
@@ -1447,8 +1474,25 @@ def read_field(world, thing, kind_name: str, field_name: str, *, for_rule: bool 
     return thing.fields[field_name]
 
 
-def check_field_writable(world, thing, kind_name: str, field_name: str):
+def _made_required(world, live, kind_name: str, field_name: str) -> bool:
+    """Whether an installed revision made this property, which the program declares "if any", required."""
+    for kind in world.ancestors(kind_name):
+        slot = live.shapes.get(kind)
+        declared = world.revision_compiler.kinds[kind].fields.get(field_name)
+        if slot is not None and declared is not None and declared.endswith("?"):
+            if not slot.field_types.get(field_name, "?").endswith("?"):
+                return True
+    return False
+
+
+def check_field_writable(world, thing, kind_name: str, field_name: str, value=...):
     live = getattr(world, "live_upgrades", None)
+    if live is not None and value is None and _made_required(world, live, kind_name, field_name):
+        raise EnglishError(
+            f'"{field_name}" is required on every {kind_name} since a revision made it so, so {thing.name}\'s '
+            "cannot be nothing.",
+            stage="run", recoverable=True, teach="fit",
+        )
     if live is None or kind_name not in live.shapes:
         return
     slot = live.shapes[kind_name]
@@ -1497,7 +1541,8 @@ def apply_shape_to_new_thing(world, kind_name: str, fields: dict):
             if fname not in slot.active_fields and fname in getattr(world.revision_compiler.kinds[k], "fields", ()):
                 fields.pop(fname, None)
         for fname, val_fn in slot.defaults.items():
-            if fname in slot.active_fields and fname not in fields:
+            if fname in slot.active_fields and (fields.get(fname) is None and _made_required(world, live, k, fname)
+                                                or fname not in fields):
                 fields[fname] = val_fn(world, fields)
 
 
@@ -1580,9 +1625,8 @@ def _rename_retention_state(world, kind_name: str, old_name: str, new_name: str)
     olow = old_name.casefold()
     nlow = new_name.casefold()
     ffields = getattr(world, "_forgettable_fields", None)
-    if isinstance(ffields, set) and (klow, olow) in ffields:
-        ffields.discard((klow, olow))
-        ffields.add((klow, nlow))
+    if ffields and (klow, olow) in ffields:
+        world._forgettable_fields = frozenset(ffields) - {(klow, olow)} | {(klow, nlow)}
     fexp = getattr(world, "_forgettable_expirations", None)
     if isinstance(fexp, dict) and (klow, olow) in fexp:
         fexp[(klow, nlow)] = fexp.pop((klow, olow))
@@ -1636,11 +1680,8 @@ def _apply_shape_spec(world, slot: ShapeSlot, next_rev: int, spec: ShapeRevision
                 slot.permanent_fields.add(op.field_name)
             if op.is_forgettable:
                 slot.forgettable_fields.add(op.field_name)
-                ffields = getattr(world, "_forgettable_fields", None)
-                if ffields is None:
-                    ffields = set()
-                    world._forgettable_fields = ffields
-                ffields.add((spec.kind_name.casefold(), op.field_name.casefold()))
+                world._forgettable_fields = frozenset(getattr(world, "_forgettable_fields", None) or ()) | {
+                    (spec.kind_name.casefold(), op.field_name.casefold())}
             if op.cond_expr:
                 slot.defaults[op.field_name] = (
                     lambda w, flds, dv=default_val, ev=else_val, ce=op.cond_expr: (

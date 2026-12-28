@@ -50,7 +50,9 @@ class Attempt:
         self.direct = frozenset()
         self.early = {}
         self.read_private = None
-        self.only_read = False
+        self.handling = False
+        self.handler_fails = False
+        self.contained = False
 
     @property
     def deps(self):
@@ -103,6 +105,8 @@ def note_failable(c, exprs):
     for attempt in c.attempts:
         if _open(c, attempt):
             attempt.read_private = (found or "a private value", c.line.number)
+        if attempt.handling:
+            attempt.handler_fails = True
 
 
 def _definitions(c):
@@ -160,6 +164,17 @@ def trying(c, attempt):
             c.try_called_procs_stack[-1].extend(called)
 
 
+def settle_handlers(attempt, catches_all, lines):
+    """A "Try:" holds on to its failure when it catches every one and nothing in its handlers can pass it on."""
+    attempt.contained = (catches_all and not attempt.handler_calls and not attempt.handler_fails
+                         and not any(map(_may_leave, lines)))
+
+
+def _may_leave(line):
+    return any(token.is_word("fail") or token.is_word("end") or token.is_word("stop") for token in line.tokens) \
+        or any(map(_may_leave, line.children))
+
+
 def sending(c, line, index):
     """Note what a send written straight in a "Try:" comes after. Sends in loops, verbs and reactions
     are left out: they may run again, or after a later step has already failed."""
@@ -173,8 +188,8 @@ def sending(c, line, index):
 
 def sent_early(c, index, key, tainted):
     """A send that nothing able to fail on private data comes before is made in every run, so
-    how the "Try:" ends can't be told from it."""
-    attempt = next((a for a in c.attempts if a.key == key and index in a.early), None)
+    how the "Try:" ends can't be told from it, as long as the failure goes no further than the "Try:"."""
+    attempt = next((a for a in c.attempts if a.key == key and a.contained and index in a.early), None)
     if attempt is None:
         return False
     changes, called, calls, used, supposed, supposed_calls, read_private = attempt.early[index]
@@ -264,7 +279,6 @@ def cause(c, attempt, tainted):
             if opaque or any(can_break(c, key, kind, props, reads) for key, _, _ in changes):
                 source = f"the private rule on line {line.number}"
                 break
-    attempt.only_read = False
     if source is None:
         if attempt.read_private is not None:
             source = "private data ({}) used on line {}".format(*attempt.read_private)
@@ -276,11 +290,8 @@ def cause(c, attempt, tainted):
                 verb = getattr(failing, "verb", None)
                 source = (f'private data that "{verb}" uses' if verb and not verb.startswith("whenever")
                           else "private data ({}) used on line {}".format(*failing.fails_on_private))
-        attempt.only_read = source is not None
     if source is None:
         return None
-    if attempt.question is not None:
-        attempt.only_read = False
     question = attempt.question or f"whether {attempt.what} on line {attempt.line.number} fails"
     return f"{question} depends on {source}"
 
@@ -308,11 +319,6 @@ def is_public(c, key):
     return True
 
 
-def may_still_send(c):
-    """The marked "Try:"s that only used private data: what they send is checked where it is sent."""
-    return {attempt.key for attempt in c.attempts if attempt.only_read}
-
-
 def would_reveal(c, kind, target, gdeps, src):
     """The message for a sentence refused because of a marked "Try:", or None when another reason applies."""
     keys = [a.key for a in c.attempts] + [key for m in c.timing.moments for key in (m.key, m.sent)]
@@ -325,6 +331,15 @@ def would_reveal(c, kind, target, gdeps, src):
     return f"{what[0].upper()}{what[1:]} here would reveal private data: {src}."
 
 
+def charges(c, proc, seen):
+    """Whether running this takes money from an allowance, itself or through a verb it calls."""
+    if id(proc) in seen:
+        return False
+    seen.add(id(proc))
+    return getattr(proc, "spends_expr", None) is not None or any(
+        charges(c, callee, seen) for caller, callee, *_ in c.call_edges if caller is proc)
+
+
 def refusals(c, tainted):
     """The changes a marked "Try:" makes through verbs and reactions, which no sentence in it shows."""
     for attempt in c.attempts:
@@ -333,7 +348,7 @@ def refusals(c, tainted):
             continue
         for direct, calls in ((attempt.tried.changes, attempt.tried_calls), ((), attempt.handler_calls)):
             changes, ran = reached(c, direct, calls)
-            sends = not attempt.only_read and any(getattr(item, "actual_effects", None) for item in ran)
+            sends = any(getattr(item, "actual_effects", None) or charges(c, item, set()) for item in ran)
             if sends or any(is_public(c, key) for key, _, _ in changes):
                 yield attempt.line, (
                     f'This {"block" if attempt.question else chr(34) + "Try:" + chr(34)} changes public state or sends '

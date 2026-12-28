@@ -1,8 +1,9 @@
+from pathlib import Path
+import tempfile
 import unittest
 
 from englishscript import EnglishError, compile_source
-from englishscript._amount_forms import codes, lower
-from englishscript._structured import unfold
+from englishscript.models import Transcript
 
 
 class AmountFormsTests(unittest.TestCase):
@@ -19,10 +20,6 @@ Let total be 1 grams.
             self.assertIn("distance amount", caught.exception.message)
             self.assertNotIn("converted to", caught.exception.message)
 
-    def compile_structured(self, source):
-        expanded = unfold(source)
-        return compile_source(lower(expanded, expanded))
-
     def test_generic_amount_literals_arithmetic_and_numeric_bridges(self):
         source = '''Use structured English.
 A distance amount is a whole number of metres.
@@ -34,7 +31,7 @@ There is a sample called Ada whose distance is 3,000 metres and whose mass is 20
 Let the increased mass be Ada's mass + 5 grams.
 Say "{Ada's distance / 1 metres}|{the increased mass / 1 grams}".
 '''
-        program = self.compile_structured(source)
+        program = compile_source(source)
         output = []
         program.run(output.append)
         self.assertEqual(output, ["3,000|25"])
@@ -46,30 +43,43 @@ A mass amount is a whole number of grams.
 Say 3 metres + 1 grams.
 '''
         with self.assertRaises(EnglishError):
-            self.compile_structured(source)
+            compile_source(source)
 
-    def test_codes_are_generic_and_avoid_declared_currency_codes(self):
-        declarations = unfold('''Use structured English.
-A distance amount is a whole number of metres.
-XQYZA with 0 decimal places is a currency.
-''')
-        generated = codes(declarations)
-        self.assertEqual(set(generated), {"distance amount"})
-        self.assertNotEqual(generated["distance amount"], "XQYZA")
-        self.assertEqual(len(generated["distance amount"]), 5)
+    def test_an_amount_needs_no_header_and_keeps_its_own_name_in_messages(self):
+        declarations = "A distance amount is a whole number of metres.\n"
+        output = []
+        compile_source(declarations + 'Let d be 3 metres.\nSay "{d + 2 metres}".\n').run(output.append)
+        self.assertEqual(output, ["5"])
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(declarations + "Say 3 metres + 1.\n")
+        self.assertIn("a distance amount", caught.exception.message)
 
-    def test_unfolded_project_declaration_can_come_from_another_chapter(self):
-        declarations = unfold('''Use structured English.
-A distance amount is a whole number of metres.
-''')
-        chapter = unfold('''Use structured English.
-To work out zero distance (distance amount):
-  The answer is 0 metres.
-''')
-        lowered = lower(chapter, declarations)
-        self.assertIn(f"0 {codes(declarations)['distance amount']}", lowered)
-        self.assertNotIn("0 metres.", lowered)
+    def test_one_unit_cannot_name_two_amounts(self):
+        with self.assertRaisesRegex(EnglishError, "already the unit of"):
+            compile_source("A distance amount is a whole number of metres.\n"
+                           "A height amount is a whole number of metres.\n")
 
+    def test_a_recording_made_under_the_old_code_still_replays(self):
+        source = ("A distance amount is a whole number of metres.\n"
+                  'Ask the model "How far?" and let far (distance amount) be the reply.\nSay "{far}".\n')
+        recorded = ('{"kind": "ask", "question": "How far?", "state": null, "request": {"shape": '
+                    '{"type": "VSOBL", "choices": null, "items": null, "optional": false}, '
+                    '"complaint": null}, "answer": "7"}\n')
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "answers.jsonl"
+            path.write_text(recorded, encoding="utf-8")
+            output = []
+            compile_source(source).run(output.append, model=Transcript(path).model)
+        self.assertEqual(output, ["7"])
+
+    def test_a_rewritable_verb_may_take_an_amount(self):
+        compile_source("A distance amount is a whole number of metres.\n"
+                       "To calculate reach for a walk (distance amount), giving (distance amount):\n"
+                       "  This verb may be rewritten.\n  This verb changes nothing.\n"
+                       "  This verb produces no external effects.\n  This verb never fails.\n"
+                       "  By the end, the answer is at least 0 metres.\n"
+                       "  This verb works only when the walk is at least 0 metres.\n"
+                       "  The answer is the walk.\n")
 
 if __name__ == "__main__":
     unittest.main()

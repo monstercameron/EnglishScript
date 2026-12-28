@@ -1,10 +1,11 @@
-"""--check-merge BASE LEFT RIGHT [COMBINED]: do two changes that each work alone still work together?
+"""check-merge BASE LEFT RIGHT [COMBINED]: do two changes that each work alone still work together?
 
 BASE is trusted. Every promise and rule of BASE, and every one a side adds, is checked in all four versions,
 whatever COMBINED says of it. Nothing is written beside the programs.
 """
 from __future__ import annotations
 
+import argparse
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from difflib import SequenceMatcher
@@ -20,7 +21,8 @@ from ._change_compare import (
     _nudge, _possible, _sample_value, _show, _shown_inputs, _SplitMixRng, _true_with, answering, read_version, relate,
 )
 from ._chapter_pin import parse_pin
-from ._sections import flat, promise_lines, units_of
+from ._command_line import report_on_files
+from ._sections import flat, moved_sentences, promise_lines, units_of
 from .compiler import base as plain_type, join_words, no_digit_limit, prove_source, using_currencies
 from .describe import _eval_workout_concrete, _params_signature, compute_ast_sha256
 from .lexer import EnglishError, read_source
@@ -232,6 +234,25 @@ class MergeCheck:
                          "Neither change says this." if not left and not right else
                          "The combined version says it, although a change takes it out.", label="combining",
                          places=[self._place(sentence.unit, sentence.line)])
+
+        for side in ("left", "right"):
+            for entry in self._moved(side):
+                self.say(entry["old"], "broken", CHECKED, f"The combined version says it in another place among the sentences "
+                         f"of the {side} version. Of two broken rules, a failure names the one written first.",
+                         label="combining", places=[f"{side}: {entry['file'] or 'the main file'}, line {entry['old_line']}"])
+
+    def _moved(self, side):
+        """The sentences that `side` and the combined version both say in another order, unless the other side moved them."""
+        one, both = self.programs[side].sentences, self.programs["combined"].sentences
+        units = dict.fromkeys(each.unit for each in one)
+        return [entry for unit in units for entry in moved_sentences(
+            [each for each in one if each.unit == unit], [each for each in both if each.unit == unit])
+            if not self._already_moved(unit)]
+
+    def _already_moved(self, unit):
+        base, left, right = ([each for each in self.programs[name].sentences if each.unit == unit]
+                             for name in ("base", "left", "right"))
+        return bool(moved_sentences(base, left) or moved_sentences(base, right))
 
     @staticmethod
     def _place(unit, line):
@@ -675,7 +696,7 @@ def format_merge(report):
     if report["review"]["given"] and not report["review"]["matches"]:
         out.append("The review code given is for something else, so it settles nothing here.")
     if report["verdict"] == "awaiting review":
-        out.append(f"When a person has decided, run this again with --reviewed {report['review']['code']}.")
+        out.append(f"When a person has decided, run this again with --accept {report['review']['code']}.")
     groups = [(title, [row for row in broken if row["label"] == label]) for label, title in LABELS.items()]
     groups += [("Can't be ruled out", [row for row in rows if row["status"] == "undecided"]),
                ("For a person to decide", [row for row in rows if row["status"] == "note"]),
@@ -704,4 +725,28 @@ def _told(row):
     return out
 
 
-__all__ = ["EXITS", "Tree", "check_merge", "combine_text", "format_merge"]
+def main(argv):
+    parser = argparse.ArgumentParser(prog="python -m englishscript check-merge",
+                                     description="Check whether two changes to a trusted version still work together.")
+    parser.add_argument("base", metavar="BASE", help="the version both changes started from")
+    parser.add_argument("left", metavar="LEFT", help="one change")
+    parser.add_argument("right", metavar="RIGHT", help="the other change")
+    parser.add_argument("combined", metavar="COMBINED", nargs="?", help="both changes, if they are already merged")
+    parser.add_argument("--baseline-pin", metavar="SHA256", help="require BASE and its chapters to match this pin")
+    parser.add_argument("--samples", type=int, default=500, metavar="N", help="how many inputs to compare on (500)")
+    parser.add_argument("--seed", type=int, default=0, help="the seed for those inputs")
+    parser.add_argument("--accept", metavar="CODE", help="a person has checked the report that gave this code")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    if args.samples < 1:
+        parser.error("--samples must be a positive whole number")
+    paths = {name: getattr(args, name) for name in ORDER if getattr(args, name) is not None}
+
+    def check(sources):
+        trees = {name: Tree(source, str(Path(paths[name]).parent), Path(paths[name]).name) for name, source in sources.items()}
+        return check_merge(**trees, pin=args.baseline_pin, samples=args.samples, seed=args.seed, reviewed=args.accept)
+
+    return report_on_files(paths, check, format_merge, EXITS, args.json)
+
+
+__all__ = ["EXITS", "Tree", "check_merge", "combine_text", "format_merge", "main"]

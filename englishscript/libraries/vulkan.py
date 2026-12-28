@@ -146,7 +146,7 @@ def _pixels(world, picture):
 
 def verb_save(world, picture, file):
     target, pixels = _pixels(world, picture)
-    if world.offline:
+    if not world.may_write("write files"):
         return
     try:
         with open(file, "wb") as handle:

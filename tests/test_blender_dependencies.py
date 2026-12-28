@@ -9,8 +9,8 @@ A loan can be approved.
 There is an applicant called Alice whose nickname is "Al" and whose spend is $5 and whose tier is "basic".
 There is a loan called Home whose amount is $5 and whose status is "new".
 '''
-STATUS = "A loan's status must never depend on the applicant's nickname.\n"
-APPROVED = '''Whether a loan is approved must never depend on:
+STATUS = "A loan's status may never depend on the applicant's nickname.\n"
+APPROVED = '''Whether a loan is approved may never depend on:
   The applicant's nickname.
   An imagined outcome.
   An unconfirmed opinion.
@@ -19,7 +19,7 @@ ASK = 'Ask the model "Approve?" and let guess (text) be the reply.\n'
 
 
 class NeverDepends(unittest.TestCase):
-    def refused(self, body, rule=STATUS, says="must never depend on"):
+    def refused(self, body, rule=STATUS, says="may never depend on"):
         with self.assertRaises(EnglishError) as caught:
             compile_source(HEAD + rule + body)
         self.assertIn(says, caught.exception.message)
@@ -90,8 +90,118 @@ If n is more than 1:
 ''', APPROVED, "an imagined outcome")
 
     def test_a_name_that_means_nothing_is_not_a_silent_pass(self):
-        self.refused("", "A loan's status must never depend on the applicant's shoe size.\n", "I don't know what")
-        self.refused("", "The mood must never depend on the applicant's nickname.\n", "I don't know what")
+        self.refused("", "A loan's status may never depend on the applicant's shoe size.\n", "I don't know what")
+        self.refused("", "The mood may never depend on the applicant's nickname.\n", "I don't know what")
+
+    def test_the_old_wording_names_the_new_one(self):
+        self.refused("", "A loan's status must never depend on the applicant's nickname.\n",
+                     'says "may never depend on"')
+
+    def test_routes_through_marks_groups_waits_and_relations(self):
+        rows = 'The fees are charge, in that order:\n  "Al" has $1.\n  "Bo" has $2.\n'
+        cases = {
+            "a stored mark": ('An applicant can be flagged.\n', STATUS,
+                              'If Alice\'s nickname is "Al":\n  Now Alice is flagged.\n'
+                              'If Alice is flagged:\n  Set Home\'s status to "x".\n'),
+            "the order of a loop": ("", STATUS.replace("status", "amount"),
+                                    'For each applicant in order of nickname:\n'
+                                    '  Set Home\'s amount to the applicant\'s spend.\n'),
+            "how many there are": ('A tag has a word (text).\n', STATUS,
+                                   'If Alice\'s nickname is "Al":\n  Let t be a new tag whose word is "a".\n'
+                                   'Set Home\'s status to "{the number of tags}".\n'),
+            "a total": ('A tag has a size (number).\n', STATUS,
+                        'There is a tag called One whose size is 1.\nSet One\'s size to the length of Alice\'s nickname.\n'
+                        'Set Home\'s status to "{the total size of all tags}".\n'),
+            "a relation": ('A seeker (applicant) suits a deal (loan) when:\n  the seeker\'s nickname is "Al".\n',
+                           STATUS, 'If Alice suits Home:\n  Set Home\'s status to "x".\n'),
+            "a table key": (rows, STATUS.replace("status", "amount"),
+                            "Set Home's amount to the fees for Alice's nickname's charge or else $0.\n"),
+            "how long a wait is": ("", STATUS, "Wait the length of Alice's nickname * 1 second.\n"
+                                                'Set Home\'s status to "x".\n'),
+            "a wait under a condition": ("", STATUS, 'If Alice\'s nickname is "Al":\n  Wait 1 second.\n'
+                                                      'Set Home\'s status to "x".\n'),
+        }
+        for route, (more, rule, body) in cases.items():
+            with self.subTest(route):
+                self.refused(body, more + rule)
+
+    def test_the_same_constructs_are_allowed_when_nothing_flows(self):
+        compile_source(HEAD + '''An applicant can be flagged.
+A tag has a word (text).
+A seeker (applicant) suits a deal (loan) when:
+  the seeker's spend is $5.
+The fees are charge, in that order:
+  "Al" has $1.
+''' + STATUS + '''If Alice's spend is $5:
+  Now Alice is flagged.
+If Alice is flagged:
+  Set Home's status to "x".
+If Alice suits Home:
+  Set Home's status to "y".
+If there is an applicant whose spend is $5:
+  Set Home's status to "z".
+Let t be a new tag whose word is "a".
+Set Home's status to "{the number of tags}".
+Set Home's amount to the fees for "Al"'s charge or else $0.
+For each applicant in order of spend:
+  Set Home's amount to the applicant's spend.
+Keep Home's amount as $1 * the length of Home's status.
+Wait 1 second.
+Set Home's status to "done".
+''')
+
+    def test_what_is_not_recorded_cannot_be_said_to_be_independent(self):
+        self.refused('Imagine hope (number):\n  The answer is 7.\nAdapt hope to reality and let n be the result where:\n'
+                     '  n is between 0 and 10.\nSet Home\'s status to "{n}".\n', says="I can't tell whether")
+
+    def test_removing_things_ordering_them_and_seeding_chance(self):
+        more = 'There is an applicant called Bea whose nickname is "Bb", whose spend is $1 and whose tier is "gold".\n'
+        cases = {
+            "removing": 'If Alice\'s nickname is "Al":\n  Remove Bea.\nIf the number of applicants is 1:\n'
+                        '  Set Home\'s status to "x".\n',
+            "ordering": "Let xs be applicants in order of nickname.\nLet y be the first of xs or else Alice.\n"
+                        "Set Home's status to y's tier.\n",
+            "seeding": "Use the random library.\nSeed randomness from Alice's nickname.\n"
+                       "Draw a whole number from 1 to 600 and let d be the result.\nSet Home's status to \"{d}\".\n",
+        }
+        for route, body in cases.items():
+            with self.subTest(route):
+                self.refused(more + body)
+        compile_source(HEAD + STATUS + 'Use the random library.\nSeed randomness from Alice\'s tier.\n'
+                       'Draw a whole number from 1 to 600 and let d be the result.\nSet Home\'s status to "{d}".\n')
+
+    def test_a_failure_that_is_caught_decides_nothing_afterwards(self):
+        check = ('To check an applicant:\n  If the applicant\'s nickname is "Al":\n    Fail because "no".\n')
+        compile_source(HEAD + STATUS + check + 'Try:\n  Check Alice.\nIf that fails:\n  Say "no".\n'
+                       'Set Home\'s status to "x".\n')
+        for handler in ("Stop.", 'Fail because "still".'):
+            with self.subTest(handler):
+                self.refused(check + f'To go:\n  Try:\n    Check Alice.\n  If that fails:\n    {handler}\n'
+                                     '  Set Home\'s status to "x".\nGo.\n')
+
+    def test_a_rule_about_a_narrower_kind_is_not_about_a_named_thing_of_the_wider_one(self):
+        kinds = ('EnglishScript 1.41.\nAn applicant has a nickname (text).\nA notice has a wording (text).\n'
+                 'A warning is a kind of notice.\nThere is an applicant called Alice whose nickname is "Al".\n'
+                 'There is a notice called Intro whose wording is "a".\n'
+                 'There is a warning called Red whose wording is "b".\n'
+                 "A warning's wording may never depend on the applicant's nickname.\n")
+        compile_source(kinds + "Set Intro's wording to Alice's nickname.\n")
+        for body in ("Set Red's wording to Alice's nickname.\n",
+                     "For each notice:\n  Set the notice's wording to Alice's nickname.\n"):
+            with self.subTest(body), self.assertRaisesRegex(EnglishError, "may never depend on"):
+                compile_source(kinds + body)
+
+    def test_a_path_through_another_call_says_that_calls_are_judged_together(self):
+        echo = 'To echo a word (text), giving (text):\n  The answer is the word.\n'
+        message = self.refused(echo + 'Echo "x" and let second be the result.\nSet Home\'s status to second.\n'
+                               "Echo Alice's nickname and let first be the result.\nSay first.\n")
+        self.assertIn('the call on line 12 counts for the others too', message)
+
+    def test_a_rule_about_one_named_thing_says_to_write_it_about_the_kind(self):
+        for rule in ("Home's status may never depend on the applicant's nickname.\n",
+                     "A loan's status may never depend on Alice's nickname.\n"):
+            with self.subTest(rule):
+                self.refused("", rule, "every one of a kind")
 
 
 class DependsOnlyThroughHelpers(unittest.TestCase):
@@ -126,6 +236,21 @@ To quote a customer:
         self.refused('''To quote a customer:
   The quote depends only on the customer's spend.
   Set the customer's price to $1 * the length of the customer's nickname.
+''')
+
+    def test_a_constant_and_a_caught_failure_are_not_dependencies(self):
+        compile_source(self.CUSTOMER + '''To check a customer:
+  If the customer's nickname is "Bob":
+    Fail because "no".
+To mark a customer:
+  Set the customer's price to $2.
+To quote a customer:
+  The customer's price depends only on the customer's spend.
+  Try:
+    Check the customer.
+  If that fails:
+    Say "no".
+  Mark the customer.
 ''')
 
     def test_a_helper_that_reads_only_what_is_listed(self):

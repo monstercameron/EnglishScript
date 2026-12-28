@@ -25,11 +25,11 @@ The server has been run and tested on Windows and Linux with Python 3.12 by the 
   | Request | Command | What it gives |
   |---|---|---|
   | `englishscript/groupedProblems` | `--lint --group-causes [--json]` | the problems under the sentence they come from, and what each certain correction would resolve, leave and bring |
-  | `englishscript/readAt` with a `position` | `--read-at LINE[:COLUMN] [--json]` | what each phrase of a sentence was read as, or where its reading stopped and which other readings were tried |
-  | `englishscript/repairName` with a `position` and perhaps a `newName` | `--repair-name LINE [--new-name NAME] [--json]` | a checked plan to give a refused name another one |
-  | `englishscript/scopeAt` with a `position` | `--scope-at LINE[:COLUMN] [--json]` | the names in view, what is known about them, and what is refused there |
+  | `englishscript/readAt` with a `position` | `--read-at PLACE [--json]` | what each phrase of a sentence was read as, or where its reading stopped and which other readings were tried |
+  | `englishscript/repairName` with a `position` and perhaps a `newName` | `--repair-name PLACE [--new-name NAME] [--json]` | a checked plan to give a refused name another one |
+  | `englishscript/scopeAt` with a `position` | `--scope-at PLACE [--json]` | the names in view, what is known about them, and what is refused there |
 
-  On the command line, lines and columns count characters from 1. The editor's answers add a `range` in UTF-16 beside each place in the document. Every answer has the `revision` of the text it was made for.
+  On the command line, a place is `LINE` or `LINE:COLUMN`, counted in characters from 1. The editor's answers add a `range` in UTF-16 beside each place in the document. Every answer has the `revision` of the text it was made for.
 
   `--repair-name` writes nothing. Save its `--json` answer and pass it to `--apply-plan PLAN` to change the file. A plan is refused if the file has changed since, or if the plan is not marked `ready`.
 - **Project doctor, build targets, help and new projects.** These requests share the command line's results. An editor extension has to call them; no standard menu does.
@@ -131,8 +131,8 @@ A word that is both a verb and something else (the language allows a verb to sha
 ## The extract tool
 
 ```bash
-python -m englishscript.extract order.english 5-6 price --role "units=a quantity" --role "unit cost=at a rate"
-python -m englishscript.extract order.english 5-6 price --write --expect SHA256
+python -m englishscript extract order.english 5-6 price --called "units=a quantity" --called "unit cost=at a rate"
+python -m englishscript extract order.english 5-6 price --write --expect SHA256
 ```
 
 The first shows lines 5 and 6 as a verb called `price`, with the sentence that uses it, as a diff. It changes nothing. `--write` changes the file, and `--expect` refuses if the file is no longer the one that was previewed. `--json` gives the same as data. Leave out the verb or a role and a free name is chosen.
@@ -140,7 +140,7 @@ The first shows lines 5 and 6 as a verb called `price`, with the sentence that u
 - The sentences may only calculate: `Let` and `Set` on values of their own, without a division that could be by zero. A sentence that changes a property, says something, uses another verb, ends the verb around it or reads private data is refused by name.
 - One value may be used afterwards, and it becomes the answer. If there are more, the refusal lists them.
 - The compiler must read the new verb as the same operations on the same inputs, and every other sentence as before. The examples are run before and after, and 200 sample cases are compared.
-- **A promise must not be lost.** The prover goes by what a verb promises, not by its steps, so a selection that a promise depends on is refused.
+- **A promise must not be lost.** The prover goes by what a verb promises, not by its steps. When a promise or a rule depends on the selection, the new verb is given a promise that says its whole answer, such as `By the end, the answer is the holder's balance * 2 + the holder's fee.` It is shown in the preview, and offered only if it is proved and everything that was proved before still is. Otherwise the change is refused. Two inputs multiplied together are such a case, because the prover can't settle them.
 
 In an editor, a selection of such sentences offers `Extract the verb` as one undoable edit. `englishscript/extractVerb` takes a `textDocument`, a `range`, and optionally a `verb` and `roles`, and gives the preview with its `edit`, or the reason and a `suggestion`.
 

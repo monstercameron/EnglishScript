@@ -1,9 +1,9 @@
 """How one sentence was read, phrase by phrase, or where its reading stopped and why."""
 import json
 import re
-import sys
 from pathlib import Path
 
+from ._command_line import source_at
 from ._diagnosis import revision
 from ._languages.base import LanguageSourceMap
 from ._observer import Observer, declaration, declared_binding, declared_role, observe, place
@@ -422,24 +422,11 @@ def describe(result):
     return "\n".join(lines)
 
 
-def position(where):
-    found = re.fullmatch(r"(\d+)(?::(\d+))?", where or "")
-    if not found or int(found[1]) < 1 or found[2] == "0":
-        return None
-    return int(found[1]), int(found[2]) if found[2] else None
-
-
 def cli(path, where, as_json, answer=read_at, say=describe):
-    at = position(where)
-    if not path or at is None:
-        print("This takes a file and LINE or LINE:COLUMN, both counted from 1.", file=sys.stderr)
-        return 2
-    path = Path(path)
-    try:
-        source = path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeError) as error:
-        print(f"I cannot read {path}: {error}", file=sys.stderr)
-        return 1
-    result = answer(source, at[0], at[1], path.parent, str(path))
+    found = source_at(path, where)
+    if isinstance(found, int):
+        return found
+    source, (line, column) = found
+    result = answer(source, line, column, Path(path).parent, str(path))
     print(json.dumps(result, ensure_ascii=False, indent=2) if as_json else say(result))
     return 0

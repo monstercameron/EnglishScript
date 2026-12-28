@@ -9,7 +9,7 @@ from dataclasses import replace
 
 from . import (
     _amount_forms, _bounded_forms, _continuations, _derived_forms, _effect_bounds,
-    _expect_forms, _finish_with, _full_choices, _group_loops, _grouped_rows,
+    _expect_forms, _finish_with, _group_loops, _grouped_rows,
     _position_forms, _question_forms, _queue_forms, _range_rows, _return_checks,
     _secondary_index, _total_tables,
 )
@@ -184,7 +184,6 @@ def lower(source, declarations, bounds=None, history_names=None, group_witnesses
     source = _range_rows.lower(source)
     source = _question_forms.lower(source, declarations)
     source = _effect_bounds.lower(source, declarations)
-    source = _full_choices.lower(source, declarations)
     verbs = _expect_forms.declared_verbs(declarations + "\n" + source) | plain_verbs
     source = _finish_with.lower(source)
     source = _return_checks.lower(source)
@@ -196,7 +195,6 @@ def lower(source, declarations, bounds=None, history_names=None, group_witnesses
     queues = _queue_forms.declares_queues(declarations)
     source = _queue_forms.lower(source, frozenset() if queues else verbs, not queues and "back (" in declarations)
     source = _derived_forms.lower(source, declarations)
-    source = _amount_forms.lower(source, declarations)
     return examples(source)
 
 
@@ -514,7 +512,6 @@ class FrontEnd:
         self.scenarios = {}
         self.cache = {}
         self.source_maps = {}
-        self.amounts = {}
         self.writer_guard = WriterGuard()
         self.bounds = {}
         self.forgettable_fields = set()
@@ -618,7 +615,7 @@ class FrontEnd:
                 self.expiring_fields.update(_retention.expiring_fields(declarations))
                 if self.expiring_fields:
                     self.compiler.timed = True
-                self.amounts.update((code, name) for name, code in _amount_forms.codes(declarations).items())
+                self.compiler.amounts.update(_amount_forms.declared(declarations))
                 for verb, kind, field in WRITER.findall(self.units[path]):
                     self.writer_guard.add(kind, field, verb, unit)
                 raw = self.units[path]

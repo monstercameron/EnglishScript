@@ -445,7 +445,7 @@ def _whole_run(program, case):
     return HOLDS, "The promise held."
 
 
-def replay(program, case):
+def replay(program, case, limit=None):
     """(verdict, what was seen) of one case, run in a fresh world with nothing asked, sent or written."""
     from ._memory import replay_safety_reason
     reason = replay_safety_reason(program)
@@ -465,7 +465,7 @@ def replay(program, case):
     block = _examples.Block(case["id"], c.main, lines[0])
     broken, called = [], []
     shape = case["obligation"]["shape"]
-    limit = _Limit()
+    limit = limit or _Limit()
 
     def watching(world):
         world.trace = limit
@@ -475,15 +475,36 @@ def replay(program, case):
     def call(env):
         called.append(True)
     call.line = lines[0]
+    guarded, unmet = [], []
+
+    def guard(owner):
+        entered = []
+
+        def check(env):
+            if not entered:
+                entered.append(True)
+                unmet.extend(said for allowed, said in owner.pre_fns if not allowed(env))
+                if unmet:
+                    raise EnglishError("This case is not allowed.", stage="run", teach="example", problem="unfinished")
+        check.line = lines[0]
+        return check
     try:
         _examples.compile_body(c, block, lines[0].children)
         block.steps = list(block.steps)
         block.steps.insert(len(block.steps) - (2 if shape == "by the end" else 1), call)
+        for owner in _owner_now(c, case["owner"]):
+            if getattr(owner, "pre_fns", ()) and owner.body is not None:
+                guarded.append((owner, owner.body))
+                owner.body = [guard(owner), *owner.body]
         run = _examples.carry_out(program, block, (), 0, watching)
     except EnglishError as error:
         return SKIPPED, f"the case can't be written for this program: {error.message}"
     finally:
         c.examples[:] = kept
+        for owner, body in guarded:
+            owner.body = body
+    if unmet:
+        return SKIPPED, f'it is not allowed by "{unmet[0]}"'
     if limit.reached:
         return INCONCLUSIVE, f"It did not finish within {MOST_SENTENCES:,} sentences."
     if run.problem is not None and not called:
@@ -620,7 +641,7 @@ def read(path):
         with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
     except OSError as error:
-        raise BadCases(f"I couldn't read {path}: {error.strerror}.") from None
+        raise BadCases(f"I couldn't open {path}: {error.strerror}.") from None
     except (ValueError, RecursionError):
         raise BadCases(f"{path} isn't JSON.") from None
     check(data)
@@ -640,14 +661,14 @@ def write_file(path, source, results, c, *, folder=None, name=None):
 
 
 def report(source, path, *, folder=None, name=None, as_json=False, as_examples=False):
-    """--recheck-cases: 0 when every case holds, 1 when one still fails, 2 for a bad file, 3 when one can't be judged."""
+    """--recheck-cases: 0 when every case holds, 1 when one still fails or the file is bad, 3 when one can't be judged."""
     import sys
     from .compiler import compile_source
     try:
         data = read(path)
     except BadCases as error:
         print(error, file=sys.stderr)
-        return 2
+        return 1
     if as_examples:
         c = compile_source(source, folder=folder, name=name, prove=False).compiler
         shown = 0

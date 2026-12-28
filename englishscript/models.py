@@ -101,6 +101,7 @@ from dataclasses import dataclass
 from .lexer import RULES, EnglishError
 from .runtime import Arrival, ImageState
 from ._allowance import ExecutionProfile, MeteredReply
+from ._amount_forms import as_formerly_asked
 
 
 def _transcript_int(value, *, minimum=0):
@@ -596,12 +597,14 @@ class Transcript:
         self.record_code_swaps((event,))
 
     def _next(self, key, number):
+        formerly = {**key, "request": as_formerly_asked(key["request"])}
         for index, entry in enumerate(self.kept):
             if "number" in entry and number is not None and entry["number"] != number:
                 continue
             # Legacy transcripts contain only kind, question, state and answer.
-            if all(_same_transcript_value(entry.get(k), v)
-                   for k, v in key.items() if k != "request" or k in entry):
+            if any(all(_same_transcript_value(entry.get(k), v)
+                       for k, v in wanted.items() if k != "request" or k in entry)
+                   for wanted in (key, formerly)):
                 self.kept.pop(index)
                 if "error" in entry:
                     error = entry["error"]

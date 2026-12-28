@@ -1387,7 +1387,10 @@ class SpanishParser(BaseParser):
             count = self.expression()
             if self.type_of(count) != "number":
                 self.fail("'Repeat' requires a number", "'Repita' requiere un número de veces", teach_key="count")
-            self.take_word_text("veces", "expected 'veces'", "se esperaba 'veces' después de la cantidad", teach_key="loop_form")
+            if count == Integer(1) and self.is_word_text("vez"):
+                self.i += 1
+            else:
+                self.take_word_text("veces", "expected 'veces'", "se esperaba 'veces' después de la cantidad", teach_key="loop_form")
             colon = self.take(":", "expected ':'", "se esperaba ':' después de 'Repita <n> veces'", teach_key="colon")
             self.loop_depth += 1
             try:
@@ -2264,7 +2267,7 @@ class _SpanishPrinter:
                     out.extend(self.emit_statement(inner, indent + 2, loop_kinds))
             return out
         if isinstance(stmt, RepeatStmt):
-            out = [f"{pad}Repita {self.render_expr(stmt.count, 0, loop_kinds)} veces:"]
+            out = [f"{pad}Repita {self.render_expr(stmt.count, 0, loop_kinds)} {'vez' if stmt.count == Integer(1) else 'veces'}:"]
             for inv in stmt.invariants:
                 out.append(f"{' ' * (indent + 2)}En cada ronda, {self.render_condition(inv, loop_kinds)}.")
             for inner in stmt.body:

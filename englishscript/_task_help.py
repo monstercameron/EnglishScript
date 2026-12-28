@@ -7,7 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import SYNTAX_MAJOR, SYNTAX_MINOR, __version__
+from . import SYNTAX_MAJOR, SYNTAX_MINOR, __version__, _command_line
 from ._doctor import HEADER, Diagnosis, shareable, typed
 from ._help_entries import COMMANDS, EXAMPLES, PROPOSALS, SYNONYMS
 from ._languages import detect_language
@@ -286,7 +286,14 @@ def main(argv):
     parser.add_argument('--in', dest='path', metavar='PATH', help='fit the commands to this file or project')
     parser.add_argument('--json', action='store_true')
     parser.add_argument('--source', action='store_true', help='print only the example\'s program')
+    parser.add_argument('--all', action='store_true', help='list every flag and command')
     args = parser.parse_args(argv)
+    if args.all:
+        if args.query or args.path or args.json or args.source:
+            parser.error("--all doesn't go with anything else")
+        from .__main__ import program_parser
+        print(_command_line.full_help(program_parser()))
+        return 0
     try:
         report = search(' '.join(args.query), args.path)
     except (HelpError, OSError) as error:

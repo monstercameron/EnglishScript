@@ -39,7 +39,7 @@ Within an allowance of $0.50:
 Let start be a new button whose job is the verb charge one dollar.
 Within an allowance of $0.50:
   Perform start's job.
-''')
+''', "exceeds this allowance ($0.50)")
 
     def test_a_charge_made_by_a_reaction_pays(self):
         self.refused(LAMP + CHARGE + '''Whenever a lamp becomes bright:

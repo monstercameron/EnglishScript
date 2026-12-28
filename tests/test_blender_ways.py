@@ -100,7 +100,7 @@ class Ways(unittest.TestCase):
             program, report = Path(folder, "returns.english"), Path(folder, "referrals.json")
             program.write_text(OPEN + JUDGE + judged(), encoding="utf-8")
             with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(main([str(program), "--referrals", str(report)]), 0)
+                self.assertEqual(main([str(program), "--write-referrals", str(report)]), 0)
             self.assertEqual(len(json.loads(report.read_text(encoding="utf-8"))["referrals"]), 1)
 
     def test_two_open_questions_are_tried_together(self):

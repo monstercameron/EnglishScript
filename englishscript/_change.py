@@ -15,8 +15,8 @@ from . import _maintenance
 from ._change_compare import Claim, Finding, answering, case_for, clash, read_version, relate
 from ._intent import _goal_heading
 from ._sections import (
-    divide, flat as _flat, outline as _outline, place as _place, project_files as _project_files,
-    promise_lines as _promise_lines, read_alike, written as _written,
+    Sentence, divide, flat as _flat, moved_sentences, outline as _outline, place as _place,
+    project_files as _project_files, promise_lines as _promise_lines, read_alike, written as _written,
 )
 from ._memory import incident_changes, replay_incident
 from .describe import _dropped_promises, _params_signature, compute_ast_sha256
@@ -184,6 +184,10 @@ def _exact_claim(compiler, part, line):
     from .compiler import Binding, Scope, Sentence as Stream
 
     answer = answering(part.old)
+    kind, name = part.target or (None, None)
+    if kind == "value" and _mentions(line, [name]) and all(param.name != name for param in part.old.params):
+        raise EnglishError(f'"The {name}" could be the new one or the earlier one here.', line, teach="intent",
+                           hint='Say "the answer" for the new one and "the old answer" for the earlier one.')
     saved = compiler.scope, compiler.line
     compiler.scope, compiler.line = Scope(compiler.globals), line
     try:
@@ -452,7 +456,12 @@ class Assessment:
                 self.found(self._domain(self.old.definitions[key]), "every change", part.line, known[None],
                            "requirement")
                 for line, claim, source in claims:
-                    self.found(claim.text, source, line, known[claim.text])
+                    others = line is not part.line and _mentions(line, self.moved) - {one.name for one in part.old.params}
+                    if others:
+                        self.say(claim.text, source, line, "undecided", UNKNOWN,
+                                 f'It is measured against "{min(others)}", which may give something else now.')
+                    else:
+                        self.found(claim.text, source, line, known[claim.text])
             for line in part.notes:
                 offers = part.offers.get(id(line))
                 self.say(_plain(line), "change file", line, "note", PERSON,
@@ -555,6 +564,12 @@ class Assessment:
                 text = _written(line)
                 match = places.get(text)
                 self._example(line, match.pop(0) if match else None)
+        for each in moved_sentences(*([Sentence(one.unit, line, _written(line)) for line in _said_besides_steps(one)]
+                                      for one in (old, new))):
+            self.say(f"{self._called(old).capitalize()} keeps its promises, conditions and examples in the same order.",
+                     "earlier version", each["old_line"], "broken", CHECKED,
+                     f'Of two that don\'t hold, the first one written is the one told. Here "{each["old"]}" and '
+                     f'"{each["new"]}" changed places.', topic="promise")
 
     def _still_true(self, old, new):
         if _params_signature(old.item.params) != _params_signature(new.item.params):
@@ -959,6 +974,13 @@ def _replayed(version, path):
     return {**run, "recording": recording.read_bytes() if run["status"] == "replayed" else None}
 
 
+def _said_besides_steps(definition):
+    """The promises, conditions and examples of a definition, in the order they are written."""
+    promises = {id(line) for line in _promise_lines(definition)}
+    return [line for line in _flat(definition.line)
+            if id(line) in promises or _maintenance.words_of(line)[:2] == ("for", "example")]
+
+
 def _texts(definition):
     return Counter(token.value for line in _flat(definition.line) if _maintenance.words_of(line)[:2] != ("for", "example")
                    for token in line.tokens if token.kind == "STRING")
@@ -1069,7 +1091,7 @@ def format_assessment(report):
     if report["review"]["given"] and not report["review"]["matches"]:
         out.append("The review code given is for something else, so it settles nothing here.")
     if report["verdict"] == "awaiting review":
-        out.append(f"When a person has checked them, run this again with --reviewed {report['review']['code']}. "
+        out.append(f"When a person has checked them, run this again with --accept {report['review']['code']}. "
                    "Any later change makes that code out of date.")
     for status, heading in HEADINGS:
         rows = [row for row in report["requirements"] if row["status"] == status]

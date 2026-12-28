@@ -144,6 +144,14 @@ class CombinedByHand(unittest.TestCase):
                 self.assertIn({"requirement": RULE.strip(), "label": "together", "evidence": "observed"},
                               [{each: row[each] for each in ("requirement", "label", "evidence")} for row in report["findings"]], text)
 
+    def test_rules_put_in_another_order_are_found(self):
+        base = SHOP.replace(RULE, RULE + RULE.replace("40%", "50%"))
+        left, right = edited(base, ("is $100", "is $90")), base + "Say 1.\n"
+        combined = edited(right, ("is $100", "is $90"))
+        self.assertNotIn("combining", labels(merged(base, left, right, combined)).values())
+        moved = edited(combined, (RULE + RULE.replace("40%", "50%"), RULE.replace("40%", "50%") + RULE))
+        self.assertEqual(labels(merged(base, left, right, moved)).get(RULE.strip()), "combining")
+
     def test_a_promise_taken_out_with_its_value_is_for_a_person(self):
         promised = edited(FEES, ("last fee (number) of a size (number):\n",
                                  "last fee (number) of a size (number):\n  By the end, the answer is the size.\n"))
@@ -199,7 +207,7 @@ class Commands(unittest.TestCase):
     def run_it(self, *options):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            status = main(["--check-merge", *options])
+            status = main(["check-merge", *options])
         return status, out.getvalue()
 
     def test_two_discounts_in_two_files(self):
@@ -250,9 +258,9 @@ class Commands(unittest.TestCase):
                     Path(paths[-1]).write_text(source, encoding="utf-8")
                 status, text = self.run_it(*paths, "--baseline-pin", pin_of(base), "--samples", "60")
                 self.assertEqual(status, wanted, text)
-                code = re.search(r"--reviewed ([0-9a-f]{16})", text)
+                code = re.search(r"--accept ([0-9a-f]{16})", text)
                 if code:
-                    status, text = self.run_it(*paths, "--baseline-pin", pin_of(base), "--samples", "60", "--reviewed", code[1])
+                    status, text = self.run_it(*paths, "--baseline-pin", pin_of(base), "--samples", "60", "--accept", code[1])
                     self.assertEqual(status, 0, text)
 
 

@@ -3219,7 +3219,8 @@ def verb_mount(world, source, target):
     mount = _mount_node_for(world, state, t)
     _MOUNT_STACK.append(mount)
     try:
-        sub_world = program.run(out=lambda *_: None, ask=lambda *_: None, offline=world.offline)
+        sub_world = program.run(out=lambda *_: None, ask=lambda *_: None, offline=world.offline,
+                                sandboxed=world.sandboxed)
     except EnglishError as error:
         raise EnglishError(error.render(), stage="run", recoverable=True) from None
     finally:

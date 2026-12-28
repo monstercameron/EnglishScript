@@ -94,6 +94,39 @@ Inside Playground View:
       There is a button called Play Clear Preview Button whose label is "Clear", dressed as Small Button.
     There is a panel called Play Preview Stage, dressed as Pane Body.
 
+  There is a heading called Trial Heading whose wording is "Try one verb" and whose level is 2, dressed as Section Heading.
+  There is a paragraph called Trial Intro whose wording is "Choose a verb or a worked-out value of the program above, type its inputs and see its answer. The rest of the program is not carried out. Each answer is about the one input you typed. It does not prove what other inputs give.", dressed as Muted Note.
+  There is a panel called Trial Controls, dressed as Left Row.
+  Inside Trial Controls:
+    There is a button called Trial Find Button whose label is "Find what can be tried", dressed as Book Button.
+    There is a menu called Trial Verb Menu whose label is "The verb to try" and whose hint is "Choose a verb", dressed as Book Select.
+  There is a hidden note called Trial Conditions, dressed as Output Box.
+  There is a hidden panel called Trial Form, dressed as Pane Body.
+  Inside Trial Form:
+    There is a panel called Trial Shelf, dressed as Pane Body.
+    There is a panel called Trial Form Controls, dressed as Left Row.
+    Inside Trial Form Controls:
+      There is a button called Trial Run Button whose label is "Try it", dressed as Primary Button.
+      There is a button called Trial Again Button whose label is "Try every row again", dressed as Book Button.
+      There is a button called Trial Clear Button whose label is "Clear the rows", dressed as Book Button.
+  There is a note called Trial Status, dressed as Muted Note.
+  There is a hidden table called Trial Table whose title is "What each input gave", dressed as Ledger Table.
+  Inside Trial Table:
+    There is a leading row called Trial Table Head whose words are a list of "Input", "Answer", "Decided by" and "Program".
+  There is a hidden panel called Trial Keeping, dressed as Pane Body.
+  Inside Trial Keeping:
+    There is a panel called Trial Keeping Controls, dressed as Left Row.
+    Inside Trial Keeping Controls:
+      There is a menu called Trial Row Menu whose label is "The row to look at" and whose hint is "Choose a row", dressed as Book Select.
+      There is a field called Trial Expected whose label is "The answer you expect" and whose hint is "The answer you expect, worked out for yourself".
+      There is a button called Trial Draft Button whose label is "Draft an example", dressed as Book Button.
+    There is a note called Trial Path, dressed as Output Box.
+    There is a hidden note called Trial Draft, dressed as Output Box.
+    There is a hidden panel called Trial Draft Controls, dressed as Left Row.
+    Inside Trial Draft Controls:
+      There is a button called Trial Accept Button whose label is "Add it to the program", dressed as Primary Button.
+      There is a button called Trial Cancel Button whose label is "Cancel", dressed as Book Button.
+
   There is a heading called Play Phrases Heading whose wording is "How to say it" and whose level is 2, dressed as Section Heading.
   There is a table called Play Phrases Table, dressed as Ledger Table.
   Inside Play Phrases Table:
@@ -234,3 +267,161 @@ Whenever Play Mount Button is pressed:
 Whenever Play Clear Preview Button is pressed:
   Clear the mount on Play Preview Stage.
   Now Play Preview Pane is hidden.
+
+A trial box is a kind of field.
+A trial label is a kind of paragraph.
+An offered verb is a kind of option.
+An offered row is a kind of option.
+A trial report is a record with an input (text), a result (text), a reason (text) and a path (text).
+A trial has some intakes (list of text), a report (trial report), a shown row (row) and a choice (offered row).
+
+Let the tried verb be "".
+Let the row count be 0.
+
+To put away the draft:
+  Now Trial Draft is hidden.
+  Now Trial Draft Controls is hidden.
+  Set Trial Draft's wording to "".
+
+To clear the trials:
+  Put away the draft.
+  For each trial:
+    Let the old row be the trial's shown row.
+    Let the old choice be the trial's choice.
+    Remove the trial.
+    Remove the old row.
+    Remove the old choice.
+  Set the row count to 0.
+  Set Trial Path's wording to "".
+  Set Trial Expected's wording to "".
+  Now Trial Table is hidden.
+  Now Trial Keeping is hidden.
+
+To close the trial form:
+  Clear the trials.
+  For each trial label:
+    Remove the trial label.
+  For each trial box:
+    Remove the trial box.
+  Set the tried verb to "".
+  Now Trial Conditions is hidden.
+  Now Trial Form is hidden.
+
+To gather the triable verbs:
+  Close the trial form.
+  For each offered verb:
+    Remove the offered verb.
+  Try:
+    Let the found verbs be the triable verbs of Play Editor's wording.
+    For each piece in the found verbs:
+      There is a new offered verb whose wording is the piece and whose menu is Trial Verb Menu.
+    If the number of items in the found verbs is 0:
+      Set Trial Status's wording to "Nothing here can be tried apart from the program. A verb can be tried when it takes numbers, money, percents, text, yes or no, or choices, gives an answer, and changes nothing.".
+    Otherwise:
+      Set Trial Status's wording to "{the number of items in the found verbs} can be tried. Choose one from the menu.".
+  If that fails:
+    Set Trial Status's wording to the problem.
+
+To open the trial form for a wanted verb (text):
+  Close the trial form.
+  Try:
+    Set Trial Conditions's wording to the trial terms of the wanted verb from Play Editor's wording.
+    Let the labels be the trial inputs of the wanted verb from Play Editor's wording.
+    For each piece in the labels:
+      There is a new trial label whose wording is the piece and whose panel is Trial Shelf.
+      There is a new trial box whose label is the piece and whose panel is Trial Shelf.
+    Set the tried verb to the wanted verb.
+    Now Trial Conditions is not hidden.
+    Now Trial Form is not hidden.
+    Set Trial Status's wording to "Type the inputs of {the wanted verb}, then press Try it.".
+  If that fails:
+    Set Trial Status's wording to the problem.
+
+To carry out the typed trial:
+  Put away the draft.
+  Let the typed words be an empty list of text.
+  For each other in trial boxes:
+    Add the other's wording to the typed words.
+  Try:
+    Let the outcome be the trial result of the tried verb with the typed words from Play Editor's wording from json as trial report or else fail because "I could not read what came back.".
+    Add 1 to the row count.
+    Let the line be a new row whose table is Trial Table and whose words are a list of the outcome's input, the outcome's result, the outcome's reason and "as it is now".
+    Let the pick be a new offered row whose wording is "{the row count}: {the outcome's input}" and whose menu is Trial Row Menu.
+    There is a new trial whose intakes are the typed words and whose report is the outcome and whose shown row is the line and whose choice is the pick.
+    Now Trial Table is not hidden.
+    Now Trial Keeping is not hidden.
+    Set Trial Status's wording to "{the outcome's input}: {the outcome's result}. {the outcome's reason}".
+  If that fails:
+    Set Trial Status's wording to the problem.
+
+To refresh the trials:
+  Put away the draft.
+  Try:
+    For each trial:
+      Let the outcome be the trial result of the tried verb with the trial's intakes from Play Editor's wording from json as trial report or else fail because "I could not read what came back.".
+      Set the trial's report to the outcome.
+      Set the trial's shown row's words to a list of the outcome's input, the outcome's result, the outcome's reason and "as it is now".
+      If the trial's choice is picked:
+        Set Trial Path's wording to the trial's report's path.
+    Set Trial Status's wording to "Every row was tried again on the program as it is now.".
+  If that fails:
+    Set Trial Status's wording to the problem.
+
+Whenever Trial Find Button is pressed:
+  Gather the triable verbs.
+
+Whenever an offered verb becomes picked:
+  Open the trial form for the offered verb's wording.
+
+Whenever Trial Run Button is pressed:
+  Carry out the typed trial.
+
+Whenever a trial box is entered:
+  Carry out the typed trial.
+
+Whenever Trial Again Button is pressed:
+  Refresh the trials.
+
+Whenever Trial Clear Button is pressed:
+  Clear the trials.
+  Set Trial Status's wording to "The rows are cleared.".
+
+Whenever an offered row becomes picked:
+  Put away the draft.
+  For each trial whose choice is the offered row:
+    Set Trial Path's wording to the trial's report's path.
+
+Whenever Trial Expected is changed:
+  Put away the draft.
+
+Whenever Play Editor's wording changes:
+  Put away the draft.
+  For each trial:
+    Set the trial's shown row's words to a list of the trial's report's input, the trial's report's result, the trial's report's reason and "changed since, so try again".
+  If the row count is more than 0:
+    Set Trial Status's wording to "The program changed, so the rows are out of date. Press Try every row again.".
+
+Whenever Trial Draft Button is pressed or Trial Expected is entered:
+  Put away the draft.
+  Set Trial Status's wording to "Choose a row first.".
+  For each trial whose choice is picked:
+    Try:
+      Set Trial Draft's wording to the drafted change of the tried verb with the trial's intakes for Trial Expected's wording from Play Editor's wording.
+      Now Trial Draft is not hidden.
+      Now Trial Draft Controls is not hidden.
+      Set Trial Status's wording to "Read the change below. Nothing is added until you press Add it to the program.".
+    If that fails:
+      Set Trial Status's wording to the problem.
+
+Whenever Trial Cancel Button is pressed:
+  Put away the draft.
+  Set Trial Status's wording to "The program was left as it was.".
+  Focus Trial Draft Button.
+
+Whenever Trial Accept Button is pressed:
+  Let the longer program be Play Editor's wording.
+  For each trial whose choice is picked:
+    Set the longer program to the lengthened program of the tried verb with the trial's intakes for Trial Expected's wording from Play Editor's wording.
+  Set Play Editor's wording to the longer program.
+  Set Trial Status's wording to "The example is at the end of the program. Press Run to check it.".
+  Focus Play Run Button.

@@ -1,6 +1,6 @@
 """Move selected sentences into a verb of their own, shown before it is done and only where it is proved the same.
 
-    python -m englishscript.extract FILE 5-6 price [--role "units=a quantity"] [--role "postage=with a fee"] [--write]
+    python -m englishscript extract FILE 5-6 price [--called "units=a quantity"] [--called "postage=with a fee"] [--write]
 
 The sentences must be calculations: each makes or changes a variable of the selection and does nothing else.
 The compiler reads both programs, and the new verb's steps must be the same operations on the same inputs as the
@@ -13,7 +13,7 @@ import difflib
 import json
 import sys
 from collections import Counter
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass, replace
 from pathlib import Path
 
 from . import prover as P
@@ -293,16 +293,48 @@ def _reworded(reading, here, names, vocabulary, edits=()):
     return apply_edits('\n'.join(line.raw for line in reading.lines), edits).split('\n')
 
 
-def _verb_text(verb, roles, gives, here, reading, first, last, vocabulary, result, let):
+def _verb_text(verb, roles, gives, here, reading, first, last, vocabulary, result, let, promise=None):
     """The new verb, its body in the words and with the comments of the selection."""
     final = here[-1]
     edits = [] if let is None else [Edit(final.number, final.code[0].start, let[2], 'The answer is ')]
     raws = _reworded(reading, here, {role.said: role.name for role in roles}, vocabulary, edits)
     heading = f'To {" ".join([verb, *(role.heading for role in roles)])}, giving ({gives}):'
-    lines = [heading, *(f'  {raw.strip()}' if raw.strip() else '' for raw in raws[first:last + 1])]
+    lines = [heading, *([f'  {promise}'] if promise else []), *(f'  {raw.strip()}' if raw.strip() else '' for raw in raws[first:last + 1])]
     if let is None:
         lines.append(f'  The answer is {result}.')
     return lines
+
+
+def _exact_promise(found, result, roles):
+    """The answer written out over the roles, as a promise, or None where it can't be written."""
+    names, worth = {role.slot: f'the {role.name}' for role in roles}, {}
+
+    def written(node, over=None):
+        if isinstance(node, P.SVar):
+            return names[node.slot]
+        if type(node) is P.SConst and node.type_ in ('number', 'money', 'percentage') and node.value is not None:
+            return P._format_val(node.value, node.type_)
+        if type(node) is P.SField and type(node.target) is P.SVar and node.target.slot in names:
+            return f"{names[node.target.slot]}'s {node.prop}"
+        if type(node) is P.SBin and node.op in ('+', '-', '*', '/'):
+            said = f"{written(node.left, node.op if node.op in '*/' else None)} {node.op} {written(node.right, node.op)}"
+            return f'({said})' if over in ('-', '*', '/') and (over != '-' or node.op in '+-') else said
+        raise LookupError
+    try:
+        for step in found:
+            worth[step.target] = _settled(step.expr, worth)
+        return f'By the end, the answer is {written(worth[result.target])}.'
+    except LookupError:
+        return None
+
+
+def _settled(node, worth):
+    """The expression with each earlier value of the selection put in its place."""
+    if isinstance(node, P.SVar):
+        return worth.get(node.slot, node)
+    if type(node) is P.SBin:
+        return replace(node, left=_settled(node.left, worth), right=_settled(node.right, worth))
+    return node
 
 
 def _promises(results):
@@ -404,6 +436,22 @@ def _check(source, changed, body, at, found, result, verb, roles, let, folder, n
     return results, rules, compiler
 
 
+def _still_promised(reading, old_results, old_rules, results, rules):
+    """What is promised now, or a refusal that names the first promise that was lost."""
+    before, after = _promises(old_results), _promises(results)
+    worse = [(text, status) for text, status in after if status != 'holds' and after[text, status] > before[text, status]]
+    worse += [(text, 'no longer proved') for text in old_rules or () if text not in (rules or ())]
+    worse += [(text, 'no longer proved') for (text, status), count in before.items()
+              if status == 'holds' and after[text, status] < count and not any(text == one for one, _ in worse)]
+    if worse:
+        text, status = worse[0]
+        said = {'fails': 'does not hold', 'unknown': "can't be told"}.get(status, status)
+        line = next((line for line in reading.lines if line.raw.strip().split('#')[0].strip() == text), None)
+        raise ExtractRefused(f'After this change a promise {said}: {text} The prover goes by what the new verb promises, '
+                             'not by its steps, so nothing was changed.', None if line is None else line.number + 1, text)
+    return after
+
+
 def _type_text(compiler, type_):
     said = compiler.type_text(type_)
     return 'USD' if said == 'money' else said
@@ -466,7 +514,6 @@ def extract(source, first, last, verb=None, roles=None, folder=None, name=None, 
     let = _let(here[-1])
     if let is not None and (found[-1].target != result.target or getattr(found[-1].expr, 'type_', result.val_type) != result.val_type):
         let = None
-    lines = _verb_text(verb, wanted, gives, here, reading, first - 1, last - 1, vocabulary, kept_as, let)
     values = ' '.join(part for role in wanted for part in (role.link, role.said) if part)
     call = f'{verb.capitalize()}{" " + values if values else ""} and let {kept_as} be the result.'
     raws = [line.raw for line in reading.lines]
@@ -474,26 +521,30 @@ def extract(source, first, last, verb=None, roles=None, folder=None, name=None, 
     while top > 0 and raws[top - 1].strip().startswith('#') and not reading.lines[top - 1].code:
         top -= 1
     start, end = min(top, first - 1), last
-    indent = here[0].raw[:here[0].indent]
-    fresh = [*([''] if start and raws[start - 1].strip() else []), *lines, '', *raws[start:first - 1], indent + call]
     ending = '\r\n' if '\r\n' in source else '\n'
     whole = source.splitlines(keepends=True)
     tail = whole[end - 1][len(raws[end - 1]):]
-    replaced = ending.join(fresh)
-    changed = ''.join(whole[:start]) + replaced + tail + ''.join(whole[end:])
 
-    results, rules, _ = _check(source, changed, body, at, found, result, verb, wanted, let, folder, name, read, judge, old)
-    before, after = _promises(old_results), _promises(results)
-    worse = [(text, status) for text, status in after if status != 'holds' and after[text, status] > before[text, status]]
-    worse += [(text, 'no longer proved') for text in old_rules or () if text not in (rules or ())]
-    worse += [(text, 'no longer proved') for (text, status), count in before.items()
-              if status == 'holds' and after[text, status] < count and not any(text == one for one, _ in worse)]
-    if worse:
-        text, status = worse[0]
-        said = {'fails': 'does not hold', 'unknown': "can't be told"}.get(status, status)
-        line = next((line for line in reading.lines if line.raw.strip().split('#')[0].strip() == text), None)
-        raise ExtractRefused(f'After this change a promise {said}: {text} The prover goes by what the new verb promises, '
-                             'not by its steps, so nothing was changed.', None if line is None else line.number + 1, text)
+    def attempt(promise):
+        lines = _verb_text(verb, wanted, gives, here, reading, first - 1, last - 1, vocabulary, kept_as, let, promise)
+        fresh = [*([''] if start and raws[start - 1].strip() else []), *lines, '', *raws[start:first - 1],
+                 here[0].raw[:here[0].indent] + call]
+        replaced = ending.join(fresh)
+        changed = ''.join(whole[:start]) + replaced + tail + ''.join(whole[end:])
+        results, rules, _ = _check(source, changed, body, at, found, result, verb, wanted, let, folder, name, read, judge, old)
+        return lines, replaced, changed, _still_promised(reading, old_results, old_rules, results, rules)
+
+    promise = None
+    try:
+        lines, replaced, changed, after = attempt(None)
+    except ExtractRefused as refused:
+        promise = _exact_promise(found, result, wanted) if old_results or old_rules else None
+        if promise is None:
+            raise
+        try:
+            lines, replaced, changed, after = attempt(promise)
+        except ExtractRefused:
+            raise refused from None
     ran, runs = _examples(source, folder, name, read), _examples(changed, folder, name, read)
     if ran != runs:
         raise ExtractRefused('The two programs were run and did not do the same, so nothing was changed.')
@@ -506,6 +557,7 @@ def extract(source, first, last, verb=None, roles=None, folder=None, name=None, 
         'verb': verb, 'heading': lines[0], 'call': call,
         'inputs': [{'value': role.said, 'role': role.name, 'link': role.link, 'type': role.shown} for role in wanted],
         'answer': {'value': kept_as, 'type': gives},
+        'promise': promise,
         'kept_inside': [called[slot] for slot in made if slot != result.target],
         'evidence': {
             'steps': 'the compiler reads the same operations on the same inputs, and every other sentence as before',
@@ -526,6 +578,9 @@ def render(report):
     lines.append(f'Gives      {report["answer"]["value"]} ({report["answer"]["type"]})')
     if report['kept_inside']:
         lines.append(f'Inside     {", ".join(report["kept_inside"])}')
+    if report['promise']:
+        lines.append(f'Promises   {report["promise"]}')
+        lines.append('           It is proved, and a promise that uses these sentences needs it.')
     evidence = report['evidence']
     lines.append(f'Checked    {evidence["steps"]}')
     if evidence['ran_alike']:
@@ -535,7 +590,7 @@ def render(report):
     lines += ['', f'Source     {report["source_sha256"]}']
     if report['inputs']:
         given = report['inputs'][0]['value']
-        lines.append(f'Change a role with --role "{given}=a better name", and apply this with --write.')
+        lines.append(f'Change a role with --called "{given}=a better name", and apply this with --write.')
     return '\n'.join(lines)
 
 
@@ -545,12 +600,12 @@ def main(argv=None):
             stream.reconfigure(encoding='utf-8')
         except (AttributeError, ValueError):
             pass
-    parser = argparse.ArgumentParser(prog='python -m englishscript.extract',
+    parser = argparse.ArgumentParser(prog='python -m englishscript extract',
                                      description='Move selected calculations into a verb, if the result is proved the same.')
     parser.add_argument('file', help='a .english file')
     parser.add_argument('lines', help='the sentences to move, such as 5-6')
     parser.add_argument('verb', nargs='?', help='the new verb, one word')
-    parser.add_argument('--role', action='append', default=[], metavar='VALUE=ROLE',
+    parser.add_argument('--called', action='append', default=[], metavar='VALUE=ROLE',
                         help='what to call a value in the verb, such as "unit cost=at a rate"')
     parser.add_argument('--write', action='store_true', help='change the file instead of showing the change')
     parser.add_argument('--expect', metavar='SHA256', help='refuse unless the file is still the one that was previewed')
@@ -560,12 +615,12 @@ def main(argv=None):
     if not first.isdigit() or last and not last.isdigit():
         parser.error('write the lines as 5 or 5-6')
     roles = {}
-    for item in args.role:
+    for item in args.called:
         value, equals, role = item.partition('=')
         if not equals:
             parser.error('write a role as "unit cost=at a rate"')
         roles[value.strip()] = role.strip()
-    path = Path(args.file)
+    path, writing = Path(args.file), False
     try:
         with open(path, encoding='utf-8', newline='') as handle:
             source = handle.read()
@@ -576,10 +631,12 @@ def main(argv=None):
             with open(path, encoding='utf-8', newline='') as handle:
                 if handle.read() != source:
                     raise ExtractRefused('The file changed while it was being checked. Nothing was written.')
+            writing = True
             with open(path, 'w', encoding='utf-8', newline='') as handle:
                 handle.write(report['text'])
     except (OSError, UnicodeError) as error:
-        print(f"I couldn't use {args.file}: {getattr(error, 'strerror', None) or error}.", file=sys.stderr)
+        from ._command_line import cannot_open, cannot_write
+        print((cannot_write if writing else cannot_open)(args.file, error), file=sys.stderr)
         return 1
     except ExtractRefused as refused:
         if args.json:

@@ -117,7 +117,7 @@ class CheckTests(unittest.TestCase):
             before = {one.name: (one.read_bytes(), one.stat().st_mtime_ns) for one in Path(folder).iterdir()}
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                code = main([str(path), "--check-tests", "--max-changes", "50", "--json"])
+                code = main(["check-tests", str(path), "--limit", "50", "--json"])
             report = json.loads(out.getvalue())
             self.assertEqual(code, _check_tests.exit_status(report))
             self.assertEqual(sum(report["counts"].values()), report["tried"])

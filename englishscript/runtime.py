@@ -176,13 +176,20 @@ class ProviderValue:
 
 
 class VerbValue:
-    __slots__ = ("name", "fn", "ret_type", "pure")
+    __slots__ = ("name", "fn", "ret_type", "pure", "verb")
 
-    def __init__(self, name, fn, ret_type=None, pure=False):
+    def __init__(self, name, fn, ret_type=None, pure=False, verb=None):
         self.name = name
         self.fn = fn
         self.ret_type = ret_type
         self.pure = pure
+        self.verb = verb if verb is not None else id(self)
+
+    def __eq__(self, other):
+        return isinstance(other, VerbValue) and self.verb == other.verb
+
+    def __hash__(self):
+        return hash(self.verb)
 
     def __str__(self):
         return self.name
@@ -390,6 +397,7 @@ class World:
         self.model_tainted = False
         self.in_test_mode = bool(testing)
         self.offline_from_caller = False
+        self.sandboxed = False
         self.today_override = None
         self.assumptions = {}
         self.formal_assumptions = []
@@ -578,7 +586,13 @@ class World:
 
     @property
     def offline(self):
-        return self.testing is not None or self.in_test_mode or self.offline_from_caller
+        return self.testing is not None or self.in_test_mode or self.offline_from_caller or self.sandboxed
+
+    def may_write(self, what):
+        if self.sandboxed:
+            raise EnglishError(f"A program run by the sandbox cannot {what}.", stage="run", recoverable=True,
+                               teach="file")
+        return not self.offline
 
     def current_auth_date(self):
         if self.in_test_mode or (self.strands is not None and self.strands.simulated):

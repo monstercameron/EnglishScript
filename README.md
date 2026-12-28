@@ -219,6 +219,8 @@ That is a guided tour: a program about dragons, what it says, how the compiler r
 python -m englishscript examples/invoices.english
 ```
 
+`--help` lists the main commands by task, `help "what you want to do"` finds one, and `help --all` lists every flag. An option that starts with `--` asks about the program file before it, as in `examples/invoices.english --prove`. A place in a file is `LINE` or `LINE:COLUMN`. Add `--json` to a report to get it as data. The exit status of a check is 0 when nothing is wrong, 1 when the answer is no or it couldn't be done, 2 when the command wasn't understood, 3 when something isn't settled either way, and 4 when a person has to decide.
+
 | Option | What it does |
 |---|---|
 | `--version` | Prints the parser version in this checkout. The syntax-header ceiling can move during development. |
@@ -234,6 +236,7 @@ python -m englishscript examples/invoices.english
 | `--describe --role KIND` | Lists operations available to a role and shows public conditions without disclosing private details. Add `--ask "What may a customer do?"` to ask one question. |
 | `--decision NAME` | Prints an HTML page about one verb: its steps, limits, checks, reactions and failures, each with its line. |
 | `--certificate` | Prints what the program guarantees, sorted into proved, proved under an assumption, and only tested or judged. |
+| `--questions --review` | Asks each gap as a choice on a small case, and keeps [the answers](docs/REPORTS.md#reviewing-what-was-left-unsaid) as drafts until a person adds them to the program. |
 | `--questions` | Lists what the program leaves open, such as a subtraction nobody checked, and gives each [undecided question](docs/SYNTAX.md) a case where the answer changes the result, when it finds one. |
 | `--missing-guarantees` | For each verb that changes something, asks what has not been said about it and prints the sentence that would settle it. See [docs/REPORTS.md](docs/REPORTS.md). |
 | `--unprotected-state` | Lists the properties and variables that change and that no rule speaks for, with who can change them. |
@@ -261,12 +264,12 @@ python -m englishscript examples/invoices.english
 | `--test` | Carries the program out with nothing said, asked or written, and reports every `For example`, going on past one that does not hold. |
 | `--prove` | Checks every promise (`In every case`, `works only when`, `By the end`, `Each time round`) and every `never`/`always` rule before running, and prints a ledger of what held, failed or could not be told. A rule it can't settle is listed as `CAN'T TELL for every change` and is still checked while the program runs. |
 | `--prove --write-case FILE` | Also writes the first failing case to `FILE` (a replayable JSON transcript for `Judge` failures, or plain-English case notes for verb and value failures). |
-| `--prove --cases-json FILE` | Also writes every failed or undecided promise to `FILE`, with typed inputs that can be run again. |
+| `--prove --write-cases FILE` | Also writes every failed or undecided promise to `FILE`, with typed inputs that can be run again. |
 | `--recheck-cases FILE [--json \| --as-examples]` | Runs those cases against the program as it is now and says which still fail. `--as-examples` prints them as examples to review and keep. |
-| `--check-tests [--max-changes N] [--json]` | Makes small mistakes in a copy held in memory and says which ones the promises and examples notice. Changes no file. |
+| `check-tests FILE [--limit N] [--json]` | Makes small mistakes in a copy held in memory and says which ones the promises and examples notice. Changes no file. |
 | `try-verb FILE --verb NAME --inputs FILE [--json]` | Tries one verb or worked-out value on typed inputs without running the program. `--draft ROW` previews a row as an example to keep. |
 | `--trace` | Says each sentence as it is carried out, indented by depth, and what set off each reaction. |
-| `--referrals FILE` | After a run, writes as JSON each case an [undecided question](docs/SYNTAX.md) sent to `Until decided`, and why. |
+| `--write-referrals FILE` | After a run, writes as JSON each case an [undecided question](docs/SYNTAX.md) sent to `Until decided`, and why. |
 
 The [calculation and grammar examples](docs/SYNTAX.md#1813-measured-calculations-and-text-grammars) cover measured inputs, approximate slopes and structured text. The [decision examples](docs/SYNTAX.md#1814-policies-and-decisions) show how to vary a policy, compare conflicting reports and decide whether a question is worth its cost.
 

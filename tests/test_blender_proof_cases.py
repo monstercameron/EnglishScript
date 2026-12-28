@@ -221,7 +221,7 @@ class ProofCaseCommands(unittest.TestCase):
                     handle.write(text)
             save(DEPOT)
             plain = self.run_cli(program, "--prove")
-            code, out, _ = self.run_cli(program, "--prove", "--cases-json", kept)
+            code, out, _ = self.run_cli(program, "--prove", "--write-cases", kept)
             self.assertEqual((code, plain[0]), (1, 1))
             self.assertIn("2 reproduced", out)
             self.assertEqual([line for line in out.splitlines() if not line.startswith("(Wrote")], plain[1].splitlines())
@@ -238,7 +238,7 @@ class ProofCaseCommands(unittest.TestCase):
             with open(kept, "w", encoding="utf-8") as handle:
                 handle.write("{")
             code, _, err = self.run_cli(program, "--recheck-cases", kept)
-            self.assertEqual(code, 2)
+            self.assertEqual(code, 1)
             self.assertIn("isn't JSON", err)
 
 

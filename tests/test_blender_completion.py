@@ -94,7 +94,7 @@ class Continuations(CompletionCase):
 class Entries(CompletionCase):
     def test_the_command_line_answers_in_json(self):
         path = EXAMPLES / "hello.english"
-        done = subprocess.run([sys.executable, "-m", "englishscript", str(path), "--complete", "99"],
+        done = subprocess.run([sys.executable, "-m", "englishscript", str(path), "--continue-at", "99", "--json"],
                               cwd=ROOT, capture_output=True, text=True, timeout=600)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("suggestions", json.loads(done.stdout))

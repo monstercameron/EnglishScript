@@ -159,7 +159,7 @@ def names_shown(old, new):
 
 
 def _sort(compiler):
-    """(unit, line number) -> what sort of sentence it is, for the sorts whose place in a file means nothing."""
+    """(unit, line number) -> what sort of sentence it is, for the sorts that have a name."""
     found = {}
 
     def add(line, sort):
@@ -244,24 +244,37 @@ def sentence_changes(old_compiler, old_sentences, new_compiler, new_sentences):
         first += [_entry(sort_of(one, old_sorts), one, None) for one in removed]
         first += [_entry(sort_of(one, new_sorts), None, one) for one in added]
         changes += sorted(first, key=lambda each: each["old_line"] or each["new_line"])
-        kept_old = _in_order(before, old_sorts, Counter(each.text for each in after))
-        kept_new = _in_order(after, new_sorts, Counter(each.text for each in before))
-        moved = next(((one, other) for one, other in zip(kept_old, kept_new) if one.text != other.text), None)
-        if moved:
-            changes.append({**_entry("order", moved[0], None), "new_line": moved[1].line.number,
-                            "new": moved[1].line.text.strip()})
+        changes += moved_sentences(before, after)
     return changes
 
 
-def _in_order(sentences, sorts, elsewhere):
-    """The sentences both versions have whose order can matter."""
+def moved_sentences(before, after):
+    """The first of the sentences both versions have that comes in another order, if any does.
+
+    Every order counts. Of two broken rules, the failure names the one written first."""
+    kept = [_shared(one, Counter(each.text for each in other)) for one, other in ((before, after), (after, before))]
+    moved = next(((one, other) for one, other in zip(*kept) if one.text != other.text), None)
+    return [{**_entry("order", moved[0], None), "new_line": moved[1].line.number,
+             "new": moved[1].line.text.strip()}] if moved else []
+
+
+def _shared(sentences, elsewhere):
     kept = []
     for each in sentences:
         if elsewhere[each.text]:
             elsewhere[each.text] -= 1
-            if (id(each.line.unit), each.line.number) not in sorts:
-                kept.append(each)
+            kept.append(each)
     return kept
+
+
+def shapes_moved(old, new):
+    """Verbs and values of one name in another order. Which of them a sentence means can depend on it."""
+    changes = []
+    for key in dict.fromkeys((one.kind, one.name, one.unit) for one in old):
+        both = [[Sentence(one.unit, one.line, _inputs(one)) for one in side if (one.kind, one.name, one.unit) == key]
+                for side in (old, new)]
+        changes += moved_sentences(*both)
+    return changes
 
 
 def file_changes(old_compiler, new_compiler):
@@ -342,7 +355,8 @@ def changes_inside(old, new, shown):
                 left[text] -= 1
                 one = Sentence(old.unit if first else new.unit, line, ())
                 changes.append(_entry(sort, one, None) if first else _entry(sort, None, one))
-    return [{**change, "of": shown} for change in changes]
+    kept = [[Sentence(one.unit, line, text) for _, line, text in said[1:]] for one, said in ((old, before), (new, after))]
+    return [{**change, "of": shown} for change in (*changes, *moved_sentences(*kept))]
 
 
 def _by_role(lines, roles):

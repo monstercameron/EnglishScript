@@ -14,6 +14,7 @@ class Marks:
     via: frozenset = frozenset()
     opinion: frozenset = frozenset()
     deps: frozenset = frozenset()
+    outside: bool = False
 
     def __or__(self, other):
         if not other or other is self:
@@ -21,7 +22,7 @@ class Marks:
         if not self:
             return other
         return Marks(self.imagined | other.imagined, self.via | other.via,
-                     self.opinion | other.opinion, self.deps | other.deps)
+                     self.opinion | other.opinion, self.deps | other.deps, self.outside | other.outside)
 
     def __bool__(self):
         return bool(self.imagined or self.via or self.opinion or self.deps)
@@ -32,7 +33,9 @@ class Marks:
 
 
 CLEAN = Marks()
-IMAGINED = Marks(imagined=True)
+IMAGINED = Marks(imagined=True, outside=True)
+IN_IMAGINATION = Marks(imagined=True)
+"""Marks a value only because an "Imagine" block reads it: `outside` is for what was imagined in any case."""
 
 
 class Summary:
@@ -47,6 +50,15 @@ class Summary:
         self.stands_for = []
         self.timing = False
         self.said = None
+        self._failing = None
+
+    @property
+    def failing(self):
+        """What decides whether the body fails, which is less than all it reads."""
+        if self._failing is None:
+            self._failing = Summary()
+            self._failing.timing = True
+        return self._failing
 
 
 def used(summary):
@@ -128,7 +140,18 @@ class MarkedValue:
 
     @imagined.setter
     def imagined(self, value):
-        self.marks = self.marks | IMAGINED if value else replace(self.marks, imagined=False, via=frozenset())
+        self.marks = self.marks | IMAGINED if value else unimagined(self.marks)
+
+    def imagined_as(self, *sources):
+        """Imagined just where one of these is, and from outside an "Imagine" just where one of them is."""
+        every = [getattr(source, "marks", CLEAN) for source in sources]
+        found = [marks for marks in every if marks.imagined]
+        self.marks = unimagined(self.marks) if not found else self.marks | Marks(
+            imagined=True, outside=any(marks.outside for marks in found))
+
+
+def unimagined(marks):
+    return replace(marks, imagined=False, outside=False, via=frozenset())
 
 
 def _without(marks, places):
@@ -149,6 +172,8 @@ class Frame:
         self.line = None
         self.origin = {}
         self.hooked = False
+        self.stopped = CLEAN
+        self.catching = False
         self.superseded = frozenset()
 
     def read(self, marks):
@@ -189,6 +214,10 @@ class MarkFlow:
     def within_a_recorded_body(self):
         return any(frame.hooked for frame in self.frames)
 
+    def caught(self):
+        """Whether a failure here stays inside a "Try:" that handles every kind."""
+        return any(frame.catching for frame in self.frames)
+
     def condition(self):
         """Why the sentence being compiled runs at all, without what it reads itself."""
         return next((frame.pc for frame in reversed(self.frames) if frame.line is not None), CLEAN)
@@ -221,11 +250,12 @@ class MarkFlow:
         if self.frames:
             parent = self.frames[-1]
             parent.left = parent.left | block.left
+            parent.stopped = parent.stopped | block.stopped
             parent.seen = parent.seen | block.seen
             parent.changed = parent.changed or block.changed
             parent.writes |= block.writes
 
-    def close_sentence(self, leaves):
+    def close_sentence(self, leaves, failing=False):
         sentence = self.frames.pop()
         if not self.frames:
             return
@@ -240,6 +270,7 @@ class MarkFlow:
                 block.left = _without(block.left, sentence.superseded)
                 block.marks = _without(block.marks, sentence.superseded)
             block.left = block.left | left
+            block.stopped = block.stopped | sentence.stopped | (sentence.pc if leaves and not failing else CLEAN)
             block.read(left)
 
     @contextmanager
@@ -271,8 +302,8 @@ class MarkFlow:
         finally:
             self.releasing.pop()
         frame = self.frame
-        frame.marks = replace(frame.marks, imagined=False, via=frozenset())
-        frame.seen = replace(frame.seen, imagined=False, via=frozenset())
+        frame.marks = unimagined(frame.marks)
+        frame.seen = unimagined(frame.seen)
 
     def confirm(self):
         """A named person stands behind this sentence, so an opinion in it releases here: it is not a claim."""

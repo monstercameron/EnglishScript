@@ -87,6 +87,8 @@ def _default_literal_for_type(compiler, type_key: str) -> str:
         return "2000-01-01"
     if is_list(plain):
         return "an empty list"
+    if plain in compiler.amounts:
+        return f"0 {compiler.amounts[plain]}"
     if compiler.is_currency(plain):
         sym = compiler.currencies.get(plain, (None, 2))[0]
         return f"{sym}0" if sym else f"{plain} 0"

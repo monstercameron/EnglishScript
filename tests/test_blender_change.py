@@ -262,8 +262,8 @@ class Files(unittest.TestCase):
             status, out, _ = run("new", *pin)
             self.assertEqual(status, 4, out)
             self.assertTrue(out.startswith("Not accepted yet, with 1 point for a person to check."), out)
-            code = out.split("--reviewed ")[1].split(".")[0]
-            status, out, _ = run("new", *pin, "--reviewed", code)
+            code = out.split("--accept ")[1].split(".")[0]
+            status, out, _ = run("new", *pin, "--accept", code)
             self.assertEqual((status, out.splitlines()[0]), (0, "Accepted."))
             status, out, _ = run("bad", *pin, "--json")
             report = json.loads(out)

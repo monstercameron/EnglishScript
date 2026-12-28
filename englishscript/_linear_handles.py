@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 import re
 
@@ -288,13 +289,12 @@ class LinearHandles:
                     self._check_proc_linear(workout, linear_types, global_linear)
             for _, body_syms, rline in getattr(self.compiler, "reactions_sym", ()):
                 self._check_reaction_linear(body_syms, linear_types, global_linear, rline)
-            self._walk_linear(
-                main_syms,
-                {},
-                linear_types,
-                {"borrowed": set(), "owned": set(), "delegated": set(), "in_proc": False, "global_linear": set()},
-                root=True,
-            )
+            context = {"borrowed": set(), "owned": set(), "delegated": set(), "in_proc": False, "global_linear": set()}
+            after = self._walk_linear(main_syms, {}, linear_types, context, root=True)
+            for block in self.compiler.examples:
+                self._walk_linear(tuple(getattr(step, "sym", None) for step in block.steps),
+                                  {slot: copy.copy(held) for slot, held in (after or {}).items()},
+                                  linear_types, context, root=True)
         self._validate_removals(procs)
 
     def _global_linear_slots(self, main_syms, linear_types):

@@ -133,10 +133,39 @@ class WholeDiffTests(unittest.TestCase):
         self.assertEqual(report["unstated_promises"], ["By the end, the answer is at least 5."])
         self.assertEqual(report["verdict"], "changed")
 
-    def test_a_renamed_input_order_of_rules_and_layout_stay_equivalent(self):
-        rules = POT + "A pot's size is never more than 10.\nA pot's size is never less than 1.\n"
+    def test_the_order_of_what_a_program_declares_counts(self):
+        door = "A door has a size (number) and a depth (number).\n"
+        people = "A person has a size (number).\nA clerk is a kind of person.\nTo act a size (number):\n  Say 1.\n"
+        fee = "To work out the fee (number) of a size (number):\n"
+        for name, start, first, second in (
+                ("rules", door, "A door's size is never more than 5.\n", "A door's size is never more than 9.\n"),
+                ("adjectives", door, "A door is big when its size is more than 5.\n", "A door is deep when its depth is more than 9.\n"),
+                ("stored adjectives", door, "A door can be open.\n", "A door can be shut.\n"),
+                ("kinds", "", door, "A cat has an age (number).\n"),
+                ("kinds of a kind", door, "A gate is a kind of door.\n", "A hatch is a kind of door.\n"),
+                ("unique values", door, "No two doors may have the same size.\n", "No two doors may have the same depth.\n"),
+                ("permissions", people, "Only a clerk may act.\n", "Only a person may act.\n"),
+                ("reactions", door + "A door can be open.\n", "Whenever a door becomes open:\n  Say 1.\n",
+                 "Whenever a door becomes open:\n  Say 2.\n"),
+                ("rows", 'The fees give a fee (number) for a service (text):\n', '  "a" gives 1.\n', '  "b" gives 2.\n'),
+                ("choices", "A rating is one of:\n", "  low.\n", "  high.\n"),
+                ("conditions", fee, "  This value works only when the size is at least 1.\n",
+                 "  This value works only when the size is at least 0.\n"),
+                ("promises", fee + "  This value works only when the size is at least 1.\n",
+                 "  By the end, the answer is at least 1.\n", "  By the end, the answer is at least 0.\n")):
+            with self.subTest(name):
+                end = "  The answer is the size.\n" if fee in start else "Say 1.\n"
+                report = semantic_diff(start + first + second + end, start + second + first + end, samples=20)
+                self.assertEqual(report["verdict"], "not_settled")
+
+    def test_two_broken_rules_name_the_first_one_so_their_order_is_told(self):
+        rules = POT + "A pot's size is never more than 10.\nA pot's size is never more than 20.\n"
         lines = rules.splitlines(keepends=True)
-        self.assertEqual(semantic_diff(rules, "".join((*lines[:2], lines[3], lines[2])))["verdict"], "equivalent")
+        change, = semantic_diff(rules, "".join((*lines[:2], lines[3], lines[2])))["sentence_changes"]
+        self.assertEqual((change["sort"], change["old"], change["new"]),
+                         ("order", "A pot's size is never more than 10.", "A pot's size is never more than 20."))
+
+    def test_a_renamed_input_and_layout_stay_equivalent(self):
         self.assertEqual(semantic_diff(FEE, FEE.replace("a size", "an amount").replace("the size", "the amount"))
                          ["verdict"], "equivalent")
         self.assertEqual(semantic_diff(FEE, "# A note\n\n" + FEE)["verdict"], "equivalent")

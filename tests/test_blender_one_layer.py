@@ -177,11 +177,20 @@ class NeighbouringFormsTests(unittest.TestCase):
 
     def test_both_dependency_promises_read_articles_and_blocks_alike(self):
         for promise in ("depends only on a patient's age", "depends only on:\n    a patient's age",
-                        "must never depend on:\n    a patient's nickname"):
+                        "may never depend on:\n    a patient's nickname"):
             self.both(self.PATIENT + f"  The answer {promise}.\n  The answer is the patient's age.\nSay 1.\n",
                       ["1"])
         self.refused(self.PATIENT + "  The answer depends only on:\n    the patient's nickname.\n"
                      "  The answer is the patient's age.\n", "which is not listed")
+
+    def test_a_range_type_needs_no_header(self):
+        for words in ("from 1 through 5", "of at least 1"):
+            self.both(f"An age is a whole number {words}.\nLet x be 3 as an age.\nSay x.\n", ["3"])
+        self.refused("An age is a whole number from 5 through 1.\n", "lower bound \\(5\\) is more than")
+
+    def test_a_chapter_heading_names_its_file(self):
+        self.both('Chapter Main.\nSay "x".\n', ["x"])
+        self.refused('Say "x".\nChapter Late.\n', "Chapter")
 
 
 if __name__ == "__main__":

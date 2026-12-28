@@ -166,7 +166,7 @@ class VerbReach:
         self.slots = {key[1].slot for key in keys if key[0] == "var"}
         self.fields = {key[2] for key in keys if key[0] == "field"}
         self.marks = {verifier._resolve_adj_name(key[1], key[2]) for key in keys if key[0] == "mark"}
-        self.kinds = {key[1] for key in keys if key[0] in ("field", "mark")}
+        self.kinds = dict.fromkeys(key[1] for key in keys if key[0] in ("field", "mark"))
         self.kind_fields = {(key[1], key[2]) for key in keys if key[0] == "field"}
         self.things = tuple(key[1] for key in keys if key[0] == "things")
         self.library = any(key[0] in ("library", "contract") for key in keys)

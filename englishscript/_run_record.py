@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import hashlib
 import json
 from pathlib import Path
 import re
 import sys
 
-from ._sections import flat
+from ._command_line import recorded_answers
+from ._debug_record import _MISSING, record as record_steps
 from .lexer import EnglishError
 from .runtime import Thing, said
 
@@ -17,11 +17,6 @@ KIND = "englishscript.run"
 FORMAT = 1
 MOST_SENTENCES = 10_000
 WITHHELD = "(private)"
-MARKED, MADE = "is", "exists"
-
-
-class _Enough(Exception):
-    pass
 
 
 class Privacy:
@@ -50,190 +45,138 @@ class Privacy:
         return WITHHELD
 
 
-class Recorder:
-    """A trace that keeps each change, message, question and failure with the sentence and reaction it came from."""
+class Telling:
+    """Turns a recording of the debugger into events, each with the sentence and the reaction it came from."""
 
-    def __init__(self, compiler, limit=MOST_SENTENCES):
-        self.compiler, self.limit = compiler, limit
-        self.privacy = Privacy(compiler)
-        self.world, self.state = None, {}
-        self.events, self.ran, self.frames = [], {}, []
-        self.sentences = 0
-        self.only_answers = {_where(line) for item in compiler.workouts.values() if getattr(item, "line", None) is not None
-                             for line in flat(item.line)}
+    def __init__(self, recording):
+        self.recording, self.compiler, self.sentences = recording, recording.compiler, recording.sentences
+        self.privacy = Privacy(self.compiler)
+        self.state, self.names, self.headings = {}, {}, []
+        latest, counts = {}, {}
+        for each in self.sentences:
+            self.headings.append(latest.get(each.parent))
+            if each.cause is not None:
+                latest[each.parent] = each
+        for serial, (name, kind) in sorted(recording.things.items()):
+            counts[kind, name] = counts.get((kind, name), 0) + 1
+            self.names[serial] = kind, str(name) if counts[kind, name] == 1 else f"{name} ({counts[kind, name]})"
 
-    def bind(self, world):
-        self.world = world
-        plain = world.snapshot
+    def events(self):
+        found = [(change.at, "change", change.sentence, change) for change in self.recording.changes]
+        for each in self.sentences:
+            found += [(at, "said", each.index, text) for at, text in each.said]
+            found += [(at, "asked", each.index, question) for at, _, question, *_ in each.answers]
+            if each.problem is not None:
+                found.append((each.ended, "stopped" if each.problem is self.recording.error else "failed", each.index, each.problem.message))
+        error = self.recording.error
+        if error is not None and all(each.problem is not error for each in self.sentences):
+            found.append((float("inf"), "stopped", self.sentences[-1].index if self.sentences else None, error.message))
+        told = [self.event(*each) for each in sorted(found, key=lambda each: each[0])]
+        return [{"event": number, **event} for number, event in enumerate(filter(None, told), 1)]
 
-        def snapshot(*args, **more):
-            put_back = plain(*args, **more)
+    def event(self, _at, what, sentence, said):
+        text = self.sentences[sentence].text if sentence is not None else ""
+        if what == "change":
+            more = self.change(said, text)
+            if more is None:
+                return None
+        elif what == "asked":
+            more = {"text": str(said)}
+        else:
+            more = {"text": self.privacy.said(said, text if what == "said" else "")}
+        return {"what": what, **more, **self.origin(sentence)}
 
-            def restore():
-                error = sys.exc_info()[1]
-                self.changes()
-                if isinstance(error, EnglishError):
-                    self.failed(error)
-                put_back()
-                self.changes(putting_back=True)
-            return restore
-        world.snapshot = snapshot
-
-    def __call__(self, depth, file, line, sentence, cause):
-        self.changes()
-        self.sentences += 1
-        if self.sentences > self.limit:
-            raise _Enough
-        here = len(self.world.chain), self.world.depth, depth
-        self.frames = [frame for frame in self.frames if frame[0] < here]
-        shown = self.privacy.sentence(sentence)
-        place = {"file": file, "line": line, "sentence": shown}
-        self.frames.append((here, place, None if cause is None else self.privacy.sentence(cause), sentence))
-        self.ran.setdefault((file or "", line, shown), None)
-
-    def add(self, what, **more):
-        event = {"event": len(self.events) + 1, "what": what, **more, "at": None, "reaction": None, "set_off_by": None,
-                 "calls": []}
-        frames = self.changing() if what == "change" else self.frames
-        if frames:
-            event["at"] = frames[-1][1]
-            outer = [index for index, frame in enumerate(frames) if frame[2] is not None]
-            if outer:
-                _, place, cause, _ = frames[outer[-1]]
-                event["reaction"] = {**place, "cause": cause}
-                event["set_off_by"] = frames[outer[-1] - 1][1] if outer[-1] else None
-            event["calls"] = [frame[1] for frame in frames[outer[-1] + 1 if outer else 0:-1]]
-        self.events.append(event)
-        return event
-
-    def changing(self):
-        """The sentences being carried out, without a worked-out value that has already given its answer."""
-        frames = list(self.frames)
-        while len(frames) > 1 and ((frames[-1][1]["file"] or "", frames[-1][1]["line"]) in self.only_answers
-                                   or frames[-1][1]["sentence"].lower().startswith("the answer is")):
-            outer = [frame for frame in frames if frame[0][:2] < frames[-1][0][:2]]
-            if not outer:
-                break
-            frames = outer
-        return frames
-
-    def out(self, text=""):
-        self.changes()
-        self.add("said", text=self.privacy.said(str(text), self.frames[-1][3] if self.frames else ""))
-
-    def asked(self, listener):
-        def ask(question, *rest, **more):
-            self.changes()
-            self.add("asked", text=str(question))
-            return listener(question, *rest, **more)
-        return ask
-
-    def failed(self, error, stopped=False):
-        event = self.add("stopped" if stopped else "failed", text=error.message)
-        if self.privacy.any:
-            event["text"] = WITHHELD
-            self.privacy.withheld += 1
-        if error.line is not None and event["at"] is not None and error.line.number != event["at"]["line"]:
-            event["at"] = {"file": getattr(getattr(error.line, "unit", None), "file", None), "line": error.line.number,
-                           "sentence": self.privacy.sentence(error.line.text.strip())}
-
-    def changes(self, putting_back=False):
-        if self.world is None:
-            return
-        now = self.look()
-        putting_back = putting_back or bool(self.frames) and self.frames[-1][1]["sentence"].startswith("Undo the step")
-        for key in dict.fromkeys((*self.state, *now)):
-            before, after = self.state.get(key), now.get(key)
-            if before == after:
-                continue
-            kind, subject, private = key
-            shown = [WITHHELD if private and value is not None else value for value in (before, after)]
-            self.add("change", kind=kind, subject=subject, before=shown[0], after=shown[1], put_back=putting_back)
-        self.state = now
-
-    def look(self):
-        """{(kind, what, whether it is private): what it is}."""
-        found = {}
-        for kind_name, things in self.world.things.items():
-            kind = self.compiler.kinds.get(kind_name)
-            counts = {}
-            for thing in things:
-                if thing.kind != kind_name:
-                    continue
-                name = str(thing.name)
-                counts[name] = counts.get(name, 0) + 1
-                name = name if counts[name] == 1 else f"{name} ({counts[name]})"
-                found[kind_name, name, False] = MADE
-                for field, value in thing.fields.items():
-                    type_ = kind.fields.get(field, "") if kind is not None else ""
-                    found[kind_name, f"{name}'s {field}", (kind_name, field) in self.privacy.fields] = self.told(value, type_)
-                declared = list(kind.adjectives) if kind is not None else []
-                for mark in sorted(thing.marks, key=lambda mark: (mark not in declared, mark in declared and declared.index(mark), mark)):
-                    found[kind_name, f"{name} {MARKED} {mark}", False] = "yes"
-        for name, value in self.world.globals.vars.items():
-            binding = self.compiler.globals.names.get(name)
-            if binding is None or isinstance(value, Thing) and str(value.name) == name:
-                continue
-            found["", f"the {name}", name in self.privacy.values] = self.told(value, binding.type)
-        return found
+    def change(self, change, sentence):
+        key, binding = change.key, None
+        if key[0] == "variable":
+            binding = self.compiler.globals.names.get(key[1])
+            if binding is None or isinstance(change.after, Thing) and str(change.after.name) == key[1]:
+                return None
+            kind, subject, private, type_ = "", f"the {key[1]}", key[1] in self.privacy.values, binding.type
+        else:
+            kind, name = self.names[key[1]]
+            described = self.compiler.kinds.get(kind)
+            private, type_ = False, ""
+            subject = name if key[0] == "thing" else f"{name} is {key[2]}"
+            if key[0] == "field":
+                subject, private = f"{name}'s {key[2]}", (kind, key[2]) in self.privacy.fields
+                type_ = described.fields.get(key[2], "") if described is not None else ""
+        before, after = (self.told(key[0], value, type_, private) for value in (change.before, change.after))
+        if before == after and not private:
+            return None
+        self.state[kind, subject] = after
+        return {"kind": kind, "subject": subject, "before": before, "after": after,
+                "put_back": change.cause == "put back" or sentence.startswith("Undo the step")}
 
     @staticmethod
-    def told(value, type_):
+    def told(sort, value, type_, private):
+        if value is _MISSING or sort in ("thing", "mark") and not value:
+            return None
+        if sort in ("thing", "mark"):
+            return "exists" if sort == "thing" else "yes"
+        if private:
+            return WITHHELD
         try:
             return str(value.name) if isinstance(value, Thing) else said(value, str(type_ or ""))
         except Exception:
             return f"a {type(value).__name__} that can't be shown"
 
-    def final(self):
-        return [{"kind": kind, "subject": subject, "value": WITHHELD if private else value}
-                for (kind, subject, private), value in sorted(self.state.items())]
+    def place(self, sentence):
+        return {"file": sentence.file, "line": sentence.line, "sentence": self.privacy.sentence(sentence.text)}
 
+    def origin(self, index):
+        found = {"at": None, "reaction": None, "set_off_by": None, "calls": []}
+        if index is None:
+            return found
+        here = self.sentences[index]
+        found["at"] = self.place(here)
+        while here is not None:
+            outer = self.sentences[here.parent] if here.parent is not None else None
+            heading = here if here.cause is not None else self.heading(here, outer)
+            if heading is not None:
+                found["reaction"] = {**self.place(heading), "cause": self.privacy.sentence(heading.cause)}
+                found["set_off_by"] = self.place(outer) if outer is not None else None
+                break
+            if outer is not None:
+                found["calls"].insert(0, self.place(outer))
+            here = outer
+        return found
 
-def _where(line):
-    unit = getattr(line, "unit", None)
-    return (unit.file if getattr(unit, "kind", None) == "chapter" else None) or "", line.number
+    def heading(self, sentence, outer):
+        """The "Whenever" or settled block that this sentence is directly inside."""
+        if not (sentence.reactions > outer.reactions if outer is not None else sentence.level > 0):
+            return None
+        return self.headings[sentence.index]
 
 
 def record(source, folder, name, *, seed=0, answers=None, limit=MOST_SENTENCES):
     """Run a closed program once and return what it did. Nothing outside the program is reached."""
     from ._memory import replay_safety_reason, separate_rule_metadata
-    from .compiler import compile_source, no_digit_limit
+    from .compiler import compile_source
     from .describe import compute_ast_sha256
 
     program = compile_source(separate_rule_metadata(source)[0], folder=folder, name=name, prove=False)
     unsafe = replay_safety_reason(program)
     if unsafe is not None:
         raise EnglishError(unsafe, hint="Only a program that stays by itself can be recorded.")
-    recorder, listeners, digest = Recorder(program.compiler, limit), {}, None
-    if answers is not None:
-        from .models import Transcript
-        transcript = Transcript(answers)
-        digest = hashlib.sha256(Path(answers).read_bytes()).hexdigest()
-        listeners = {"model": recorder.asked(transcript.model), "judge": recorder.asked(transcript.judge)}
-    ended, why = "finished", None
-
-    async def run():
-        return await program.run_async(out=recorder.out, err=lambda *_: None, ask=lambda _question: None, trace=recorder,
-                                       on_world=recorder.bind, simulated=True, seed=seed, **listeners)
-
-    with no_digit_limit():
-        try:
-            asyncio.run(run())
-            recorder.changes()
-        except _Enough:
-            ended, why = "cut short", f"Only the first {limit:,} sentences were recorded."
-        except EnglishError as error:
-            recorder.changes()
-            recorder.failed(error, stopped=True)
-            ended = "stopped"
+    try:
+        recording = record_steps(program, seed=seed, replay=answers, limit=limit, stops=True)
+    except ValueError as error:
+        raise EnglishError(str(error)) from None
+    telling, full = Telling(recording), recording.boundary
+    events = telling.events()
     return {
         "kind": KIND, "format": FORMAT, "program": Path(name).name,
         "pin": "sha256:" + compute_ast_sha256(source, folder=folder, name=name),
-        "seed": seed, "answers": digest, "ended": ended, "complete": why is None, "why_incomplete": why,
-        "sentences": min(recorder.sentences, limit), "withheld": recorder.privacy.withheld,
-        "private": recorder.privacy.any,
-        "ran": [{"file": file or None, "line": line, "sentence": sentence} for file, line, sentence in recorder.ran],
-        "events": recorder.events, "final": recorder.final(),
+        "seed": seed, "answers": hashlib.sha256(Path(answers).read_bytes()).hexdigest() if answers is not None else None,
+        "ended": "cut short" if full else "stopped" if recording.error is not None else "finished",
+        "complete": full is None,
+        "why_incomplete": f"Only the first {len(recording.sentences):,} sentences were recorded: {full.reason}." if full else None,
+        "sentences": len(recording.sentences), "withheld": telling.privacy.withheld, "private": telling.privacy.any,
+        "ran": list({(each.file or "", each.line): telling.place(each) for each in recording.sentences}.values()),
+        "events": events,
+        "final": [{"kind": kind, "subject": subject, "value": value}
+                  for (kind, subject), value in sorted(telling.state.items()) if value is not None],
     }
 
 
@@ -281,7 +224,8 @@ def main(argv=None):
     parser.add_argument("file", metavar="PROGRAM")
     parser.add_argument("run", metavar="RUN.json")
     parser.add_argument("--seed", type=int, default=0, help="the seed for chance (default: 0)")
-    parser.add_argument("--answers", metavar="FILE", help="recorded model answers to use, as --model record:FILE:MODEL keeps them")
+    parser.add_argument("--model", type=recorded_answers, metavar="replay:FILE",
+                        help="recorded answers to use, as --model record:FILE:MODEL keeps them")
     parser.add_argument("--limit", type=int, default=MOST_SENTENCES, metavar="N",
                         help=f"record at most N sentences (default: {MOST_SENTENCES})")
     args = parser.parse_args(argv)
@@ -292,7 +236,7 @@ def main(argv=None):
         if target.exists():
             read_run(target)
         source = path.read_text(encoding="utf-8")
-        report = record(source, str(path.parent), str(path), seed=args.seed, answers=args.answers, limit=args.limit)
+        report = record(source, str(path.parent), str(path), seed=args.seed, answers=args.model, limit=args.limit)
         target.write_text(json.dumps(report, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     except EnglishError as error:
         print("\n" + error.render(args.file), file=sys.stderr)

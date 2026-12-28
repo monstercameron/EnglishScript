@@ -102,6 +102,9 @@ def differences(before, after, *, allow_callbacks=False):
         _conflict('Snapshots belong to different worlds.')
     if before.retention_guard != after.retention_guard:
         _conflict('A patch cannot span a change to erased data.')
+    if before.shapes != after.shapes:
+        _conflict('A schema revision changed which properties things have between these two states, so the world '
+                  "can't be put back or patched across it. Take the snapshot after the revision is installed.")
     if (getattr(before, 'history_slots', None) != getattr(after, 'history_slots', None)
             or getattr(before, 'history_guard', None) != getattr(after, 'history_guard', None)):
         _conflict('Recorded history changed between these two states, and history is never rewound, so the world '

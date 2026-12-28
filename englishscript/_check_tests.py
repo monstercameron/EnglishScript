@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import argparse
 from collections import Counter
 from dataclasses import dataclass
 import hashlib
 import itertools
 import json
+from pathlib import Path
 import random
 import re
 import sys
 import time
 
 from . import _cases, _examples
+from ._command_line import cannot_open
 from ._proof_profile import profiling
 from .lexer import EnglishError
 from .runtime import NumberTooLong
@@ -30,7 +33,7 @@ PROOF_WORK = 200_000
 SECONDS = 60
 CHANGES = 20
 _CHECKS = re.compile(r"(by the end|on success|in every case|this (verb|value)|each time round|for example|expect|require|"
-                     r"before (starting|it starts)|record|the (model|judge) replies)\b", re.I)
+                     r"before (starting|it starts)|the (model|judge) replies)\b", re.I)
 _CONDITION = re.compile(r"(if|otherwise,? if|while|until)\b", re.I)
 _SWAPS = {("at", "least"): ("more than", "at most"), ("at", "most"): ("less than", "at least"),
           ("more", "than"): ("at least", "less than"), ("less", "than"): ("at most", "more than")}
@@ -353,17 +356,33 @@ def _by(by):
     return f"{where}{said}" + (f"\n    {by['message']}" if by["message"] else "")
 
 
-def main(source, args, folder):
-    """0 when every tried change was caught or harmless, 1 when one was missed, 2 for no baseline, 3 when unsettled."""
+def main(argv):
+    """0 when every tried change was caught or harmless, 1 when one was missed or none could be tried, 3 when unsettled."""
+    parser = argparse.ArgumentParser(prog="python -m englishscript check-tests",
+                                     description="Make small wrong changes to a copy in memory, and say which ones the "
+                                                 "promises and examples notice. Changes no file.")
+    parser.add_argument("file", metavar="FILE")
+    parser.add_argument("--limit", type=int, default=CHANGES, metavar="N", help=f"try at most N changes ({CHANGES})")
+    parser.add_argument("--max-seconds", type=int, default=SECONDS, metavar="N", help=f"stop after about N seconds ({SECONDS})")
+    parser.add_argument("--only", metavar="ID", help="try only the change with this id again")
+    parser.add_argument("--seed", default=0, help="the seed that chooses the changes")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    if args.limit < 1 or args.max_seconds < 1:
+        parser.error("--limit and --max-seconds must be positive whole numbers")
     try:
-        report = check(source, most=args.max_changes if args.max_changes is not None else CHANGES,
-                       seed=args.seed if args.seed is not None else 0, only=args.change_id,
-                       seconds=args.max_seconds if args.max_seconds is not None else SECONDS, folder=folder, name=args.file)
+        source = Path(args.file).read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        print(cannot_open(args.file, error), file=sys.stderr)
+        return 1
+    try:
+        report = check(source, most=args.limit, seed=args.seed, only=args.only, seconds=args.max_seconds,
+                       folder=str(Path(args.file).parent), name=args.file)
     except NoBaseline as error:
         print(error, file=sys.stderr)
-        return 2
+        return 1
     except EnglishError as error:
         print("\n" + error.render(args.file), file=sys.stderr)
-        return 2
+        return 1
     print(json.dumps(report, ensure_ascii=False, indent=2) if args.json else format_report(report))
     return exit_status(report)

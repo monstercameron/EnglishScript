@@ -140,6 +140,18 @@ def _declared_spend(steps):
     return walk(steps, ())
 
 
+def keep_public(c, s, amount):
+    """What remains of an allowance can be read, and shows in which charge fails, so no private amount goes into it."""
+    if amount.protected:
+        s.fail_span(f"A charge or a limit can't come from private data ({amount.protected_from or amount.text}), "
+                    "because anyone can read what remains of an allowance, or see which later charge fails.",
+                    amount.span, hint="Charge an amount worked out from public data.", teach="privacy")
+    c.record_store_role_deps("what remains of an allowance", s.line, amount.role_deps)
+    if amount.global_deps or amount.call_deps:
+        c.privacy_global_sinks.append(("store", s.line, amount.span, "what remains of an allowance",
+                                       amount.global_deps, amount.call_deps))
+
+
 def charged_body(c, proc):
     """The verb's body, led by its declared charge so that every way of running it pays."""
     if proc.spends_expr is None:
@@ -300,6 +312,8 @@ def statement(c, s):
         for _ in range(count):
             s.next()
     c.end(s)
+    from ._private_flow import note_failable
+    note_failable(c, (limit_expr,))
     literal_limit = Fraction(limit_expr.fn(None)) if limit_expr.literal else None
     if literal_limit is not None and literal_limit < 0:
         s.fail_span("An allowance limit cannot be less than $0.", limit_expr.span, teach="fit")
@@ -318,11 +332,15 @@ def statement(c, s):
             teach="promise_form",
         )
     line = s.line
+    from .compiler import Effects
     c.allowance_compile_stack.append(literal_limit)
     try:
-        body = c.block(line.children)
+        with c.recording(Effects(of_rounds=True)) as inside:
+            body = c.block(line.children)
     finally:
         c.allowance_compile_stack.pop()
+    if inside.called_procs or {"model", "judge", "web"} & set(inside.direct_effects):
+        keep_public(c, s, limit_expr)
     spend_bound, has_declared_spend = _declared_spend(tuple(getattr(sentence, "sym", None) for sentence in body))
     if has_declared_spend:
         if literal_limit is None:

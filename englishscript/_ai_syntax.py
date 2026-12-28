@@ -387,6 +387,8 @@ def _resolve_verb_bindings(bindings):
         if vb is None or id(vb) in seen:
             continue
         seen.add(id(vb))
+        if getattr(vb, "empty", False):
+            continue
         if getattr(vb, "verb_opaque", False):
             opaque = True
         vts = getattr(vb, "verb_targets", ())

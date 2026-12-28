@@ -194,6 +194,7 @@ class Variables(dict):
 class PathState:
     trail = None
     forgot = False
+    stopped = False
 
     def __init__(self, metas=None, lin=None, eqs=None, neqs=None, domains=None,
                  env=None, fields=None, adjs=None, old_env=None, old_fields=None,
@@ -286,11 +287,11 @@ class PathState:
             known_parts=self.known_parts,
             open_world_kinds=self.open_world_kinds,
         )
-        copied.trail, copied.forgot = self.trail, self.forgot
+        copied.trail, copied.forgot, copied.stopped = self.trail, self.forgot, self.stopped
         return copied
 
     def _copy_from(self, other):
-        self.trail, self.forgot = other.trail, other.forgot
+        self.trail, self.forgot, self.stopped = other.trail, other.forgot, other.stopped
         self.metas = other.metas
         self.lin = other.lin
         self.eqs = other.eqs
@@ -2918,6 +2919,7 @@ class Verifier:
                 other_lbl = self._thing_label(state, collision)
                 msg = f'This breaks "{rule.text}": {other_lbl} already has that {rule.prop}.'
                 self._mark_unique_result(rule, "fails", line, msg, pre_state, fail_bucket)
+                state.stopped = True
                 continue
             if all_distinct and self.in_top_level and not self._is_kind_open(state, rule.kind):
                 continue
@@ -6912,6 +6914,7 @@ class Verifier:
             after = self._exec_beside_others(step, states, return_bucket, loop_stack, fail_bucket)
         else:
             after = self._exec_step(step, states, return_bucket, loop_stack, fail_bucket)
+        after = [state for state in after if not state.stopped]
         self._drop_changed_item_facts(after, step)
         return after
 
@@ -9063,7 +9066,7 @@ class Verifier:
         if beliefs_mod:
             nst.perspective_beliefs.clear()
             nst.perspective_complete = False
-        for slot in vars_mod:
+        for slot in self.compiler.program_order(vars_mod):
             if slot in nst.env and slot not in nst.old_env and slot not in nst.written_env:
                 nst.old_env[slot] = nst.env[slot]
             nst.written_env.add(slot)
@@ -9948,7 +9951,7 @@ class Verifier:
                     nst.env[slot] = ("unknown", cant.reason)
             elif kind_tag == "field":
                 _, kind, prop, owner = target
-                touched_kinds.add(kind)
+                touched_kinds.setdefault(kind)
                 tids = []
                 if owner is None:
                     tids = [tid for tid, k in nst.thing_kinds.items()
@@ -9978,7 +9981,7 @@ class Verifier:
             elif kind_tag == "mark":
                 _, kind, adj_key, owner = target
                 adj_name = self._resolve_adj_name(kind, adj_key)
-                touched_kinds.add(kind)
+                touched_kinds.setdefault(kind)
                 tids = []
                 if owner is None:
                     tids = [tid for tid, k in nst.thing_kinds.items()
@@ -10032,7 +10035,7 @@ class Verifier:
                 if getattr(proc, "fail_line", None) is not None and getattr(proc, "fail_sym", None) is not None:
                     self._materialize_for_post(cst, proc.fail_sym, arg_map)
                 nst = cst.copy()
-                touched_kinds = set()
+                touched_kinds = {}
                 touched_global = False
                 beliefs_mod = bool(getattr(proc, "perspective_claim_line", None))
                 if proc.effects is not None:
@@ -10472,6 +10475,23 @@ class Verifier:
                 res.rule_text = rule.text
                 self.results.append(res)
             self._record_failure("unknown", sub, line, f'I can\'t tell whether it can break "{rule_clean}"', kind="broken rule")
+        if res.status != "holds" and not may_apply:
+            self._only_if_allowed(rule, state, owner_slot, tid)
+
+    def _only_if_allowed(self, rule, state, owner_slot, tid):
+        """A change that breaks a rule is refused and put back, so what follows it runs only where the rule is kept."""
+        kept = state.copy()
+        kept.env[owner_slot] = ("thing", tid)
+        try:
+            branches = [one for one in self._split_cond(rule.sym, True, kept) if one.can_hold()]
+        except _CantTell:
+            return
+        if not branches:
+            state.stopped = True
+        elif len(branches) == 1:
+            env = state.env
+            state._copy_from(branches[0])
+            state.env = env
 
     def _check_history_rules(self, state, tid, prop=None, before=None, line=None, expr_text="", pre_state=None,
                              fail_bucket=None):
@@ -10491,6 +10511,9 @@ class Verifier:
             sub = state.copy()
             sub.env["\0before"] = before
             self._check_mutation_rule(rule, sub, tid, prop, line, expr_text, pre_state, fail_bucket)
+            env = state.env
+            state._copy_from(sub)
+            state.env = env
 
     def _referenced_named_slots(self, owner):
         named_slots = {e.slot for _, e in self.compiler.names.every()}
@@ -11553,9 +11576,9 @@ class Verifier:
         global_by_slot = {b.slot: b for b in self.compiler.globals.names.values()}
         havoc_all = False
         beliefs_mod = False
-        havoc_vars = set()
-        havoc_fields = set()
-        affected_kinds = set()
+        havoc_vars = {}
+        havoc_fields = {}
+        affected_kinds = {}
         for proc in tool_procs:
             tp_rw = getattr(proc, "may_be_rewritten", False)
             if not tp_rw and not self.compiler._proc_mutates_world(proc) and not getattr(proc, "changes_only", None):
@@ -11567,10 +11590,10 @@ class Verifier:
                 break
             for entry in allowed:
                 if entry[0] == "var":
-                    havoc_vars.add(entry[1].slot)
+                    havoc_vars.setdefault(entry[1].slot)
                 elif entry[0] == "field":
-                    havoc_fields.add((entry[1], entry[2]))
-                    affected_kinds.add(entry[1])
+                    havoc_fields.setdefault((entry[1], entry[2]))
+                    affected_kinds.setdefault(entry[1])
                 elif entry[0] == "beliefs":
                     beliefs_mod = True
                 else:
@@ -11924,8 +11947,64 @@ class Verifier:
                 ))
         self.in_top_level = False
 
+    def _verify_examples(self, top_steps, blocks):
+        results, checked, broken = len(self.results), dict(self.rule_checked), dict(self.rule_broken)
+        self.in_top_level, self.active_proc = True, None
+        st = PathState()
+        self._preload_world(st)
+        st.perspective_complete = True
+        try:
+            started = self._exec_steps(top_steps, [st])
+        except _CantTell:
+            started = [st]
+        del self.results[results:]
+        for block, steps in blocks:
+            try:
+                states = [state.copy() for state in started]
+                for part in block.parts:
+                    states = self._bind_case(states, part)
+                self._exec_steps(steps, states)
+            except _CantTell as cant:
+                if self._contains_obligation(steps):
+                    self.results.append(ProofResult(
+                        "unknown", cant.line or block.line,
+                        f"I can't tell whether every promise holds: {cant.reason}.", teach="promise_unknown"))
+        found = [result for result in self.results[results:] if result.status != "holds"
+                 and (result.rule_text is None or result.rule_text in self.compiler.provably_rule_texts)]
+        for result in found:
+            result.is_top_level = False
+        self.results[results:] = found
+        self.rule_checked.clear()
+        self.rule_checked.update(checked)
+        self.rule_broken.clear()
+        self.rule_broken.update(broken)
+        self.in_top_level = False
+
+    def _bind_case(self, states, part):
+        bound = []
+        for state in states:
+            if part.type not in self.compiler.kinds:
+                state.env[part.slot] = self._make_unknown_for_type(state, part.type, part.name, source="role")
+                bound.append(state)
+                continue
+            for tid, kind in list(state.thing_kinds.items()):
+                if self._is_subkind(kind, part.type):
+                    alias = state.copy()
+                    alias.env[part.slot] = ("thing", tid)
+                    bound.append(alias)
+            tid = f"case:{part.name}"
+            state.thing_kinds[tid], state.thing_labels[tid] = part.type, part.name
+            state.env[part.slot] = ("thing", tid)
+            bound.append(state)
+        return self._dedup_states(bound)
+
     def _verify_program_inner(self, top_steps):
         self._prove_part("top level", None, None, top_steps, lambda: self._verify_top_level(top_steps))
+        blocks = [(block, tuple(getattr(step, "sym", None) for step in block.steps))
+                  for block in self.compiler.examples if not block.line.library]
+        if blocks:
+            self._prove_part("examples", None, None, [top_steps, *(steps for _, steps in blocks)],
+                             lambda: self._verify_examples(top_steps, blocks))
         self.in_top_level = False
         seen_procs = set()
         for _, proc in self.compiler.procs.every():

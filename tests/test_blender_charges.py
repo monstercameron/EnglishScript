@@ -72,6 +72,32 @@ Say Fund's remaining allowance.
 
 
 class ChargesFollowTheWorkTheyPaidFor(unittest.TestCase):
+    def test_restoring_the_world_gives_the_charges_since_back_once(self):
+        source = 'An allowance called Fund has a limit of $50.\n' + TILL + '''Let saved be a snapshot of the world.
+Do as a step called "first":
+  Within an allowance of $50 from Fund:
+    Buy $40.
+Restore the world to saved.
+Say "{Main's sum} {Fund's remaining allowance}".
+Undo the step called "first".
+Say "{Main's sum} {Fund's remaining allowance}".
+Within an allowance of $50 from Fund:
+  Buy $40.
+Say "{Fund's remaining allowance}".
+'''
+        self.assertEqual(ran(source), ["$100 $50", "$100 $50", "$10"])
+
+    def test_restoring_the_world_gives_a_delegated_limit_back(self):
+        source = DELEGATED + '''Let saved be a snapshot of the world.
+Acting as Helper:
+  Buy $40.
+Restore the world to saved.
+Acting as Helper:
+  Buy $40.
+Say Main's sum.
+'''
+        self.assertEqual(ran(source), ["$60"])
+
     def test_a_failed_try_gives_the_charge_back(self):
         source = TILL + '''Within an allowance of $50:
   Try:
@@ -172,7 +198,7 @@ Within an allowance of $5 from Fund:
             path = os.path.join(folder, "till.english")
             with open(path, "w", encoding="utf-8") as handle:
                 handle.write(source)
-            for flag in ("--replay", "--compare-revisions"):
+            for flag in ("--check-revisions", "--compare-revisions"):
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                     self.assertEqual(main([path, flag]), 0, out.getvalue())

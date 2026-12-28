@@ -242,7 +242,7 @@ class Commands(unittest.TestCase):
             with self.subTest(name):
                 status, text = self.run_it(FIXTURES, new, change)
                 self.assertEqual(status, wanted, text)
-                told = re.sub(r"--reviewed [0-9a-f]{16}", "--reviewed CODE", re.sub(r"sha256:[0-9a-f]{64}", "sha256:PIN", text))
+                told = re.sub(r"--accept [0-9a-f]{16}", "--accept CODE", re.sub(r"sha256:[0-9a-f]{64}", "sha256:PIN", text))
                 self.assertEqual(told, (FIXTURES / f"{name}.txt").read_text(encoding="utf-8"))
                 again, data = self.run_it(FIXTURES, new, change, "old", "--json")
                 report = json.loads(data)

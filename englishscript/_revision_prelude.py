@@ -290,7 +290,8 @@ def helper_prelude_for(compiler, proc, candidate_source: str | None = None, *, a
         lines[id(type_.line)] = type_.line
     if any(getattr(line, "unit", None) not in (None, compiler.main) for line in lines.values()):
         _refuse("The kinds a rewritable verb changes have to be described in the entry program.")
-    type_prelude = "\n".join(_block_text(line) for line in sorted(lines.values(), key=lambda line: line.number))
+    amounts = [f"{article(name).capitalize()} is a whole number of {unit}." for name, unit in compiler.amounts.items()]
+    type_prelude = "\n".join(amounts + [_block_text(line) for line in sorted(lines.values(), key=lambda line: line.number)])
     if kinds and (proc.changes_only or any(helper.changes_only for helper in helpers)):
         alone = compile_source(type_prelude + "\n").compiler
         for name, kind in kinds.items():

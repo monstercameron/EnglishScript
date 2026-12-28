@@ -25,7 +25,9 @@ INSIDE = {
     "page": "value_current_route value_current_theme value_memory value_pixel verb_clear_the_mount verb_close "
             "verb_describe_the_page verb_download verb_draw_the_row verb_fill verb_go verb_go_back verb_load_fonts "
             "verb_move_the_pen verb_open verb_paint verb_shade verb_title_the_page verb_trace",
-    "sandbox": "value_bundled_wording value_explanation value_lint_report value_proof_report value_section_outline",
+    "sandbox": "value_bundled_wording value_drafted_change value_explanation value_lengthened_program value_lint_report "
+               "value_proof_report value_section_outline value_trial_inputs value_trial_result value_trial_terms "
+               "value_triable_verbs",
     "system": "value_base64 value_command_line_arguments value_current_folder value_decoded_base64 "
               "value_environment_value value_file_extension value_file_stem value_filename value_files "
               "value_folders value_parent_folder value_path value_sha256",
@@ -189,6 +191,15 @@ class OutsideTests(unittest.TestCase):
                        f'Let got be the {value} of inner.\nSay got.\n')
             self.assertEqual(seen, [])
 
+    def test_the_sandbox_refuses_writes_outside_a_test_run_too(self):
+        for inner in (WRITES, 'Use the system library.{new line}Make the folder ""made"".{new line}'):
+            with self.subTest(inner), outside_watched() as seen:
+                said = []
+                compile_source(f'Use the sandbox library.\nLet inner be "{inner}".\n'
+                               'Let got be the run output of inner.\nSay got.\n').run(out=said.append)
+                self.assertEqual(seen, [])
+                self.assertIn("A program run by the sandbox cannot", said[0])
+
     @covers(("page", "verb_mount"))
     def test_a_mounted_program_writes_nothing(self):
         with outside_watched() as seen:
@@ -236,7 +247,7 @@ class OutsideTests(unittest.TestCase):
 class ReportRunTests(unittest.TestCase):
     def test_replay_and_comparison_runs_write_nothing_through_a_library(self):
         source = f'Use the sandbox library.\nLet inner be "{WRITES}".\nLet got be the run status of inner.\n'
-        for flag in ("--replay", "--compare-revisions"):
+        for flag in ("--check-revisions", "--compare-revisions"):
             with outside_watched() as seen:
                 with open("outer.english", "w", encoding="utf-8") as handle:
                     handle.write(source)

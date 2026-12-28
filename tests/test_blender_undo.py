@@ -442,5 +442,46 @@ To compensate for dispensing a t (consuming token):
             self.assertTrue(any(p.kind == "error" for p in problems))
 
 
+class ReactionsInAStep(unittest.TestCase):
+    PROGRAM = '''A shipment has a stage (text).
+A shipment can be staged.
+There is a shipment called Freight whose stage is "on hold".
+To announce a shipment:
+  Say "Notice.".
+To compensate for announcing a shipment:
+  Say "Sorry.".
+To launch a shipment:
+  Say "Go.".
+  Now the shipment is staged.
+To compensate for launching a shipment:
+  Say "Come back.".
+Whenever a shipment becomes staged:
+  Announce the shipment.
+Do as a step called "launch":
+  Now Freight is staged.
+Undo the step called "launch".
+'''
+
+    def said(self, source):
+        out = []
+        compile_source(source).run(out=out.append)
+        return out
+
+    def test_a_verb_with_a_compensation_can_be_used_by_a_reaction(self):
+        self.assertEqual(self.said(self.PROGRAM), ["Notice.", "Sorry."])
+
+    def test_a_reaction_set_off_inside_a_compensated_verb_is_compensated_too(self):
+        self.assertEqual(self.said(self.PROGRAM.replace("  Now Freight is staged.\n", "  Launch Freight.\n")),
+                         ["Go.", "Notice.", "Come back.", "Sorry."])
+
+    def test_what_a_reaction_does_without_a_compensation_is_still_refused(self):
+        without = 'To compensate for announcing a shipment:\n  Say "Sorry.".\n'
+        for source in (self.PROGRAM.replace(without, ""),
+                       self.PROGRAM.replace("  Now Freight is staged.\n", "  Launch Freight.\n").replace(without, ""),
+                       self.PROGRAM.replace("  Announce the shipment.\n", '  Announce the shipment.\n  Say "x".\n')):
+            with self.subTest(source), self.assertRaisesRegex(EnglishError, "has no compensation"):
+                compile_source(source)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -6,15 +6,22 @@ All notable changes to EnglishScript are documented in this file.
 
 These changes came after the recorded 1.13.0 release. They are in `main` and have no release number yet. `python -m englishscript --version` prints 1.41.0, the newest syntax header that the compiler accepts.
 
-- Added `python -m englishscript.extract FILE 5-6 price`, which previews moving selected calculations into a typed verb. It is refused unless the compiler reads the same steps on the same inputs and no promise is lost. Editors can offer it too.
-- Fixed: after a loop or a call, `--prove` could say that a promise "doesn't hold" when it did. It now runs the case first, and says "I can't tell" unless the promise breaks.
+- Added `extract FILE 5-6 price`, which previews moving selected calculations into a typed verb. It is refused unless the compiler reads the same steps on the same inputs and no promise is lost. Editors can offer it too.
+- Fixed: after a loop or a call, `--prove` could say that a promise "doesn't hold" when it did. It now runs the case first, then others near it, and says "I can't tell" unless the promise breaks. The same goes for rules and for `This verb never fails`.
+- Fixed: after a `Try` whose change broke a rule, a true promise was refused as if the change had been kept.
 - Added `--prove --explain-proof LINE`, which shows the branches that establish one promise, the facts each needs, and where a needed fact was lost. `--prove` now names the chapter of each line, and `Imagine the preview (USD):` is accepted.
-- Added `--check-merge`, which finds a promise that two changes break only together, and shows a case with the answer of each version. Added `record-run` and `compare-runs`, which find the first thing two versions did differently, and the sentence and reaction it came from.
+- `--help` is now short and grouped by task, and `help --all` lists every flag. Every report takes `--json`, a place is always `LINE[:COLUMN]`, and exit codes mean the same everywhere. `check`, `test`, `prove`, `lint`, `outline` and `describe` take the same options for a project as for a file.
+- Added `check-merge`, which finds a promise that two changes break only together, and shows a case with the answer of each version. Added `record-run` and `compare-runs`, which find the first thing two versions did differently, and the sentence and reaction it came from.
 - Fixed: `--diff` could call two versions equivalent without comparing every kind of sentence. It now says what it did not compare. Its pin also covers `project.english` and capitals, so a pin recorded before this change has to be recorded again.
 - Added `new`, which creates a small project with a guided first edit, `help`, which finds a checked example or a command by task, and `doctor`, which says which compiler, project, chapters, lock and limits are in use. The language server answers the same three requests.
 - Added `targets`, which says whether a program's source fits the interpreter, native C11 and LLVM, a web app or a static site, and which sentences stop it, without building anything. The language server answers the same request.
+- Fixed: `--diff` could call two versions equivalent when rules, conditions, promises, adjectives or permissions had changed places, and `--change` accepted conditions and promises in another order.
+- Fixed: a change file could name the changed value itself, or another changed value, and was then checked against the earlier version, so a wrong change could be accepted.
+- Fixed: `causes` could credit a change to a sentence in the verb or worked-out value whose answer it used.
+- A step that can be undone may set off a reaction that uses a verb with a compensation. `Repeat 1 time:` and `Try up to 1 time:` can be written, and the linter suggests brackets for `the smaller of A and B + C`.
 - Added `debug`, which records one run and steps through it by sentence, forwards and back, showing what changed, what was put back and what was only imagined.
 - Added `reduce`, which finds a small program that still fails the same way as a large one, for a diagnostic, a failed example, a wrong line of output or a crash of the compiler.
+- Fixed: which private value, sentence or example a message named could change from one run to the next. The compiler now names the first in the program's own order. `--describe` also shows a variable's name in what a verb changes.
 - Fixed: the prover ignored what a compensator does when a step is undone. A compensator can no longer leak a private value, get past `no external effects`, or use up a single-use record.
 - Corrected false `never fails` proofs about list positions, grammar parsing, character lookups, interval ranges, pulled values, map arithmetic, agreements and the time limits of `Try`.
 - Fixed: a proof could miss what a rewritable verb changes. Such changes are now also counted in pure claims, work done at the same time and constitutions.

@@ -134,32 +134,18 @@ def assertion(text):
     return _written(text, _check(*shape[:4])), _written(text, [shape[0]])
 
 
-def check_lines(line, written=None):
-    """The sentences one Expect or Require line stands for, or None.
-    `written` is the sentence as the author wrote it, for the reason a requirement gives."""
+def check_lines(line):
+    """The sentences one Expect or Require line stands for, or None."""
     words = line.tokens[:-1]
     shape = _shape(words)
     if shape is None:
         return None
     if words[0].is_word("expect"):
         return [sentence(line, ["For", "example", ",", *_check(*shape[:4])])]
-    text, tokens = line.text, words
-    if written is not None:
-        original = tokens_of(written)
-        if original and original[-1].is_punct(".") and _shape(original[:-1]):
-            text, tokens = written, original[:-1]
-    reason = f"Requirement failed: {_written(text, _check(*_shape(tokens)[:4]))}."
+    reason = f"Requirement failed: {_written(line.text, _check(*shape[:4]))}."
     fail = sentence(line, ["Fail", "because", Text(reason)])
     fail.indent += 2
     return [sentence(line, ["If", *_negation(*shape)], ":", [fail])]
-
-
-def _as_written(compiler, line):
-    """The sentence as the author wrote it, where the front end has renamed its words."""
-    if not (compiler.structured and compiler.structured.amounts and line.source_map):
-        return None
-    origin = line.original_at(None)
-    return origin and line.source_map.line_text(origin.line).strip()
 
 
 def statement(compiler, s):
@@ -167,7 +153,7 @@ def statement(compiler, s):
     line = s.line
     if line.terminator != "." or line.children:
         return None
-    made = check_lines(line, _as_written(compiler, line))
+    made = check_lines(line)
     if made is None:
         return None
     if s.peek().is_word("expect"):

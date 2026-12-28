@@ -1480,7 +1480,7 @@ def _format_changes_only(changes_only):
     out = []
     for entry in changes_only:
         if isinstance(entry, tuple):
-            out.append(" ".join(str(x) for x in entry if x is not None))
+            out.append(" ".join(str(getattr(x, "name", x)) for x in entry if x is not None))
         else:
             out.append(str(entry))
     return out
@@ -3548,6 +3548,7 @@ def semantic_diff(old_source, new_source, *, old_folder=None, new_folder=None, o
                   samples=500, seed=0) -> dict:
     from ._sections import (
         changes_inside, divide, file_changes, match, names_shown, read_alike, restated, sentence_changes,
+        shapes_moved,
     )
 
     old_results, old_proved_rules, old_compiler = prove_source(old_source, folder=old_folder, name=old_name)
@@ -3613,6 +3614,7 @@ def semantic_diff(old_source, new_source, *, old_folder=None, new_folder=None, o
     new_promises = sorted(new_holding - old_holding)
     told = {*unstated_promises, *(item["claim"] for item in broken_promises)}
     changes = sentence_changes(old_compiler, old_sentences, new_compiler, new_sentences)
+    changes += shapes_moved(old_taught.values(), new_taught.values())
     for old, new, found in dropped_by_pair:
         for entry in changes_inside(old, new, shown[id(old)]):
             claim = entry["old"] if entry["new"] is None else None

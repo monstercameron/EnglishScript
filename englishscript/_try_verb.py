@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+from fractions import Fraction
 import hashlib
 import json
 import os
@@ -14,7 +15,7 @@ import tempfile
 
 from . import _cases, _examples
 from .lexer import EnglishError, read_source
-from .runtime import Env, GoneName, NumberTooLong, _MISSING_JSON, _from_json_typed, _norm_field_key, fmt
+from .runtime import Env, GoneName, NumberTooLong, _MISSING_JSON, _from_json_typed, _norm_field_key, fmt, read_reply
 
 VERSION = 1
 FORMAT = "englishscript tried verb"
@@ -153,6 +154,37 @@ def _fixed_steps(program):
                 and tokens[-1].kind in ("NUMBER", "MONEY", "PERCENT")):
             kept[" ".join(word for word in words[1:-3] if word != "the")] = step
     return kept
+
+
+def _from_words(c, type_, words):
+    """What someone typed for a value of this type, as JSON would give it. Words that can't be read stay as they are."""
+    from .compiler import base, is_opt
+    if is_opt(type_):
+        if not words.strip():
+            return None
+        type_ = base(type_)
+    plain = c.base_prim(type_)
+    if plain not in ("number", "yes or no"):
+        return words if plain == "text" else words.strip()
+    value = read_reply(words.replace("−", "-"), plain)
+    if value is None or isinstance(value, bool):
+        return words if value is None else value
+    whole = int(value) if value.denominator == 1 else float(value)
+    return whole if Fraction(str(whole)) == value else words
+
+
+def triable(c):
+    """The names of the program's own verbs and worked-out values that can be tried."""
+    found = []
+    for name in dict.fromkeys([*c.procs, *c.workouts]):
+        try:
+            item = find(c, name)
+            _check(c, item)
+        except CannotTry:
+            continue
+        if item.line.unit is c.main:
+            found.append((item.line.number, name))
+    return [name for _, name in sorted(found)]
 
 
 def _read_row(c, item, raw):
@@ -315,6 +347,17 @@ def attempt(source, verb, rows, *, folder=None, name=None, read=None, prove=True
             {"status": "not checked", "detail": None, "promises": []}}
 
 
+def typed_row(source, verb, words, *, folder=None, name=None, read=None):
+    """A row from what was typed for each role, in order."""
+    from .compiler import compile_source
+    c = compile_source(source, folder=folder, name=name, read=read, prove=False).compiler
+    item = find(c, verb)
+    _check(c, item)
+    if len(words) != len(item.params):
+        raise CannotTry(f'"{verb}" has other inputs now. Choose it again.')
+    return {role.name: _from_words(c, role.type, said) for role, said in zip(item.params, words)}
+
+
 def draft(source, verb, raw, *, expected=None, title=None, folder=None, name=None, read=None):
     """The program with one row kept as an example. An answer copied from the run is named as unreviewed."""
     from .compiler import compile_source
@@ -331,8 +374,9 @@ def draft(source, verb, raw, *, expected=None, title=None, folder=None, name=Non
     if expected is not None:
         from .compiler import Sentence
         spec, defs = c.json_type_spec_with_defs(Sentence(read_source("Say 1.", unit=c.main)[0]), gives)
-        value = expected.replace("−", "-") if isinstance(expected, str) and c.base_prim(gives) != "text" else expected
-        read_value = _from_json_typed(value, spec, defs)
+        value = _from_words(c, gives, expected) if isinstance(expected, str) else expected
+        read_value = _from_json_typed(value.replace("−", "-") if isinstance(value, str) and c.base_prim(gives) != "text" else value,
+                                      spec, defs)
         if read_value is _MISSING_JSON:
             raise CannotTry(f"The expected answer should be {c.describe(gives)}, not {json.dumps(expected, ensure_ascii=False)}.")
         wanted = _value(c, read_value, gives)
@@ -373,7 +417,6 @@ def _shown(c, item):
     value = item["value"]
     if value is None or isinstance(value, bool):
         return {None: "nothing", True: "yes", False: "no"}[value]
-    from fractions import Fraction
     plain = c.base_prim(_cases._type(c, item["type"]))
     return fmt(Fraction(value), plain) if plain in ("number", "percent", "money") or plain in c.currencies else str(value)
 
@@ -408,7 +451,7 @@ def _keep(path, before, after):
 
 
 def main(argv):
-    """0 when every row answered, 1 when one didn't, 2 when nothing could be tried."""
+    """0 when every row answered, 1 when one didn't or nothing could be tried."""
     parser = argparse.ArgumentParser(prog="python -m englishscript try-verb",
                                      description="Try one verb or worked-out value on typed inputs, without running the program.")
     parser.add_argument("file")
@@ -421,7 +464,8 @@ def main(argv):
     parser.add_argument("--accept", metavar="REVIEW", help="with --draft: write the example whose review code was shown")
     args = parser.parse_args(argv)
     if args.draft is None and (args.expect is not None or args.title is not None or args.accept is not None):
-        parser.error("--expect, --title and --accept go with --draft")
+        used = [f"--{name}" for name in ("accept", "expect", "title") if getattr(args, name) is not None]
+        parser.error(f"{used[0]} goes with --draft")
     path = Path(args.file)
     try:
         source = path.read_bytes().decode("utf-8")
@@ -434,14 +478,7 @@ def main(argv):
             return 0 if all(row["status"] == ANSWERED for row in report["rows"]) else 1
         if not isinstance(rows, list) or not 1 <= args.draft <= len(rows):
             raise CannotTry(f"There is no row {args.draft} in {args.inputs}.")
-        expected = args.expect
-        if expected is not None:
-            try:
-                parsed = json.loads(expected)
-                expected = parsed if isinstance(parsed, (int, float, bool)) else expected
-            except ValueError:
-                expected = {"yes": True, "no": False}.get(expected.casefold(), expected)
-        kept = draft(source, args.verb, rows[args.draft - 1], expected=expected, title=args.title, folder=folder, name=args.file)
+        kept = draft(source, args.verb, rows[args.draft - 1], expected=args.expect, title=args.title, folder=folder, name=args.file)
         if args.accept is not None and args.accept != kept["review_sha256"]:
             raise CannotTry("The program, the row or the expected answer changed since that review, so nothing was written.")
         if args.accept is not None:
@@ -472,4 +509,4 @@ def main(argv):
         print(f"I couldn't use {error.filename}: {error.strerror}.", file=sys.stderr)
     except EnglishError as error:
         print("\n" + error.render(args.file), file=sys.stderr)
-    return 2
+    return 1

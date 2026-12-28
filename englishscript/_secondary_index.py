@@ -85,8 +85,8 @@ def _lower_table(name, columns, lines):
 def lower(source: str, declarations="") -> str:
     """Lower finite row-keyed tables and declared secondary fact-table indexes."""
     lines = source.splitlines()
-    from ._amount_forms import codes
-    measures = {name.casefold() for name in codes(declarations or source)}
+    from ._amount_forms import declared
+    measures = set(declared(declarations or source))
     kinds = {}
     for line in lines:
         match = _ROW_KIND.fullmatch(line)

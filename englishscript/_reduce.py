@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import _reduce_tree as tree
+from ._command_line import line_of, recorded_answers
 
 FAILURE = "englishscript.failure"
 REDUCTION = "englishscript.reduction"
@@ -382,7 +383,7 @@ def baseline(bench, program, target):
         raise ReductionError("The same program did not fail the same way when it was run again, so there is nothing steady "
                              "to reduce. " + (f"The other run gave: {described(other, bench.entry)} " if other else "")
                              + "If the program uses randomness, choose a --seed. If it asks a model, give recorded answers "
-                             "with --replay. If neither, the compiler's own answer changes from run to run.")
+                             "with --model replay:FILE. If neither, the compiler's own answer changes from run to run.")
 
 
 def choose(found, choice):
@@ -559,9 +560,9 @@ def arguments():
         description="Find a small program that still fails the same way. The original files are never changed, and nothing "
                     "reaches the network, a live model or a file outside a temporary folder.")
     parser.add_argument("file", nargs="?", metavar="FILE")
-    parser.add_argument("--failure", metavar="JSON", help="reduce the failure written by --capture")
+    parser.add_argument("--failure", metavar="JSON", help="reduce the failure written by --write-failure")
     parser.add_argument("--output", metavar="FOLDER", help="a new folder for the reduced program")
-    parser.add_argument("--capture", metavar="JSON", help="write the chosen failure to a new file and stop")
+    parser.add_argument("--write-failure", metavar="JSON", help="write the chosen failure to a new file and stop")
     parser.add_argument("--list", action="store_true", help="list the failures seen, and stop")
     parser.add_argument("--replay-folder", metavar="FOLDER", help="check that a reduced program still fails the same way")
     parser.add_argument("--limit", type=int, default=150, metavar="N", help="the most trials to run (150)")
@@ -572,14 +573,14 @@ def arguments():
     parser.add_argument("--prints", metavar="TEXT", help="reduce a wrong line of output that contains this text")
     parser.add_argument("--sends", metavar="TEXT", help="reduce a wrong question to a model that contains this text")
     parser.add_argument("--example", metavar="NAME", help="choose a failure in this named example")
-    parser.add_argument("--line", type=int, metavar="N", help="choose the failure at this line")
-    parser.add_argument("--keep", type=int, action="append", default=[], metavar="LINE",
+    parser.add_argument("--line", type=line_of, metavar="PLACE", help="choose the failure at this line")
+    parser.add_argument("--keep", type=line_of, action="append", default=[], metavar="PLACE",
                         help="never remove or change this line of FILE")
     parser.add_argument("--drop-related", action="store_true",
                         help="with a wrong result: also try removing sentences that name what it shows")
     parser.add_argument("--redact", action="append", default=[], metavar="TEXT", help="replace this text in what is written")
     parser.add_argument("--seed", help="the seed for random choices")
-    parser.add_argument("--replay", metavar="JSONL", help="recorded answers for a model or judge")
+    parser.add_argument("--model", type=recorded_answers, metavar="replay:FILE", help="recorded answers for a model or judge")
     parser.add_argument("--reply", metavar="TEXT", help="a fixed answer to every question to a model")
     parser.add_argument("--json", action="store_true")
     return parser
@@ -625,9 +626,9 @@ def main(argv=None, package=None):
             parser.error("name the program to reduce")
         if args.limit < 1 or args.timeout <= 0:
             parser.error("--limit and --timeout must be more than 0")
-        if not (args.output or args.capture or args.list):
-            parser.error("--output FOLDER, --capture JSON or --list is needed")
-        for path in (args.output, args.capture):
+        if not (args.output or args.write_failure or args.list):
+            parser.error("reduce needs --output FOLDER, --write-failure JSON or --list")
+        for path in (args.output, args.write_failure):
             if path and os.path.lexists(path):
                 raise ReductionError(f"{path} already exists. Name a new one.")
             if path and not Path(os.path.abspath(path)).parent.is_dir():
@@ -644,13 +645,13 @@ def main(argv=None, package=None):
 
 def _reduce(args, say, package):
     seed = int(args.seed) if args.seed and re.fullmatch(r"-?\d+", args.seed) else args.seed
-    options = Options(args.phase, seed, args.replay, args.reply, args.timeout)
+    options = Options(args.phase, seed, args.model, args.reply, args.timeout)
     if args.failure:
         data = recorded(args.failure)
         saved = data["options"]
-        options = Options(saved["phase"], saved.get("seed"), args.replay, saved.get("reply"), args.timeout)
-        if saved.get("replay") and not args.replay:
-            raise ReductionError(f"This failure needs its recorded answers: give --replay {saved['replay']}.")
+        options = Options(saved["phase"], saved.get("seed"), args.model, saved.get("reply"), args.timeout)
+        if saved.get("replay") and not args.model:
+            raise ReductionError(f"This failure needs its recorded answers: give --model replay:{saved['replay']}.")
         if data["failure"]["kind"] == "crash" and not args.crash:
             raise ReductionError("This failure is a crash of the compiler itself. Add --crash to reduce it.")
         bench, program, origins, result, sources = gather(args.file, options, package)
@@ -682,11 +683,11 @@ def _reduce(args, say, package):
         if len(chosen) > 1:
             say(f"{len(chosen) - 1} other failures were seen. Choose one with --line or --example, or see them with --list.")
         baseline(bench, program, target)
-        if args.capture:
-            with open(args.capture, "x", encoding="utf-8") as handle:
+        if args.write_failure:
+            with open(args.write_failure, "x", encoding="utf-8") as handle:
                 json.dump(capture(bench, program, item, options, dependencies_of(result, program)), handle,
                           ensure_ascii=False, indent=2)
-            say(f"Wrote {args.capture}.")
+            say(f"Wrote {args.write_failure}.")
             if not args.output:
                 return 0
         keep = {program.at({"file": bench.entry, "line": number}) for number in args.keep}

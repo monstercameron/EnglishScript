@@ -2816,10 +2816,10 @@ class _Lowerer:
         if call_lid >= 0:
             self.inline_call_lines.append(call_lid)
         try:
-            param_slots = set()
+            param_slots = {}
             for param, val in zip(params, arg_vals):
                 slot = param.name
-                param_slots.add(slot)
+                param_slots.setdefault(slot)
                 resolved_type, ref_iv = self._resolve_numeric_refinement(param.type)
                 if resolved_type != val.type:
                     raise UnsupportedSemanticsError(f"Workout parameter {param.name!r} type mismatch at {span.source}:{span.line}.")
@@ -2915,14 +2915,14 @@ class _Lowerer:
         saved_shadowed_ref = {}
         saved_line = self.current_line
         call_lid = self.problems.line_id(call_line)
-        param_slots = set()
+        param_slots = {}
         self.active_procs.add(id(proc))
         if call_lid >= 0:
             self.inline_call_lines.append(call_lid)
         try:
             for param, val in zip(params, arg_vals):
                 slot = param.name
-                param_slots.add(slot)
+                param_slots.setdefault(slot)
                 if slot in self.values:
                     saved_shadowed[slot] = self.values[slot]
                 if slot in self.slot_intervals:

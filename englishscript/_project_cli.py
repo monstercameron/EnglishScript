@@ -6,6 +6,7 @@ import re
 import sys
 from pathlib import Path
 
+from . import _command_line
 from .lexer import EnglishError
 from .project import Library, ProjectError, load_project
 from ._project_lock import _resolved, check_lock, write_lock
@@ -38,10 +39,10 @@ def dispatch(argv, main):
         parser.add_argument('--baseline-pin')
         parser.add_argument('--change')
         parser.add_argument('--maintaining')
-        parser.add_argument('--reviewed')
+        parser.add_argument('--accept')
         parser.add_argument('--json', action='store_true')
     elif command in ('why', 'what-if-removed'):
-        parser.add_argument('line', type=int)
+        parser.add_argument('line', type=_command_line.line_of, metavar='PLACE')
         parser.add_argument('--project', default='.')
         parser.add_argument('--program', default='main')
         parser.add_argument('--json', action='store_true')
@@ -88,13 +89,10 @@ def dispatch(argv, main):
             parser.add_argument('--format', default='markdown')
             parser.add_argument('--actor', '--role', dest='actor')
             parser.add_argument('--program', default='main')
-        if command == 'check':
-            parser.add_argument('--strict-a11y', action='store_true')
-            parser.add_argument('--partial', action='store_true')
-            parser.add_argument('--json', action='store_true')
-        if command == 'prove':
-            parser.add_argument('--explain-proof', metavar='LINE')
-            parser.add_argument('--json', action='store_true')
+    if command in _command_line.IN_PROJECTS:
+        from .__main__ import program_parser
+        whole = program_parser()
+        _command_line.share_flags(command, parser, whole)
     if command == 'run':
         project_path = rest.pop(0) if rest and not rest[0].startswith('-') else '.'
         selected = 'main'
@@ -173,7 +171,7 @@ def dispatch(argv, main):
                 forwarded.extend(['--baseline-pin', args.baseline_pin])
             if args.change is not None:
                 forwarded.extend(['--change', str((project.root / args.change).resolve())])
-            for option in ('maintaining', 'reviewed'):
+            for option in ('maintaining', 'accept'):
                 if getattr(args, option) is not None:
                     forwarded.extend([f'--{option}', getattr(args, option)])
             if args.json:
@@ -209,7 +207,7 @@ def dispatch(argv, main):
                     forwarded.append('--json')
                 return main(forwarded)
             if command == 'lint':
-                forwarded = [selected, '--lint', '--style', args.style]
+                forwarded = [selected, '--lint', '--style', args.style, *_command_line.shared_flags(command, args, whole)]
                 if args.json:
                     forwarded.append('--json')
                 return main(forwarded)
@@ -234,7 +232,7 @@ def dispatch(argv, main):
             if command == 'decision':
                 return main([selected, '--decision', args.name])
             if command == 'describe':
-                forwarded = [selected, '--describe', '--format', args.format]
+                forwarded = [selected, '--describe', '--format', args.format, *_command_line.shared_flags(command, args, whole)]
                 if args.actor:
                     forwarded.extend(['--actor', args.actor])
                 return main(forwarded)
@@ -260,17 +258,7 @@ def dispatch(argv, main):
             if args.revision_ledger is not None:
                 prefix.extend(['--revision-ledger', args.revision_ledger])
             return main([*prefix, '--', *program_args])
-        if command == 'check' and args.json and not args.partial:
-            parser.error('--json goes with --partial')
-        if command == 'check' and args.partial:
-            return main([selected, '--check', '--partial', *(['--json'] if args.json else [])])
-        if command == 'check' and args.strict_a11y:
-            return main([selected, '--strict-a11y', '--check'])
-        if command == 'prove' and (args.explain_proof is not None or args.json):
-            if args.explain_proof is None:
-                parser.error('--json goes with --explain-proof')
-            return main([selected, '--prove', '--explain-proof', args.explain_proof, *(['--json'] if args.json else [])])
-        return main([selected, '--' + command])
+        return main([selected, '--' + command, *_command_line.shared_flags(command, args, whole)])
     except (ProjectError, EnglishError, OSError) as error:
         print(f'Project error: {error}', file=sys.stderr)
         return 1

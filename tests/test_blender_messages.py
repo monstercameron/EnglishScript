@@ -128,6 +128,12 @@ Restore the world to saved.
                 compile_source("Use the other chapter.\nLet x be 5.\nSay x.\n", pathlib.Path(folder))
         self.assertIn('Changing "x" runs only', caught.exception.message)
 
+    def test_a_two_word_name_in_spanish_is_told_that_names_are_one_word(self):
+        source = ('Este programa está escrito en español.\nSea valor (número) igual a 1.\n'
+                  'Sea valor doble (número) igual a valor más valor.\n')
+        with self.assertRaisesRegex(EnglishError, "son dos"):
+            compile_source(source)
+
     def test_a_sentence_that_only_names_its_result_says_so(self):
         source = '''A tally has a gist (text).
 There is a tally called T whose gist is "".

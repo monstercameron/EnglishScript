@@ -1,0 +1,13 @@
+Let gold be 5.
+Let silver be 6.
+Let copper be 7.
+To work out the blend (number) of a base (number) with a trim (number):
+  Let part be the base times 3.
+  The answer is the part plus the trim times 2.
+To stir a base (number) with a trim (number):
+  Add the base to gold.
+  Subtract the trim from silver.
+  Add the trim to copper.
+Stir 2 with 4.
+Say gold plus silver plus copper.
+Say the blend of gold with silver.

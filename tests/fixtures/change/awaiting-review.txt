@@ -1,6 +1,6 @@
 Not accepted yet, with 1 point for a person to check.
 Compared with the earlier version pinned to sha256:PIN.
-When a person has checked them, run this again with --reviewed CODE. Any later change makes that code out of date.
+When a person has checked them, run this again with --accept CODE. Any later change makes that code out of date.
 
 For a person to check (1):
   A person should check that the price list says so.

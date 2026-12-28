@@ -632,7 +632,7 @@ def _digest(filename):
 
 
 def report_program(program, filename, *, as_json=False, compare=False, seed=None, cli_args=()):
-    """--replay and --compare-revisions: run with nothing shown, asked or written, and report each replay."""
+    """--check-revisions and --compare-revisions: run with nothing shown, asked or written, and report each replay."""
     from ._revision import REVISION_STEP_FUEL
 
     seen, problem = Reports(compare), None

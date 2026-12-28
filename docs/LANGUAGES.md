@@ -102,7 +102,7 @@ Spanish enforces grammatical gender and number agreement (`un`/`una`/`unos`/`una
 
 - **Conditionals**: `If <cond>:` / `Otherwise:` — `Si <cond>:` / `Si no:`
 - **Loops** (with optional `Each time round, <cond>.` / `En cada ronda, <cond>.`):
-  - `Repeat <n> times:` / `Repita <n> veces:`
+  - `Repeat <n> times:` / `Repita <n> veces:` (`Repeat 1 time:` / `Repita 1 vez:`)
   - `While <cond>:` / `Mientras <cond>:`
   - `For each [<adj>] <kind>:` / `Para cada <tipo> [<adj>]:`
   - `For each <item> in <collection>:` / `Para cada <elemento> en <colección>:`

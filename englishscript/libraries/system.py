@@ -105,7 +105,7 @@ def value_sha256(world, content):
 
 
 def verb_make_the_folder(world, target):
-    if world.offline:
+    if not world.may_write("make folders"):
         return
     try:
         Path(target).mkdir(parents=True, exist_ok=True)

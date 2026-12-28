@@ -7,7 +7,7 @@ verb or name the program declares keeps its own sentences.
 import re
 
 from . import (
-    _effect_bounds, _expect_forms, _finish_with, _giving_forms, _outline, _position_forms, _queue_forms,
+    _amount_forms, _effect_bounds, _expect_forms, _finish_with, _giving_forms, _outline, _position_forms, _queue_forms,
     _return_checks, _structured, _tally_forms,
 )
 from .lexer import EnglishError, read_source
@@ -45,6 +45,7 @@ class Expansion:
         self.compiler = compiler
         self.verbs = _verbs(compiler, lines)
         self.declarations = "\n".join(_text(line) for line in lines)
+        compiler.amounts.update(_amount_forms.declared(self.declarations))
         self.generic_queue = "A queue of any " in self.declarations
         self.keep_back = "back (" in self.declarations
         self.tallies = "A tally of any " not in self.declarations
@@ -142,6 +143,8 @@ class Expansion:
             if line.broken:
                 result.append(line)
                 continue
+            if self.compiler.amounts:
+                line = _amount_forms.joined(line, self.compiler.amounts)
             if self.tallies and "tally of " in line.text:
                 line = _tally_forms.with_map_types(line)
             if ", giving the " in line.text:

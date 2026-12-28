@@ -322,7 +322,7 @@ class CommandLineTests(unittest.TestCase):
                 handle.write("To work out the fine (money) for a count (number):\n  The answer is $5 * the count.\n")
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                status = main([path, "--replay", *options])
+                status = main([path, "--check-revisions", *options])
             return status, out.getvalue(), sorted(os.listdir(folder))
 
     def test_replay_reports_and_shows_and_writes_nothing_else(self):
@@ -420,7 +420,7 @@ Say "{current} {Cake's status} {North's van hour} {North's bike hour}".
         self.assertNotIn("Accepted and installed.", out)
 
     def test_replay_of_one_revision_also_names_each_call_that_differs(self):
-        status, out = self.command("--replay")
+        status, out = self.command("--check-revisions")
         self.assertEqual(status, 1)
         self.assertIn('fails: Every item in the late ones is in the old late ones.', out)
         self.assertIn("call 3 (parcel Sofa, depot North):", out)

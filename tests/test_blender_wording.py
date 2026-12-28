@@ -75,6 +75,29 @@ class ItemWordTests(unittest.TestCase):
                     said(body)
                 self.assertIn(lead, caught.exception.message + " " + (caught.exception.hint or ""))
 
+    def test_there_is_no_empty_test_and_the_message_names_the_form_that_works(self):
+        for body, form in (
+            ('Let t be "a".\nIf t is empty:\n  Say "no".', 't is ""'),
+            ('Let t be "a".\nIf t is not empty:\n  Say "no".', 't is not ""'),
+            ('Let ns be a list of 1.\nIf ns is empty:\n  Say "no".', 'the number of items in ns is 0'),
+            ('Let ns be a list of 1.\nIf ns is not empty:\n  Say "no".', 'the number of items in ns is more than 0'),
+        ):
+            with self.subTest(body=body):
+                with self.assertRaises(EnglishError) as caught:
+                    said(body)
+                self.assertIn(form, caught.exception.message)
+
+    def test_a_wrong_condition_in_a_loop_shows_its_own_mistake(self):
+        for body in (
+            'Let ps be all parcels.\nFor each p in ps whose colour is "red":\n  Say "no".',
+            'Let ps be all parcels.\nFor each p in ps where its colour is "red":\n  Say "no".',
+        ):
+            with self.subTest(body=body):
+                with self.assertRaisesRegex(EnglishError, 'A parcel has no "colour"'):
+                    said(body)
+        with self.assertRaisesRegex(EnglishError, "can't compare text with a plain number"):
+            said('Let ps be all parcels.\nFor each p in ps where its status is 4:\n  Say "no".')
+
     def test_a_plural_without_all_says_to_write_all(self):
         with self.assertRaises(EnglishError) as caught:
             said("For each p in the parcels:\n  Say p's name.")

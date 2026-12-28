@@ -8,10 +8,10 @@ A notice opening is one of plain or warm.
 A refund has a status (refund status), an amount (money), a payment reference (text, if any), a private margin (money) and an opening (notice opening).
 A notice has a salutation (text) and a statement (text).
 
-A refund's status must never depend on an unconfirmed opinion.
-A refund's amount must never depend on an unconfirmed opinion.
-A refund's payment reference must never depend on an unconfirmed opinion.
-A notice's statement must never depend on an unconfirmed opinion.
+A refund's status may never depend on an unconfirmed opinion.
+A refund's amount may never depend on an unconfirmed opinion.
+A refund's payment reference may never depend on an unconfirmed opinion.
+A notice's statement may never depend on an unconfirmed opinion.
 
 To work out the opening words (text) for a choice (notice opening):
   Choose the answer by the choice:

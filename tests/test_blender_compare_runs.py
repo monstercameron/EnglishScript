@@ -177,7 +177,7 @@ class Limits(unittest.TestCase):
         for old, new in ((short, whole), (whole, short), (short, short)):
             report = compare(old, new)
             self.assertEqual((report["verdict"], report["groups"], report["at_the_end"]), ("incomplete", [], None))
-            self.assertIn("Only the first 10 sentences were recorded.", format_comparison(report))
+            self.assertIn("Only the first 10 sentences were recorded: ", format_comparison(report))
 
     def test_a_difference_before_the_cut_is_still_shown(self):
         long = edited(COUNT, "Repeat 3", "Repeat 40")

@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from . import _reduce_tree as tree
+from ._command_line import recorded_answers
 from ._debug_record import _MISSING, HISTORY, record
 from .lexer import EnglishError, read_source, tokenize
 from .runtime import TaggedValue, Thing, fmt
@@ -505,31 +506,31 @@ def main(argv=None):
     parser.add_argument("file", metavar="FILE")
     parser.add_argument("--example", metavar="NAME", help="record this named example")
     parser.add_argument("--seed", help="the seed for random choices")
-    parser.add_argument("--replay", metavar="JSONL", help="recorded answers for a model or judge")
+    parser.add_argument("--model", type=recorded_answers, metavar="replay:FILE", help="recorded answers for a model or judge")
     parser.add_argument("--command", action="append", metavar="SENTENCE", help="a command to carry out; may be repeated")
-    parser.add_argument("--history", type=int, default=HISTORY, metavar="N", help=f"the most sentences to keep ({HISTORY})")
-    parser.add_argument("--show-private", action="store_true", help="show private values here; exports never have them")
-    parser.add_argument("--export", metavar="JSON", help="write the whole recording to a new file")
+    parser.add_argument("--limit", type=int, default=HISTORY, metavar="N", help=f"the most sentences to keep ({HISTORY})")
+    parser.add_argument("--show-private", action="store_true", help="show private values here; --output never writes them")
+    parser.add_argument("--output", metavar="FILE", help="write the whole recording to a new file")
     parser.add_argument("--json", action="store_true", help="answer each command with one line of JSON")
     args = parser.parse_args(argv)
-    if args.history < 1:
-        parser.error("--history must be a positive whole number")
+    if args.limit < 1:
+        parser.error("--limit must be a positive whole number")
     from . import compile_source
     path = Path(args.file)
     try:
         source = path.read_text(encoding="utf-8-sig")
         program = compile_source(source, os.path.dirname(args.file) or ".", args.file)
         seed = int(args.seed) if args.seed and re.fullmatch(r"-?\d+", args.seed) else args.seed
-        recording = record(program, args.example, seed=seed, replay=args.replay, limit=args.history)
+        recording = record(program, args.example, seed=seed, replay=args.model, limit=args.limit)
         session = Session(recording, show_private=args.show_private, entry=path.name)
-        if args.export:
-            with open(args.export, "x", encoding="utf-8") as handle:
+        if args.output:
+            with open(args.output, "x", encoding="utf-8") as handle:
                 json.dump(session.exported(), handle, ensure_ascii=False, indent=2)
     except EnglishError as error:
         print("\n" + error.render(args.file), file=sys.stderr)
         return 1
     except FileExistsError:
-        print(f"{args.export} already exists. Name a new file.", file=sys.stderr)
+        print(f"{args.output} already exists. Name a new one.", file=sys.stderr)
         return 1
     except OSError as error:
         print(f"I couldn't open {error.filename}: {error.strerror}.", file=sys.stderr)

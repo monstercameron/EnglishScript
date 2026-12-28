@@ -252,6 +252,58 @@ class ImplicitFlowTests(unittest.TestCase):
         ):
             self.refused(head + source, "private")
 
+    def test_a_model_is_not_asked_after_a_private_failure_in_a_try(self):
+        head = 'A member has a private code (number).\nThere is a member called Ann whose code is 1.\n'
+        ask = 'Ask the model "hello" and let r (text) be the reply.\n'
+        fails = 'If that fails:\n  Say "bad".\n'
+        self.refused(head + "Try:\n  Let q be 1 / Ann's code.\n  " + ask + fails, "model")
+        self.refused(head + "To go with an n (number):\n  Try:\n    Ask the model \"{the n}\" and let r (text) be the reply.\n"
+                     "    Let q be 1 / Ann's code.\n  If that fails:\n    Fail again.\n"
+                     "Try:\n  Go with 1.\n  Go with 2.\n" + fails, "model")
+
+    def test_a_verb_passes_on_the_private_failure_of_the_verb_it_calls(self):
+        head = ('A member has a private code (number).\nThere is a member called Ann whose code is 1.\nLet score be 0.\n'
+                "To check a member:\n  Let q be 1 / the member's code.\n"
+                "To outer a member:\n  Check the member.\n")
+        self.refused(head + "Try:\n  Outer Ann.\nIf that fails:\n  Set score to 1.\n", "check")
+
+    def test_a_send_before_a_failure_that_leaves_the_try_is_refused(self):
+        head = ("A member has a private code (number) and a private mark (number).\n"
+                "A member's mark is never more than its code.\n"
+                "There is a member called Ann whose code is 1 and whose mark is 0.\n")
+        body = ('  Try:\n    Ask the model "hi {X}" and let r (text) be the reply.\n    Set Ann\'s mark to 1.\n'
+                "  If that fails:\n    Fail again.\n")
+        self.refused(head + "Let xs be a list of 1 and 2.\nFor each v in xs:\n" + body.replace("X", "v"), "model")
+        self.refused(head + "To go with an n (number):\n" + body.replace("X", "the n") + "Go with 1.\nGo with 2.\n",
+                     "model")
+
+    def test_a_thing_that_private_data_picked_is_not_changed_or_stored_in_public(self):
+        head = ('A member has a private code (number) and a wins (number).\nA team has a lead (member).\n'
+                'A member can be champion.\n'
+                'There is a member called Ann whose code is 9 and whose wins is 0.\n'
+                'There is a member called Bob whose code is 8 and whose wins is 5.\n'
+                'There is a team called Reds whose lead is Bob.\n'
+                'Let ranked be members in reverse order of code.\nLet x be the first of ranked or else Bob.\n')
+        for change in ("Set x's wins to 3.\n", "Add 3 to x's wins.\n", "Now x is champion.\n", "Remove x.\n",
+                       "Set Reds's lead to x.\n", "There is a team called Blues whose lead is x.\n",
+                       "For each member in ranked:\n  Set the member's wins to 1.\n",
+                       "To promote a member:\n  Set the member's wins to 3.\nPromote x.\n",
+                       "To drop a member:\n  Remove the member.\nDrop x.\n"):
+            self.refused(head + change, "private")
+        self.refused(head + "If Ann's code is 9:\n  Set Reds's lead to Ann.\n", "private check")
+        compile_source(head + "To promote a member:\n  Set the member's wins to 3.\n  Now the member is champion.\n"
+                       "Promote Ann.\nSet Reds's lead to Ann.\nSet Ann's wins to 3.\nNow Ann is champion.\n"
+                       "For each member:\n  Set the member's wins to 1.\nRemove Bob.\nSay Reds's lead.\n")
+
+    def test_a_simulation_length_from_private_data_is_refused(self):
+        head = ("Use the dynamics library.\nA tank has a level (approximate number) and a rate (approximate number).\n"
+                "Continuously for each tank:\n  Its level changes at its rate / 1 second.\n"
+                "There is a tank called T whose level is 0 and whose rate is 1.\n"
+                "A member has a private code (number).\nThere is a member called Ann whose code is 3.\n")
+        self.refused(head + "Simulate every tank for (Ann's code * 1 second) with a step of 0.1 seconds.\n", "level")
+        self.refused(head + "Simulate every tank for 1 second with a step of (Ann's code * 1 second).\n", "level")
+        compile_source(head + "Simulate every tank for 3 seconds with a step of 0.1 seconds.\n")
+
     def test_undo_and_restore_under_a_private_condition_are_refused(self):
         step = PATIENT + X + 'Do as a step called "s":\n  Set x to "yes".\n'
         self.refused(step + FLU + '  Undo the step called "s".\n', "what the step did")

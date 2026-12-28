@@ -294,6 +294,8 @@ class TraceObserver:
         self._call_steps = {}
         self._incoming_cause_signal = None
         self._closed = False
+        self._open = []
+        self._again = False
 
     @property
     def observations(self):
@@ -323,11 +325,36 @@ class TraceObserver:
         if self._pending is not None and not self._closed:
             self._pending_output += 1
 
+    def carry_out(self, line, fn, env):
+        """What a sentence changes after the sentences inside it have ended belongs to it, and not to the last of them."""
+        env.world.traced(line)
+        self._open.append(self._pending)
+        try:
+            fn(env)
+        except EnglishError as error:
+            if error.line is None:
+                error.line = line
+            raise
+        finally:
+            self._open.pop()
+            if self._open and not self._closed and self._pending is not None:
+                self._go_back_to(self._open[-1])
+
+    def _worth_keeping(self, now):
+        return self._pending is not None and (
+            not self._again or self._pending_output > 0 or self._state_changed(self._before, now))
+
+    def _go_back_to(self, outer):
+        current = _snapshots.capture(self.world)
+        if self._worth_keeping(current):
+            self._record_pending(current)
+        self._pending, self._pending_output, self._again, self._before = outer, 0, True, current
+
     def __call__(self, depth, file, line, sentence, cause):
         if self.world is None or self._closed:
             raise ValueError("bind the trace observer to the running world before tracing")
         current = _snapshots.capture(self.world)
-        if self._pending is not None:
+        if self._worth_keeping(current):
             completed = self._record_pending(current)
             source_id = self._matching_mark_cause(completed, self._incoming_cause_signal)
             if source_id is not None:
@@ -342,6 +369,7 @@ class TraceObserver:
             self._cause_stack = [frame for frame in self._cause_stack if depth > frame[1]]
             self._call_stack = [frame for frame in self._call_stack if depth > frame[1]]
         self._incoming_cause_signal = None
+        self._again = False
         self._pending = (depth, file, line, sentence, cause)
         self._pending_output = 0
         self._before = current
@@ -477,7 +505,7 @@ class TraceObserver:
         if world is not None and world is not self.world:
             raise ValueError("trace observer cannot finish against another world")
         after = _snapshots.capture(self.world)
-        if self._pending is not None:
+        if self._worth_keeping(after):
             self._record_pending(after)
         self._pending = None
         self._pending_output = 0

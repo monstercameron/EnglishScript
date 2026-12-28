@@ -9,7 +9,7 @@ python -m englishscript help imagine
 python -m englishscript help imagine --source
 ```
 
-A search lists tasks. A single result, or a result opened by its name, shows a complete example, what it prints, its limits and the commands to use. `--in` fits the commands to a file or a project. `--source` prints only the program. `--json` prints the same results for a tool. `help` with no words lists every task.
+A search lists tasks. A single result, or a result opened by its name, shows a complete example, what it prints, its limits and the commands to use. `--in` fits the commands to a file or a project. `--source` prints only the program. `--json` prints the same results for a tool. `help` with no words lists every task, and `help --all` lists every flag and command.
 
 Searching uses the words of a fixed list. It needs no network, runs no program and changes no file. A search that matches nothing says so.
 
