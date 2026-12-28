@@ -225,6 +225,11 @@ python -m englishscript examples/invoices.english
 | `--decision NAME` | Prints an HTML page about one verb: its steps, limits, checks, reactions and failures, each with its line. |
 | `--certificate` | Prints what the program guarantees, sorted into proved, proved under an assumption, and only tested or judged. |
 | `--questions` | Lists what the program leaves open, such as a subtraction nobody checked. |
+| `--missing-guarantees` | For each verb that changes something, asks what has not been said about it and prints the sentence that would settle it. See [docs/REPORTS.md](docs/REPORTS.md). |
+| `--unprotected-state` | Lists the properties and variables that change and that no rule speaks for, with who can change them. |
+| `--suggest-invariants` | Proposes `never` rules, and reports one as holding only when the prover proves it. |
+| `--semantic-coverage` | Shows, for every action and piece of changing state, what has been said about it and whether that was proved. |
+| `NEW --prove-changes-only OLD` | Proves the new version and says which guarantees the change could affect, why, and which got worse or are gone. |
 | `--challenge` | Looks for a series of actions that breaks a promise. |
 | `--why LINE` and `--what-if-removed LINE` | Say why a line is there, and what would change without it. |
 | `--report-perf` | Says how each loop runs, what slows it and what to change. |

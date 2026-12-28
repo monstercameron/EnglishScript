@@ -13,6 +13,8 @@ CHECK_LIMIT = 40
 class Edit:
     place: str
     sentence: str
+    path: str | None = None
+    line: int | None = None
 
 
 def _indent(line):
@@ -30,32 +32,30 @@ def _block_end(lines, header):
     return last
 
 
-def insert(text, line, edits):
-    newline = "\r\n" if "\r\n" in text else "\n"
-    lines = text.replace("\r\n", "\n").split("\n")
+def _position(lines, order, edit, line):
     header = line - 1
     while header < len(lines) - 1 and not lines[header].rstrip().endswith((":", ".")):
         header += 1
-    start = line - 1
     body = next((lines[i] for i in range(header + 1, len(lines)) if lines[i].strip()), "")
     pad = " " * (_indent(body) or 2)
-    planned = []
-    for order, edit in enumerate(edits):
-        if edit.place == "before":
-            planned.append((start, order, edit.sentence))
-        elif edit.place == "after":
-            planned.append((_block_end(lines, header) + 1, order, edit.sentence))
-        elif edit.place == "body-end":
-            planned.append((_block_end(lines, header) + 1, order, pad + edit.sentence))
-        elif edit.place == "following":
-            planned.append((header + 1, order, edit.sentence))
-        else:
-            index = header + 1
-            if edit.place != "precondition":
-                while index < len(lines) and lines[index].strip().startswith(
-                        ("This verb works only when", "This value works only when")):
-                    index += 1
-            planned.append((index, order, pad + edit.sentence))
+    if edit.place == "before":
+        return line - 1, order, edit.sentence
+    if edit.place == "after":
+        return _block_end(lines, header) + 1, order, edit.sentence
+    if edit.place == "body-end":
+        return _block_end(lines, header) + 1, order, pad + edit.sentence
+    index = header + 1
+    if edit.place != "precondition":
+        while index < len(lines) and lines[index].strip().startswith(
+                ("This verb works only when", "This value works only when")):
+            index += 1
+    return index, order, pad + edit.sentence
+
+
+def insert(text, line, edits):
+    newline = "\r\n" if "\r\n" in text else "\n"
+    lines = text.replace("\r\n", "\n").split("\n")
+    planned = [_position(lines, order, edit, edit.line or line) for order, edit in enumerate(edits)]
     for index, _, sentence in sorted(planned, reverse=True):
         lines.insert(index, sentence)
     return newline.join(lines)
@@ -68,12 +68,18 @@ class Trial:
         self.source = inventory.source
         self.read = None
         main = str(inventory.compiler.main.path or "")
-        if path and path != main and Path(path).is_file():
-            changed = insert(Path(path).read_text(encoding="utf-8"), line, edits)
-            target = Path(path).resolve()
-            self.read = lambda candidate: changed if Path(candidate).resolve() == target else None
-        else:
-            self.source = insert(self.source, line, edits)
+        grouped = {}
+        for edit in edits:
+            grouped.setdefault(edit.path or path, []).append(edit)
+        changed = {}
+        for target, own in grouped.items():
+            if target and target != main and Path(target).is_file():
+                text = Path(target).read_text(encoding="utf-8")
+                changed[Path(target).resolve()] = insert(text, line, own)
+            else:
+                self.source = insert(self.source, line, own)
+        if changed:
+            self.read = lambda candidate: changed.get(Path(candidate).resolve())
 
     def arguments(self):
         return {"folder": self.folder, "name": self.name, "read": self.read}
@@ -82,9 +88,29 @@ class Trial:
         try:
             return _inventory.outline(self.source, **self.arguments()), None
         except EnglishError as error:
-            return None, error.message
+            return None, error
         except RecursionError:
-            return None, "This program nests more deeply than I can follow."
+            return None, EnglishError("This program nests more deeply than I can follow.")
+
+    def act_as(self, refused, who):
+        newline = "\r\n" if "\r\n" in self.source else "\n"
+        lines = self.source.replace("\r\n", "\n").split("\n")
+        number = getattr(refused, "number", None)
+        if not number or not 0 < number <= len(lines) or lines[number - 1] != refused.text:
+            return None
+        index = number - 1
+        call = lines[index]
+        pad = " " * _indent(call)
+        end = index
+        for later in range(index + 1, len(lines)):
+            if not lines[later].strip():
+                continue
+            if _indent(lines[later]) <= len(pad):
+                break
+            end = later
+        lines[index:end + 1] = [f"{pad}Acting as {who}:", *("  " + line for line in lines[index:end + 1])]
+        self.source = newline.join(lines)
+        return call
 
     def prove(self):
         try:
@@ -101,6 +127,36 @@ class Checker:
         self.detect = detect
         self.limit = limit
         self.seen = {}
+        self.acting = {}
+
+    def check_acting(self, key, path, line, edits, actor):
+        cache = (path, line, tuple(edits), actor)
+        if cache not in self.acting:
+            self.acting[cache] = self._acting(path, line, edits, actor)
+        keys, answer = self.acting[cache]
+        return answer if answer is not None and key not in keys else None
+
+    def _acting(self, path, line, edits, actor):
+        setup, who = actor
+        trial = Trial(self.inventory, path, line, edits)
+        compiled, error = trial.compile()
+        if compiled is not None or "must be called inside" not in error.message:
+            return set(), None
+        if setup:
+            declared = edits[0].sentence
+            trial.source = trial.source.replace(declared, f"{declared}\n{setup}", 1)
+        compiled, error = trial.compile()
+        changed = []
+        while compiled is None and "must be called inside" in error.message and len(changed) < 10:
+            call = trial.act_as(error.line, who)
+            if call is None:
+                break
+            changed.append(call.strip())
+            compiled, error = trial.compile()
+        if compiled is None:
+            return set(), None
+        keys = {item["key"] for item in self.detect(compiled)}
+        return keys, {"add_first": [setup] if setup else [], "put_inside": f"Acting as {who}:", "these_calls": changed}
 
     def check(self, key, path, line, edits):
         cache = (path, line, tuple(edits))
@@ -110,7 +166,7 @@ class Checker:
                         "note": f"Not tried: only the first {self.limit} sentences are compiled. Raise --limit."}
             compiled, message = Trial(self.inventory, path, line, edits).compile()
             keys = {item["key"] for item in self.detect(compiled)} if compiled is not None else set()
-            self.seen[cache] = (compiled is not None, keys, message)
+            self.seen[cache] = (compiled is not None, keys, message.message if message else None)
         compiles, keys, message = self.seen[cache]
         answer = {"checked": True, "compiles": compiles, "settles": compiles and key not in keys}
         if message:

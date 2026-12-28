@@ -293,6 +293,9 @@ _PLACEHOLDER = re.compile(r"\$\{\d+:((?:[^}\\]|\\.)*)\}|\$\{\d+\}|\$\d+")
 ITEM_KIND = {"kind": 7, "plural": 7, "property": 10, "adjective": 20, "thing": 21, "verb": 2, "value": 3,
              "variable": 6, "role": 6, "loop": 6, "choices": 13, "choice": 20, "table": 6, "scale": 13}
 SNIPPET = 15
+EDITOR_SECONDS = 3.0
+WHAT_KIND = {"plural of a kind": "plural", "worked-out property": "value", "worked-out value": "value",
+             "set of choices": "choices"}
 SYMBOL_KIND = {"kind": 5, "property": 7, "adjective": 17, "thing": 19, "verb": 6, "value": 12, "variable": 13,
                "reaction": 24, "choices": 10, "choice": 22, "table": 23, "scale": 10}
 
@@ -371,6 +374,7 @@ class Server:
         self.log = log or (lambda text: print(text, file=sys.stderr, flush=True))
         self.documents = {}
         self.client = {}  # the editor's capabilities
+        self.checked_completion = False
         self.initialized = False
         self.shut_down = False
         self.exit_code = None  # set by "exit": the loop then stops
@@ -464,6 +468,8 @@ class Server:
 
     def initialize(self, params):
         self.client = params.get("capabilities") or {}
+        options = params.get("initializationOptions")
+        self.checked_completion = isinstance(options, dict) and options.get("checkedCompletion") is True
         self.initialized = True
         info = {"name": "englishscript"}
         version = getattr(sys.modules.get("englishscript"), "__version__", None)
@@ -940,12 +946,13 @@ class Server:
     # Suggestions ------------------------------------------------------------
 
     def math_notation_at(self, doc, number, col):
+        from ._completion import context as cursor_context
         line = doc.text.line(number)
         if not self.math_symbols_enabled(doc, number):
             return None
         for match in re.finditer(r"<=>|<=|>=|!=|=>|\\[A-Za-z]+|[∀∃∈∉≤≥≠⇒⇔∧∨¬⊆·]", line):
             if (match.start() <= col < match.end()
-                    and self.context(line[:match.start()]) in ("code", "fill")):
+                    and cursor_context(line[:match.start()]) in ("code", "fill")):
                 written = match.group()
                 detail = MATH_GLOSSES.get(written)
                 if detail is not None:
@@ -958,33 +965,6 @@ class Server:
         lines = read_source(doc.text.text, problems=[])
         return any(line.number <= number + 1 <= line.end_number and line.math_symbols for line in lines)
 
-    @staticmethod
-    def context(prefix):
-        """Where the cursor is, given the line up to it: "code", "comment", "text" (in quotes) or "fill"."""
-        text = prefix.translate(renaming._STRAIGHT)
-        state, i = "code", 0
-        while i < len(text):
-            ch = text[i]
-            if state == "code":
-                if ch == "#":
-                    return "comment"
-                if ch == '"':
-                    state = "text"
-            elif state == "text":
-                if text[i:i + 2] in ('""', "{{", "}}"):
-                    i += 2
-                    continue
-                if ch == '"':
-                    state = "code"
-                elif ch == "{":
-                    state = "fill"
-            elif ch == "}":
-                state = "text"
-            elif ch == '"':
-                state = "code"
-            i += 1
-        return state
-
     def completion(self, params):
         doc = self.document(params)
         if doc is None:
@@ -992,7 +972,8 @@ class Server:
         offset = doc.text.offset(params["position"])
         number, col = doc.text.where(offset)
         prefix = doc.text.line(number)[:col]
-        context = self.context(prefix)
+        from ._completion import context as cursor_context
+        context = cursor_context(prefix)
         if context in ("comment", "text"):
             return []
         math_prefix = re.search(r"\\[A-Za-z]*$", prefix)
@@ -1012,6 +993,8 @@ class Server:
         written = prefix.lstrip()
         if context == "code" and re.fullmatch(r"(?:[^\W\d_]\w*)?", written):  # nothing yet, or one word begun
             return self.sentence_starts(doc, number, col, len(prefix) - len(written))
+        if self.checked_completion:
+            return self.checked_items(doc, number, col)
         return self.name_items(doc, number, prefix, context)
 
     def sentence_starts(self, doc, number, col, indent):
@@ -1042,6 +1025,18 @@ class Server:
                     parts.append((f"{preposition} " if preposition else "") + f"${{{k}:{role}}}")
                     plain.append((f"{preposition} " if preposition else "") + "…")
                 add(" ".join(plain) + ".", " ".join(parts) + ".", ITEM_KIND["verb"], describe(name), 0, verb)
+        return items
+
+    def checked_items(self, doc, number, col):
+        """The words and names that may be written here, each checked by the core `--complete` uses."""
+        from ._completion import complete
+        found = complete(doc.text.text, number + 1, col + 1, folder=doc.folder, name=doc.name, read=self.read_file,
+                         seconds=EDITOR_SECONDS, kinds=("name", "word"))
+        items = []
+        for entry in found["suggestions"]:
+            what = WHAT_KIND.get(entry.get("what"), entry.get("what"))
+            items.append({"label": entry["text"], "kind": ITEM_KIND.get(what, 14),
+                          "detail": entry["lines"][0].strip(), "sortText": f"{len(items):03}"})
         return items
 
     def name_items(self, doc, number, prefix, context):

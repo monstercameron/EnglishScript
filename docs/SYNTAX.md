@@ -4615,6 +4615,7 @@ Set Badge One's code to "B-2".
 - **Capability and effect declarations:** At the head of a verb block, declare an allow-list (`This verb may ask a judge.`, `This verb may ask a model.`, `This verb may contact the web.`, `This verb may write files.`, `This verb may talk to the user.`) and/or explicit denials (`This verb uses no network.`, `This verb asks no judge.`, `This verb asks no model.`, `This verb asks no judge or model.`, `This verb writes no files.`, `This verb produces no external effects.`). When any `This verb may ...` line is present, only the listed categories are permitted. Violations are caught statically across the full call graph and triggered `Whenever` reactions.
 - **Constrained model generation (`where`):** `Ask the model <question> [about <state>] and let [the] <name> (<type>) be the reply where <condition>.` checks `<condition>` deterministically in System 0 (retrying up to 2 more times with a plain-English complaint on mismatch, or raising `a bad reply`), refuses protected data inside `<condition>`, and assumes `<condition>` in System 3 immediately afterwards.
 - **Data disclosure boundaries (`private` / `confidential`):** Marking a stored property, record field, or tagged-union payload `private` or `confidential` (exact synonyms) tracks protected values statically through expressions, local variables, loops, verbs, and worked-out values. Non-private properties on the same thing remain readable (`customer's full title`), while protected values are statically refused at external disclosure sinks (`Judge`, `Ask the model`, `Ask the web`, `Send`, file writes, `the json of`, `Fail because`, and non-private storage).
+- **What happens only because of private data:** Whether something happens can tell as much as a value, so it counts as private too. A reaction to a private change, or to an adjective worked out from private data, may change only private data. `Keep` can't store a private condition in an adjective. A `never` or `always` rule about a private property, and `No two ... may have the same` private property, make it private whether a change succeeds: a `Try:` that could break one may not change public data or send anything, in its block or in `If that fails:`, and what `Look ahead` picks among options that could break one is private.
 - **Atomic blocks (`Together as one change:`):** Snapshots mutable world state (things, properties, adjectives, collections, uniqueness indices, component parts, variables, and PRNG state) on entry and atomically rolls back every change if any recoverable problem arises inside the block, whether or not an enclosing `Try:` catches it. External effects, waiting, and concurrency are statically refused inside `Together as one change:` (directly or transitively).
 
 ```englishscript
@@ -6184,6 +6185,53 @@ To work out the discount (USD) of an order (USD):
 
 With `pricing_v1.english` defining a 10% discount for every nonnegative order, the compatibility promise holds symbolically. A 5% replacement produces a counterexample. The focused tests cover both outcomes. The separate `--diff OLD NEW` command accepts `--baseline-pin SHA256` (requiring `OLD` and its imported chapters to match that AST pin) and `--samples SAMPLES` (default 500) for seeded empirical comparison when symbolic comparison is unsupported, labeling those results empirical; a finite sample cannot prove equivalence. For an exact comparison, the report gives one example from every region of the inputs where the answers differ, such as `when price is $101: $10.1 → $15.15`, and says when the new answer is never higher or never lower. Worked-out values are compared, and so are verbs that only give a value back. Verbs that change things are skipped, and unsupported calculations are not promoted to universal proofs. Properties that a kind gained, lost or gave another type are listed. A promise that the new version no longer writes is checked on its new steps, so the report says whether it still holds. The public `--diff` behavior is covered by `tests/test_cli_integration.py` and `tests/test_sa_1_37_e12.py`.
 
+#### Say what a change may alter, and check the new version against it
+
+A change file says what may differ between two versions. It uses the program's own names.
+
+```text
+Change how the refund is worked out:
+  If the customer's membership is at least 3, the answer is the old answer + 5% of the purchase.
+  Keep everything else the same.
+  In particular:
+    The answer is at most the purchase.
+    The answer is at least the old answer.
+    A person should check that the new rate is on the price list.
+The example "the refund for Ann from $100 is $50" no longer applies.
+```
+
+```bash
+python -m englishscript --diff old.english new.english --baseline-pin sha256:... --change change.english
+```
+
+`the answer` is what the new version gives, and `the old answer` is what the earlier one gives for the same inputs. For a verb, write `Change how to <verb>:`. A condition under the heading says where a difference is allowed and what has to hold there. `If ..., ...` allows it only in those cases. Everywhere else the answer has to be the old answer, whether or not `Keep everything else the same.` is written. What follows `In particular:` is also required and allows nothing. The last sentence retires an old example that the change contradicts. A sentence that isn't an exact condition is a note for a person and allows nothing.
+
+Every other sentence of the program has to stay the same, in the same order. New examples are allowed, and so is a new worked-out value that only the changed one uses. Removing or rewording a promise, a rule, a permission, a privacy marking or an example is refused, even when the new steps still keep it. So is refusing or accepting other inputs than before.
+
+The report lists each requirement with how it was established: `proved`, `checked statically`, `tested on N samples`, a counterexample that was run through both versions, `needs a person` or `unestablished`. Samples are not proof, so a requirement that was only sampled leaves the change unaccepted. The results of a verb that changes things can't be compared yet, so new steps for one are not accepted either. The exit status is 0 only when the change is accepted. Add `--json` for a tool. The pin is required; without it the command says what the pin of the earlier version is now.
+
+A program can also limit whoever maintains it:
+
+```englishscript-standalone
+To work out the discount (USD) of a price (USD):
+  This value works only when the price is at least $0.
+  By the end, the answer is at most 40% of the price.
+  The answer is 10% of the price.
+
+An assistant maintaining checkout may:
+  change how the discount is worked out.
+  add examples.
+It may never:
+  remove an existing promise.
+  weaken an existing requirement.
+  introduce a new external service.
+
+Say the discount of $50.
+#> $5
+```
+
+The lists are read only from the earlier version, so a new version can't loosen them for itself. What isn't listed under `may` isn't allowed. The word after `maintaining` is a label, and the lists cover the whole program. `change who may <verb>` can also be forbidden. A sentence that can't be checked allows nothing under `may`, and is a note for a person under `may never`.
+
 #### Keep exact ranges and shared dependencies (1.38)
 
 `Let renovation be $8,000 to $12,000.` creates an exact interval; anywhere else, write `from <low> to <high>`. An `always` comparison makes a universal claim; `could` asks whether a supported possibility exists. If two expressions share the same interval source, affine reasoning can preserve that dependency.
@@ -6388,6 +6436,93 @@ if result.error is None:
 restore_revision(world, "calculate discount", 1)
 world.settle()
 ```
+
+#### Replay past calls before installing a revision
+
+Would the revision have done better on the calls the program has already made? `Install <revision> only when, replaying the last <number> calls:` finds out before it installs anything.
+
+```englishscript-standalone
+A depot has a vans (number) and a bikes (number).
+A depot's vans is never less than 0.
+A depot's bikes is never less than 0.
+A parcel has a weight (number), a cost (money) and a status (text).
+A parcel's cost is never less than $0.
+There is a depot called North whose vans is 2 and whose bikes is 5.
+There is a parcel called Book whose weight is 1, whose cost is $0 and whose status is "waiting".
+There is a parcel called Lamp whose weight is 3, whose cost is $0 and whose status is "waiting".
+There is a parcel called Sofa whose weight is 40, whose cost is $0 and whose status is "waiting".
+
+To dispatch a parcel (parcel) from a depot (depot):
+  This verb may be rewritten.
+  This verb changes only the parcel's cost, the parcel's status, the depot's vans and the depot's bikes.
+  This verb produces no external effects.
+  This verb never fails.
+  By the end, the parcel's cost is at least $0.
+  If the depot's vans is at least 1:
+    Subtract 1 from the depot's vans.
+    Set the parcel's cost to $12.
+    Set the parcel's status to "sent".
+  Otherwise:
+    Set the parcel's status to "delayed".
+
+A revision called bikes first for dispatch:
+  If the parcel's weight is at most 5 and the depot's bikes is at least 1:
+    Subtract 1 from the depot's bikes.
+    Set the parcel's cost to $2.
+    Set the parcel's status to "sent".
+  Otherwise:
+    If the depot's vans is at least 1:
+      Subtract 1 from the depot's vans.
+      Set the parcel's cost to $9.
+      Set the parcel's status to "sent".
+    Otherwise:
+      Set the parcel's status to "delayed".
+
+For each parcel:
+  Dispatch the parcel from North.
+
+Install bikes first only when, replaying the last 1,000 calls:
+  Let the late count be the number of parcels whose status is "delayed".
+  Let the spend be the total cost of all parcels.
+  No promise is broken.
+  The late count is less than the old late count.
+  The spend is at most the old spend.
+
+Let current be the active revision of dispatch.
+Say current.
+#> 2
+Say Sofa's status.
+#> delayed
+```
+
+The program remembers each call of the verb that succeeds: what it was given, what the program changed since the call before, and what the call changed. A call that a failed `Try` or a `Suppose` took back never happened. To replay, the program puts things back as they were before the first of those calls and makes each one again, first with the version in use and then with the revision. Between two calls, what the program itself did is done again. An `Add` or `Subtract` adds or takes away the same amount, and any other change gives the same value, the rule a waiting `Try` uses.
+
+Inside the block:
+
+- A `Let` line is a measure. It is worked out after each of the two replays. It has to be a number, money, text, a choice or a list of these.
+- Every other line is a condition, written as after `If`. A measure's name stands for its value with the revision, and `the old <name>` for its value with the version in use.
+- For a verb that gives a value, `the answers` lists what the replayed calls gave, and `the old answers` what they gave with the version in use.
+- `No promise is broken.` always applies. Write it alone when that is all you ask.
+
+The revision is installed, as by `Install`, only if every condition holds. It is refused if a replayed call breaks a rule or a promise or is no longer allowed by `works only when`, if something the program did later would then break a rule, or if no call was made. A refusal is not a problem: the version in use stays, and `the last rollback reason of <verb>` says which sentence did not hold. In the program above, a revision that charged $8 by bike and $12 by van would give `Revision "bikes first" was not accepted: this did not hold: "The spend is at most the old spend."`
+
+A replay changes nothing and reaches nobody. Nothing it does is said, asked, spent or recorded. What it has already done stays done: installing a revision doesn't send Sofa. Only calls made in this run are replayed, so to try a change on older data, the program reads that data and makes the calls.
+
+Some things can't be replayed yet and are refused: reactions, `Keep` sentences, kinds and chapters; a verb that another rewritable verb uses (replay that one instead); a program that waits or does things at once; kinds with properties that expire; calls answered by checked rules; and a call inside a step that was later undone. A measure or condition can't use private information or an opinion, or ask a model or a judge.
+
+To get a report without carrying anything out, run `python -m englishscript depot.english --replay`. The program runs as under `--test`: nothing is shown or asked, no model or web is connected and no file is written. For each of these sentences it reaches, the report gives how many calls were replayed, each measure with the version in use and with the revision, each condition, and the verdict.
+
+```text
+Line 40: revision "bikes first" for "dispatch"
+  Replayed 3 of the last 1000 calls.
+  late count: 1 -> 0
+  spend: $24 -> $13
+  holds: The late count is less than the old late count.
+  holds: The spend is at most the old spend.
+  Accepted and installed.
+```
+
+Add `--json` to read it from another program. The command exits with status 1 if a revision was refused, the program stopped, or no such sentence was reached.
 
 #### Upgrading reactions, properties and chapters while the program runs
 

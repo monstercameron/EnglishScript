@@ -42,6 +42,8 @@ class Attempt:
         self.tried_calls = []
         self.handler_calls = []
         self.copied = []
+        self.read_private = None
+        self.only_read = False
 
     @property
     def deps(self):
@@ -50,10 +52,21 @@ class Attempt:
 
 def init_private_flow(c):
     c.attempts = []
+    c.open_tries = []
 
 
 def related(c, one, other):
     return one == other or c.is_subkind(one, other) or c.is_subkind(other, one)
+
+
+def note_failable(c, exprs):
+    """An operation that can fail on a private value was read inside these "Try:"s."""
+    found = next((value for value in exprs if value is not None and value.protected), None)
+    if found is None or not c.open_tries:
+        return
+    for attempt in c.attempts:
+        if attempt.tried in c.open_tries:
+            attempt.read_private = (found.protected_from or "a private value", c.line.number)
 
 
 def choice(c, line, what, tried, bindings):
@@ -63,13 +76,6 @@ def choice(c, line, what, tried, bindings):
     c.attempts.append(attempt)
     for binding in bindings:
         binding.global_deps = binding.global_deps | {attempt.key}
-
-
-def note_copy(c, outer, inner):
-    """A block that works on a copy of the world still fails into the "Try:"s around it."""
-    for attempt in c.attempts:
-        if attempt.tried in outer:
-            attempt.copied += inner.changes
 
 
 def reached(c, changes, calls):
@@ -142,6 +148,16 @@ def cause(c, attempt, tainted):
             if opaque or any(can_break(c, key, kind, props, reads) for key, _, _ in changes):
                 source = f"the private rule on line {line.number}"
                 break
+    attempt.only_read = False
+    if source is None:
+        if attempt.read_private is not None:
+            source = "private data ({}) used on line {}".format(*attempt.read_private)
+        else:
+            verb = next((item.verb for item in ran
+                         if hasattr(item, "verb") and getattr(item, "protected_oracle", False)), None)
+            if verb is not None:
+                source = f'private data that "{verb}" uses'
+        attempt.only_read = source is not None
     if source is None:
         return None
     return f"whether {attempt.what} on line {attempt.line.number} fails depends on {source}"
@@ -170,6 +186,11 @@ def is_public(c, key):
     return True
 
 
+def may_still_send(c):
+    """The marked "Try:"s that only used private data: what they send is checked where it is sent."""
+    return {attempt.key for attempt in c.attempts if attempt.only_read}
+
+
 def would_reveal(c, kind, target, gdeps, src):
     """The message for a sentence refused because of a marked "Try:", or None when another reason applies."""
     if not any(a.key in gdeps and c.privacy_global_tainted.get(a.key) == src for a in c.attempts):
@@ -189,7 +210,8 @@ def refusals(c, tainted):
             continue
         for direct, calls in ((attempt.tried.changes, attempt.tried_calls), ((), attempt.handler_calls)):
             changes, ran = reached(c, direct, calls)
-            if any(is_public(c, key) for key, _, _ in changes) or any(getattr(item, "actual_effects", None) for item in ran):
+            sends = not attempt.only_read and any(getattr(item, "actual_effects", None) for item in ran)
+            if sends or any(is_public(c, key) for key, _, _ in changes):
                 yield attempt.line, (
                     f"This \"Try:\" changes public state or sends outside, but {why}, so the change would reveal it."
                 )

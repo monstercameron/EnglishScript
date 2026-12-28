@@ -1571,7 +1571,8 @@ def find_chain(c, lines, i):
     fallbacks_syntax.propagate_origins(find_meta, *[ex for ex in taint_acc if ex is not None])
     if find_meta.origin_parts:
         decision_origin_keys = {f"${slot}" for slot in decision_slots}
-        find_meta.origin_parts = tuple(part for part in find_meta.origin_parts if part not in decision_origin_keys)
+        find_meta.origin_parts = tuple(part for part in find_meta.origin_parts
+                                      if not (isinstance(part, str) and part in decision_origin_keys))
     pc_act, pc_src, pc_ln = policy_syntax.current_pc_protected(c)
     if pc_act:
         find_prot = True

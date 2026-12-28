@@ -2893,10 +2893,17 @@ def _remap_sym_val(val, shared_count, offset):
 SHARED_SOURCES = {"field", "var", "adj"}
 
 
-def _outside_values(state):
+def _outside_names(state):
+    return {meta.label.removeprefix("the ") for meta in state.metas if meta.source == "var"}
+
+
+def _outside_values(state, read):
     """What a value read outside its roles: properties by thing, and the program's own variables by name."""
-    variables = {("variable", meta.label): state.env.get(name) for meta in state.metas if meta.source == "var"
-                 for name in (meta.label.removeprefix("the "),)}
+    slots = {}
+    for slot, value in state.env.items():
+        if isinstance(slot, str) and slot.split("\0")[0] in read:
+            slots.setdefault(slot.split("\0")[0], []).append(value)
+    variables = {("variable", name): values[0] for name, values in slots.items() if len(values) == 1}
     marks = {("adjective", *key): value for key, value in state.adjs.items()}
     return {**state.fields, **marks, **{key: value for key, value in variables.items() if value is not None}}
 
@@ -2904,12 +2911,18 @@ def _outside_values(state):
 def _share_outside_values(merged, old_st, new_st, base_count):
     """Both versions are asked about one world, so what both of them read there is the same."""
     offset = len(old_st.metas) - base_count
-    old, new = _outside_values(old_st), _outside_values(new_st)
+    read = _outside_names(old_st) | _outside_names(new_st)
+    old, new = _outside_values(old_st, read), _outside_values(new_st, read)
     for key in old.keys() & new.keys():
         ours, theirs = old[key], _remap_sym_val(new[key], base_count, offset)
         if ours == theirs:
             continue
         tags = {ours[0] if isinstance(ours, tuple) else None, theirs[0] if isinstance(theirs, tuple) else None}
+        if tags == {"lit", "sym"} and ("lit", None) in (ours, theirs):
+            found = theirs if ours == ("lit", None) else ours
+            if any(meta.vid == found[1] and not is_opt(meta.type_) for meta in merged.metas):
+                merged.add_neq(found, found)
+                continue
         if tags == {"rat"}:
             merged.add_lin(ours[1] - theirs[1], "==", Fraction(0))
         elif tags <= {"lit", "sym"}:

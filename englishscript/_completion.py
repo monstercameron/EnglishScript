@@ -19,8 +19,13 @@ FAILS = ("If that fails:", '  Say "".')
 MAX_DEPTH = 7
 ROOT_COMPILES = 60
 SEEDS = 3
+EAGER = 8
+STUCK = 12
 CHILDREN = 30
 SKIPS = 20
+COMPILES = 2000
+_DEFINING = {"a", "an", "the", "there", "to", "let", "use", "whenever", "keep", "this", "no", "for", "when",
+             "provably", "englishscript"}
 _STRAIGHT = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
 _QUOTED = re.compile(r'"([A-Za-z]+)"')
 _NAMED = {"reaction", "verb"}
@@ -133,9 +138,10 @@ def with_sentence(source, line, lines, skipped=()):
 
 
 class _Search:
-    def __init__(self, source, line, column, folder, name, read, seconds):
+    def __init__(self, source, line, column, folder, name, read, seconds, compiles=COMPILES):
         self.folder, self.name, self.read = folder, name, read
         self.deadline = time.monotonic() + seconds
+        self.budget = compiles
         self.source = source.replace("\r\n", "\n")
         rows = self.source.split("\n")
         self.line = line
@@ -156,6 +162,7 @@ class _Search:
         self.cut = False
         self.cache = {}
         self.probes = {}
+        self.onward = set()
         self.tails = {}
         self.seeds = self.sentences()
 
@@ -173,19 +180,37 @@ class _Search:
         return list(dict.fromkeys(row[:-1] for row in rows if row.endswith((".", ":")) and "#" not in row))
 
     def late(self):
-        if time.monotonic() > self.deadline:
+        if time.monotonic() > self.deadline or self.compiles >= self.budget:
             self.cut = True
         return self.cut
 
-    def problem(self, source):
+    def problem(self, source, prove=False):
         self.compiles += 1
         try:
-            compile_source(source, self.folder, self.name, self.read)
+            compile_source(source, self.folder, self.name, self.read, prove=prove)
         except EnglishError as error:
             return error
-        except Exception as error:  # noqa: BLE001
+        except Exception as error:
             return EnglishError(str(error) or type(error).__name__)
         return None
+
+    def put(self, lines):
+        return with_sentence(self.screen, self.line, lines, self.skipped)
+
+    def narrow(self):
+        rows = self.source.split("\n")
+        at = 0
+        kept = list(rows)
+        while at < len(rows):
+            end = _block_end(rows, at) if rows[at].strip() else at + 1
+            words = rows[at].split()
+            if words and not at < self.line <= end and words[0].lower().rstrip(",:") not in _DEFINING:
+                kept[at:end] = [""] * (end - at)
+            at = end
+        screen = "\n".join(kept)
+        if screen != self.source and self.problem(with_sentence(screen, self.line, [self.indent + 'Say "".'],
+                                                              self.skipped)) is None:
+            self.screen = screen
 
     def settle(self):
         stand_ins = [[self.indent + 'Say "".'], [""]]
@@ -199,6 +224,8 @@ class _Search:
                 while len(self.skipped) <= SKIPS:
                     error = self.problem(with_sentence(self.source, self.line, stand_in, self.skipped))
                     if error is None:
+                        self.screen = self.source
+                        self.narrow()
                         return None
                     number = self.line_of(error)
                     if number is None or number == self.line or number in self.skipped:
@@ -232,11 +259,16 @@ class _Search:
         for index, lines in enumerate(self.forms(prefix)):
             if index and lines[0].endswith(":") and not self.blockish(prefix):
                 break
-            error = self.problem(with_sentence(self.source, self.line, lines, self.skipped))
+            error = self.problem(self.put(lines))
             spent[0] += 1
+            if error is None:
+                error = self.problem(with_sentence(self.source, self.line, lines, self.skipped), prove=True)
+                spent[0] += 1
             if error is None:
                 found = lines
                 break
+            if error.col is not None and error.col >= len(self.indent) + len(prefix):
+                self.onward.add(prefix)
             self.clues(prefix, error)
         self.cache[prefix] = found
         return found
@@ -272,7 +304,7 @@ class _Search:
                      + PROBE + self.suffix + end]
             if end == ":":
                 lines.append(self.indent + '  Say "".')
-            source = with_sentence(self.source, self.line, lines, self.skipped)
+            source = self.put(lines)
             self.compiles += 1
             spent[0] += 1
             compiler = None
@@ -288,12 +320,12 @@ class _Search:
                         or error.col >= self.reach(prefix):
                     alive = True
                     self.expect(heard, error)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
             if compiler is not None:
                 try:
                     names.extend(_table(compiler)["names"])
-                except Exception:  # noqa: BLE001
+                except Exception:
                     pass
         self.probes[prefix] = (heard, names, alive)
         return self.probes[prefix]
@@ -349,9 +381,13 @@ class _Search:
                       | {a for a, _ in lexer._BODY_SENTENCE_PAIR | lexer._BLOCK_OPENER_PAIR}
                       | {"a", "an", "the", "there", "to", "no", "use", "this", "keep", "when", "whenever"})
             words += sorted(starts - set(words))
+        written = prefix.lower().split()
+        last = written[-1] if written else ""
         phrases = self.phrases(prefix, names)
         if prefix.endswith("'s") or prefix.lower().endswith(" its"):
             phrases.sort(key=lambda item: "property" not in item[1])
+        elif last == "of":
+            phrases.sort(key=lambda item: item[1] != "thing")
         named = {item[0].lower(): item for item in phrases}
 
         def of_word(word):
@@ -365,18 +401,22 @@ class _Search:
                 text = text[:1].upper() + text[1:]
             return (text, "name", {"what": sort, **({"type": type_} if isinstance(type_, str) else {})})
 
+        heard.named.difference_update(written)
         others = []
-        if prefix and prefix[-1].isalnum():
+        if last.endswith("'s") or last == "its":
+            others.append(("name", "name", {"what": "property", "type": "text"}))
+        if any(last in item[0].lower().split() for item in phrases):
             others.append(("'s", "mark", {}))
-        for mark in sorted(heard.marks, key=heard.marks.get, reverse=True):
-            if mark in (",", "(", "+", "-", "*", "/", ")", ":"):
-                if mark != ")" or prefix.count("(") > prefix.count(")"):
-                    others.append((mark, "mark", {}))
+        marks = [(mark, "mark", {}) for mark in sorted(heard.marks, key=heard.marks.get, reverse=True)
+                 if mark in (",", "(", "+", "-", "*", "/", ")", ":")
+                 and (mark != ")" or prefix.count("(") > prefix.count(")"))]
         literals = [(example, "slot", {"slot": slot}) for slot, example in LITERALS] if prefix else []
-        others += literals[:2] + [of_name(item) for item in phrases[:4]]
-        others += literals[2:] + [of_name(item) for item in phrases[4:]]
+        first = [of_name(item) for item in phrases[:4]]
+        for index in range(4):
+            others += first[index:index + 1] + literals[index:index + 1]
+        others += literals[4:] + [of_name(item) for item in phrases[4:]] + marks
         named = [of_word(word) for word in words if word in heard.named]
-        expected = [of_word(word) for word in words if word not in heard.named]
+        expected = [of_word(word) for word in words if word not in heard.named and word != last]
         out = {found[0].lower(): found for found in named}
         for index in range(max(len(expected), len(others))):
             for found in others[index:index + 1] + expected[index:index + 1]:
@@ -407,13 +447,15 @@ class _Search:
             if kind != "word" and tail and tail not in tails:
                 tails.append(tail)
 
-    def run(self):
+    def run(self, kinds=None):
         error = self.settle()
         if error is not None:
             return [], None, error
         spent = [0]
         top = self.candidates(self.base.rstrip(), spent)
         prefix = self.base.rstrip()
+        if kinds:
+            top = sorted((c for c in top if c[1] in kinds), key=lambda c: c[1] != "name")
         if self.partial:
             top = [c for c in top if c[0].lower().startswith(self.partial.lower())]
         found = {}
@@ -432,7 +474,15 @@ class _Search:
                 self.learn(joined, kind, lines)
             else:
                 order += 1
-                heapq.heappush(queue, (0, order, rank, 1, joined))
+                heapq.heappush(queue, (0 if joined in self.onward else STUCK, order, rank, 1, joined))
+                if extra.get("what") in ("property", "worked-out property", "worked-out value"):
+                    order += 1
+                    heapq.heappush(queue, (1, order, rank, 2, joined + " of"))
+                if extra.get("what") == "thing":
+                    owned = [entry["name"] for entry in self.probe(joined, [0])[1] if entry["what"] == "property"]
+                    for part in list(dict.fromkeys(owned))[:3]:
+                        order += 1
+                        heapq.heappush(queue, (1, order, rank, 2, joined + "'s " + part))
         while queue and not self.late():
             priority, _, rank, depth, node = heapq.heappop(queue)
             if rank in found or cost[rank] >= ROOT_COMPILES:
@@ -446,27 +496,37 @@ class _Search:
             elif depth < MAX_DEPTH:
                 children = self.candidates(node, spent)[:CHILDREN]
                 named = self.probes[node][0].named
-                for index, (text, _, _) in enumerate(children):
+                if node in self.probes and depth > 0:
+                    for text, _, _ in children[:EAGER]:
+                        if self.late():
+                            break
+                        lines = self.accepts(self.join(node, text), spent)
+                        if lines is not None:
+                            found[rank] = lines
+                            self.learn(self.join(prefix, top[rank][0]), kind, lines)
+                            break
+                for index, (text, _, _) in enumerate(children if lines is None else ()):
                     order += 1
-                    ahead = priority + (0 if text.lower() in named else 1 + index) + cost[rank] // 16
+                    ahead = priority + (0 if text.lower() in named else 1 + index // 2) + cost[rank] // 16
                     heapq.heappush(queue, (ahead, order, rank, depth + 1, self.join(node, text)))
             cost[rank] += spent[0]
         end = None if self.partial or not prefix else self.accepts(prefix, [0])
         return [(top[rank], found[rank]) for rank in sorted(found)], end, None
 
 
-def complete(source, line, column=None, *, folder=None, name=None, read=None, seconds=20.0):
+def complete(source, line, column=None, *, folder=None, name=None, read=None, seconds=20.0, compiles=COMPILES,
+             kinds=None):
     """What may be written next at `line` and `column` (both from 1; no column means the end of the line).
 
     Every suggestion carries `lines`: what stands in place of the line in a program that
     compiles (`with_sentence` puts them there, blanking `skipped_lines`)."""
-    search = _Search(source, line, column, folder, name, read, seconds)
+    search = _Search(source, line, column, folder, name, read, seconds, compiles)
     result = {"line": line, "prefix": search.indent + search.base + search.partial, "partial": search.partial,
               "context": search.where, "suggestions": [], "can_end": None, "skipped_lines": [],
               "complete": True, "error": None, "compiles": 0}
     if search.where in ("comment", "text"):
         return result
-    found, end, error = search.run()
+    found, end, error = search.run(kinds)
     for (text, kind, extra), lines in found:
         result["suggestions"].append({"text": text, "kind": kind, **extra, "lines": lines})
     if end is not None:

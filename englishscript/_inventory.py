@@ -1,14 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import os
-from pathlib import Path
 
 from ._contracts import authority_rules_for
 from ._walk import walk, walk_statements
-from .compiler import article, compile_source, prove_source
+from .compiler import compile_source, prove_source
 from .lexer import chapter_of
-from .prover import SBetween, SBin, SBool, SCall, SCmp, SCollUpdate, SConst, SField, SNot, SOpaque, SVar
+from .prover import SBetween, SBin, SBool, SCall, SCmp, SCollUpdate, SField, SNot, SOpaque, SVar
 
 _NUMERIC = ("number", "money", "percentage")
 _LOWER = {">": True, ">=": True, "=": True, "<": False, "<=": False}
@@ -97,11 +95,6 @@ def is_numeric(compiler, type_):
         return True
     refinement = getattr(compiler, "refinements", {}).get(plain)
     return bool(refinement) and is_numeric(compiler, refinement.base_type)
-
-
-def is_money(compiler, type_):
-    plain = base_type(type_)
-    return plain == "money" or plain in getattr(compiler, "currencies", {})
 
 
 def zero(compiler, type_):
@@ -236,11 +229,23 @@ def rules_of(inventory, kind, prop):
     return found
 
 
+def qualified(item):
+    if getattr(item, "uses_real", False):
+        return "checked approximately"
+    if any(getattr(item, name, None) for name in ("assumptions", "declassifications", "adaptations",
+                                                  "m9_assumptions")):
+        return "proved under an assumption"
+    return "proved"
+
+
 def rule_status(inventory, rule):
     if any(r.rule_text == rule.text and r.status == "fails" for r in inventory.results):
         return "broken"
     if rule.text in inventory.proved:
-        return "proved"
+        found = [r for r in inventory.results if r.rule_text == rule.text]
+        marks = {qualified(item) for item in (rule, *found)}
+        return next((mark for mark in ("checked approximately", "proved under an assumption") if mark in marks),
+                    "proved")
     return "checked while running"
 
 
@@ -356,11 +361,3 @@ def authority(inventory, action):
     if action.sort != "verb":
         return ()
     return authority_rules_for(inventory.compiler, action.name)
-
-
-def results_for(inventory, action):
-    shape = action.shape
-    lines = {id(line) for line in (shape.pre_line, shape.post_line, shape.fail_line, shape.never_fails_line,
-                                   shape.decreases_line, getattr(shape, "changes_line", None)) if line is not None}
-    lines |= {id(line) for _, line in getattr(shape, "post_clauses", ()) or ()}
-    return [r for r in inventory.results if r.rule_text is None and r.line is not None and id(r.line) in lines]

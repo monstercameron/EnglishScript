@@ -458,7 +458,12 @@ def compile_block(c, s, name, verb, source):
     answers = None
     try:
         with imagined_block(c, "Replaying:", line) as block:
-            if shape.return_type is not None and c.scope.find("answers") is None:
+            if shape.return_type is not None:
+                if c.scope.find("answers") is not None and any(
+                        token.kind == "WORD" and token.low == "answers"
+                        for child in line.children for token in child.tokens):
+                    s.fail('"the answers" could mean your "answers" or what the replayed calls gave. Rename yours.',
+                           teach="ambiguous_name")
                 answers = "answers"
                 binding = Binding(answers, LIST + shape.return_type, let=True,
                                   integrity=shape.returns_integrity or "unverified")
@@ -485,6 +490,10 @@ def compile_block(c, s, name, verb, source):
                     c.check_new_name(row, words, "a name")
                     title = " ".join(token.low for token in words)
                     c.name_is_new(row, title, words[0], local=True)
+                    for taken in (title, "old " + title):
+                        if c.scope.find(taken) is not None:
+                            row.fail(f'"{taken}" already means something here, so give the measure another name.',
+                                     words[0], teach="taken")
                     row.expect_word("be", teach="let_form")
                     value = c.expr(row)
                     c.end(row)

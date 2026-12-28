@@ -37,6 +37,13 @@ def _word(inventory, kind):
     return record.word if record else kind
 
 
+def rule_edit(inventory, kind, action, sentence):
+    line = inventory.compiler.kinds[kind].line
+    if line is None or line.library:
+        return Edit("before", sentence, action.path, action.line)
+    return Edit("after", sentence, inv.source_path(inventory.compiler, line), line.number)
+
+
 def _item(action, category, detail, question, answers):
     return {
         "key": f"{category}|{action.file}|{action.name}|{detail}",
@@ -87,10 +94,10 @@ def _floor_items(inventory, action):
         word = record.word
         role = _role(action, write.kind, inventory)
         owner = f"the {role}'s" if role else f"{article(word)}'s"
+        rule = f"{article(word).capitalize()}'s {write.name} is never less than {floor}."
         yield _item(action, "may_go_below_zero", f"{write.kind}.{write.name}",
                     f'May {owner} {write.name} go below {floor}? "{action.name}" can lower it.',
-                    [_answer("No, never.",
-                             Edit("before", f"{article(word).capitalize()}'s {write.name} is never less than {floor}."))])
+                    [_answer("No, never.", rule_edit(inventory, write.kind, action, rule))])
 
 
 def _state_items(inventory, action):
@@ -150,7 +157,7 @@ def _record_items(inventory, action):
     shape = action.shape
     if getattr(shape, "changes_only", None) is not None or action.unfollowed:
         return
-    if any(w.how == "append" or w.scope == "record" for w in action.writes):
+    if any(w.how == "append" or w.scope in ("record", "thing") for w in action.writes):
         return
     targets = change_targets(inventory, action)
     if not targets:
@@ -165,7 +172,7 @@ def _record_items(inventory, action):
         existing = next((name for name, type_ in kind.fields.items() if type_ == wanted), None)
         add = Edit("body-end", f"Add the {amount.name} to the {owner.name}'s {existing or 'log'}.")
         edits = [add] if existing else [
-            Edit("before", f"{article(kind.word).capitalize()} has a log ({wanted})."), add]
+            Edit("before", f"{article(kind.word).capitalize()} also has a log ({wanted})."), add]
         answers.append(_answer("Yes, keep what was done.", *edits))
     yield _item(action, "nothing_records_it", "record",
                 f'"{action.name}" changes things and keeps no record of it. Must it be recorded?', answers)
@@ -209,10 +216,11 @@ def detect(inventory):
     return items
 
 
-def _render_edits(edits):
+def _render_edits(edits, rule_after_kind=False):
     where = {"precondition": "at the start of the verb", "changes": "at the head of the verb",
-             "before": "above the verb", "after": "below the verb", "body-end": "at the end of the verb",
-             "following": "after the description"}
+             "before": "above the verb", "after": "below the verb", "body-end": "at the end of the verb"}
+    if rule_after_kind:
+        where["after"] = "below the kind's description"
     return [{"where": where[edit.place], "sentence": edit.sentence} for edit in edits]
 
 
@@ -226,40 +234,61 @@ def _guard(inventory, action, item):
     return Edit("precondition", f"This verb works only when the {role}'s {prop} is at least the {amounts[0]}.")
 
 
-def _proof_of(inventory, action, edits, sentence):
+def _proof_of(inventory, action, edits, sentence, history=False):
     proved, message = Trial(inventory, action.path, action.line, edits).prove()
     if proved is None:
         return "unestablished", message
     text = sentence.rstrip(".")
     kinds = proved.compiler.kinds.values()
-    rule = next((r for k in kinds for r in k.rules if r.text.rstrip(".") == text), None)
+    rule = next((r for k in kinds for r in (k.history_rules if history else k.rules)
+                 if r.text.rstrip(".") == text), None)
     if rule is None:
         return "unestablished", None
     status = inv.rule_status(proved, rule)
+    if status == "checked while running":
+        status = "not proved"
     failure = next((r.message for r in proved.results if r.rule_text == rule.text and r.status != "holds"), None)
     return status, failure
 
 
 def _settle(inventory, action, item, checker):
     answers = []
+    path, line = action.path, action.line
+    floor = item["category"] == "may_go_below_zero"
     for answer in item["answers"]:
         edits = answer["edits"]
-        result = checker.check(item["key"], action.path, action.line, edits)
-        entry = {"means": answer["means"], "add": _render_edits(edits), **result}
-        if item["category"] == "may_go_below_zero" and result.get("settles"):
+        result = checker.check(item["key"], path, line, edits)
+        entry = {"means": answer["means"], "add": _render_edits(edits, floor), **result}
+        if item["category"] == "anyone_may_do_it" and result.get("compiles") is False:
+            also = checker.check_acting(item["key"], path, line, edits, _stand_in(inventory, edits))
+            if also is not None:
+                entry["also_needed"] = also
+                entry["compiles_with_those"] = entry["settles_with_those"] = True
+        if floor and result.get("settles"):
             status, failure = _proof_of(inventory, action, edits, edits[0].sentence)
             entry["proof"] = status
             guard = _guard(inventory, action, item) if status != "proved" else None
             if failure and status != "proved":
                 entry["note"] = failure
-            if guard is not None:
-                both = [*edits, guard]
-                status, _ = _proof_of(inventory, action, both, edits[0].sentence)
-                tried = checker.check(item["key"], action.path, action.line, both)
-                if tried.get("settles") and status == "proved":
-                    entry["to_prove_it_also_add"] = _render_edits([guard])
+            if guard is not None and _proof_of(inventory, action, [*edits, guard], edits[0].sentence)[0] == "proved":
+                entry["to_prove_it_also_add"] = _render_edits([guard])
         answers.append(entry)
     return answers
+
+
+def _stand_in(inventory, edits):
+    word = edits[-1].sentence.split(" may ")[0].split()[-1]
+    for name, thing in inventory.compiler.globals.names.items():
+        kind = _kind_of(inventory, thing.type)
+        if kind and _word(inventory, kind) == word:
+            return None, name
+    record = next((k for k in inventory.compiler.kinds.values() if k.word == word), None)
+    fields = dict(record.fields) if record else {"badge": "text"}
+    given = [f'{name} is "{name} 1"' if inv.base_type(type_) == "text" else
+             f"{name} is {inv.zero(inventory.compiler, type_)}"
+             for name, type_ in fields.items() if not type_.endswith("?")]
+    whose = " whose " + _join(given) if given else ""
+    return f"Let standin be a new {word}{whose}.", "standin"
 
 
 def unestablished(inventory):
@@ -345,11 +374,11 @@ def unprotected_state(source, *, folder=None, name=None, limit=CHECK_LIMIT):
         if record and inv.is_numeric(compiler, type_):
             floor = inv.zero(compiler, type_)
             sentence = f"{article(record.word).capitalize()}'s {prop} is never less than {floor}."
-            action = actions[0]
-            entry["add"] = {"sentence": sentence, "where": "above the verb", "file": action.file, "line": action.line}
+            edit = rule_edit(inventory, kind, actions[0], sentence)
+            entry["add"] = {"sentence": sentence, **_position(inventory, edit)}
             if tried < limit:
                 tried += 1
-                status, failure = _proof_of(inventory, action, [Edit("before", sentence)], sentence)
+                status, failure = _proof_of(inventory, actions[0], [edit], sentence)
                 entry["add"]["proof"] = status
                 if failure and status != "proved":
                     entry["add"]["note"] = failure
@@ -384,6 +413,15 @@ def _amount(compiler, value, type_):
     return zero.replace("0", str(value.numerator), 1)
 
 
+def _position(inventory, edit):
+    file = inventory.name
+    if edit.path != str(inventory.compiler.main.path or ""):
+        file = next((unit.file for unit in getattr(inventory.compiler, "chapters", {}).values()
+                     if str(unit.path) == edit.path), edit.path)
+    return {"where": "below the kind's description" if edit.place == "after" else "above the verb",
+            "file": file, "line": edit.line}
+
+
 def candidates(inventory):
     compiler = inventory.compiler
     found = []
@@ -404,7 +442,7 @@ def candidates(inventory):
         sentences += [f"{owner} may provably never decrease.", f"{owner} may provably never increase."]
         for sentence in sentences:
             if sentence.rstrip(".").casefold() not in stated:
-                found.append((sentence, actions[0]))
+                found.append((sentence, kind, actions[0]))
     return found
 
 
@@ -412,14 +450,13 @@ def suggest_invariants(source, *, folder=None, name=None, limit=CHECK_LIMIT):
     inventory = inv.load(source, folder=folder, name=name)
     unfinished = any(getattr(a.shape, "unfinished_line", None) is not None for a in inventory.actions)
     holding, rejected, untried = [], [], []
-    for number, (sentence, action) in enumerate(candidates(inventory)):
-        where = {"sentence": sentence, "file": action.file, "above_line": action.line}
+    for number, (sentence, kind, action) in enumerate(candidates(inventory)):
+        edit = rule_edit(inventory, kind, action, sentence)
+        where = {"sentence": sentence, **_position(inventory, edit)}
         if number >= limit:
             untried.append(where)
             continue
-        status, failure = _proof_of(inventory, action, [Edit("before", sentence)], sentence)
-        if " may provably never " in sentence:
-            status, failure = _history_proof(inventory, action, sentence)
+        status, failure = _proof_of(inventory, action, [edit], sentence, history=" may provably never " in sentence)
         if status == "proved" and not unfinished:
             holding.append({**where, "evidence": "proved"})
         else:
@@ -427,16 +464,3 @@ def suggest_invariants(source, *, folder=None, name=None, limit=CHECK_LIMIT):
             rejected.append({**where, "evidence": "unestablished", "reason": reason})
     return {"report": "suggest-invariants", "file": inventory.name, "proved": holding, "not_proved": rejected,
             "not_tried": untried}
-
-
-def _history_proof(inventory, action, sentence):
-    proved, message = Trial(inventory, action.path, action.line, [Edit("before", sentence)]).prove()
-    if proved is None:
-        return "unestablished", message
-    text = sentence.rstrip(".")
-    rule = next((r for k in proved.compiler.kinds.values() for r in k.history_rules
-                 if r.text.rstrip(".") == text), None)
-    if rule is None:
-        return "unestablished", None
-    failure = next((r.message for r in proved.results if r.rule_text == rule.text and r.status != "holds"), None)
-    return inv.rule_status(proved, rule), failure

@@ -40,6 +40,10 @@ def main(argv=None):
     if raw_input and raw_input[0] in COMMANDS:
         return dispatch(raw_input, main)
     cli_input = raw_input[:raw_input.index("--")] if "--" in raw_input else raw_input
+    from . import _report_cli
+    report_option = _report_cli.wanted(cli_input)
+    if report_option:
+        return _report_cli.main(report_option, raw_input)
     if any(value == "--check-amendment" or value.startswith("--check-amendment=") for value in cli_input):
         amendment_parser = argparse.ArgumentParser(
             prog="python -m englishscript --check-amendment",
@@ -108,6 +112,8 @@ def main(argv=None):
                         help="with --synthesize: put the body into the file once every promise is proved")
     parser.add_argument("--explain", action="store_true", help="show how each sentence was read; don't run it")
     parser.add_argument("--check", action="store_true", help="compile only; don't run it")
+    parser.add_argument("--complete", metavar="LINE[:COLUMN]",
+                        help="print as JSON what may be written next there, each word checked by compiling")
     parser.add_argument("--outline", action="store_true", help="show files, sections, imports and action relationships as JSON without running")
     parser.add_argument("--pin", action="store_true",
                         help="print the content pin for a chapter file, ready for 'Use the ... chapter (pinned \"...\").'")
@@ -174,6 +180,8 @@ def main(argv=None):
                         help="compare the behavior and promises of two program versions")
     parser.add_argument("--baseline-pin", metavar="SHA256",
                         help="with --diff: require OLD and its imported chapters to match this sha256 AST pin")
+    parser.add_argument("--change", metavar="FILE",
+                        help="with --diff and --baseline-pin: check NEW against what FILE says may differ")
     parser.add_argument("--samples", type=int, default=500,
                         help="with --diff: empirical comparison samples (default: 500)")
     parser.add_argument("--questions", action="store_true",
@@ -226,6 +234,9 @@ def main(argv=None):
         program_args = raw_argv[sep + 1:]
         raw_argv = raw_argv[:sep]
     args = parser.parse_args(raw_argv)
+    if args.complete is not None:
+        from ._completion import cli as complete_cli
+        return complete_cli(args.file, args.complete)
     detected_header_language = None
     if not args.language and args.file and (args.translate_to or args.glossary):
         try:
@@ -417,6 +428,8 @@ def main(argv=None):
         parser.error("--samples must be a positive whole number")
     if args.baseline_pin is not None and not args.diff:
         parser.error("--baseline-pin goes with --diff")
+    if args.change is not None and not args.diff:
+        parser.error("--change goes with --diff")
     if args.style and not args.lint:
         parser.error("--style goes with --lint")
     if args.ask and not args.describe:
@@ -476,6 +489,10 @@ def main(argv=None):
         else:
             print(format_connect_report(report))
         return 0 if report["status"] == "compatible" else 1
+
+    if args.change is not None:
+        return check_change_files(*args.diff, args.change, args.baseline_pin, as_json=args.json, samples=args.samples,
+                                  seed=_integer_seed(args.seed, parser) if args.seed is not None else 0)
 
     if args.diff:
         old_path, new_path = args.diff
@@ -1031,6 +1048,33 @@ def _unique_json_object(pairs):
 def _read_cli_source(path):
     with open(path, encoding="utf-8") as handle:
         return handle.read()
+
+
+def check_change_files(old_path, new_path, change_path, pin, *, as_json=False, samples=500, seed=0):
+    from ._change import assess, format_assessment
+    paths = {"old": old_path, "new": new_path, "change": change_path}
+    sources = {}
+    for origin, path in paths.items():
+        try:
+            sources[origin] = _read_cli_source(path)
+        except (OSError, UnicodeError) as error:
+            detail = getattr(error, "strerror", None) or str(error)
+            print(f"I couldn't open {path}: {detail}.", file=sys.stderr)
+            return 1
+    try:
+        report = assess(sources["old"], sources["new"], sources["change"], pin, samples=samples, seed=seed,
+                        old_folder=os.path.dirname(old_path) or ".", new_folder=os.path.dirname(new_path) or ".")
+    except EnglishError as error:
+        path = paths[getattr(error, "origin", "new")]
+        if as_json:
+            print(json.dumps({"verdict": "not checked", "file": path, "problem": error.message, "hint": error.hint,
+                              "line": error.line.number if error.line is not None else None},
+                             ensure_ascii=False, indent=2))
+        else:
+            print("\n" + error.render(path), file=sys.stderr)
+        return 1
+    print(json.dumps(report, ensure_ascii=False, indent=2) if as_json else format_assessment(report))
+    return 0 if report["verdict"] == "accepted" else 1
 
 
 def check_amendment_files(current_path, proposed_path, *, as_json=False):

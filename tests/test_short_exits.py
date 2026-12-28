@@ -25,9 +25,9 @@ To work out the magnitude (number) of a value (number):
                 results, _, _ = prove_source(text)
                 self.assertEqual([result.status for result in results], [status])
 
-    def test_short_exits_are_opt_in(self):
-        with self.assertRaises(EnglishError):
-            compile_source("To pause briefly:\n  If 1 is 1, stop.\n")
+    def test_short_exits_need_no_header(self):
+        source = 'To pause briefly:\n  If 1 is 1, stop.\n  Say "on".\nPause briefly.\nSay "after".\n'
+        self.assertEqual(self.run_source(source), ["after"])
 
     def test_first_matching_answer_and_fallback(self):
         output = self.run_source('''Use structured English.

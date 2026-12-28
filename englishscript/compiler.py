@@ -4306,6 +4306,7 @@ class Compiler:
         return target
 
     def record_oracle_dep(self, *exprs):
+        private_flow.note_failable(self, exprs)
         targets = []
         owner = self.workout or self.verb
         if owner is not None:
@@ -12786,8 +12787,9 @@ class Compiler:
             from . import _residency
             _residency.finalize(self)
             locations_syntax.finalize(self)
-            from . import _intent
+            from . import _intent, _maintenance
             _intent.finish(self)
+            _maintenance.finish(self)
             handles = self.linear_handles
             try:
                 handles.validate(steps)
@@ -12817,6 +12819,7 @@ class Compiler:
         self.e5_opaque_performs = []
         route_syntax.prescan_views(self, lines)
         steps = self._compile_unit_lines(lines)
+        self.check_performed_bindings()
         route_syntax.check_dead_links(self, steps, linting=self.lint is not None)
         startup = route_syntax.startup_step(self)
         if startup is not None:
@@ -12834,7 +12837,6 @@ class Compiler:
         self.check_capability_promises(linting=linting)
         self.check_contract_effects(linting=linting)
         self.check_verb_values(linting=linting)
-        self.check_performed_bindings()
         self.check_atomic_blocks(linting=linting)
         counterfactual_syntax.check_counterfactual_blocks(self, linting=linting)
         explain_syntax.propagate_explain_flags(self)
@@ -13569,10 +13571,11 @@ class Compiler:
         attempt = private_flow.Attempt(line, Effects())
         self.attempts.append(attempt)
         self.pc_dep_stack.append(attempt.deps)
+        self.open_tries.append(attempt.tried)
         try:
-            with self.recording(attempt.tried):
-                tried = self.block(line.children)
+            tried = self.block(line.children)
         finally:
+            self.open_tries.pop()
             self.pc_dep_stack.pop()
             if covers_outage:
                 self.try_outage_depth -= 1
@@ -14062,6 +14065,9 @@ class Compiler:
             return _intent.declaration(self, s)
         if top and _intent.goal_ahead(s):
             return _intent.goal(self, s)
+        from . import _maintenance
+        if _maintenance.ahead(s):
+            return _maintenance.statement(self, s)
         if _intent.placeholder_ahead(self, s):
             self.needs_block(s, False)
             return _intent.placeholder(self, s, self.verb)
@@ -17547,7 +17553,7 @@ class Compiler:
             for w in ("be", "the", "result"):
                 s.expect_word(w, teach="verb_roles")
             slot = self.bind_reply(s, lname, ltoks, out_type, "the result")
-            self.scope.names[lname].let = True
+            self.scope.names[slot].let = True
             return "let", slot, lname, out_type, None, None
         if s.eat_word("set"):
             rtgt = self.target(s)
@@ -18246,9 +18252,10 @@ class Compiler:
                     )
         if not is_pure:
             policy_syntax.check_pc_sink(self, s, f'performing {vexpr.text}', span=vexpr.span)
-            for rec in self.recorders:
-                rec.changes.append((("library", "perform"), "set", s.line))
-            self.note_change(("library", "perform"))
+            if not self.known_targets(vexpr):
+                for rec in (*self.open_tries, *self.recorders):
+                    rec.changes.append((("library", "perform"), "set", s.line))
+                self.note_change(("library", "perform"))
         if self.verb is not None and self.verb.changes_line is not None and not is_pure:
             s.fail_span('Inside a verb with a "changes" promise, "Perform" can only run a pure verb.',
                         vexpr.span, teach="promise_changes")
@@ -23825,7 +23832,7 @@ class Compiler:
         """Note that the sentence reads (`how` None) or changes ("add" or "set") `key`."""
         if how is not None:
             self.note_change(key)
-        for effects in self.recorders:
+        for effects in (*self.open_tries, *self.recorders):
             if binding is not None and self.belongs(binding, effects.boundary):
                 continue
             if how is None:
@@ -23852,7 +23859,7 @@ class Compiler:
 
     def merge_effects(self, effects, args=None):
         tags = {name: self.owner_tag(value) for name, value in args.items()} if args is not None else None
-        for recorder in self.recorders:
+        for recorder in (*self.open_tries, *self.recorders):
             recorder.merge(effects, self.line, tags)
 
     def owner_tag(self, owner):
@@ -26949,7 +26956,7 @@ class Compiler:
                     s.expect_word(w, hint='Write "... and let <name> be the result.".', teach="verb_roles")
                 self.end(s)
                 ret_slot = self.bind_reply(s, ret_name, ntoks, ret_type, "the result")
-                self.scope.names[ret_name].let = True
+                self.scope.names[ret_slot].let = True
                 for arg in args.values():
                     self.note_marks(arg.marks)
             elif s.eat_word("set"):
@@ -28017,6 +28024,9 @@ class Compiler:
                 out.append(w)
         return out
 
+    def callables_by_id(self):
+        return {id(owner): owner for owner in (*self._all_workouts(), *self._all_procs())}
+
     def compute_transitive_effects(self):
         procs = self._all_procs()
         workouts = self._all_workouts()
@@ -28605,11 +28615,7 @@ class Compiler:
         for slot, b in self.globals.names.items():
             if self.is_value_protected(b):
                 global_tainted[slot] = b.protected_from or b.name
-        all_callables_by_id = {}
-        for w in self.workouts.values():
-            all_callables_by_id[id(w)] = w
-        for p in self._all_procs():
-            all_callables_by_id[id(p)] = p
+        all_callables_by_id = self.callables_by_id()
         all_callables = list(all_callables_by_id.values())
         all_effects = []
         seen_eff = set()
@@ -28907,10 +28913,11 @@ class Compiler:
                 changed = True
         self.privacy_global_tainted = global_tainted
         errors = []
+        sendable = private_flow.may_still_send(self)
         for kind, line, span, target_name, gdeps, cdeps in self.privacy_global_sinks:
             src = None
             for dep in gdeps:
-                if dep in global_tainted:
+                if dep in global_tainted and not (kind == "sink" and dep in sendable):
                     src = global_tainted[dep]
                     break
             if src is None:

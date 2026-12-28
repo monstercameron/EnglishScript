@@ -229,9 +229,10 @@ def lower(source, declarations, bounds=None, history_names=None, group_witnesses
     source = _position_forms.lower(source, declarations)
     source = _group_loops.lower(source, declarations, group_witnesses, group_namespace)
     source = _bounded_forms.lower(source, bounds)
-    if "tally of " in source or "the count of " in source.lower() and "count (" not in declarations:
+    if "tally of " in source or "the count of " in source.lower():
         source = _tally_forms.lower(source)
-    source = _queue_forms.lower(source, verbs, "back (" in declarations)
+    queues = _queue_forms.declares_queues(declarations)
+    source = _queue_forms.lower(source, frozenset() if queues else verbs, not queues and "back (" in declarations)
     source = _derived_forms.lower(source, declarations)
     source = _amount_forms.lower(source, declarations)
     return examples(refinements(source))

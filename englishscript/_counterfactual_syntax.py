@@ -3,7 +3,6 @@ from dataclasses import dataclass, field
 
 from . import _marks
 from . import _policy_syntax as policy_syntax
-from . import _private_flow as private_flow
 from .lexer import EnglishError
 from .runtime import Env, _Signal
 
@@ -603,7 +602,6 @@ def stmt_suppose(c, s):
         c.counterfactual_stack.pop()
         c.effects = saved_effects
         c.recorders = saved_recorders
-        private_flow.note_copy(c, saved_recorders, scratch_eff)
         c.present = saved_present
         c.counterfactual_return = saved_ret
         c.loops = saved_loops
@@ -647,7 +645,7 @@ def stmt_suppose(c, s):
             integrity="opinion" if is_op else ("verified" if (is_verified_type(want_type) or ret_owner.returns_integrity == "verified") else "unverified"),
             integrity_from=op_from,
         )
-        binding = c.scope.names.get(bind_name)
+        binding = c.scope.names.get(bind_slot)
         if binding is not None:
             binding.let = True
             binding.protected = is_prot
@@ -1011,7 +1009,7 @@ def _compile_adapt_where(c, s, imagined):
         s, out_name, out_toks, target_type, "the adapted result",
         integrity=meta.integrity, integrity_from=meta.integrity_from,
     )
-    binding = c.scope.names[out_name]
+    binding = c.scope.names[out_slot]
     binding.imagined = False
     binding.protected = meta.protected
     binding.protected_from = meta.protected_from
@@ -1159,7 +1157,7 @@ def _adapt(c, s):
         "projection": projection.text,
         "result": name,
     })
-    binding = c.scope.names[name]
+    binding = c.scope.names[slot]
     binding.imagined = False
     binding.protected = projection.protected
     binding.protected_from = projection.protected_from

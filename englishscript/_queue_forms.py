@@ -12,6 +12,10 @@ def _types(code):
     return re.sub(r"(?<!\bthe )\bqueue of\b", "list of", code, flags=re.I)
 
 
+def declares_queues(source):
+    return map_code(source, _types) != source
+
+
 _PART = r'(?:"[^"]*"|[^"])+?'
 
 

@@ -1196,7 +1196,7 @@ def _parse_explanation_output_clause(c, s):
             s.expect_word(w, teach="sentence_form")
         c.end(s)
         slot = c.bind_reply(s, lname, ltoks, EXPLANATION_KIND, "the explanation")
-        b = c.scope.names[lname]
+        b = c.scope.names[slot]
         b.let = True
         return "let", slot, b, None, None
     if s.eat_word("set"):

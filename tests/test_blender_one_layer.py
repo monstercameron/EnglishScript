@@ -62,6 +62,27 @@ class OneLayerTests(unittest.TestCase):
         self.both("A coin has a back (number).\nLet c be a new coin whose back is 1.\n"
                   "Add 1 to the back of c.\nSay the back of c.\n", ["2"])
 
+    def test_a_property_called_count_leaves_tally_counts_working(self):
+        self.assertEqual(run(HEADER + "A score has a count (number).\nA potion is one of tonic or salve.\n"
+                             "A bag has an inventory (map from potion to number).\n"
+                             "Let stock be a new bag whose inventory is an empty map from potion to number.\n"
+                             "Set the entry for tonic in stock's inventory to 2.\n"
+                             "Expect the count of tonics in stock's inventory to be 2.\n"
+                             "Say the count of tonics in stock's inventory.\n"), ["2"])
+
+    def test_queues_still_lower_beside_a_back_property_and_similar_verbs(self):
+        self.assertEqual(run(HEADER + "A coin has a back (number).\nTo take a coin (coin):\n  Say coin's back.\n"
+                             "To change a guard (text):\n  Say guard.\n"
+                             "Let q be an empty queue of numbers.\nAdd 4 to the back of q.\n"
+                             "Take the first of q as item.\nSay item.\n"), ["4"])
+
+    def test_a_verb_that_changes_something_else_keeps_the_change_bound(self):
+        self.refused("A box has a count (number) and a total (number).\n"
+                     "Let thing be a new box whose count is 1 and whose total is 2.\n"
+                     'To change a guard (text):\n  Say guard.\nTo bump a b (box):\n'
+                     "  Change only the b's count.\n  Add 1 to the b's total.\nBump thing.\n",
+                     "promises to change only")
+
     def test_forms_run_without_the_header(self):
         self.both("Let n be 1.\nExpect n to be 1.\nSay n.\n", ["1"])
         self.both("A die roll is a whole number from 1 through 6.\nLet d (die roll) be 3.\nSay d.\n", ["3"])

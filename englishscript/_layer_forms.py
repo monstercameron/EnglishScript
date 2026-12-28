@@ -15,12 +15,7 @@ from .lexer import EnglishError, read_source
 
 _QUEUE = re.compile(r"\bqueue of\b|\bto the back of\b|^\s*Take the first of\b", re.IGNORECASE)
 _RANGE = re.compile(r"\bfrom -?\d+ through \d+\.$|\bof at least \d+\.$", re.IGNORECASE)
-_BLOCK = (
-    ("Finish with:", "finish"),
-    ("On return:", "on"),
-    ("Change only ", "change"),
-    ("Directly change only ", "directly"),
-)
+_BLOCK = ("Finish with:", "On return:", "Change only ", "Directly change only ")
 
 
 def _walk(lines):
@@ -103,8 +98,7 @@ class _Expansion:
         if any(_structured.SHORT_EXIT.fullmatch(sentence) for sentence in inner):
             text = "\n".join(_structured.expand_exits(text.splitlines()))
             inner = [sentence.strip() for sentence in text.splitlines()[1:]]
-        wanted = [mark for mark, word in _BLOCK
-                  if word not in self.verbs and any(sentence.startswith(mark) for sentence in inner)]
+        wanted = [mark for mark in _BLOCK if any(sentence.startswith(mark) for sentence in inner)]
         positions = any(sentence.endswith("with their positions:") for sentence in [line.text.strip(), *inner])
         try:
             if any("hange only " in mark for mark in wanted):

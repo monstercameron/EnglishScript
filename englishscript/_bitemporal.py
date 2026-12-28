@@ -554,7 +554,10 @@ def _expand(source, declarations, chapter, at):
                 shared_names.append(f'current {property_["name"]}')
     share_line = next((i for i, line in enumerate(lines)
                        if re.fullmatch(r'\s*This chapter shares only .+\.', line, re.I)), None)
-    if shared_names and share_line is not None:
+    if shared_names and share_line is None and not chapter:
+        lines.insert(0, f'This chapter shares only {" and ".join(shared_names)}.')
+        start += 1
+    elif shared_names and share_line is not None:
         existing = lines[share_line].strip()[len('This chapter shares only '):-1]
         lines[share_line] = f'This chapter shares only {existing}, {" and ".join(shared_names)}.'
     for original, replacement in local_cleaned:

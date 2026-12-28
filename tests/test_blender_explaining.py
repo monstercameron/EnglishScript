@@ -59,6 +59,21 @@ class ExplanationToolTests(unittest.TestCase):
         self.assertEqual(status, 0, errors.getvalue() + output.getvalue())
         return output.getvalue()
 
+    def test_diff_shares_a_value_private_to_a_chapter(self):
+        chapter = ('This chapter shares only sparing.\nLet the spare (text, if any) be nothing.\n'
+                   'To work out the sparing (yes or no):\n  The answer is whether the spare is not nothing.\n')
+        with tempfile.TemporaryDirectory() as folder:
+            for version, body in (("old", chapter), ("new", chapter.replace("is not nothing", "is nothing"))):
+                Path(folder, version).mkdir()
+                Path(folder, version, "keeping.english").write_text(body, encoding="utf-8")
+                Path(folder, version, "main.english").write_text('Use the keeping chapter.\nSay "ok".\n', encoding="utf-8")
+            for new, status, verdict in (("old", 0, "Equivalent"), ("new", 1, "Changed: sparing")):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    got = main(["--diff", str(Path(folder, "old", "main.english")), str(Path(folder, new, "main.english"))])
+                self.assertEqual(got, status, output.getvalue())
+                self.assertIn(verdict, output.getvalue())
+
     def test_set_builder_is_read_by_every_tool(self):
         for flags in (("--describe", "FILE"), ("--certificate", "FILE"), ("--questions", "FILE"),
                       ("--why", "3", "FILE"), ("--what-if-removed", "3", "FILE"), ("--diff", "FILE", "FILE")):

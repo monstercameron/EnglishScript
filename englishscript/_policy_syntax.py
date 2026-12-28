@@ -1860,15 +1860,7 @@ def check_integrity_graph(c, linting=False):
     opinion_fields = dict(c.opinion_fields)
     unverified_globals = {}
     self_reported_globals = {}
-    all_callables_by_id = {}
-    for w in c.workouts.values():
-        all_callables_by_id[id(w)] = w
-    for p in c._all_procs():
-        all_callables_by_id[id(p)] = p
-    for p in getattr(c, "provider_procs", ()):
-        all_callables_by_id[id(p)] = p
-    for w in getattr(c, "provider_workouts", ()):
-        all_callables_by_id[id(w)] = w
+    all_callables_by_id = c.callables_by_id()
     all_callables = list(all_callables_by_id.values())
 
     for entry in getattr(c, "field_set_opinion_checks", ()):
