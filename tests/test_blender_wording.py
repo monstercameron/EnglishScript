@@ -28,16 +28,6 @@ class RefusalsSayWhatToDo(unittest.TestCase):
         self.assertIn('A limit belongs to a list that is a property',
                       refusal('Let seen be an empty list of at most 3 distinct text.\n'))
 
-    def test_a_plural_name_for_a_list_given_to_a_verb(self):
-        heading = 'A locker has a size (number).\nTo count some lockers (list of lockers):\n  Say "x".\n'
-        self.assertIn('"a batch (list of lockers)"', refusal(heading))
-        self.assertEqual(said('''A locker has a size (number).
-To count a batch (list of lockers):
-  Say "{the number of items in the batch}".
-Let spare be an empty list of lockers.
-Count spare.
-'''), ['0'])
-
     def test_a_new_thing_written_in_the_middle_of_a_sentence(self):
         program = '''A parcel has a destination (text).
 Let manifest be an empty list of parcels.
@@ -64,20 +54,19 @@ To work out the word (text) for a mood (mood):
       The answer is "n".
 Say the word for glad.
 '''), ['y'])
-        self.assertIn('Not every path', refusal('''To work out the size (text) for a count (number):
+        banded = '''To work out the size (text) for a count (number):
   Depending on the count:
     For less than 3:
       The answer is "small".
-    For at least 3:
+    For {rest}:
       The answer is "big".
 Say the size for 4.
-'''))
-
-    def test_a_history_read_as_of_a_name_or_today(self):
-        for when in ('d', 'today'):
-            message = refusal(LEDGER + f'Let d be the date "2025-01-01".\nSay Ann\'s credit as of {when}.\n')
-            self.assertIn('as of a written date', message)
-        self.assertEqual(said(LEDGER + 'Say (Ann\'s credit as of the date "2026-01-01" or else $0).\n'), ['$20'])
+'''
+        for rest in ('at least 3', '3 to 5', 'more than 3'):
+            if rest == 'at least 3':
+                self.assertEqual(said(banded.format(rest=rest)), ['big'])
+            else:
+                self.assertIn('has no "Otherwise"', refusal(banded.format(rest=rest)))
 
     def test_a_history_read_in_the_middle_of_a_sentence(self):
         message = refusal(LEDGER + 'If Ann\'s credit as of the date "2025-01-01" is more than $1:\n  Say "y".\n')

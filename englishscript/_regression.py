@@ -371,7 +371,7 @@ def _prove_claim(old_compiler, new_compiler, claim, old_w, new_w):
                         raise _CantTell("the new value uses an unsupported symbolic result")
                     merged, ov, nv = _merge_path_states(len(old_start.metas), old_state, old_value,
                                                         new_state, new_value)
-                    sat, _ = merged.check_sat()
+                    sat = merged.can_hold()
                     if not sat:
                         continue
                     if (isinstance(ov, tuple) and ov[0] == "rat"

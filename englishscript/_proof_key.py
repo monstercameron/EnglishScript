@@ -33,7 +33,7 @@ WORLD = frozenset((
     "undo_compensators", "undo_written", "unique_rules", "works_alongside",
 ))
 ASKED = frozenset(("ancestors", "base_prim", "is_subkind", "refinement_ancestors", "set_off_by_program",
-                   "with_reactions", "_proc_mutates_world"))
+                   "sets_off", "with_reactions", "_proc_mutates_world"))
 FOLLOWED = frozenset(("call_edges", "program_order", "workouts"))
 
 

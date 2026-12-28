@@ -144,7 +144,7 @@ def _clauses(item):
 
 def _starts(verifier, item):
     states = verifier._init_role_states(item.params, item.pre_sym, item.pre_line, pre_clauses=item.pre_clauses)
-    return [state for state in states if state.check_sat()[0]]
+    return [state for state in states if state.can_hold()]
 
 
 def _refused_by(verifier, item, state):
@@ -184,16 +184,16 @@ def _fail_alike(old, new):
 def _paths(verifier, item, state):
     returns, fails = [], []
     live = verifier._exec_steps(item.sym_body, [state], return_bucket=returns, fail_bucket=fails)
-    if any(left.check_sat()[0] for left in live):
+    if any(left.can_hold() for left in live):
         raise _CantTell("a path ends without an answer")
     kept = []
     for left, answer in returns:
-        if not left.check_sat()[0]:
+        if not left.can_hold():
             continue
         if left.approx_used or not (isinstance(answer, tuple) and answer[0] in PLAIN_VALUES):
             raise _CantTell("an answer can't be followed exactly")
         kept.append((left, answer))
-    return kept, [left for left in fails if left.check_sat()[0]]
+    return kept, [left for left in fails if left.can_hold()]
 
 
 def _together(start, old, new, old_side, new_side):
@@ -254,7 +254,7 @@ def _follow(old_version, new_version, old, new, claims):
         for old_side in old_returns:
             for new_side in new_returns:
                 merged = _together(start, old, new, old_side, new_side)
-                if not merged.check_sat()[0]:
+                if not merged.can_hold():
                     continue
                 for claim in claims:
                     if claim.sym is None or isinstance(claim.sym, SUnknown):
@@ -482,7 +482,7 @@ def clash(version, old, first, second):
                     for claim, wanted in ((first.when, True), (first.then, True), (second.when, True), (second.then, False)):
                         if claim is not None:
                             states = [after for each in states for after in verifier._split_cond(claim.sym, wanted, each)
-                                      if after.check_sat()[0]]
+                                      if after.can_hold()]
                     for each in states:
                         found = _clash_shown(version, old, first, second, each, answer, asked, rng)
                         if found:

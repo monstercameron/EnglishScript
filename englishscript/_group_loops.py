@@ -59,62 +59,98 @@ def _split_fields(text):
     return result
 
 
-def _types(source):
-    kinds = {}
-    fields = {}
-    variables = {}
-    for line in source.splitlines():
-        match = re.fullmatch(
-            r"(?:A|An) (?P<kind>[a-z][a-z ]*?)(?: \(plural (?P<plural>[a-z][a-z ]*)\))? "
-            r"(?:has (?P<properties>.+)|is a record with (?P<record>.+))\.",
-            line.strip(), re.I,
-        )
-        if match:
-            kind = _name(match["kind"])
-            plural = _name(match["plural"] or pluralize(kind))
-            kinds[plural] = kind
-            declarations = match["properties"] or match["record"]
-            for part in _split_fields(declarations):
-                prop = re.fullmatch(
-                    r"(?:(?:a|an|some) )?(?:private |confidential )?(?P<field>[a-z][a-z ]*?) "
-                    r"\((?P<type>[^()]+)\)", part, re.I,
-                )
-                if prop:
-                    fields[kind, _name(prop["field"])] = _name(prop["type"])
-        list_var = re.fullmatch(
-            r"Let (?P<name>[a-z][a-z ]*?) (?:\(list of (?P<typed>[a-z][a-z ]*)\) )?be "
-            r"(?:an? empty list of|a list of|all) (?P<kind>[a-z][a-z ]*)\.", line.strip(), re.I,
-        )
-        if list_var:
-            variables[_name(list_var["name"])] = _name(list_var["typed"] or list_var["kind"])
-        for role in re.finditer(r"\b(?:a|an|the|some) (?P<name>[a-z][a-z ]*?) \(list of (?P<kind>[a-z][a-z ]*)\)",
-                                line, re.I):
-            variables[_name(role["name"])] = _name(role["kind"])
-    return kinds, fields, variables
+_KIND = re.compile(
+    r"An? (?P<kind>[a-z][a-z ]*?)(?: \(plural (?P<plural>[a-z][a-z ]*)\))? "
+    r"(?:is an? kind of (?P<parent>[a-z][a-z ]*)|(?:also )?(?:has|is a record with)(?::| (?P<properties>.+)))\.?",
+    re.IGNORECASE)
+_FIELD = re.compile(
+    r"(?:(?:a|an|some) )?(?P<modifiers>(?:(?:private|confidential|permanent|historical|forgettable) )*)"
+    r"(?P<field>[a-z][a-z ]*?) \((?P<type>[^()]+)\)\.?", re.IGNORECASE)
+_LET = re.compile(r"Let (?P<name>[a-z][a-z ]*?) (?:\(list of (?P<typed>[a-z][a-z ]*)\) )?be (?P<value>.+)\.",
+                  re.IGNORECASE)
+_ROLE = re.compile(r"\b(?:a|an|the|some) (?P<name>[a-z][a-z ]*?) \(list of (?P<kind>[a-z][a-z ]*)\)", re.IGNORECASE)
+_LIMITS = re.compile(r"(?:at most \d+ )?(?:distinct )?")
 
 
-def _declares_private(source, kind, field):
-    declared = re.compile(rf"(?:A|An) {re.escape(kind)}(?: \(plural [a-z][a-z ]*\))? (?:also )?(?:has|is a record with) "
-                          r"(?P<properties>.+)\.", re.I)
-    for line in source.splitlines():
-        match = declared.fullmatch(line.strip())
-        for part in _split_fields(match["properties"]) if match else ():
-            if re.fullmatch(rf"(?:(?:a|an|some) )?(?:private|confidential) (?:historical )?{re.escape(field)} "
-                            r"\([^()]+\)", part, re.I):
-                return True
-    return False
+class _Declared:
+    """What the program's text says of its kinds, their properties, and the lists that names hold."""
 
+    def __init__(self, source, header):
+        self.plurals = {}
+        self.parents = {}
+        self.fields = {}
+        self.private = set()
+        self.before, self.after = {}, {}
+        described, reached = None, False
+        for line in source.splitlines():
+            text = line.strip()
+            if not text:
+                continue
+            reached = reached or text == header
+            match = _KIND.fullmatch(text)
+            if match:
+                described = self._describe(match)
+            elif described and line[:1].isspace():
+                self._properties(described, text)
+            else:
+                described = None
+            names = self.after if reached else self.before
+            for role in _ROLE.finditer(text):
+                names[_name(role["name"])] = role["kind"]
+            held = _LET.fullmatch(text)
+            if held:
+                names[_name(held["name"])] = held["typed"] or held["value"]
 
-def _source_kind(expression, kinds, variables):
-    expression = re.sub(r"^(?:the|all)\s+", "", expression.strip(), flags=re.I)
-    folded = _name(expression)
-    if folded in variables:
-        return kinds.get(variables[folded])
-    matches = [
-        (plural, kind) for plural, kind in kinds.items()
-        if re.search(rf"(?<![\w]){re.escape(plural)}(?![\w])", expression, re.I)
-    ]
-    return max(matches, key=lambda item: len(item[0]))[1] if matches else None
+    def _describe(self, match):
+        kind = _name(match["kind"])
+        if match["plural"] or kind not in self.plurals:
+            self.plurals[kind] = _name(match["plural"] or pluralize(kind))
+        if match["parent"]:
+            self.parents[kind] = _name(match["parent"])
+        elif match["properties"]:
+            self._properties(kind, match["properties"])
+        else:
+            return kind
+        return None
+
+    def _properties(self, kind, text):
+        for part in _split_fields(text):
+            found = _FIELD.fullmatch(part)
+            if found:
+                field = kind, _name(found["field"])
+                self.fields[field] = _name(found["type"])
+                if re.search("private|confidential", found["modifiers"], re.IGNORECASE):
+                    self.private.add(field)
+
+    def owner(self, kind, field):
+        """The kind among this one and those it is a kind of that describes the property."""
+        seen = set()
+        while kind and kind not in seen and (kind, field) not in self.fields:
+            seen.add(kind)
+            kind = self.parents.get(kind)
+        return kind if (kind, field) in self.fields else None
+
+    def held_kind(self, expression, seen=()):
+        """The kind of the things in a list, from the first name in its expression that says so."""
+        expression = _name(re.sub(r'"[^"]*"', '""', expression))
+        found = []
+        for kind, plural in self.plurals.items():
+            found.append((plural, lambda kind=kind: kind))
+        for name in {*self.before, *self.after} - set(seen):
+            value = self.before.get(name, self.after.get(name))
+            found.append((name, lambda name=name, value=value: self.held_kind(value, (*seen, name))))
+        for (_, field), type_ in self.fields.items():
+            if type_.startswith("list of "):
+                item = _LIMITS.sub("", type_.removeprefix("list of "), count=1)
+                found.append((f"'s {field}", lambda item=item: self.held_kind(item, seen)))
+        places = []
+        for words, kind_of in found:
+            place = re.search(rf"(?<!\w){re.escape(words)}(?!\w|'s)" if words[0] != "'" else
+                              rf"{re.escape(words)}(?!\w|'s)", expression)
+            if place:
+                places.append((place.start(), -len(words), kind_of))
+        kinds = (kind_of() for _, _, kind_of in sorted(places, key=lambda each: each[:2]))
+        return next((kind for kind in kinds if kind), None)
 
 
 def _map_english(text, transform):
@@ -160,13 +196,15 @@ class Loop:
     """One group loop: the sentences it stands for, and how the sentences under it read."""
 
     def __init__(self, line, header, declarations, serial):
-        kinds, fields, variables = _types(declarations)
+        declared = _Declared(declarations, line.text.strip())
         self.group = _name(header["name"])
         self.source = header["source"].strip()
         self.field = re.sub(r"^(?:the|a|an)\s+", "", header["field"].strip(), flags=re.IGNORECASE)
-        self.kind = _source_kind(self.source, kinds, variables)
-        key_type = fields.get((self.kind, _name(self.field))) if self.kind else None
-        if self.kind and _declares_private(declarations, self.kind, _name(self.field)):
+        self.kind = declared.held_kind(self.source)
+        self.plural = declared.plurals.get(self.kind)
+        key = declared.owner(self.kind, _name(self.field)), _name(self.field)
+        key_type = declared.fields.get(key)
+        if key in declared.private:
             raise EnglishError(
                 f'Grouping by the private property "{self.field}" would reveal it: which group each {self.kind} is '
                 f'in shows its {self.field}.', line, hint="Group by a property that is not private.", teach="privacy",
@@ -195,7 +233,7 @@ class Loop:
                 f'I can\'t tell what kind of thing "{self.source}" holds, so I can\'t group it by {self.field}.',
                 self.line, hint='Group a list whose kind is written, such as "all patients".', teach="types",
             )
-        item_type = pluralize(self.kind)
+        item_type = self.plural
         gather = [
             f"Let {items} be an empty list of {item_type}.",
             f"Let {found} be the entry for {key} in {groups}.",

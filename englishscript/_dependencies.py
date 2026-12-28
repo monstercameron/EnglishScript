@@ -35,7 +35,8 @@ RECORDED = frozenset("""
 STRANDS = frozenset(("At the same time", "Whichever finishes first", "For each ... at the same time"))
 UNKNOWN_VALUES = frozenset(("SUnknown",))
 DECLARING = frozenset("a an the there use for every to whenever when whether no only each this it its chapter section example keep".split())
-DECLARED = frozenset(("rule", "unique_rule", "keep_list", "reaction", "settled", "example", "blank line"))
+DECLARED = frozenset(("rule", "unique_rule", "keep_list", "reaction", "settled", "example", "blank line",
+                      "expected failure"))
 CAN_STOP = frozenset(("SItemAt", "SRefinementCheck", "SMustSucceed", "SConvert", "SReadAs", "SCollFirst"))
 
 
@@ -127,6 +128,8 @@ class Records:
         self.homes = {}
         self.touched = []
         self.reactions = []
+        self.kept = set()
+        self.settled = []
         self.held = []
         self.parents = {}
         self.indexed = None
@@ -178,13 +181,15 @@ class Records:
             pass
         elif name in UNKNOWN_VALUES:
             detail = getattr(node, "detail", {})
-            if not (node.nested or "exact" in detail):
+            if not (node.nested or "exact" in detail or "calendar" in detail and not c.clock_varies):
                 value = "a value this check can't follow"
         elif name == "SOpaque" and node.reason.strip('"') == "Wait":
             stops, children = True, node.exprs
         elif _strands_are_followed(node):
             children = _read_by_strands(node)
             stops = children[-1] is not None
+        elif name == "SOpaque" and node.reason.strip('"') == "Every" and None not in node.exprs:
+            stops, children = True, (*node.exprs, node.detail["seconds"], node.detail["cond"])
         elif name == "SPromise":
             children = ()
         elif name == "SIndirectCall" and _is_followed(node):
@@ -227,13 +232,14 @@ class Records:
             self.edge(("fails", summary), source, line)
 
     @contextmanager
-    def of_strands(self, c, line):
+    def of_strands(self, c, line, timed=True):
         """A block of strands. One that fails, or finishes first, gives up the others, so whatever decides how long
-        a strand takes or whether it fails decides everything in the block."""
+        a strand takes or whether it fails decides everything in the block. A "Try" undoes its block in the same way,
+        but how long that takes matters only where it has a limit (`timed`)."""
         token = ("strands", self.key(line))
         c.flow.read(depends_on(token))
         started = []
-        self.open_strands.append((token, getattr(c.verb or c.workout, "summary", None), started))
+        self.open_strands.append((token, getattr(c.verb or c.workout, "summary", None), started, timed))
         try:
             yield
         finally:
@@ -246,16 +252,16 @@ class Records:
         """How long a sentence of `owner` takes rests on `sources`."""
         if owner is not None:
             self.rests_on(("pace", owner), sources, line)
-        for token, holder, _ in self.open_strands:
-            if holder is owner:
+        for token, holder, _, timed in self.open_strands:
+            if holder is owner and timed:
                 self.rests_on(token, sources, line)
 
     def join_strands(self):
-        """A verb done by a strand, or a reaction it sets off, can fail there too."""
+        """A verb done by a strand or in a "Try", or a reaction it sets off, can fail there too."""
         for token, writes, started, line in self.strands:
             bodies = set().union(*map(self.bodies_after, started))
             for effects, _ in self.reactions:
-                if self.sets_off({place[:3] for place in writes}, effects.summary):
+                if self.sets_off(self.recomputed(place[:3] for place in writes), effects.summary):
                     bodies |= {effects.summary, *self.bodies_after(effects.summary)}
             for body in sorted(bodies, key=lambda each: each.number):
                 self.edge(token, ("fails", body), line)
@@ -297,13 +303,13 @@ class Records:
         if timed is not None and (timed.waits or timed.lets_others_work):
             self.takes_time(getattr(owner, "summary", None), frame.marks.deps, line)
         writes = [place for place in frame.writes if place[0] in ("field", "things")]
-        if stops or doing or writes:
+        if doing or not frame.caught and (stops or writes):
             token = ("stops", self.key(line))
             frame.superseded = frozenset(place for place in frame.marks.deps if place[0] == "stops")
             for earlier in frame.superseded:
                 self.edge(token, earlier, line)
             frame.left |= depends_on(token)
-            if line.text.strip().lower().startswith("wait "):
+            if line.text.strip().lower().startswith(("wait ", "every ")):
                 frame.stopped |= depends_on(token)
             if fails is not None:
                 self.edge(fails, token, line)
@@ -341,7 +347,7 @@ class Records:
             self.rests_on(("param", callee, role), pc, line)
         self.rests_on(("runs", callee), pc, line)
         self.takes_time(caller, (("pace", callee),), line)
-        for _, holder, started in self.open_strands:
+        for _, holder, started, _ in self.open_strands:
             if holder is caller:
                 started.append(callee)
         if caller is not None:
@@ -475,12 +481,15 @@ class Records:
         return seen
 
     def bodies_after(self, summary):
-        """Every body that can write because `summary` ran: what it calls, and the reactions that its changes, and
-        theirs, set off, with what those call."""
+        """Every body that can write because `summary` ran: what it calls, what runs once everything has settled, and
+        the reactions that their changes, and theirs, set off, with what those call."""
         bodies = set(self.reached_by(summary))
+        for settled in self.settled:
+            bodies.update(self.reached_by(settled))
         waiting = [effects.summary for effects, _ in self.reactions]
         while True:
-            written = {target[2][:3] for target in self.edges if target[0] == "by" and target[1] in bodies}
+            written = self.recomputed(target[2][:3] for target in self.edges
+                                      if target[0] == "by" and target[1] in bodies)
             started = [each for each in waiting if self.sets_off(written, each)]
             if not started:
                 return bodies
@@ -494,9 +503,9 @@ class Records:
                     elif target[0] == "runs":
                         bodies.update(self.reached_by(target[1]))
 
-    def sets_off(self, written, reaction):
-        """Can a change to one of `written` be what the reaction watches? One that watches nothing stored always may."""
-        seen, waiting, watched = set(), [("runs", reaction)], []
+    def watched(self, place):
+        """What is stored that `place` is read from, directly or through a definition."""
+        seen, waiting, watched = set(), [place], []
         while waiting:
             for source, _ in self.sources_of(waiting.pop()):
                 if source in seen:
@@ -506,7 +515,27 @@ class Records:
                     watched.append(source)
                 elif source[0] == "answer":
                     waiting.append(source)
-        return not watched or any(self.same_stored(one, other) for one in watched for other in written)
+        return watched
+
+    def feeds(self, written, watched):
+        return any(self.same_stored(one, other) for one in watched for other in written)
+
+    def recomputed(self, written):
+        """`written`, with every kept property that a change to one of them works out again."""
+        written = set(written)
+        waiting = [(each, self.watched(each)) for each in self.kept - written]
+        while True:
+            fed = [(each, watched) for each, watched in waiting if self.feeds(written, watched)]
+            if not fed:
+                return written
+            for item in fed:
+                waiting.remove(item)
+                written.add(item[0])
+
+    def sets_off(self, written, reaction):
+        """Can a change to one of `written` be what the reaction watches? One that watches nothing stored always may."""
+        watched = self.watched(("runs", reaction))
+        return not watched or self.feeds(written, watched)
 
     def same_stored(self, one, other):
         if one[0] != other[0]:
@@ -690,8 +719,18 @@ def parse_never_depends(c, s, owner):
     c.dependencies.rules.append((owner, _phrase(subject), tuple(forbidden), s.line))
 
 
-def _kind_named(c, word):
-    return next((name for name, K in c.kinds.items() if K.word.lower() == word or name == word), None)
+def _kind_named(c, word, line):
+    """The kind that the file of `line` means by `word`. "Alias's kind" is one from a chapter used under another
+    name, and a word two files away that could be either means neither."""
+    unit = getattr(line, "unit", None) or c.main
+    alias, _, rest = word.partition("'s ")
+    if rest and alias in unit.aliases:
+        unit, word = unit.aliases[alias], rest
+    named = [(name, K) for name, K in c.kinds.items() if K.word.lower() == word or name == word]
+    own = [name for name, K in named if K.unit is unit]
+    used = [name for name, K in named if K.unit in unit.uses and K.unit not in unit.aliases.values()]
+    found = own or used or [name for name, _ in named]
+    return found[0] if own or used or len(found) == 1 else None
 
 
 def _family(c, kind):
@@ -699,11 +738,11 @@ def _family(c, kind):
             if (c.is_subkind(other, kind) or c.is_subkind(kind, other)) and (not other.startswith("\0") or other == kind)]
 
 
-def _property_places(c, phrase, owner, sorts=("field", "mark")):
+def _property_places(c, phrase, owner, line, sorts=("field", "mark")):
     if "'s " not in phrase:
         return None
     head, prop = phrase.rsplit("'s ", 1)
-    kind = _kind_named(c, head)
+    kind = _kind_named(c, head, line)
     if kind is None and owner is not None:
         kind = next((p.type for p in owner.params if p.name.lower() == head and p.type in c.kinds), None)
     if kind is None:
@@ -717,10 +756,10 @@ def _property_places(c, phrase, owner, sorts=("field", "mark")):
     return [(sort, each, prop) for each in family for sort in sorts]
 
 
-def _above(c, subject, owner, places):
+def _above(c, subject, owner, places, line):
     """A rule about a kind of thing is not about a particular thing of a wider kind."""
     head = subject.rsplit("'s ", 1)[0]
-    kind = _kind_named(c, head)
+    kind = _kind_named(c, head, line)
     if kind is None:
         return places
     return [("generic", *place[1:]) if place[0] == "field" and place[1] != kind and c.is_subkind(kind, place[1])
@@ -751,7 +790,7 @@ def _subject_places(c, owner, subject, line):
     words = subject.split()
     if words[0] == "whether" and "is" in words:
         at = words.index("is")
-        kind = _kind_named(c, _strip(words[1:at]))
+        kind = _kind_named(c, _strip(words[1:at]), line)
         adjective = " ".join(words[at + 1:])
         if kind is not None:
             stored = next((K.adjectives[adjective] for name, K in c.kinds.items()
@@ -761,8 +800,8 @@ def _subject_places(c, owner, subject, line):
             found += [("field", each, adjective) for each in _family(c, kind)
                       if any(t[:3] == ("field", each, adjective) for t in records.edges)]
             return found + _definition_places(c, adjective, records)
-    places = _property_places(c, subject, owner)
-    found = places and _above(c, subject, owner, places) or _definition_places(c, subject, records)
+    places = _property_places(c, subject, owner, line)
+    found = places and _above(c, subject, owner, places, line) or _definition_places(c, subject, records)
     if not found:
         found = [("var", b.slot, b.name) for b in c.globals.names.values() if b.name.lower() == subject]
     return found
@@ -774,7 +813,7 @@ def _strip(words):
     return " ".join(words)
 
 
-def _wanted(c, owner, thing):
+def _wanted(c, owner, thing, line):
     if thing == "imagined outcome":
         return lambda place: place == IMAGINED
     if thing == "unconfirmed opinion":
@@ -783,7 +822,7 @@ def _wanted(c, owner, thing):
         role = next((p for p in owner.params if p.name.lower() == thing), None)
         if role is not None:
             return lambda place: place == ("param", owner.summary, role.name)
-    places = _property_places(c, thing, owner)
+    places = _property_places(c, thing, owner, line)
     if places is None:
         places = [("var", b.slot, b.name) for b in c.globals.names.values() if b.name.lower() == thing]
     if not places:
@@ -812,7 +851,7 @@ def never_depends_findings(c):
     for owner, subject, forbidden, line in records.rules:
         said = subject if subject.startswith("whether") else f"the {subject}"
         starts = _subject_places(c, owner, subject, line)
-        if not starts and subject.split()[0] != "whether" and _property_places(c, subject, owner) is None:
+        if not starts and subject.split()[0] != "whether" and _property_places(c, subject, owner, line) is None:
             one = _names_one(c, subject, "@ may never depend on ...")
             if one is not None:
                 yield _problem(one, line)
@@ -821,7 +860,7 @@ def never_depends_findings(c):
             continue
         definite, doubtful = False, None
         for thing in forbidden:
-            wanted = _wanted(c, owner, thing)
+            wanted = _wanted(c, owner, thing, line)
             if wanted is None:
                 definite = True
                 one = _names_one(c, thing, "... may never depend on @")
@@ -850,26 +889,25 @@ def only_depends_findings(c):
     """What "depends only on" forbids but its own body never reads: it came through a helper."""
     records = c.dependencies
     for owner, is_workout, target_kind, target_desc, allowed, line in c.depends_only_rules:
-        target_desc = target_desc.replace(" 's ", "'s ")
         subject = _strip(target_desc.lower().split())
         if target_kind == "answer" or subject in ("this value", "this verb"):
             starts = [("answer", owner.summary)]
         else:
-            places = _property_places(c, subject, owner)
+            places = _property_places(c, subject, owner, line)
             if places is None:
                 yield _problem(f'I don\'t know what "{target_desc}" is here, so I can\'t check what it depends on. '
                                'Write "The answer depends only on ..." or name a property.', line)
                 continue
             bodies = records.bodies_after(owner.summary)
             starts = [("by", each, place) for each in bodies for place in places]
-            starts += [place for place in places if place[0] == "field" and place[2] in c.kinds[place[1]].kept]
+            starts += [place for place in places if any(records.same_stored(place, kept) for kept in records.kept)]
         permitted, names, whole = set(), set(), set()
         if starts[0][0] == "by":
             permitted.update(places)
         for thing in allowed:
             thing = _strip(thing.split())
             names.add(thing)
-            permitted.update(_property_places(c, thing, owner) or ())
+            permitted.update(_property_places(c, thing, owner, line) or ())
             for role in owner.params:
                 if role.name.lower() == thing and role.type in c.kinds:
                     whole.update(_family(c, role.type))
@@ -877,7 +915,7 @@ def only_depends_findings(c):
         read = owner.read_sources if target_kind == "answer" else owner.target_write_sources.get(subject, ())
         direct = {name.lower() for name in read}
         for name in read:
-            permitted.update(_property_places(c, name.lower(), owner) or ())
+            permitted.update(_property_places(c, name.lower(), owner, line) or ())
 
         def unlisted(place):
             if place[0] not in STATE or place[:3] in permitted:

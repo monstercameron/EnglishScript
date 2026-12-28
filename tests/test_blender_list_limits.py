@@ -109,6 +109,11 @@ class AppendOnlyTests(LimitCase):
         self.assertEqual(self.run_program(
             BOOK + "Add Second to Ledger's entries.\nSay the number of items in Ledger's entries.\n"), ["2"])
 
+    def test_undoing_an_addition_names_the_rule_it_would_break(self):
+        self.stopped(BOOK.replace("Add First", "Let saved be a snapshot of the world.\nAdd First")
+                     + "Let patch be the differences from saved to the world.\nReverse patch on the world.\n",
+                     "A book's entries must keep every item it has")
+
     def test_the_key_has_to_tell_items_apart_for_good(self):
         self.refused(BOOK.replace("a permanent sequence", "a sequence"), "can be changed later")
         self.refused(BOOK.replace("unique by sequence", "unique by page"), 'no "page"')

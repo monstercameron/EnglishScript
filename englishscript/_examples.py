@@ -580,6 +580,40 @@ def _said(c, value, type_):
     return said(value, type_)
 
 
+def beginnings(c, block, steps):
+    """What is carried out before `block`, likeliest first: `steps` are a program's own, or their meanings.
+
+    A chapter's example follows only the chapters that it uses, and that chapter's own sentences. An example of
+    the program follows all of them, or leaves out "When the program starts:" if that asks a person."""
+    if block.unit.kind == "chapter":
+        return [tuple(_carried(c, steps, c.main, _reached(block.unit)))]
+    found = [tuple(steps)]
+    if c.asks and c.start_steps:
+        starting = {id(one) for step in c.start_steps for one in (step, getattr(step, "sym", None)) if one is not None}
+        found.append(tuple(step for step in steps if id(step) not in starting))
+    return found
+
+
+def _reached(unit):
+    found, waiting = set(), [unit]
+    while waiting:
+        one = waiting.pop()
+        if one not in found:
+            found.add(one)
+            waiting += [*one.uses, *one.aliases.values()]
+    return found
+
+
+def _carried(c, steps, owner, wanted):
+    for step in steps:
+        meaning = getattr(step, "sym", step)
+        unit, inside, _ = c.unit_steps.get(id(meaning), (owner, (), None))
+        if unit in wanted or unit.kind == "library":
+            yield step
+        elif inside:
+            yield from _carried(c, meaning.steps if meaning is step else inside, unit, wanted)
+
+
 def _rows(program, block, seed):
     """For each part, its [(label, value, index)], all read before any case runs."""
     c = program.compiler
@@ -590,7 +624,10 @@ def _rows(program, block, seed):
             for part in listed:
                 seen[part.name] = tuple(part.items(env))
         collect.line = block.line
-        type(program)([*program.steps, collect], program.notes, c).test(seed)
+        for before in beginnings(c, block, program.steps):
+            type(program)([*before, collect], program.notes, c).test(seed)
+            if seen:
+                break
         if len(seen) != len(listed):
             raise EnglishError("The program ended before this example began.", block.line, stage="run", teach="example")
     tables = []
@@ -633,6 +670,15 @@ def _checks(line):
 
 
 def carry_out(program, block, chosen, seed, watching=None):
+    for before in beginnings(program.compiler, block, program.steps):
+        run, asked = _carry_out(program, block, chosen, seed, watching, before)
+        if run.started or run.problem is not None or asked is None:
+            break
+    return run
+
+
+def _carry_out(program, block, chosen, seed, watching, before):
+    """The run, and the question that the sentences before the example asked a person, if any."""
     c = program.compiler
     labels = tuple((part.name, row[0]) for part, row in zip(block.parts, chosen))
     run = Run(block, labels)
@@ -663,7 +709,7 @@ def carry_out(program, block, chosen, seed, watching=None):
     def reached(env):
         held["finished"] = True
     watch.line = begin.line = reached.line = block.line
-    ready = type(program)([watch, *program.steps, begin, *block.steps, reached], program.notes, c)
+    ready = type(program)([watch, *before, begin, *block.steps, reached], program.notes, c)
     try:
         with _expected.Guards(c, block):
             ready.test(seed)
@@ -671,14 +717,15 @@ def carry_out(program, block, chosen, seed, watching=None):
         run.problem = _shown.quiet(c, error)
     world = held.get("world")
     if world is None:
-        return run
+        return run, None
     run.outcomes = list(world.testing or ())
     run.observations = world.observations
     if not run.started and run.problem is None:
         why = "The program ended before this example began."
         if "asked" in held:
             why = (f'The program\'s own sentences ask a person "{held["asked"]}" before this example begins, and the '
-                   "replies an example lists go only to what is under it, so the program ended first.")
+                   "replies an example lists go only to what is under it, so the program ended first. "
+                   'Put them under "When the program starts:", and examples begin before they ask.')
         run.outcomes.append(Example(block.file, block.line.number, block.line.text.strip(), False, why))
     elif run.problem is None and "finished" not in held:
         checked = {one.line for one in run.outcomes}
@@ -694,7 +741,7 @@ def carry_out(program, block, chosen, seed, watching=None):
             counts = world.questions_asked.get(channel, {})
             run.calls[channel] = {"asked": counts.get("asked", 0), "cached": counts.get("cached", 0),
                                   "provider_calls": script.used, "listed": len(script.replies)}
-    return run
+    return run, None if run.started else held.get("asked")
 
 
 @dataclass

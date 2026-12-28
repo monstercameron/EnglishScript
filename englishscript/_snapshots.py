@@ -10,6 +10,7 @@ from typing import Any
 from threading import Lock
 from weakref import WeakKeyDictionary, ref
 
+from .runtime import remembered_too
 from .lexer import EnglishError
 
 
@@ -573,7 +574,8 @@ def _install(world, snapshot, prepared):
     world.kept_owners = kept_owners
     world.kept_order = kept_order
     world.kept_lists = kept_lists
-    world.past = dict(past)
+    world.past = {key: remembered_too(world.past.get(key), past.get(key, world.past.get(key)))
+                  for key in {*past, *world.past}}
     world.indexes = {}
     world.unique_index = unique_index
     world.changed = snapshot.changed

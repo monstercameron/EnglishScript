@@ -125,7 +125,6 @@ TIENDA_GLOSSARY = {
     "savings": {"en": "savings", "es": "ahorro", "gender": "m"},
     "tags": {"en": "tags", "es": "etiquetas", "gender": "f", "number": "p"},
     "tag": {"en": "tag", "es": "etiqueta", "gender": "f"},
-    "verdict": {"en": "verdict", "es": "veredicto", "gender": "m"},
 }
 
 GREMIO_GLOSSARY = {
@@ -429,7 +428,7 @@ class MultilingualFrontEndTests(unittest.TestCase):
             cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=30,
         )
         self.assertEqual(test_es.returncode, 0, test_es.stderr)
-        self.assertIn("7 examples: 7 held, 0 did not.", test_es.stdout)
+        self.assertIn("12 examples: 12 held, 0 did not.", test_es.stdout)
         self.assertIn("line 76: holds: Por ejemplo, el precio de Alpha es $8.00.", test_es.stdout)
 
         lint_es = subprocess.run(

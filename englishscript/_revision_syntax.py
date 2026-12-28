@@ -10,6 +10,7 @@ class Candidate:
     target: str
     source: str
     line: object
+    proc: object = None
 
 
 _QUERY_FORMS = (
@@ -130,13 +131,32 @@ def ahead(compiler, s):
     return False
 
 
-def _top(compiler, s):
-    if (compiler.scope is not compiler.globals or compiler.unit is not compiler.main
+def _top(compiler, s, *, writing=False):
+    if (compiler.scope is not compiler.globals or compiler.unit is not compiler.main and not writing
             or compiler.trying or compiler.verb is not None or compiler.workout is not None):
-        s.fail('Revision and checked-rule actions belong at the top level of the entry program.', teach='top_level')
+        s.fail('Revision and checked-rule actions belong at the top level of the entry program.', teach='top_level',
+               hint=None if compiler.unit is compiler.main else
+               'A chapter may only write revisions of its own verbs: "A revision called <name> for <verb>:".')
 
 
-def _target(compiler, s, words, *, for_rule=False, allow_live=False):
+def _offered(compiler, proc):
+    """Has the chapter that teaches this verb written a revision of it for the program to install?"""
+    return compiler.unit is compiler.main and any(
+        candidate.target == proc.verb and candidate.line.unit is proc.unit
+        for candidate in getattr(compiler, '_authored_revisions', {}).values())
+
+
+def _check_offered(compiler, s, candidate):
+    unit = getattr(candidate.line, 'unit', None)
+    if unit is None or unit is compiler.main:
+        return
+    proc = compiler.procs.get(candidate.target)
+    if proc is None or proc.unit is not unit:
+        s.fail(f'"{candidate.name}" is a revision of "{candidate.target}", and this file can\'t say that verb.',
+               hint=f'Use {unit.title}, and let it share "{candidate.target}".', teach='unknown_verb')
+
+
+def _target(compiler, s, words, *, for_rule=False, allow_live=False, writing=False):
     if not words or any(token.kind != 'WORD' for token in words):
         s.fail('Name one directly visible rewritable target.', teach='unknown_verb')
     if allow_live and len(words) >= 3 and words[0].is_word('the') and words[-1].is_word('chapter'):
@@ -154,8 +174,12 @@ def _target(compiler, s, words, *, for_rule=False, allow_live=False):
             if not K.is_record and K.word.casefold() == name:
                 return ('kind', kname)
     proc = compiler.procs.get(name)
-    if proc is None or proc.unit is not compiler.main:
-        s.fail(f'No directly visible entry-program verb is named "{name}".', words[0], teach='unknown_verb')
+    if proc is None or proc.unit is not compiler.unit and (
+            for_rule or writing or not _offered(compiler, proc)):
+        s.fail(f'No directly visible entry-program verb is named "{name}".' if compiler.unit is compiler.main else
+               f'This chapter teaches no verb named "{name}".', words[0], teach='unknown_verb',
+               hint=None if proc is None else
+               f'"{name}" is taught in {proc.unit.title}. Only a revision written there can take its place.')
     shapes = getattr(proc, 'shapes', ()) or (proc,)
     takes_rules = for_rule and getattr(shapes[0], 'may_use_checked_rules', False)
     if len(shapes) != 1 or not (takes_rules or getattr(shapes[0], 'may_be_rewritten', False)):
@@ -449,8 +473,9 @@ def statement(compiler, s):
                          SAssign('var', slot, None, SUnknown(val_type, label), s.line,
                                  name=name, val_type=val_type)))
         return step
-    _top(compiler, s)
-    if s.at_words('verify', 'a', 'revision', 'called') or s.at_words('a', 'revision', 'called'):
+    writing = s.at_words('verify', 'a', 'revision', 'called') or s.at_words('a', 'revision', 'called')
+    _top(compiler, s, writing=writing)
+    if writing:
         compiler.needs_block(s, True)
         s.eat_word('verify')
         for word in ('a', 'revision', 'called'):
@@ -464,9 +489,11 @@ def statement(compiler, s):
         if compiler.procs.get(name) is not None:
             s.fail(f'The revision name "{name}" is already a verb.', names[0], teach='taken')
         s.expect_word('for', teach='sentence_form')
-        target_kind, target = _target(compiler, s, _words_until(s, ''), allow_live=True)
+        target_kind, target = _target(compiler, s, _words_until(s, ''), allow_live=True, writing=True)
         if target_kind == 'chapter':
             s.fail('Use "Replace the <name> chapter with \"<file>\"." to replace a chapter.', teach='chapter')
+        if target_kind != 'verb':
+            _top(compiler, s)
         compiler.end(s)
         registry = getattr(compiler, '_authored_revisions', None)
         if registry is None:
@@ -482,7 +509,7 @@ def statement(compiler, s):
         if not source:
             s.fail('Write the candidate body under this revision.', teach='sentence_form')
         _keeps_the_charge(compiler, s, target)
-        registry[name] = Candidate(name, target, source, s.line)
+        registry[name] = Candidate(name, target, source, s.line, compiler.procs.get(target))
         return None
     if s.eat_word('install'):
         if s.at_words('the', 'best', 'revision', 'of'):
@@ -497,6 +524,7 @@ def statement(compiler, s):
         for _ in name.split():
             s.next()
         candidate = registry[name]
+        _check_offered(compiler, s, candidate)
         if s.at_words('only', 'when'):
             return _replayed_install(compiler, s, candidate)
         compiler.needs_block(s, False)
@@ -619,7 +647,7 @@ def finalize(compiler):
             continue
         if verify_candidate_for_live_target(compiler, candidate):
             continue
-        proc = compiler.procs.get(candidate.target)
+        proc = candidate.proc
         shapes = getattr(proc, 'shapes', ()) or (proc,)
         contract = getattr(shapes[0], 'revision_contract', None) if len(shapes) == 1 else None
         if contract is None:

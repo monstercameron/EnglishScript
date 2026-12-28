@@ -70,6 +70,7 @@ def _edges(compiler, steps):
 
 def _other_models(witness, edges):
     """The solver's own case, then each unknown larger, smaller or at an edge, then all at one edge. All keep what is known."""
+    from .prover import _CantTell
     from .solver import LinTerm
     unknowns = [(LinTerm(0, {meta.vid: Fraction(1)}), witness.model[meta.vid]) for meta in witness.state.metas
                 if meta.source in ('role', 'field', 'ask', 'model', '') and isinstance(witness.model.get(meta.vid), Fraction)]
@@ -83,7 +84,10 @@ def _other_models(witness, edges):
         other = witness.state.copy()
         for term, side, value in wanted:
             other.add_lin(term, side, value)
-        found, model = other.check_sat()
+        try:
+            found, model = other.check_sat()
+        except _CantTell:
+            continue
         if found:
             yield model
 

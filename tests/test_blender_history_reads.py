@@ -64,5 +64,42 @@ Set Wall's mark to s.
         self.assertNotIn('history entry', message)
 
 
+class ADateHeldOrWorkedOut(unittest.TestCase):
+    start = '''Use structured English.
+A customer has a historical credit (money).
+There is a customer called Ann whose credit is $5.
+Let the evening be the date "2024-01-02".
+'''
+
+    def test_a_change_and_a_reading_take_a_name_or_today(self):
+        for day in ('the evening', 'today'):
+            self.assertEqual(said(self.start + f'''Set Ann's credit to $20, effective on {day}.
+Say Ann's credit as of {day}.
+Let x be Ann's credit as of {day} or else $0.
+Say x.
+Say (Ann's credit as of {day} or else $0).
+'''), ['$20', '$20', '$20'], day)
+
+    def test_a_verb_can_be_given_the_date(self):
+        self.assertEqual(said(self.start + '''To book a sum (money) on a day (date):
+  Set Ann's credit to the sum, effective on the day, by "till".
+Book $7 on the evening.
+Say Ann's credit as of the evening.
+'''), ['$7'])
+
+    def test_a_date_can_be_worked_out(self):
+        self.assertEqual(said(self.start + '''Set Ann's credit to $20, effective on 2 days after the evening.
+Say (Ann's credit as of 1 day after the evening or else $0).
+Say (Ann's credit as of 3 days after the evening or else $0).
+'''), ['$0', '$20'])
+
+    def test_a_date_nobody_named_is_pointed_at_where_it_is_written(self):
+        with self.assertRaises(EnglishError) as refused:
+            compile_source(self.start + 'Set Ann\'s credit to $20, effective on the nonsense.\n')
+        shown = refused.exception.render()
+        self.assertIn('line 5', shown)
+        self.assertIn('Set Ann\'s credit to $20, effective on the nonsense.', shown)
+
+
 if __name__ == '__main__':
     unittest.main()

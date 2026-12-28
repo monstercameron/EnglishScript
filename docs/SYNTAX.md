@@ -392,6 +392,8 @@ Three rules apply to every name:
 2. **One meaning in view.** A name cannot be reused while an earlier meaning is still visible. To change a variable, use `Set`, not a second `Let`. In a program of several files, what is "in view" is the file's own names and those shared by the chapters it uses (section 9.6).
 3. **No reserved words.** None of the words below may be part of a new name.
 
+A thing made with `There is` may have a title for its name: `There is a band called The Tin Whistles.` The capital `The` and a capital on every word after it mark it. `The Tin Whistles`, `the Tin Whistles` and `Tin Whistles` all mean that band, and it is said as `The Tin Whistles`.
+
 A name of several words is found by its words, up to twelve of them: a name of more than twelve words can be made, but never found again, so it is of no use.
 
 A name of several words is read **longest first**, except at known built-in phrase boundaries such as `starts with`, `in order of`, `is in` and `joined with`: when a longer name consumes the start of such a phrase and cannot continue, EnglishScript tries the shorter name so the built-in phrase reads cleanly. If both readings would form a complete valid sentence, it is refused with both readings.
@@ -442,7 +444,7 @@ A | An <kind> has a | an | some <property> (<type>) [, a | an | some <property> 
 A | An <kind> also has a | an | some <property> (<type>) [, a | an | some <property> (<type>)]... .
 ```
 
-- The type in brackets is required. It is `number`, `money`, `text`, `percent`, or a kind that has already been described. Adding `, if any` lets the property be missing (section 2).
+- The type in brackets is required. It is `number`, `money`, `text`, `percent`, or a kind that has already been described. Adding `, if any` lets the property be missing (section 2). A property named after a kind or a set of choices needs no brackets: `A chore has a stall.` says `a stall (stall)`. A kind's own name still needs them.
 - Properties are separated by a comma, by `and`, or by both.
 - **`some` is the article of a plural property**: `some moves (list of text)`, `some potions (number)`. It is accepted for a list, or for a name that looks plural (its last word ends in `s`, but not in `ss`, `us` or `is`); `some level (number)` is refused. `a` and `an` stay as they are, and the linter suggests `some` for a list (section 10). A property called `some`, or whose name starts with it, is written `a some ...`.
 - **`also has`** adds properties to a kind described earlier in the same file, so that a kind with many properties need not sit on one line. It comes before any thing of the kind is made (by `There is`, or by a verb that makes one), and before the kind's starting values (section 4.2). The properties are in the order written, across the sentences. A kind is still described with `has` only once.
@@ -895,6 +897,22 @@ Let the missing be the base stats for "nidorino".
 Say the missing's health or else 0.          #> 0
 ```
 
+A table with one column also gives that column's value wherever a value is wanted, so the column needn't be named. It may still be, and a name given to the row with `Let` keeps the row. A missing key gives nothing, as with any row.
+
+```englishscript
+A size is one of small or large.
+The prices are cost, in that order:
+  "small" has $2.
+  "large" has $3.
+Let the total be $0.
+Add the prices for "large" or else $0 to the total.
+Say the total.                               #> $3
+Let the row be the prices for "small".
+If the row is not nothing:
+  Say the row's cost.                        #> $2
+  Say the row.                               #> $2
+```
+
 ```englishscript
 An effect is one of burn, sleep or flinch.
 The battle moves are power and effect (effect), in that order:
@@ -951,7 +969,7 @@ the <table> for <value> [<linking word> <value>]...
 - A row writes its keys with the same linking words, in the same order as the heading, then `gives` and the values, or `gives:` and a named field for each column, as in a table of today's form. Each key and value is written out, and fits its type; choices are written without quotes. The same keys may not be given twice.
 - A lookup writes the keys the same way, each one value or a bracketed expression. It gives the row, or nothing when no row has those keys. Text keys match exactly.
 - When every key is a set of choices and there is a row for every combination, a lookup by values of those sets always gives a row, so it needs no check. A check written anyway is allowed. When only a few combinations have no row (no more than have one), a use that needs a check and has none is refused at the table, which is named with what is missing: this is what happens when a choice is added to a set and not to the table. A table with fewer rows than that is meant to be partial, and the use is refused where it is.
-- A row is said as its keys, with the heading's linking words: `"a" with 1`.
+- A row of a table with several columns is said as its keys, with the heading's linking words: `"a" with 1`. With one column, it is said as that column's value.
 - Such a table has no thresholds, so `at` in it is always a key's linking word. A table in today's form keeps `has` in its rows.
 
 ```englishscript
@@ -1456,6 +1474,7 @@ A comparison starts with an expression and continues in one of these ways. `are`
 | `is between <expression> and <expression>` | The value is at least the first and at most the second: both ends count. |
 | `is <adjective>` | The adjective's definition holds. The left side must be a thing. An adjective that takes roles is followed by them (section 4.3). |
 | `is nothing` | The value is missing (section 2). |
+| `is empty` | A list, set, map or queue holds nothing, or a text is `""`. Where something is named `empty`, the word means that. |
 | `is [not] one of <value>, <value> or <value>` | A text or choice value matches one of the listed values, or does not. |
 | `has a <property>`, `has no <property>` | The property is there, or is missing. Written without `is`. |
 | `=`, `<`, `>`, `<=`, `>=` | The same comparisons as symbols. |
@@ -1472,7 +1491,7 @@ A comparison starts with an expression and continues in one of these ways. `are`
 - The linter suggests `between` for `is at least 26 and ... is less than 30` on one value, where both ends are whole numbers. It never mends it by itself, because for a fraction `less than 30` and `at most 29` differ.
 - `is one of` lists values of the same type as the value being tested: texts (compared exactly, capitals included), choices of one set, numbers, money, percentages, dates or `yes` and `no`. `If n is one of 1, 2 or 3:`.
 - `is 26 to 29` means `is between 26 and 29`. It is read where `to` cannot belong to the rest of the sentence: in `If`, `While`, `Otherwise if`, `Let`, `Say`, `Expect` and `Require`, with both ends written out.
-- Lists cannot be compared yet.
+- `is` between two lists of the same type is true when they hold equal items in the same order: `If the errands is (a list of "post" and "shop"):`. Lists cannot be put in order.
 - Comparisons are joined with `and` or with `or`. `and` and `or` stop as soon as the answer is known: after a false part of `and`, or a true part of `or`, the rest is not worked out (so it may rely on what the earlier parts checked, section 2).
 - **`and` and `or` cannot be mixed** in one condition unless brackets show which belong together.
 - `not` in front reverses the one comparison, or the bracketed condition, that follows it. A `not` followed by `and` or `or` could turn round just its comparison or the whole chain, so it needs brackets: `If not Robin is brave and Gawain is brave:` is refused, with `(not Robin is brave) and Gawain is brave` and `not (Robin is brave and Gawain is brave)`. A `not` in front of the last comparison of a chain needs none: `If A and B and not C:`.
@@ -1652,7 +1671,9 @@ Example "<title>" for each <kind of record> in the file "<path>" [and each ...].
 ```
 
 - An `Example` runs only with `--test`. Each one starts the program again in a fresh world, and so does each of its cases. `Expect` and `For example` inside it are checked as they are elsewhere.
-- An example meets the same checks as the program, when the program is compiled: `works only when`, single-use values, private data, who may, promises and allowances. It is checked as if its sentences came after the program's own. A value the heading gives a case is not known until it runs, so a call that needs a condition on it goes under an `If`. The same holds for a value made by `For N generated cases`, in an example or outside one. An open question asked in an example runs its `Until decided` steps.
+- An example of the program begins after the program's own sentences, `When the program starts:` included. If that block asks a person something, the example begins before the block. A question among the other sentences keeps every example of the program from beginning, and each is reported as not held.
+- An example in a chapter begins after that chapter's sentences and those of the chapters it uses. What the program or another chapter does later, and the rules and reactions they add, play no part in it. So it finds the same world in every program that uses the chapter.
+- An example meets the same checks as the program, when the program is compiled: `works only when`, single-use values, private data, who may, promises and allowances. It is checked as if its sentences came after the ones it begins after. A value the heading gives a case is not known until it runs, so a call that needs a condition on it goes under an `If`. The same holds for a value made by `For N generated cases`, in an example or outside one. An open question asked in an example runs its `Until decided` steps.
 - `for each` in the heading makes one case of every item, and `and each` pairs it with every item of another list or every choice of a set. `for each dragon` and `for each sleepy dragon` take the things of that kind there are once the program has started, as `For each dragon:` does. A `For each` inside the block is an ordinary loop: its rounds share one world.
 - A file of cases is a JSON list of objects, one for each record. It is read only by `--test`, from the chapter's own folder. Every row is read and checked first. A missing, unknown or wrongly typed field, or a wrong currency, is refused with its file, row and line, and no case is run.
 - A case is called by its `id` if it has one. Otherwise a thing is called by its name, and a record by its place in the list. Two cases may not be called the same. An example may have at most 10,000 cases.
@@ -1968,7 +1989,7 @@ Both `Ask the model` and `Judge` accept `about the image in the file <text>`. Th
 
 - `about` is required: a judgement takes text, a thing, or an image from a file as described above.
 - With `the chance`, the question is a statement or a yes-or-no question, and the value is how likely it is to be so, from 0% to 100%.
-- **Bands on a chance.** A chance or a likelihood straight from a `Judge`, and not changed since, is known to lie from 0% to 100%, as a value is known to be there after a check for nothing (section 2). So cases on it in a `Depending on` (section 8.1) that cover 0% to 100% need no `Otherwise`: `For less than 30%`, `For 30% to 70%` and `For more than 70%` cover every chance, since cases are compared on exact values and 70.5% is `more than 70%`. Bands that leave a gap, such as `30% to 70%` then `at least 71%`, are allowed, and the linter names the gap: `No case takes a chance of more than 70% and less than 71%.` Any other percentage has no bounds, and its cases need `Otherwise` as numbers do.
+- **Bands on a chance.** A chance or a likelihood straight from a `Judge`, and not changed since, is known to lie from 0% to 100%, as a value is known to be there after a check for nothing (section 2). So cases on it in a `Depending on` (section 8.1) that cover 0% to 100% need no `Otherwise`: `For less than 30%`, `For 30% to 70%` and `For more than 70%` cover every chance, since cases are compared on exact values and 70.5% is `more than 70%`. Bands that leave a gap, such as `30% to 70%` then `at least 71%`, are allowed, and the linter names the gap: `No case takes a chance of more than 70% and less than 71%.` Any other percentage has no bounds, so, as with any number, its cases need `Otherwise` unless they cover every value from the lowest to the highest there could be, such as `For less than 30%` with `For at least 30%`.
 - With `the verdict`, the question is one whose answer is one of the choices of the set in brackets, and the value is the likeliest choice. If two are equally likely, the one written first in the set wins. `the likelihood`, if it is asked for, is how likely that choice is: the judge's own figure for it, not a second opinion.
 - With `the grade`, the set of choices is a scale, in the order it was written (section 4.6), and the value is worked out from the chances, not picked: the choices are numbered 0, 1, 2 ... in the order written, the mean of those numbers is taken, each weighted by its choice's chance, and the grade is the choice whose number is nearest that mean. A mean exactly halfway between two choices goes to the higher one. `the likelihood`, if asked for, is the chance of the choice given as the grade. Whoever judges is told that the set is a scale.
 - A verdict and a grade differ on a split answer. With `A level is one of low, middle or high.` and the chances `low` 0.45, `middle` 0.10, `high` 0.45, the verdict is `low` (a tie goes to the choice written first), and the grade is `middle` (the mean is 1), with a likelihood of 10%.
@@ -2249,6 +2270,7 @@ For each <name> in <group, in the plural> in [reverse] order of <property>:
 
 - The group is written as in section 5.5, in the plural. Inside the block the current thing is `the <name>`, and it is in view for pronouns. This lets a loop run over a kind that is already in view. As above, a thing removed before its turn comes is not visited.
 - Over a list (section 2), the items are visited in order, each one as `the <name>`. An item that is a thing is in view for pronouns.
+- The list can be written out: `For each size in a list of 3, 5 and 8:`. A set can too. Put it in brackets when more follows it, as in `For each size in (a list of 3, 5 and 8) in reverse order:`.
 - The name must be new.
 
 ```englishscript
@@ -4195,7 +4217,7 @@ Two details were settled while building it: `in upper case`, `in lower case` and
 Three details differ from the original proposal below:
 
 - `(written <symbol>)` is not supported on non-currency measure declarations; use `is a currency.` (section 18.6) for currency symbols.
-- `Say` prints a measured value as its plain number in the base unit (`2500`); use `shown in <units>` to include the unit name (`(2 kilometres + 500 metres) shown in metres` says `2,500 metres`).
+- `Say` prints a measured value as its plain number in the base unit (`2,500`), written as any number is, to at most four places; use `shown in <units>` to include the unit name (`(2 kilometres + 500 metres) shown in metres` says `2,500 metres`).
 
 ```text
 A | An <unit> [(plural <word>)] is a unit of <measure>.
@@ -4219,7 +4241,7 @@ A foot (plural feet) is 0.3048 metres.
 A runner has a stride (length).
 There is a runner called Lin whose stride is 10 feet.
 
-Say 2 kilometres + 500 metres.                         #> 2500
+Say 2 kilometres + 500 metres.                         #> 2,500
 Say (2 kilometres + 500 metres) in kilometres.         #> 2.5
 Say (2 kilometres + 500 metres) shown in metres.       #> 2,500 metres
 Say the square root of 9 square metres.                #> 3
@@ -4795,7 +4817,7 @@ The result is one of three:
 
 - **Holds.** Nothing the program does can carry the change to what is named, or every path of a verb that only decides its answer was compared.
 - **Doesn't hold.** Two cases were run and differed. The message gives both, unless the program holds private data, when no value of either case is shown. `--write-cases` saves the pair and `--recheck-cases` runs both again.
-- **I can't tell.** For example, no two different inputs are allowed, the verb asks a model or a person, or it loops or changes things so that its paths can't all be compared. Trying many pairs and finding no difference is not taken as proof.
+- **I can't tell.** For example, no two different inputs are allowed, the verb asks a model or a person, or it loops or changes things so that its paths can't all be compared, or an `Install`, `Restore` or `Replace` may put other code in place of what the claim was checked against. Trying many pairs and finding no difference is not taken as proof.
 
 The sentences are read first, and the program is run to look for two such cases only when reading can't settle the claim, or when it isn't plain that two different inputs are allowed. The search stops after 150 pairs or 100,000 sentences carried out, never after a length of time, so one program always gets one answer.
 
@@ -5021,7 +5043,7 @@ EnglishScript 1.0.0 adds twenty-one features across natural English grammar, saf
 - **Multi-word kinds:** Kinds, value records, choice sets, constrained types, generic templates, and behavioral contracts may have multi-word names (up to twelve non-reserved words). Automatic pluralization pluralizes only the final word (`bank account` → `bank accounts`), and irregular plurals use `(plural <multi-word plural>)`.
 - **Targeted phrase-boundary disambiguation:** When a longer variable or property name starts with a shorter name standing immediately before a built-in phrase boundary (such as `starts with`, `in order of`, `is in`, `joined with`, `where`, `converted to`, or `has the same values as`), the compiler tries the shorter reading if the longer one cannot continue, and refuses if both readings form complete valid sentences (section 3).
 - **Possessives and `whose` ergonomics:** Any non-reserved word ending in `s` may take a trailing apostrophe (`Orders' cursor`, `James' balance`) equivalent to `'s`. Plural and collection properties accept `some` and `whose <prop> are <expr>`, and record or variant `whose` lists accept commas, `and`, and Oxford commas (`, and whose`).
-- **Unified pattern matching and inline conditional narrowing:** `Depending on` and `Choose the answer by` share one case engine supporting choice sets, payload tagged unions, `yes or no`, numbers, currencies, percentages, dates, text, patterns, multiple subjects, `anything`, and `, when <cond>` guards with single-variant payload narrowing active inside the guard. Cases that cover every choice of a set, or both `yes` and `no`, count as always leaving in returning verbs and `To work out`; cases on numbers, money and dates need `Otherwise` there, however they are banded. Inline conditionals (`<then> if <cond>, otherwise <else>`) parse `<cond>` first so payload variants, `if any` values, and subkinds narrow automatically in `<then>` and `<else>`.
+- **Unified pattern matching and inline conditional narrowing:** `Depending on` and `Choose the answer by` share one case engine supporting choice sets, payload tagged unions, `yes or no`, numbers, currencies, percentages, dates, text, patterns, multiple subjects, `anything`, and `, when <cond>` guards with single-variant payload narrowing active inside the guard. Cases that cover every choice of a set, both `yes` and `no`, or every number (`For less than 3` with `For at least 3`) count as always leaving in returning verbs and `To work out`; where the bands leave any number out, such as one between `at most 3` and `at least 4`, or the values are dates or text, say `Otherwise`. Inline conditionals (`<then> if <cond>, otherwise <else>`) parse `<cond>` first so payload variants, `if any` values, and subkinds narrow automatically in `<then>` and `<else>`.
 
 ```englishscript
 A bank account has an account holder (text)
@@ -5467,7 +5489,11 @@ Closed choices have a finite, declared set of values. `covering every case` requ
 
 #### Records, bounded lists, and table-shaped data
 
-Use records when each row has named fields. Put a size or membership rule on the list property. The front end checks that rule when the list is initialized or changed. That runtime check is not itself a System 3 theorem. An append-only list preserves earlier entries and can require every new row to have a unique field value.
+Use records when each row has named fields. Put a size or membership rule on the list property, anywhere in the kind's `has` or `also has` sentence: `(list of at most 4 text)`, `(list of distinct text)`, or `(list of at most 4 distinct text)`. It is a rule of the kind, like one written with `never`. It is checked whenever a thing is made or the list is changed, and it holds for the kinds of that kind too.
+
+An append-only list, `(append-only list of entries, unique by sequence)`, keeps every item it has and takes one new item at a time. No two items may share the property after `unique by`. On a kind of thing that property has to be `permanent`. A thing that such a list holds can't be removed.
+
+A limit belongs to a property of a kind of thing. It is refused on a record's field, a verb's input, a set, a map, a list inside another list, and a `historical` property.
 
 ```english
 Use structured English.
@@ -5539,6 +5565,8 @@ Who reviews a request for an amount (number)?
 
 Say whoever reviews Request One for 25.
 ```
+
+A question is asked in the words it was written with: `Who has the say over a lost thing (find)?` is asked as `whoever has the say over Glove`. A value it takes follows a linking word (section 3).
 
 #### Checks, examples, and explicit failure
 
@@ -6025,7 +6053,7 @@ Let pace (speed) be 5 kilometres per hour.
 Say pace.
 ```
 
-The stored speed is `25/18` metres per second. Adding distance to time is refused. To show a value in a particular compound unit, write `shown in` and the unit. This converts only the displayed value. `in` without `shown` gives the converted number without a unit label.
+The stored speed is exactly `25/18` metres per second, and `Say pace.` writes `1.3889`: a measure is said as a plain number is, to at most four places. Adding distance to time is refused. To show a value in a particular compound unit, write `shown in` and the unit. This converts only the displayed value. `in` without `shown` gives the converted number without a unit label.
 
 ```englishscript-dev
 EnglishScript 1.27.
@@ -7107,7 +7135,7 @@ Say Main's balance.
 
 Each body is proved alone, against the contract and the program's own description of the kinds it uses, including rules written further down. A body that breaks a rule for a moment is refused even if it repairs the value afterwards. Callers may rely only on the contract, which is why this one checks the balance first. Nothing private may be passed in, because a rewrite could store it. A verb like this can't yet change kinds that have subkinds, private or permanent properties, a lifecycle or a rule about unique values, or properties that a `Whenever` or `Keep` sentence follows.
 
-Suppose a strand calculates a 10% discount on `$600` and waits for confirmation. While it waits, the host installs a new rule that gives 5% below `$500` and 20% from `$500` upward. The waiting strand still calculates `$60` when it resumes. A new strand calculates `$120`. Each strand keeps the revision it first used for each verb until it finishes or is cancelled. Calls outside a strand use the current revision.
+Suppose a strand calculates a 10% discount on `$600` and waits for confirmation. While it waits, the host installs a new rule that gives 5% below `$500` and 20% from `$500` upward. The waiting strand still calculates `$60` when it resumes. A new strand calculates `$120`. Each strand keeps the revision it first used for each verb until it finishes or is cancelled, or until a sentence of its own installs, tries or restores a revision: from there it goes on with the revisions now in use. A trial chooses again at each call. Calls outside a strand use the current revision.
 
 A body may use other verbs of the same file. Their bodies are proved with it. If you replace one of those verbs later, every verb that uses it is proved again first, and the replacement is refused if one of them no longer holds. A body may also use `Repeat`, with an `Each time round` promise and a number of times that is fixed or limited by the contract.
 
@@ -7447,7 +7475,7 @@ python -m englishscript run . --revision-ledger state/revisions.json
 
 The ledger's default seal is an unkeyed SHA-256 checksum. It detects accidental damage, but it does not authenticate the file: someone who can edit it can also make a new checksum. Set `ENGLISHSCRIPT_REVISION_LEDGER_KEY` in the process environment to authenticate the ledger with HMAC-SHA-256. An older, previously valid ledger can still be replayed, so set `ENGLISHSCRIPT_REVISION_LEDGER_MINIMUM_EPOCH` to a trusted nonnegative minimum when rollback must be blocked. The minimum must be protected outside the ledger; an unkeyed ledger alone cannot provide authenticity or anti-rollback protection. The CLI reads these settings from the environment, not program code. `--revision-ledger` is for an actual program run.
 
-The Python API remains available to hosts, and both it and the source forms use the limited pure, deterministic verifier, which fails closed on effects, shape changes, failures, or unknown proof obligations. In-language installation is restricted to rewritable verbs declared in the entry program; it cannot rewrite a target imported from another chapter. Revision names cannot collide with program names, and an ambiguous `Install` that could call a user verb is refused. `tests/test_revision_syntax.py` checks both declaration spellings, installation, active-version query, restore, ID reuse and rejection cases; `tests/test_revision_ledger.py` and `tests/test_amendment_cli.py` check persistence, authentication and the minimum epoch.
+The Python API remains available to hosts, and both it and the source forms use the limited pure, deterministic verifier, which fails closed on effects, shape changes, failures, or unknown proof obligations. A revision is written in the file that teaches its verb, the program or a chapter. Only the program installs, tries or restores one, and a chapter's verb has to be one that the program can say. So the program can choose among the revisions that a chapter wrote of its own verb, and no file can write one for another file's verb. Revision names cannot collide with program names, and an ambiguous `Install` that could call a user verb is refused. `tests/test_revision_syntax.py` checks both declaration spellings, installation, active-version query, restore, ID reuse and rejection cases; `tests/test_revision_ledger.py` and `tests/test_amendment_cli.py` check persistence, authentication and the minimum epoch.
 
 #### Additional checked forms on this branch
 
@@ -8069,7 +8097,7 @@ To calibrate a dial:
 Calibrate Gauge.
 ```
 
-An edit to a field the patch expects to change can cause a recoverable conflict. `If that fails because of a patch conflict:` handles it. An unrelated edit survives a reversal. At the top level a patch can also cover public variables, marks, and things that were made or removed. `Apply patch to held.` and `Reverse patch on held.` change a held snapshot and leave the world alone. `the differences from <snapshot> to <snapshot>` compares two of them. The source operations here change public stored fields under the same writer rules as an ordinary assignment, including rules inherited from a parent kind. Whole-world comparisons and summaries are unavailable if they could reveal protected data. A program with forgettable fields cannot capture a snapshot. A program with a `Whenever` or a `Keep` anywhere in it cannot restore the world, or make or apply a patch, because what they did would be left behind. See [the proof example](PROOFS.md#what-does-reversing-a-patch-prove) for the conditions under which a reversal can be checked before running.
+An edit to a field the patch expects to change can cause a recoverable conflict. `If that fails because of a patch conflict:` handles it. An unrelated edit survives a reversal. At the top level a patch can also cover public variables, marks, and things that were made or removed. `Apply patch to held.` and `Reverse patch on held.` change a held snapshot and leave the world alone. `the differences from <snapshot> to <snapshot>` compares two of them. The source operations here change public stored fields under the same writer rules as an ordinary assignment, including rules inherited from a parent kind. A restore is a change like any other to a history rule: one that would raise a total that may never increase, cancel an order that was shipped, or take an item out of an append-only list is refused, and the world stays as it was. A restore also never rewinds what such a rule has already seen. Whole-world comparisons and summaries are unavailable if they could reveal protected data. A program with forgettable fields cannot capture a snapshot. A program with a `Whenever` or a `Keep` anywhere in it cannot restore the world, or make or apply a patch, because what they did would be left behind. See [the proof example](PROOFS.md#what-does-reversing-a-patch-prove) for the conditions under which a reversal can be checked before running.
 
 #### Correct a past fact and keep what was believed
 
@@ -8095,7 +8123,7 @@ Say the number of items in fixes.
 
 `Correct` needs an earlier entry and an effective date no later than its recorded date. Without `recorded on`, the entry is recorded today. Recorded dates can't move backwards or lie in the future. `the history of Alice's salary` lists every entry. The reaction runs when a value takes effect before the day it was recorded, and nothing else is worked out again by itself. Write the reaction in the same file as the changes, above them. The history grows with every change, so use it for salaries and rates, not for counters.
 
-Put a dated reading in brackets to go on with it: `(Alice's salary as of the date "2025-01-05" or else $0) + $5`. Kinds may use the same name for a historical property of their own.
+Wherever a date stands here, it may be written out, held in a name (`effective on the day`), worked out (`as of 2 days after the day`) or `today`. Put a dated reading in brackets to go on with it: `(Alice's salary as of the date "2025-01-05" or else $0) + $5`. Kinds may use the same name for a historical property of their own.
 
 A rule about a historical property (`A worker's salary is never more than $60.`) is about the current value, and every dated `Set` or `Correct` that changes it is checked. Such a property can't be dated ahead of today, because nothing would check the rule when the date came.
 

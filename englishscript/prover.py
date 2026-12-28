@@ -205,6 +205,7 @@ class Variables(dict):
 class PathState:
     trail = None
     forgot = False
+    called = None
     stopped = False
     products = {}
     bounded = frozenset()
@@ -309,11 +310,13 @@ class PathState:
             open_world_kinds=self.open_world_kinds,
         )
         copied.trail, copied.forgot, copied.stopped = self.trail, self.forgot, self.stopped
+        copied.called = self.called
         copied.products, copied.bounded = self.products, self.bounded
         return copied
 
     def _copy_from(self, other):
         self.trail, self.forgot, self.stopped = other.trail, other.forgot, other.stopped
+        self.called = other.called
         self.metas = other.metas
         self.lin = other.lin
         self.eqs = other.eqs
@@ -466,8 +469,16 @@ class PathState:
             profile.solved(found)
         return found
 
-    def check_sat(self):
-        return self._search_model() if self.can_hold() else (False, None)
+    def check_sat(self, exact=True):
+        """An example of this path, for whoever shows it or runs it. It refuses one that isn't exact."""
+        found, model = self._search_model() if self.can_hold() else (False, None)
+        if not exact:
+            return found, model
+        if found and any(meta.source == "whole step" and not self._rounds_to(meta, model) for meta in self.metas):
+            raise _CantTell("I couldn't settle which step a rounded value lands on")
+        if found and any(meta.source == "rem" and not self._is_remainder(meta, model) for meta in self.metas):
+            raise _CantTell("I can't work out a remainder by an unknown divisor exactly")
+        return found, model
 
     def _search_model(self):
         settled = settle_equalities(self.eqs, self.neqs, self.domains)
@@ -521,10 +532,6 @@ class PathState:
                 model[meta.vid] = rat_model.get(meta.vid, Fraction(0))
             else:
                 model[meta.vid] = self._settled_value(meta, settled)
-        if any(meta.source == "whole step" and not self._rounds_to(meta, model) for meta in self.metas):
-            raise _CantTell("I couldn't settle which step a rounded value lands on")
-        if any(meta.source == "rem" and not self._is_remainder(meta, model) for meta in self.metas):
-            raise _CantTell("I can't work out a remainder by an unknown divisor exactly")
         return True, model
 
     @staticmethod
@@ -5061,7 +5068,7 @@ class Verifier:
                         nst.add_eq(cur_v, ("lit", disp))
                     else:
                         nst.add_neq(cur_v, ("lit", disp))
-                    sat, _ = nst.check_sat()
+                    sat = nst.can_hold()
                     if sat:
                         out.append(nst)
                     continue
@@ -6416,7 +6423,7 @@ class Verifier:
 
     def _refine_with_deferred(self, bad, cond, answer_val):
         if not bad.deferred:
-            ok, _ = bad.check_sat()
+            ok = bad.can_hold()
             return [bad] if ok else []
         remaining = list(bad.deferred)
         base = bad.copy()
@@ -6517,7 +6524,43 @@ class Verifier:
         for st in states:
             ans = answer_fn(st) if answer_fn is not None else None
             try:
-                failing = self._split_cond(cond, False, st.copy(), answer_val=ans)
+                for bad in self._split_cond(cond, False, st.copy(), answer_val=ans):
+                    ok, model = bad.check_sat()
+                    if not ok:
+                        continue
+                    if bad.deferred:
+                        refined = self._refine_with_deferred(bad, cond, ans)
+                        if not refined:
+                            continue
+                        bad = refined[0]
+                        ok, model = bad.check_sat()
+                        if not ok:
+                            continue
+                    if bad.products and not bad.inexact:
+                        possible, model = _products.confirm(self, bad, model)
+                        if not possible:
+                            continue
+                    if bad.inexact or model is None or bad.text_facts != st.text_facts:
+                        why = ("it depends on an approximate calculation"
+                               if uses_real or any(meta.source == "real" for meta in bad.metas)
+                               else "it involves a product whose bounds are too loose" if bad.approx_used
+                               else "nothing here says what the text holds")
+                        return ProofResult(
+                            "unknown", line,
+                            f"I can't tell whether this holds in every case: {why}.",
+                            hint=hint or 'Check one case while running with "For example, ..." instead.',
+                            teach="promise_unknown",
+                            is_top_level=self.in_top_level,
+                            uses_real=uses_real,
+                        )
+                    ce, transcript = self._format_counterexample(bad, model)
+                    extra_c = extra_conseq_fn(bad, model) if extra_conseq_fn is not None else ()
+                    extra_v = extra_vids_fn(bad) if extra_vids_fn is not None else None
+                    msg = desc(bad, model, ce, ans, extra_c, extra_v)
+                    used_hint = hint if hint is not None else self._alias_hint(bad)
+                    return ProofResult("fails", line, msg, hint=used_hint, counterexample=ce,
+                                       transcript=transcript, teach=teach, is_top_level=self.in_top_level,
+                                       uses_real=uses_real, witness=Witness(self.active_proc, bad, model))
             except _CantTell as cant:
                 return ProofResult(
                     "unknown", line,
@@ -6527,53 +6570,6 @@ class Verifier:
                     is_top_level=self.in_top_level,
                     uses_real=uses_real,
                 )
-            for bad in failing:
-                ok, model = bad.check_sat()
-                if not ok:
-                    continue
-                if bad.deferred:
-                    try:
-                        refined = self._refine_with_deferred(bad, cond, ans)
-                    except _CantTell as cant:
-                        return ProofResult(
-                            "unknown", line,
-                            f"I can't tell whether this holds in every case: {cant.reason}.",
-                            hint=hint or 'Check one case while running with "For example, ..." instead, or add a condition to help.',
-                            teach="promise_unknown",
-                            is_top_level=self.in_top_level,
-                            uses_real=uses_real,
-                        )
-                    if not refined:
-                        continue
-                    bad = refined[0]
-                    ok, model = bad.check_sat()
-                    if not ok:
-                        continue
-                if bad.products and not bad.inexact:
-                    possible, model = _products.confirm(self, bad, model)
-                    if not possible:
-                        continue
-                if bad.inexact or model is None or bad.text_facts != st.text_facts:
-                    why = ("it depends on an approximate calculation"
-                           if uses_real or any(meta.source == "real" for meta in bad.metas)
-                           else "it involves a product whose bounds are too loose" if bad.approx_used
-                           else "nothing here says what the text holds")
-                    return ProofResult(
-                        "unknown", line,
-                        f"I can't tell whether this holds in every case: {why}.",
-                        hint=hint or 'Check one case while running with "For example, ..." instead.',
-                        teach="promise_unknown",
-                        is_top_level=self.in_top_level,
-                        uses_real=uses_real,
-                    )
-                ce, transcript = self._format_counterexample(bad, model)
-                extra_c = extra_conseq_fn(bad, model) if extra_conseq_fn is not None else ()
-                extra_v = extra_vids_fn(bad) if extra_vids_fn is not None else None
-                msg = desc(bad, model, ce, ans, extra_c, extra_v)
-                used_hint = hint if hint is not None else self._alias_hint(bad)
-                return ProofResult("fails", line, msg, hint=used_hint, counterexample=ce,
-                                   transcript=transcript, teach=teach, is_top_level=self.in_top_level,
-                                   uses_real=uses_real, witness=Witness(self.active_proc, bad, model))
         return ProofResult("holds", line, "holds", is_top_level=self.in_top_level,
                            uses_real=uses_real, proof_condition=cond)
 
@@ -6677,7 +6673,7 @@ class Verifier:
                 allowed = self._split_cond(condition, True, sub.copy())
             except _CantTell:
                 continue
-            if not any(branch.check_sat()[0] for branch in allowed):
+            if not any(branch.can_hold() for branch in allowed):
                 self.active_fail_bucket.append(state.copy())
                 state.add_lin(LinTerm(Fraction(-1)), ">=", Fraction(0))
                 return True
@@ -9829,7 +9825,10 @@ class Verifier:
         for c_sym, c_line in clauses:
             pres_res = self._check_cond_holds(
                 c_sym, check_end, c_line,
-                lambda st, m, ce, ans, ec, ev, cs=c_sym: self._describe_failure(st, m, cs, "This doesn't hold at the end of a round."),
+                lambda st, m, ce, ans, ec, ev, cs=c_sym: (
+                    "This doesn't hold at the end of a round. What \""
+                    f'{st.called}" leaves behind is known here only from its "By the end, ..." promises.'
+                    if st.called else self._describe_failure(st, m, cs, "This doesn't hold at the end of a round.")),
                 teach="promise_broken",
             )
             if entry_ok[id(c_line)]:
@@ -10218,6 +10217,8 @@ class Verifier:
                         vars_mod = vars_mod | set(nst.env)
                         fields_mod = fields_mod | {"*"}
                         adjs_mod = adjs_mod | {"*"}
+                    if vars_mod or fields_mod or adjs_mod:
+                        nst.called = proc.verb
                     nst = self._havoc(nst, vars_mod, fields_mod, adjs_mod,
                                       unknown_reason=f'"{proc.verb}" uses a library or unconstrained contract' if reach.library else None,
                                       beliefs_mod=beliefs_mod)
@@ -10500,11 +10501,22 @@ class Verifier:
                             rule_text=rule.text, teach="promise_unknown",
                         ))
 
+    def _names_a_local(self, text):
+        """Does this say a name that the verb gives a value inside itself? Its conditions can't say one."""
+        from ._walk import walk_statements
+        names = set()
+        walk_statements(getattr(self.active_proc, "sym_body", None) or (), lambda node: names.add(node.name)
+                        if isinstance(node, SAssign) and node.target_kind == "var" and node.name else None)
+        words = f" {text} ".replace("'", " ")
+        return any(f" {name} " in words for name in names)
+
     def _rule_guard_hint(self, rule, tid, prop, expr_text, state):
         base_hint = "It is checked while running, and a Try can catch it."
         if self.active_proc is None or not expr_text:
             return base_hint
         label = f"{self._thing_label(state, tid)}'s {prop}"
+        if self._names_a_local(expr_text):
+            return f'{base_hint} To make sure it never happens, put the sentence under an "If" that checks {label} first.'
         if ("is never less than $0" in rule.text or "is never less than 0" in rule.text) and " - " in expr_text:
             parts = expr_text.split(" - ", 1)
             if len(parts) == 2:
@@ -10855,15 +10867,18 @@ class Verifier:
                         if not refined:
                             continue
                         bad_st = refined[0]
-                    ok, model = bad_st.check_sat()
+                    try:
+                        ok, model = bad_st.check_sat()
+                        if ok and bad_st.products and not bad_st.inexact:
+                            ok, model = _products.confirm(self, bad_st, model)
+                            if ok and model is None:
+                                raise _CantTell("a product takes a value I can't settle")
+                    except _CantTell as cant:
+                        if first_unknown is None:
+                            first_unknown = (fail_line, f"{reason}, and {cant.reason}")
+                        continue
                     if not ok:
                         continue
-                    if bad_st.products and not bad_st.inexact:
-                        possible, model = _products.confirm(self, bad_st, model)
-                        if model is None:
-                            if possible and first_unknown is None:
-                                first_unknown = (fail_line, f"{reason}, if a product takes a value I can't settle")
-                            continue
                     ce, transcript = self._format_counterexample(bad_st, model)
                     where_str = f" (line {fail_line.number})" if fail_line is not None else ""
                     header = f"{cap_owner} can fail{where_str}: {reason}."
@@ -10918,7 +10933,14 @@ class Verifier:
                 ce = None
                 transcript = None
                 if bad_st is not None:
-                    ok, model = bad_st.check_sat()
+                    try:
+                        ok, model = bad_st.check_sat()
+                    except _CantTell as cant:
+                        return ProofResult(
+                            "unknown", dec_line,
+                            f"I can't tell whether {owner_label} always terminates: {cant.reason}.",
+                            teach="promise_unknown",
+                        )
                     if ok:
                         ce, transcript = self._format_counterexample(bad_st, model)
                 return ProofResult(
@@ -11494,14 +11516,14 @@ class Verifier:
             dst_disp = disp_map[dst_low]
             c_st = pre_st.copy()
             c_st.add_eq(new_tag, ("lit", dst_disp))
-            sat_dst, _ = c_st.check_sat()
+            sat_dst = c_st.can_hold()
             if not sat_dst:
                 continue
             allowed = spec.edges.get(dst_low, frozenset())
             for src_low in allowed:
                 if src_low in disp_map:
                     c_st.add_neq(old_tag, ("lit", disp_map[src_low]))
-            sat_bad, model = c_st.check_sat()
+            sat_bad, model = c_st.check_sat(exact=False)
             if sat_bad:
                 bad_old = None
                 if isinstance(old_tag, tuple) and old_tag[0] == "lit":
@@ -11556,7 +11578,7 @@ class Verifier:
         c_st.add_neq(tag, ("lit", init_disp))
         if is_optional:
             c_st.add_neq(tag, ("lit", None))
-        sat, model = c_st.check_sat()
+        sat, model = c_st.check_sat(exact=False)
         if sat:
             bad_v = None
             if isinstance(tag, tuple) and tag[0] == "lit":
@@ -12121,17 +12143,27 @@ class Verifier:
     def _verify_examples(self, top_steps, blocks):
         results, checked, broken = len(self.results), dict(self.rule_checked), dict(self.rule_broken)
         self.in_top_level, self.active_proc = True, None
-        st = PathState()
-        self._preload_world(st)
-        st.perspective_complete = True
-        try:
-            started = self._exec_steps(top_steps, [st])
-        except _CantTell:
-            started = [st]
-        del self.results[results:]
+        from ._examples import beginnings
+        reached = {}
+
+        def started(before):
+            key = tuple(id(step) for step in before)
+            if key not in reached:
+                st = PathState()
+                self._preload_world(st)
+                st.perspective_complete = True
+                found = len(self.results)
+                try:
+                    reached[key] = self._exec_steps(before, [st])
+                except _CantTell:
+                    reached[key] = [st]
+                del self.results[found:]
+            return reached[key]
+
         for block, steps in blocks:
             try:
-                states = [state.copy() for state in started]
+                states = [state.copy() for before in beginnings(self.compiler, block, top_steps)
+                          for state in started(before)]
                 for part in block.parts:
                     states = self._bind_case(states, part.slot, part.type, part.name)
                 self._exec_steps(steps, states)
@@ -12175,7 +12207,9 @@ class Verifier:
                            *(getattr(step, "sym", None) for step in block.steps)))
                   for block in self.compiler.examples if not block.line.library]
         if blocks:
-            self._prove_part("examples", None, None, [top_steps, *(steps for _, steps in blocks)],
+            from ._examples import beginnings
+            self._prove_part("examples", None, None,
+                             [top_steps, *((beginnings(self.compiler, block, top_steps), steps) for block, steps in blocks)],
                              lambda: self._verify_examples(top_steps, blocks))
         self.in_top_level = False
         seen_procs = set()

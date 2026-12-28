@@ -130,6 +130,10 @@ Spanish enforces grammatical gender and number agreement (`un`/`una`/`unos`/`una
 - **Output**: `Say <expression>.` / `Diga <expresión>.` (a closing quote may end the sentence on its own line; fill-ins use `{...}` and literal braces use `{{` / `}}`).
 - **Compile-time proof**: `In every case, <cond>.` / `En todos los casos, <cond>.`
 - **Runnable example**: `For example, <cond>.` / `Por ejemplo, <cond>.`
+- **Named example**, which runs only with `--test`: `Example "<name>":` / `Ejemplo "<nombre>":`
+  - A value: `Expect X [not] to be Y.` / `Espere que X [no] sea Y.` (`sean` after a plural)
+  - What was said: `Expect what is said [not] to be <text>.`, `Expect what is said [not] to contain <text>.` / `Espere que lo dicho [no] sea <texto>.`, `Espere que lo dicho [no] contenga <texto>.`
+  - A failure of the sentence above it: `Expect that to fail [because <text>].` / `Espere que eso falle [porque <texto>].`
 
 ## Spanish diagnostics and source mapping
 

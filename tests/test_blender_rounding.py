@@ -188,6 +188,23 @@ class Remainders(Rounding):
                                   "The answer is the remainder of the amount divided by (0 - 4).")
 
 
+class UnknownDivisors(Rounding):
+    REST = ("To rest for an amount (number), giving (number):\n"
+            "  This verb works only when the amount is at least 0.\n"
+            "  By the end, the answer is at most the amount.\n"
+            "  Let divisor be 1 + the amount.\n"
+            "  The answer is the remainder of 5 divided by divisor.\n")
+
+    def test_a_remainder_that_cannot_be_worked_out_is_not_a_crash(self):
+        self.cannot_tell(self.REST, "remainder by an unknown divisor")
+
+    def test_it_is_no_crash_where_a_verb_promises_never_to_fail(self):
+        source = self.REST.replace("  By the end, the answer is at most the amount.\n", "  This verb never fails.\n")
+        source = source.replace("The answer is the remainder of 5 divided by divisor.",
+                                "The answer is 1 / ((the remainder of 5 divided by divisor) - 4.9).")
+        self.assertEqual({one.status for one in prove_source(source)[0]}, {"unknown"})
+
+
 class ApproximateNumbers(Rounding):
     def test_rounding_an_approximate_number_beside_a_promise(self):
         source = ("To work out the size (number) for a side (approximate number):\n"

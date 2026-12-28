@@ -7,7 +7,7 @@ from dataclasses import replace
 from . import _shown
 from ._sentences import sentence
 from .lexer import EnglishError, Token
-from .prover import SNoop, SUnknown
+from .prover import SNoop, SUnknown, detailed
 from .runtime import Example
 
 SAID = ("what", "is", "said")
@@ -139,7 +139,8 @@ def _ending(c, s, line):
         held = error is not None and fits and (wanted is None or wanted == error.message)
         fact = None if held else _why_not(c, error, reason is not None or not fits)
         record(env.world, line, held, fact)
-    step.sym = SNoop(exprs=(reason.sym,) if reason is not None and reason.sym is not None else ())
+    step.sym = detailed(SNoop(exprs=(reason.sym,) if reason is not None and reason.sym is not None else ()),
+                        sentence="expected failure")
     return step
 
 
@@ -147,7 +148,7 @@ def _note(line, fits):
     def step(env):
         from .compiler import PROBLEM_ERROR
         env.parent.vars[_slot(line)] = env.vars[PROBLEM_ERROR], fits
-    step.sym = SNoop()
+    step.sym = detailed(SNoop(), sentence="expected failure")
     return step
 
 

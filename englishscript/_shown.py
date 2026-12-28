@@ -77,7 +77,7 @@ def quiet(compiler, error):
 def words_without_values(compiler, message):
     units = [compiler.main, *compiler.chapters.values()]
     lines = [line.strip() for unit in units for line in (getattr(unit, "source", None) or "").splitlines()]
-    sentences = set(lines)
+    sentences = {*lines, *(rule.text for kind in compiler.kinds.values() for rule in (*kind.rules, *kind.history_rules))}
     names = "\n".join(_QUOTED.sub("", line) for line in lines if not line.startswith("#")).casefold()
 
     def said(found):

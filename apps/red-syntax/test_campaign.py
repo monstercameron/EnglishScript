@@ -8,7 +8,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from englishscript import EnglishError, compile_file, compile_source, prove_source
+from englishscript.compiler import _Answer
 from englishscript.libraries import page
+from englishscript.runtime import Env
 
 
 HERE = Path(__file__).resolve().parent
@@ -23,7 +25,7 @@ FIXTURES = (
     ("replay-squirtle.json", "Squirtle"),
     ("replay-charmander.json", "Charmander"),
 )
-REFERENCE_SOURCE_SHA256 = "3b381201e19991b4982d483c3b41e2e666331007fd42dc9a8373ca4ed3549ab2"
+REFERENCE_SOURCE_SHA256 = "536d6680d7b560c2232e0753ab9cfc28ea1ad667b266417ae3a22edec7210f9f"
 REFERENCE_REPLAY_SHA256 = {
     "replay.json": "6a7e561ad05bf85c6499220a784411273d35d0aeb8011fff3209738c80155de4",
     "replay-squirtle.json": "bdd9d839c3cba6e15bb0d98fbe6709146184b345c1853fadf0d32cb5edf1b2cd",
@@ -39,19 +41,38 @@ DEFEATED_TRAINERS = (
 )
 
 
+def reader(compiler, kind, name):
+    stored = compiler.getter(kind, name)
+    if stored:
+        return stored[1]
+    workout = compiler.workouts.get(name)
+    if workout is None or not compiler.of_a_thing(workout):
+        return None
+
+    def work_out(world, thing):
+        frame = Env(world.globals)
+        frame.vars[workout.params[0].name] = thing
+        try:
+            for step in workout.body:
+                step(frame)
+        except _Answer as answer:
+            return answer.value
+        raise AssertionError(f"The {name} finished without an answer")
+
+    return work_out
+
+
 class Replay:
     def __init__(self, world, frames, compiler):
         self.world = world
         self.frames = frames
         self.journey = world.named["journey"]
-        counts_getter = compiler.getter(self.journey.kind, "victory counts")
-        rival_getter = compiler.getter(self.journey.kind, "route rival beaten")
-        self.victory_counts = counts_getter[1] if counts_getter else None
-        self.route_rival_beaten = rival_getter[1] if rival_getter else None
+        self.victory_counts = reader(compiler, self.journey.kind, "victory counts")
+        self.route_rival_beaten = reader(compiler, self.journey.kind, "route rival beaten")
         flags = {flag for _, flag in DEFEATED_TRAINERS}
         self.original_stories = [thing for thing in world.named.values() if flags <= thing.fields.keys()]
         self.possessions = {
-            key: compiler.getter(self.journey.kind, key)[1] for key in ("parcel", "dex", "badge", "tm34")
+            key: reader(compiler, self.journey.kind, key) for key in ("parcel", "dex", "badge", "tm34")
         }
         self.controls = world.named["controls"]
         self.combat = world.named["combat"]
@@ -109,7 +130,7 @@ class Replay:
             stage = "carry parcel" if journey["parcel"] else "collect parcel"
         if stage == "boulder badge" and journey.get("tm34"):
             stage = "received tm"
-        result["milestone"] = "before departure" if stage is None else stage
+        result["milestone"] = "find oak" if stage == "before departure" else stage
         for key, read in self.possessions.items():
             result[key] = read(self.world, self.journey)
         result["foe HP"] = foe["health"]

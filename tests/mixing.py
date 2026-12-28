@@ -3,10 +3,11 @@
 `python -m tests.mixing` runs every feature alone and every ordered pair, and prints each result that isn't listed
 in tests/test_mixing.py.
 `python -m tests.mixing --triples [--part 1/8]` runs triples, which takes much longer.
-`python -m tests.mixing --check again|agree|chapter|example|private [--triples] [--part 1/8] [--sample 100]` checks more about
+`python -m tests.mixing --check again|agree|chapter|example|private|beside [--triples] [--part 1/8] [--sample 100]` checks more about
 the same programs: that each does the same every time and under another hash seed, that the compiler, the linter and
 --check agree, that its definitions can stand in a chapter, that
-its steps do the same in an Example, and that a private number in it can't be told from outside.
+its steps do the same in an Example, that a private number in it can't be told from outside, and that features which
+have nothing to do with each other can stand side by side, where any refusal is a fault.
 """
 
 from __future__ import annotations
@@ -111,6 +112,7 @@ around("recovery", 'Try:\n  Fail because "on purpose".\nIf that fails:')
 around("step", 'Do as a step called "colour step":')
 around("one change", "Together as one change:")
 around("at the same time", "At the same time:\n  If 2 is more than 1:", depth=2)
+around("race", "Whichever finishes first:\n  If 2 is more than 1:", after="  Wait 1000 seconds.", depth=2)
 around("every", "Let colour rounds be 0.\nEvery 1 second until colour rounds is 1:\n  Add 1 to colour rounds.")
 around("wait", "Wait 1 second.\nIf 2 is more than 1:")
 around("for each", "For each coloureach in colour ones:", top="Let colour ones be a list of 1.")
@@ -269,6 +271,19 @@ Compare colour outlook forecast and colour rest forecast over 30 days:
   Call the recommendation the colour advice.
 Let colour letters be the number of letters in (the choice of the colour advice or else "none").
 Adapt colour letters to reality using (the smaller of colour letters and 100) and let colour length be the result.""")
+valued("forecasting verb", "colour planned",
+       top="To colourplan a sum (number), giving (number):\n"
+           + "".join(f"  {line}\n" for line in OUTLOOK.replace("VALUE", "the sum").splitlines())
+           + "  Adapt colour outlook forecast's expected contribution to reality using (the smaller of colour outlook "
+             "forecast's expected contribution and $100) and let colour sure be the result.\n"
+             "  The answer is colour sure / $1.",
+       steps="COLOURplan VALUE and let colour planned be the result.")
+valued("dependency rule", "COLOUR Chest's load",
+       top="A colour crate has a load (number).\nA colour rack has a depth (number).\n"
+           "There is a colour crate called COLOUR Chest whose load is 0.\n"
+           "There is a colour rack called COLOUR Stand whose depth is 3.\n"
+           "A colour crate's load may never depend on a colour rack's depth.",
+       steps="Set COLOUR Stand's depth to 4.\nSet COLOUR Chest's load to VALUE.")
 valued("sandbox", "colour told", top="Lend the shelf \"SHELF\".",
        steps="Let colour figure sent be VALUE.\n"
              "Let colour script be \"Use the carrying chapter.{new line}Carry {colour figure sent} and let sent be the "
@@ -462,6 +477,17 @@ def example(names):
     return f"{kind} {detail}, but in an Example {found[0]} {found[1]}"
 
 
+def beside(names):
+    """Features that have nothing to do with each other can stand in one program, in either order."""
+    pieces = [FEATURES[name](Piece(), colour) for name, colour in zip(names, COLOURS)]
+    top = [line.replace("SHELF", shelf()) for piece in pieces for line in piece.top]
+    steps = [line for piece in pieces for line in piece.steps]
+    said = [f"Say {piece.value}." for piece in pieces]
+    source = heading(names) + START + "\n".join((*top, *steps, *said)) + "\n"
+    found = outcome_of(lambda: ("runs", said_by(compiled(source))))
+    return None if found == ("runs", [ANSWER] * len(names)) else f"{found[0]} {found[1]}"
+
+
 SAFE = """A white vault has a private code (number) and a private tally (number).
 There is a white vault called White Safe whose code is SECRET and whose tally is 0.
 There is a tray called White Tray whose amount is 0."""
@@ -500,7 +526,8 @@ def private(names):
     return "; ".join(faults) or None
 
 
-CHECKS = {"again": again, "agree": agree, "chapter": chapter, "example": example, "private": private}
+CHECKS = {"again": again, "agree": agree, "chapter": chapter, "example": example, "private": private,
+          "beside": beside}
 
 
 def under_seeds(programs, seeds=("1", "2")):

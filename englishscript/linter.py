@@ -98,9 +98,10 @@ def tally(problems, language=None):
     if not errors:
         if cant_tell:
             noun = "promise" if len(cant_tell) == 1 else "promises"
-            it_they = "it" if len(cant_tell) == 1 else "they"
-            out = (f"{len(cant_tell)} {noun} I can't tell about "
-                   f"(the program won't run until {it_they} can be proved).")
+            stopping = sum(problem.kind == "error" for problem in cant_tell)
+            which = ("it" if len(cant_tell) == 1 else "they") if stopping == len(cant_tell) else f"{stopping} of them"
+            out = f"{len(cant_tell)} {noun} I can't tell about" + (
+                f" (the program won't run until {which} can be proved)." if stopping else ".")
         else:
             out = "Nothing to mend: every sentence reads one way."
     else:
@@ -344,7 +345,7 @@ class Collector:
         """Sentences start with a capital letter, and "a" or "an" goes with the sound
         of the word after it."""
         first = line.tokens[0] if line.tokens else None
-        if first is not None and first.kind == "WORD" and first.text[0].islower():
+        if first is not None and first.kind == "WORD" and first.text[0].islower() and not line.text[:first.col].strip():
             word = first.text[0].upper() + first.text[1:]
             self.warn(line, first.col, len(first.text), "A sentence starts with a capital letter.",
                       None, "capital", swap(line, first.col, first.end, word))

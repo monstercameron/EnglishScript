@@ -8,10 +8,11 @@ from .lexer import EnglishError
 
 _KIND = re.compile(r'^\s*An? ([a-z][a-z0-9 ]*?) (?:has|also has) (.+)\.$', re.I)
 _FIELD = re.compile(r'(?:(?:a|an|some)\s+)?(?:(private)\s+)?(?:(historical)\s+)?([a-z][a-z0-9 ]*?)\s*\(([^()]+)\)', re.I)
-_SET = re.compile(r'^Set (.+?)\'s ([a-z][a-z0-9 ]*?) to (.+?), effective on (?:the )?date "([^"]+)"(?:, recorded on (?:the )?date "([^"]+)")?(?:, by (.+?))?\.$', re.I)
-_CORRECT = re.compile(r'^Correct (.+?)\'s ([a-z][a-z0-9 ]*?) to (.+?), effective on (?:the )?date "([^"]+)"(?:, recorded on (?:the )?date "([^"]+)")?(?:, by (.+?))?\.$', re.I)
+_WHEN = r'((?:the )?date "[^"]+"|[^,"()]+?)'
+_SET = re.compile(rf'^Set (.+?)\'s ([a-z][a-z0-9 ]*?) to (.+?), effective on {_WHEN}(?:, recorded on {_WHEN})?(?:, by (.+?))?\.$', re.I)
+_CORRECT = re.compile(rf'^Correct (.+?)\'s ([a-z][a-z0-9 ]*?) to (.+?), effective on {_WHEN}(?:, recorded on {_WHEN})?(?:, by (.+?))?\.$', re.I)
 _LIMITED = re.compile(r'\s*(?:append.only list|(?:list|queue) of (?:at|distinct)) ', re.I)
-_PLAIN_SET = re.compile(r'^Set (.+?)\'s ([a-z][a-z0-9 ]*?) to (.+)\.$', re.I)
+_PLAIN_SET = re.compile(r'^(?:Set|Correct) (.+?)\'s ([a-z][a-z0-9 ]*?) to (.+)\.$', re.I)
 _DATE = re.compile(r'^(?:the )?date "([^"]+)"$', re.I)
 _NON_QUERY_PREFIX = re.compile(
     r'^(?:the answer is|let |set |add |subtract |multiply |divide |fail |if |otherwise|'
@@ -20,22 +21,22 @@ _NON_QUERY_PREFIX = re.compile(
     r'ask |tell |call |check |assert |require |expect |ensure |imagine |try|while|for each)\b',
     re.I,
 )
-_AS_OF = re.compile(r'^(?:(Say) )?(.+?)\'s ([a-z][a-z0-9 ]*?) as of (?:the )?date "([^"]+)"(?:, as (?:known|recorded) on (?:the )?date "([^"]+)")?(?: or else (.+))?\.$', re.I)
-_AS_RECORDED = re.compile(r'^(?:(Say) )?(.+?)\'s ([a-z][a-z0-9 ]*?) as (?:known|recorded) on (?:the )?date "([^"]+)"(?: or else (.+))?\.$', re.I)
-_BIND = re.compile(r'^Let ([a-z][a-z0-9 ]*) be (.+?)\'s ([a-z][a-z0-9 ]*?) as of (?:the )?date "([^"]+)"(?:, as (?:known|recorded) on (?:the )?date "([^"]+)")?(?: or else (.+))?\.$', re.I)
-_BIND_RECORDED = re.compile(r'^Let ([a-z][a-z0-9 ]*) be (.+?)\'s ([a-z][a-z0-9 ]*?) as (?:known|recorded) on (?:the )?date "([^"]+)"(?: or else (.+))?\.$', re.I)
-_ANSWER = re.compile(r'^The answer is (.+?)\'s ([a-z][a-z0-9 ]*?) as of (?:the )?date "([^"]+)"(?:, as (?:known|recorded) on (?:the )?date "([^"]+)")?(?: or else (.+))?\.$', re.I)
-_ANSWER_RECORDED = re.compile(r'^The answer is (.+?)\'s ([a-z][a-z0-9 ]*?) as (?:known|recorded) on (?:the )?date "([^"]+)"(?: or else (.+))?\.$', re.I)
-_SET_QUERY = re.compile(r'^Set (.+?) to (.+?)\'s ([a-z][a-z0-9 ]*?) as of (?:the )?date "([^"]+)"(?:, as (?:known|recorded) on (?:the )?date "([^"]+)")?(?: or else (.+))?\.$', re.I)
-_SET_QUERY_RECORDED = re.compile(r'^Set (.+?) to (.+?)\'s ([a-z][a-z0-9 ]*?) as (?:known|recorded) on (?:the )?date "([^"]+)"(?: or else (.+))?\.$', re.I)
+_AS_OF = re.compile(rf'^(?:(Say) )?(.+?)\'s ([a-z][a-z0-9 ]*?) as of {_WHEN}(?:, as (?:known|recorded) on {_WHEN})?(?: or else (.+))?\.$', re.I)
+_AS_RECORDED = re.compile(rf'^(?:(Say) )?(.+?)\'s ([a-z][a-z0-9 ]*?) as (?:known|recorded) on {_WHEN}(?: or else (.+))?\.$', re.I)
+_BIND = re.compile(rf'^Let ([a-z][a-z0-9 ]*) be (.+?)\'s ([a-z][a-z0-9 ]*?) as of {_WHEN}(?:, as (?:known|recorded) on {_WHEN})?(?: or else (.+))?\.$', re.I)
+_BIND_RECORDED = re.compile(rf'^Let ([a-z][a-z0-9 ]*) be (.+?)\'s ([a-z][a-z0-9 ]*?) as (?:known|recorded) on {_WHEN}(?: or else (.+))?\.$', re.I)
+_ANSWER = re.compile(rf'^The answer is (.+?)\'s ([a-z][a-z0-9 ]*?) as of {_WHEN}(?:, as (?:known|recorded) on {_WHEN})?(?: or else (.+))?\.$', re.I)
+_ANSWER_RECORDED = re.compile(rf'^The answer is (.+?)\'s ([a-z][a-z0-9 ]*?) as (?:known|recorded) on {_WHEN}(?: or else (.+))?\.$', re.I)
+_SET_QUERY = re.compile(rf'^Set (.+?) to (.+?)\'s ([a-z][a-z0-9 ]*?) as of {_WHEN}(?:, as (?:known|recorded) on {_WHEN})?(?: or else (.+))?\.$', re.I)
+_SET_QUERY_RECORDED = re.compile(rf'^Set (.+?) to (.+?)\'s ([a-z][a-z0-9 ]*?) as (?:known|recorded) on {_WHEN}(?: or else (.+))?\.$', re.I)
 _RETROACTIVE = re.compile(r'^Whenever an? ([a-z][a-z0-9 ]*?)\'s ([a-z][a-z0-9 ]*?) is retroactively changed:$', re.I)
 _MUTATING = re.compile(r'^(?:Add|Subtract|Multiply|Divide|Append|Remove|Insert|Delete|Clear|Empty|Shuffle|Sort|Increase|Decrease)\b', re.I)
 _GOES_ON = re.compile(r'^(?:Otherwise|If (?:that fails|none exists|none fits)|Either way|Carry out the possibility|Until decided'
                       r'|Maximize|Minimize|Guided by|Accept when)\b', re.I)
 _VERSION = re.compile(r'^EnglishScript\s+[0-9]+\.[0-9]+\.\s*$', re.I)
 _IN_BRACKETS = re.compile(
-    r'\(([^()"]+?)\'s ([a-z][a-z0-9 ]*?) as (?:of (?:the )?date "([^"]+)"(?:, as )?)?'
-    r'(?:(?:known|recorded) on (?:the )?date "([^"]+)")?(?: or else ([^()]+|\([^()]*\)))?\)', re.I)
+    r'\(([^()"]+?)\'s ([a-z][a-z0-9 ]*?) as (?:of ((?:the )?date "[^"]+"|[^,"()]+?)(?:, as (?=known|recorded)|(?= or else |\))))?'
+    r'(?:(?:known|recorded) on ((?:the )?date "[^"]+"|[^,"()]+?))?(?: or else ([^()]+|\([^()]*\)))?\)', re.I)
 _RULE = re.compile(r"^(?:once an? .+|an? .+?'s .+? (?:is (?:never|always)|may (?:provably )?never) .+)\.$", re.I)
 
 
@@ -84,6 +85,19 @@ def _date(value):
 
 def _literal(value):
     return '"' + value.replace('"', '""') + '"'
+
+
+def _written(term):
+    """The day a term names in digits, or None if it is held in a name or worked out."""
+    match = _DATE.match(term.strip())
+    return _date(match[1]) if match else None
+
+
+def _day(term):
+    written = _written(term)
+    if written:
+        return f'the date {_literal(written)}'
+    return 'today' if _key(term) == 'today' else f'({term.strip()})'
 
 
 def _without_strings(source):
@@ -242,18 +256,18 @@ def plainly(text, records):
         text = re.sub(rf", the {kept}(?=[,.])|the {kept}, ", '', text)
         text = text.replace(f"list of {_plural(record['entry'])}", history)
         text = re.sub(rf"(?:the )?{kept}\b", f'the {history}', text)
+        text = re.sub(rf"\(the {re.escape(history)} where each \w+'s holder is ([^()]+?)( and \w+'s correction is yes)?\)",
+                      lambda read, name=record['name']:
+                      f"the {'corrections' if read[2] else 'history'} of {read[1]}'s {name}", text)
     text = re.sub(rf", the {_GENERATED}(?=[,.])|the {_GENERATED}, ", '', text)
     text = re.sub(rf"(?:the )?known correction (?:many )*[a-z]+'s value", 'the value already recorded', text)
     return text
 
 
-def _refuse_reading(read, result_type, rest):
+def _refuse_reading(read, result_type):
     spare = {'money': ' or else $0', 'number': ' or else 0', 'text': ' or else ""'}.get(result_type, '')
-    if re.match(r'(?i)\s+as (?:of|known on|recorded on) (?:the )?date "', rest):
-        raise EnglishError(f'In the middle of a sentence a dated reading of {read} goes in brackets.',
-                           hint=f'Write it like this: ({read} as of the date "2026-01-01"{spare}).')
-    raise EnglishError(f'A history is read as of a written date, not a name or "today"; what {read} is today is just '
-                       f'"{read}".', hint=f'Write the date itself: ({read} as of the date "2026-01-01"{spare}).')
+    raise EnglishError(f'In the middle of a sentence a dated reading of {read} goes in brackets.',
+                       hint=f'Write it like this: ({read} as of the date "2026-01-01"{spare}).')
 
 
 def _is_changed(verb, masked, start):
@@ -287,11 +301,11 @@ def _ordered(rows):
 
 
 def _query(record, owner, effective, recorded=None):
-    effective_date = f'the date {_literal(effective)}'
+    effective_date = _day(effective)
     rows = _matches(record, owner)
     effective_rows = f'({rows} where each {record["noun"]}\'s effective date is at most {effective_date})'
     if recorded is not None:
-        recorded_date = f'the date {_literal(recorded)}'
+        recorded_date = _day(recorded)
         effective_rows = f'({effective_rows} where each {record["noun"]}\'s recorded date is at most {recorded_date})'
     return f'the value of the last of ({_ordered(effective_rows)})'
 
@@ -351,8 +365,13 @@ def _parse_query(stripped):
     return None
 
 
+_DECLARED = re.compile(r'^(?:A|An) [^\n"#]*?\bha(?:s|ve) [^\n"#]*?\bhistorical [a-z][a-z0-9 ]*\(', re.M)
+
+
 def dated(source):
-    """Does a sentence of this file change or read a property as of a date?"""
+    """Does this file keep a property's history, or change or read one as of a date?"""
+    if _DECLARED.search(source):
+        return True
     if not any(words in source for words in ("effective on", " as of ", " as known on ", " as recorded on ",
                                              "retroactively changed")):
         return False
@@ -370,7 +389,7 @@ def _read_in_brackets(line, find_property):
         record = find_property(owner, name)
         if record is None:
             continue
-        value = _query(record, owner, _date(effective or recorded), _date(recorded) if recorded else None)
+        value = _query(record, owner, effective or recorded, recorded)
         instead = f' or else {fallback}' if fallback else ''
         line = f'{line[:match.start()]}({value}{instead}){line[match.end():]}'
     return line
@@ -539,7 +558,7 @@ def _expand(source, declarations, chapter, named, at):
         for _, end_index, owner, property_ in selected:
             rest = line[end_index:]
             if re.match(r'(?i)\s+as (?:of|known on|recorded on)\b', rest):
-                _refuse_reading(f"{owner}'s {property_['name']}", property_['type'], rest)
+                _refuse_reading(f"{owner}'s {property_['name']}", property_['type'])
         mutation = _MUTATING.match(stripped)
         if mutation:
             changed = next((item for item in selected if _is_changed(mutation[0].lower(), masked, item[0])), None)
@@ -718,9 +737,10 @@ def _expand(source, declarations, chapter, named, at):
             owner, prop_name = write.group(1).strip(), _key(write.group(2))
             property_ = find_property(owner, prop_name)
             if property_:
-                effective = _date(write.group(4))
-                recorded = _date(write.group(5)) if write.group(5) else None
-                if is_correction and recorded is not None and effective > recorded:
+                effective = _written(write.group(4))
+                recorded = _written(write.group(5)) if write.group(5) else None
+                effective_expr = _day(write.group(4))
+                if is_correction and effective is not None and recorded is not None and effective > recorded:
                     raise EnglishError('A retroactive correction cannot have an effective date after its recorded date.')
                 if not indent:
                     holder_key = (_key(owner), property_['stem'])
@@ -731,13 +751,13 @@ def _expand(source, declarations, chapter, named, at):
                         static_recorded[holder_key] = recorded
                     else:
                         static_recorded.pop(holder_key, None)
-                recorded_expr = f'the date {_literal(recorded)}' if recorded else 'today'
+                recorded_expr = _day(write.group(5)) if write.group(5) else 'today'
                 actor = write.group(6).strip() if write.group(6) else '"system"'
                 if actor.startswith('"'):
                     actor = _literal(actor[1:-1].replace('""', '"'))
                 value = rewrite_current_accesses(write.group(3).strip())
                 index = {**property_, 'list': property_['index']}
-                rows = _matches(index, owner, f'the date {_literal(effective)}', recorded_expr)
+                rows = _matches(index, owner, effective_expr, recorded_expr)
                 collision = f'the number of items in {rows}'
                 ordinal = _word_index(temporary)
                 duplicate_name = f'known correction {ordinal}'
@@ -748,12 +768,12 @@ def _expand(source, declarations, chapter, named, at):
                 temporary += 1
                 if is_correction:
                     output.extend([
-                        indent + f'If the date {_literal(effective)} is more than {recorded_expr}:',
+                        indent + f'If {effective_expr} is more than {recorded_expr}:',
                         indent + '  Fail because "A retroactive correction cannot have an effective date after its recorded date.".',
-                        indent + f'If the number of items in ({property_["index"]} where each {noun}\'s holder is {owner} and {noun}\'s effective date is at most the date {_literal(effective)}) is 0:',
+                        indent + f'If the number of items in ({property_["index"]} where each {noun}\'s holder is {owner} and {noun}\'s effective date is at most {effective_expr}) is 0:',
                         indent + '  Fail because "A retroactive correction requires an existing historical entry on or before the effective date.".',
                     ])
-                collide = 'Fail because "Historical entries collide at the same effective and recorded times.".'
+                collide = 'Fail because "Historical entries collide at the same effective and recorded times: one date was entered twice on one day, so neither entry is newer. Say when the first was recorded, with recorded on.".'
                 if property_['private']:
                     on_collision = [indent + '  ' + collide]
                 else:
@@ -764,7 +784,7 @@ def _expand(source, declarations, chapter, named, at):
                     ]
                 if ruled(property_):
                     output.extend([
-                        indent + f'If the date {_literal(effective)} is more than today:',
+                        indent + f'If {effective_expr} is more than today:',
                         indent + f'  Fail because "A rule is about {property_["name"]}, so it can\'t be dated ahead of today: nothing would check the rule when the date came.".',
                     ])
                 output.extend([
@@ -776,9 +796,9 @@ def _expand(source, declarations, chapter, named, at):
                     indent + f'  If the number of items in ({property_["index"]} where each {noun}\'s holder is {owner} and {noun}\'s recorded date is more than {recorded_expr}) is more than 0:',
                     indent + '    Fail because "Historical recorded dates cannot move backwards for this holder.".',
                     indent + f'  Let {seq_name} be the number of items in {property_["index"]} plus 1.',
-                    indent + f'  Let {entry_name} be a {property_["entry"]} whose holder is {owner} and whose effective date is the date {_literal(effective)} and whose recorded date is {recorded_expr} and whose entered date is today and whose sequence is {seq_name} and whose asserted actor is {actor} and whose correction is {correction_flag} and whose value is {value}.',
+                    indent + f'  Let {entry_name} be a {property_["entry"]} whose holder is {owner} and whose effective date is {effective_expr} and whose recorded date is {recorded_expr} and whose entered date is today and whose sequence is {seq_name} and whose asserted actor is {actor} and whose correction is {correction_flag} and whose value is {value}.',
                     indent + f'  Add {entry_name} to {property_["list"]}.',
-                    *([indent + f'  Let {stamp_name} be a {property_["stamp"]} whose holder is {owner} and whose effective date is the date {_literal(effective)} and whose recorded date is {recorded_expr}.',
+                    *([indent + f'  Let {stamp_name} be a {property_["stamp"]} whose holder is {owner} and whose effective date is {effective_expr} and whose recorded date is {recorded_expr}.',
                        indent + f'  Add {stamp_name} to {property_["index"]}.'] if property_['private'] else []),
                     indent + f'  Let current entries {ordinal} be ({property_["list"]} where each {noun}\'s holder is {owner} and {noun}\'s effective date is at most today and {noun}\'s recorded date is at most today).',
                     indent + f'  If the number of items in current entries {ordinal} is more than 0:',
@@ -788,8 +808,8 @@ def _expand(source, declarations, chapter, named, at):
                 ])
                 if property_['stem'] in hooks:
                     output.extend([
-                        indent + f'  If the date {_literal(effective)} is less than {recorded_expr}:',
-                        indent + f'    {property_["hook"].capitalize()} for {owner} from the date {_literal(effective)}.',
+                        indent + f'  If {effective_expr} is less than {recorded_expr}:',
+                        indent + f'    {property_["hook"].capitalize()} for {owner} from {effective_expr}.',
                     ])
                 matched = True
         elif _PLAIN_SET.fullmatch(stripped):
@@ -810,8 +830,8 @@ def _expand(source, declarations, chapter, named, at):
                 property_ = find_property(owner, prop_name)
                 if property_:
                     fallback_expr = rewrite_current_accesses(fallback.strip()) if fallback is not None else None
-                    eff_iso = _date(effective)
-                    rec_iso = _date(recorded) if recorded else None
+                    eff_iso = effective
+                    rec_iso = recorded
                     if kind == 'let':
                         output.extend(_date_query_lines(property_, owner.strip(), eff_iso, rec_iso, _key(target), indent, False, fallback_expr))
                     elif kind == 'say':

@@ -237,7 +237,7 @@ def _members(verifier, cid, state):
     info = state.colls[cid]
     branch = state.copy()
     branch.add_lin(info.len_term, ">=", 1)
-    if not branch.check_sat()[0]:
+    if not branch.can_hold():
         return []
     if info.known_in or info.known_out or info.exact_members:
         branch.approx_used = True

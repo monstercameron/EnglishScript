@@ -88,19 +88,24 @@ Say x + 1.
             compile_source(reverse_src)
         self.assertIn("may be nothing", ctx.exception.message)
 
-    def test_restore_preserves_monotonic_rule_watermarks(self):
+    def test_restore_cannot_get_past_a_monotonic_rule(self):
         source = '''Use structured English.
 An order has a total (money).
 An order's total may never decrease.
 There is an order called First whose total is $20.
 Let s1 be a snapshot of the world.
 Set First's total to $50.
-Restore the world to s1.
+Try:
+  Restore the world to s1.
+If that fails:
+  Say "refused".
 Say First's total.
 Set First's total to $30.
-Say First's total.
 '''
-        self.assertEqual(run_output(source), ["$20", "$30"])
+        out = []
+        with self.assertRaisesRegex(EnglishError, "may never decrease"):
+            compile_source(source).run(out=out.append)
+        self.assertEqual(out, ["refused", "$50"])
 
 
 if __name__ == "__main__":

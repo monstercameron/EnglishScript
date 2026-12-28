@@ -2,7 +2,7 @@
 
 A new refusal, a listed one that has gone, a wrong value, a crash and a hang all fail. `python -m tests.mixing
 --show OUTER INNER` prints a program and what it does, and `--triples` tries three features at a time. The other tests
-take a small sample; `--check` with again, agree, chapter, example or private goes through every program.
+take a small sample; `--check` with again, agree, chapter, example, private or beside goes through every program.
 
 REFUSALS has the message, the outer features and the inner ones. OPEN has faults that are known and not fixed yet, by
 their number in the list of findings: take a line out when it is fixed. DEEPER has refusals that only three features
@@ -19,13 +19,13 @@ from tests.mixing import (CHECKS, FEATURES, SAFE, SECRETS, SENDING, START, compi
                           under_seeds)
 
 
-BLOCKS = ("if, otherwise, try, recovery, step, one change, at the same time, every, wait, for each, repeat, while, "
+BLOCKS = ("if, otherwise, try, recovery, step, one change, at the same time, race, every, wait, for each, repeat, while, "
           "depending on, decided question, open question, allowance, generator, verb, passed verb, held verb, reaction")
-WAITING = "wait, every, at the same time, each at the same time"
+WAITING = "wait, every, at the same time, race, each at the same time"
 
 REFUSALS = (
     (r"You cannot store private data \(.* private code\) in .*not marked private or confidential\.",
-     BLOCKS + ", each at the same time, suppose, look ahead, kept value, record, relation, undecided way, paired, estimate",
+     BLOCKS + ", each at the same time, suppose, look ahead, kept value, record, relation, undecided way, paired, estimate, dependency rule",
      "private value"),
     (r"You cannot send private data \(.* private code\) to a model\.", "opinion", "private value"),
     (r"Sending to a failure message runs only when the private check .* would reveal private information\.",
@@ -38,7 +38,7 @@ REFUSALS = (
     (r'Inside "Together as one change:", you cannot perform an external action: line \d+ asks a model\.', "one change", "opinion"),
     (r'A reaction is carried out at once, so ".*" can\'t be used inside one\.', "reaction", WAITING),
     (r"Two strands of this loop could clash over (\"[a-z ']+\"|what a verb it is given does): ", "each at the same time",
-     BLOCKS + ", dated property, relation, undecided way, kept value, paired"),
+     BLOCKS + ", dated property, relation, undecided way, kept value, paired, dependency rule"),
     (r'Inside "(Suppose|Imagine|Look ahead):", a program may not contact the web, write files, wait,',
      "suppose, imagine, look ahead", WAITING),
     (r'Inside "(Suppose|Imagine):" nothing is real, but the steps for an open question would act on the real world',
@@ -49,13 +49,20 @@ REFUSALS = (
      "suppose, imagine, look ahead", "sandbox"),
     (r"Cannot adapt an imagined value to reality inside an imaginary world\.", "imagine", "imagine, forecast, comparison"),
     (r'This sentence names ".*" but may be put back while a question is open',
-     "variable, returning verb, opinion, approximate, known value, list, record, chapter verb, estimate, forecast, comparison, sandbox",
+     "variable, returning verb, opinion, approximate, known value, list, record, chapter verb, estimate, forecast, comparison, forecasting verb, sandbox",
      "undecided way"),
     (r"The active allowance cannot call a listener without a declared execution profile\.", "allowance", "opinion"),
     (r"A fill-in can't contain quotes", "opinion", "map, comparison"),
 )
 
+UNRECORDED = ("generator, passed verb, look ahead, contract provider, approximate, known value, forecast, "
+              "comparison, forecasting verb, sandbox")
 OPEN = (
+    (412, r"I can't tell whether the [a-z]+ crate's load depends on the [a-z]+ rack's depth: ", UNRECORDED,
+     "dependency rule"),
+    (412, r"I can't tell whether the [a-z]+ crate's load depends on the [a-z]+ rack's depth: ", "dependency rule",
+     UNRECORDED + ", worked-out verb value"),
+    (413, r'The blue crate\'s load depends on the blue rack\'s depth, .* line \d+ "Try:" makes', "try", "dependency rule"),
 )
 
 DEEPER = (
@@ -85,10 +92,10 @@ def given_later(names, kind, detail):
 
 
 def stopped_while_running(names, kind, detail, messages):
-    """Whether two of these features refuse each other as the program runs, where a Try or a Look ahead goes on without."""
+    """Whether two of these features refuse each other as the program runs, where a Try, a Look ahead or a race goes on without."""
     refused = any(pair in messages for pair in itertools.combinations(names, 2))
     return refused and ("try" in names and detail == "wrong: the Try failed"
-                        or "look ahead" in names and kind == "wrong" and detail == ["0"])
+                        or {"look ahead", "race"} & {*names} and kind == "wrong" and detail == ["0"])
 
 
 def expected():
@@ -148,6 +155,13 @@ class MixingTests(unittest.TestCase):
             with self.subTest(how):
                 compiled("EnglishScript 1.41.\n" + START + "\n".join((SAFE.replace("SECRET", "3"), SECRETS[how], *SENDING)))
         self.faults_of("private", 25)
+
+    def test_features_that_have_nothing_to_do_with_each_other(self):
+        rule, unrecorded = "dependency rule", {*UNRECORDED.split(", ")}
+        programs = [*sampled(150), *((name, rule) for name in FEATURES), *((rule, name) for name in FEATURES)]
+        faults = [(names, fault) for names in programs if (fault := CHECKS["beside"](names))
+                  and not ("I can't tell whether" in fault and rule in names and unrecorded & {*names})]
+        self.assertEqual(faults, [])
 
     def test_the_lists_name_only_features(self):
         self.assertLessEqual({name for pair in (*expected(), *LATER) for name in pair}, set(FEATURES))

@@ -169,7 +169,8 @@ class Record:
         self.line, self.start, self.mark, self.body = line, start, mark, body
         self.failing = self.left = _marks.CLEAN
         self.reads, self.calls = [], []
-        self.waits = self.parallel = self.strands = self.lets_others_work = False
+        self.asked = self.only_stores = None
+        self.waits =self.parallel = self.strands = self.lets_others_work = False
         self.branches = line.tokens and line.tokens[0].is_word("if")
         self.ends = []
 
@@ -230,12 +231,12 @@ class Timing:
             private_flow.forget_checks(self.c)
         if record.line.tokens and record.line.tokens[0].is_word("adapt") and self.body is not None:
             self.can_break.add(self.body)
-        if not never_fails(record.line) and not self.answers_plainly(record.line):
+        if not record.only_stores and not never_fails(record.line) and not self.answers_plainly(record.line):
             self.may_fail(record)
         self.leave(record, frame)
         before = [*record.ends, self.now] if record.ends else [self.now]
         if record.waits or record.calls:
-            self.now = self.moment(record, before, frame.marks)
+            self.now = self.moment(record, before, self.before_result(record, frame.marks))
         elif record.ends:
             self.now = self.joined(record.line, before)
         outer = self.records[-1] if self.records else None
@@ -321,16 +322,19 @@ class Timing:
         if self.adapting:
             return
         frames = self.c.flow.frames
+        read = [frame.marks for frame in frames]
+        if record is not None and frames and frames[-1].line is line:
+            read[-1] = self.before_result(record, read[-1])
         for attempt in self.trying:
-            for frame in frames[attempt.depth:]:
-                if frame.marks.may_be_imagined:
-                    attempt.failing |= self.if_it_can(callee, self.from_outside(frame.marks), line)
+            for marks in read[attempt.depth:]:
+                if marks.may_be_imagined:
+                    attempt.failing |= self.if_it_can(callee, self.from_outside(marks), line)
         if caught:
             return
         failing = _marks.CLEAN
-        for frame in frames:
-            if frame.marks.may_be_imagined:
-                failing |= self.from_outside(frame.marks)
+        for marks in read:
+            if marks.may_be_imagined:
+                failing |= self.from_outside(marks)
         failing = self.if_it_can(callee, failing, line)
         self.leaving(failing, record)
         owner = self.body
@@ -356,6 +360,8 @@ class Timing:
     def uses(self, callee):
         """A verb is used here, and may fail."""
         self.used.append((callee, self.c.line))
+        if self.records:
+            self.records[-1].asked = self.c.flow.here
         self.turns.uses(callee)
         if self.c.strand_scope is None:
             self.done_by.setdefault(id(self.c.verb), []).append(callee)
@@ -367,6 +373,20 @@ class Timing:
             if self.body is not None:
                 self.body.failing.marks |= failing
                 self.leads_to.setdefault(self.body, []).append(callee)
+
+    def before_result(self, record, marks):
+        """What the sentence had read when it called a verb whose result it only names or ignores: the result
+        comes after the verb is done, so it says nothing about whether the verb failed, or when it was done."""
+        plain = record.asked is not None and self.only_calls(record) is not None
+        said = " ".join(token.low for token in record.line.tokens).rstrip(" .")
+        named = " and let " in said and said.endswith(" be the result") or said.endswith(" and ignore the result")
+        return record.asked if plain and named else marks
+
+    def stores(self, plainly):
+        """A sentence that only puts plain values in names of its own can fail only where a value in it does."""
+        if self.records:
+            record = self.records[-1]
+            record.only_stores = plainly and record.only_stores is not False
 
     def only_calls(self, record):
         """The verb this sentence does, if doing it is all that can fail in it."""

@@ -38,6 +38,9 @@ from .ir import (
     EmptyMap,
     EmptySet,
     ExampleStmt,
+    ExpectFailure,
+    ExpectSaid,
+    ExpectValue,
     Expression,
     FailStmt,
     FieldRead,
@@ -70,6 +73,7 @@ from .ir import (
     Membership,
     Money,
     Name,
+    NamedExample,
     Negate,
     PriorValue,
     ProblemText,
@@ -1459,6 +1463,37 @@ class EnglishParser(BaseParser):
                 args.append((prep, arg))
             return self.mark(VerbCall(canon_verb, tuple(args)), start_tok)
 
+        if self.is_word_text("example"):
+            return self._parse_named_example(start_tok, in_block)
+
+        if self.is_word_text("expect"):
+            self.i += 1
+            if self.is_word_text("that") and self.peek().kind == "to" and self.peek(2).kind == "fail":
+                self._require_example()
+                self.i += 3
+                reason = None
+                if self.token.kind == "because":
+                    self.i += 1
+                    reason = self._expected_text()
+                return self.mark(ExpectFailure(reason), start_tok)
+            said = self.is_word_text("what") and self.peek().kind == "is" and self.is_word_text("said", offset=2)
+            if said:
+                self._require_example()
+                self.i += 3
+            else:
+                left = self.expression()
+            negated = self.token.kind == "not"
+            if negated:
+                self.i += 1
+            self.take("to", "expected 'to be' after what is expected", "se esperaba 'sea'", teach_key="example")
+            if said and self.is_word_text("contain"):
+                self.i += 1
+                return self.mark(ExpectSaid(self._expected_text(), True, negated), start_tok)
+            self.take("be", "expected 'to be' after what is expected", "se esperaba 'sea'", teach_key="example")
+            if said:
+                return self.mark(ExpectSaid(self._expected_text(), False, negated), start_tok)
+            return self._expected_value(left, negated, start_tok)
+
         self.fail(
             "expected Let, Say, or an assertion; a declared verb call must name a declared verb",
             "se esperaba Sea, Diga o una afirmación; una llamada debe nombrar un verbo declarado",
@@ -2099,6 +2134,33 @@ class _EnglishPrinter:
         if isinstance(stmt, ExampleStmt):
             self.emit(f"{pad}For example, ", sp)
             self.emit_condition(stmt.condition, loop_kinds, sp)
+            self.emit(".\n", sp)
+            return
+        if isinstance(stmt, NamedExample):
+            self.emit(f"{pad}Example ", sp)
+            self.emit_expr(stmt.title, 0, loop_kinds, sp)
+            self.emit(":\n", sp)
+            for inner in stmt.body:
+                self.emit_statement(inner, indent + 2, loop_kinds)
+            return
+        if isinstance(stmt, ExpectValue):
+            self.emit(f"{pad}Expect ", sp)
+            self.emit_expr(stmt.left, 0, loop_kinds, sp)
+            self.emit(" not to be " if stmt.negated else " to be ", sp)
+            self.emit_expr(stmt.right, 0, loop_kinds, sp)
+            self.emit(".\n", sp)
+            return
+        if isinstance(stmt, ExpectSaid):
+            wanted = "to contain" if stmt.contains else "to be"
+            self.emit(f"{pad}Expect what is said {'not ' if stmt.negated else ''}{wanted} ", sp)
+            self.emit_expr(stmt.text, 0, loop_kinds, sp)
+            self.emit(".\n", sp)
+            return
+        if isinstance(stmt, ExpectFailure):
+            self.emit(f"{pad}Expect that to fail", sp)
+            if stmt.reason is not None:
+                self.emit(" because ", sp)
+                self.emit_expr(stmt.reason, 0, loop_kinds, sp)
             self.emit(".\n", sp)
             return
         if isinstance(stmt, KindDecl):

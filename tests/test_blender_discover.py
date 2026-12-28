@@ -140,6 +140,13 @@ class AnswerTests(DiscoverCase):
         self.assertEqual([entry["fits"] for entry in report["candidates"]], [False, False])
         self.assertIn("This doesn't hold by the end", report["candidates"][0]["problem"])
 
+    def test_a_supplied_way_that_breaks_a_called_condition_does_not_fit(self):
+        dear = ("To work out the dear fee (money) for an order (money):\n"
+                "  This value works only when the order is at least $100.\n  The answer is $0.\n\n")
+        _, report = self.report(dear + supplied(STEPS, way("dear", "The answer is the dear fee for the order.")))
+        self.assertEqual([entry["fits"] for entry in report["candidates"]], [True, False])
+        self.assertIn("at least $100", report["candidates"][1]["problem"])
+
     def test_an_answer_removes_the_others_and_leaves_one_draft_that_runs(self):
         source = HEAD + BOUNDS + CASES + NEVER_MORE
         _, asked = self.report(source)

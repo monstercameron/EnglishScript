@@ -653,7 +653,7 @@ def _paired_paths(c, rule, varied, observed):
                         if state.approx_used or other_state.approx_used:
                             return unclear
                         merged, a, b = _merge_path_states(shared, state, value, other_state, other_value, share=False)
-                        if not merged.check_sat()[0]:
+                        if not merged.can_hold():
                             continue
                         if _may_differ(merged, a, b):
                             return unclear
@@ -697,13 +697,13 @@ def _may_differ(state, a, b):
         for op in ("<", ">"):
             probe = state.copy()
             probe.add_lin(b[1] - a[1], op, Fraction(0))
-            if probe.check_sat()[0]:
+            if probe.can_hold():
                 return True
         return False
     if a[0] in ("lit", "sym") and b[0] in ("lit", "sym"):
         probe = state.copy()
         probe.add_neq(a, b)
-        return probe.check_sat()[0]
+        return probe.can_hold()
     return True
 
 
@@ -824,9 +824,9 @@ def _result(c, copy, rule, varied, observed, clear, route):
                      and r.line.number == line.number)
         pair, compared, why = _search(program, again, *resolve(program.compiler, again), 1 if method else PAIRS)
     except _Stop as stop:
-        return settle("unknown", f"I can't tell whether {claim}: {stop}.")
+        return settle("unknown", f"I can't tell whether {claim}: {str(stop).rstrip('.')}.")
     except (_cases.Unsupported, _cases.Private) as error:
-        why = str(error) or "its inputs can't be made up"
+        why = str(error).rstrip(".") or "its inputs can't be made up"
         if method:
             return holds(method, f"two different allowed values of {changed} exist; {why}")
     except EnglishError as error:
@@ -840,7 +840,7 @@ def _result(c, copy, rule, varied, observed, clear, route):
                       f"{changed}{f' ({why})' if why else ''}.")
     stopped = f" before {why}" if compared and why and why.startswith("I stopped") else ""
     tried = f"I compared {compared} pairs{stopped} and saw no difference, but " if compared else ""
-    because = why if not compared and why else reason
+    because = (why if not compared and why else reason or "").rstrip(".")
     return settle("unknown", f"I can't tell whether {claim}: {tried}{because}.",
                   hint=f"The change can travel this way: {route}." if route else None)
 

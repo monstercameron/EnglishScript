@@ -3076,7 +3076,7 @@ def _accepts_more(old_v, new_v, old_w, new_w):
         return None
     for state in new_v._init_role_states(new_w.params, new_w.pre_sym, new_w.pre_line,
                                          pre_clauses=getattr(new_w, "pre_clauses", ())):
-        if not state.check_sat()[0]:
+        if not state.can_hold():
             continue
         renamed = _alias_role_values(state, new_w.params, old_w.params)
         for condition, _ in clauses:
@@ -3119,7 +3119,7 @@ def _follow_both(old_compiler, new_compiler, old_w, new_w):
             old_w.pre_line,
             pre_clauses=getattr(old_w, "pre_clauses", ()),
         )
-        base_states = [st for st in base_states if st.check_sat()[0]]
+        base_states = [st for st in base_states if st.can_hold()]
         if not base_states:
             return {
                 "name": old_w.name,
@@ -3146,7 +3146,7 @@ def _follow_both(old_compiler, new_compiler, old_w, new_w):
                 try:
                     accepted_sts = []
                     for new_st in new_sts:
-                        excluded = [st for st in new_v._split_cond(c_sym, False, new_st.copy()) if st.check_sat()[0]]
+                        excluded = [st for st in new_v._split_cond(c_sym, False, new_st.copy()) if st.can_hold()]
                         if excluded:
                             probe = excluded[0]
                             _, model = probe.check_sat()
@@ -3187,7 +3187,7 @@ def _follow_both(old_compiler, new_compiler, old_w, new_w):
                     if new_st.approx_used or (isinstance(new_ans, tuple) and new_ans and new_ans[0] == "unknown"):
                         return None
                     merged, oa, na = _merge_path_states(base_count, old_st, old_ans, new_st, new_ans)
-                    sat_pair, _ = merged.check_sat()
+                    sat_pair = merged.can_hold()
                     if not sat_pair:
                         continue
                     if not (isinstance(oa, tuple) and isinstance(na, tuple)):

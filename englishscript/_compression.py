@@ -458,7 +458,7 @@ def _filter_states(verifier, states, cond, truth):
     out = []
     for state in states:
         for nxt in verifier._split_cond(cond, truth, state.copy()):
-            if nxt.check_sat()[0]:
+            if nxt.can_hold():
                 out.append(nxt)
     return out
 
@@ -764,7 +764,7 @@ def _simplify_policy(source, workout, compiler):
         return None, None, "policy rule layout is outside the supported single-line shape"
     verifier = Verifier(compiler, check_rules=False)
     try:
-        initial_states = [st for st in verifier._init_role_states(policy.params, None, None) if st.check_sat()[0]]
+        initial_states = [st for st in verifier._init_role_states(policy.params, None, None) if st.can_hold()]
     except _CantTell:
         return None, None, "the existing path prover cannot initialize policy states"
     if not initial_states:
@@ -887,7 +887,7 @@ def _workout_candidate(source, workout, compiler):
                 workout.params, workout.pre_sym, workout.pre_line,
                 pre_clauses=getattr(workout, "pre_clauses", ()),
             )
-            if st.check_sat()[0]
+            if st.can_hold()
         ]
     except _CantTell:
         return None, None, "the existing path prover cannot decide the precondition"

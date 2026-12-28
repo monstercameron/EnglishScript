@@ -77,20 +77,14 @@ Por ejemplo, el precio de Alpha es $8.00.
 Por ejemplo, rondas es 4.
 Por ejemplo, el total de tarifas es $10.00.
 
-# Los límites: $1.00 exacto basta, un centavo menos no, y el inventario y el precio pueden ser cero.
-Sea veredicto (texto) igual a "".
-Intente:
+# Los límites.
+Ejemplo "Un monto de $1.00 basta y un centavo menos no":
   Validar $1.00.
-  Fije veredicto a "bien".
-Si eso falla:
-  Fije veredicto al problema.
-Por ejemplo, veredicto es "bien".
-Intente:
   Validar $0.99.
-Si eso falla:
-  Fije veredicto al problema.
-Por ejemplo, veredicto es "monto < $1.00".
-Fije el inventario de Beta a 0.
-Fije el precio de Beta a $0.00.
-Por ejemplo, el inventario de Beta es 0.
-Por ejemplo, el precio de Beta es $0.00.
+  Espere que eso falle porque "monto < $1.00".
+
+Ejemplo "El inventario y el precio pueden ser cero":
+  Fije el inventario de Beta a 0.
+  Fije el precio de Beta a $0.00.
+  Espere que el inventario de Beta sea 0.
+  Espere que el precio de Beta sea $0.00.

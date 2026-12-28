@@ -17,6 +17,7 @@ The Tin Whistles stop playing: they can't read the notes.
 The Tin Whistles strike up again.
 Copper Pot is lit again.
 Honey Cart is lit again.
+Twelve dollars buys 24 tokens.
 After nine, twelve dollars buys 36 tokens: 3 strips and some loose.
 The ribbon goes to Bright Moth.
 The green umbrella is handed over.
@@ -37,14 +38,17 @@ For tonight: the arcade plan.
 Copper Pot banks its stove.
 Bright Moth counts its wicks.
 Honey Cart covers its shelves.
-Paper Boat covers its shelves.""".splitlines()
+Paper Boat covers its shelves.
+The brown satchel goes to its finder.""".splitlines()
 
 
 class NightMarket(unittest.TestCase):
     def test_it_tells_the_two_evenings(self):
-        path, said = EXAMPLES / "night_market.english", []
-        compile_source(path.read_text(encoding="utf-8"), folder=EXAMPLES, name=str(path)).run(out=lambda text="": said.append(str(text)))
+        path, said, asked = EXAMPLES / "night_market.english", [], []
+        compile_source(path.read_text(encoding="utf-8"), folder=EXAMPLES, name=str(path)).run(
+            out=lambda text="": said.append(str(text)), ask=lambda question: asked.append(question) or "yes")
         self.assertEqual(said, SAID)
+        self.assertEqual(asked, ["May the finder keep the brown satchel?"])
 
     def test_every_example_holds(self):
         for path, count in ((EXAMPLES / "night_market.english", 1), (EXAMPLES / "night_market" / "checks.english", 13)):

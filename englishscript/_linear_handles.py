@@ -283,6 +283,7 @@ class LinearHandles:
         if self.consumers or self.consumers_by_header:
             self._mark_consumers(procs, linear_types)
         if linear_types:
+            from ._examples import beginnings
             main_syms = tuple(getattr(step, "sym", None) for step in steps)
             global_linear = self._global_linear_slots(main_syms, linear_types)
             for proc in procs:
@@ -294,11 +295,15 @@ class LinearHandles:
             for _, body_syms, rline in getattr(self.compiler, "reactions_sym", ()):
                 self._check_reaction_linear(body_syms, linear_types, global_linear, rline)
             context = {"borrowed": set(), "owned": set(), "delegated": set(), "in_proc": False, "global_linear": set()}
-            after = self._walk_linear(main_syms, {}, linear_types, context, root=True)
+            after = {tuple(map(id, main_syms)): self._walk_linear(main_syms, {}, linear_types, context, root=True)}
             for block in self.compiler.examples:
-                self._walk_linear(tuple(getattr(step, "sym", None) for step in block.steps),
-                                  {slot: copy.copy(held) for slot, held in (after or {}).items()},
-                                  linear_types, context, root=True)
+                for before in beginnings(self.compiler, block, main_syms):
+                    key = tuple(map(id, before))
+                    if key not in after:
+                        after[key] = self._walk_linear(before, {}, linear_types, context, root=True)
+                    self._walk_linear(tuple(getattr(step, "sym", None) for step in block.steps),
+                                      {slot: copy.copy(held) for slot, held in (after[key] or {}).items()},
+                                      linear_types, context, root=True)
         self._validate_removals(procs)
 
     def _global_linear_slots(self, main_syms, linear_types):

@@ -3,21 +3,6 @@
 
 Use the square, purse, weather, ribbon and lost chapters of the night market book.
 
-# Visitors spend tokens. The market may change what a dollar buys, within these promises.
-
-To count the tokens for a price (number), giving (number):
-  This verb may be rewritten.
-  This verb works only when the price is at least 0.
-  This verb changes nothing.
-  This verb produces no external effects.
-  This verb never fails.
-  By the end, the answer is at least 2 * the price.
-  By the end, the answer is at most 3 * the price.
-  The answer is 2 * the price.
-
-A revision called late prices for count the tokens:
-  The answer is 3 * the price.
-
 # Friday.
 
 Say "Friday.".
@@ -29,6 +14,8 @@ Say "The purse holds {Market Purse's sum}.".
 Gust through riverside.
 Run the errands.
 
+Count the tokens for 12 and let the early handful be the result.
+Say "Twelve dollars buys {the early handful} tokens.".
 Install late prices.
 Count the tokens for 12 and let the late handful be the result.
 Say "After nine, twelve dollars buys {the late handful} tokens: {the whole strips for the late handful} strips and some loose.".
@@ -88,6 +75,11 @@ Say "{the number of lit stalls} stalls are lit.".
 
 For each chore:
   Perform the chore's job with the chore's stall.
+
+# The last word is not the program's to say: it asks, and a person answers.
+
+When the program starts:
+  Consult the warden about Satchel.
 
 Example "What the two evenings leave behind":
   The person replies:

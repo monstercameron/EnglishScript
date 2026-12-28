@@ -414,7 +414,7 @@ class Explainer:
         weaker.known_parts = KnownParts()
         for name in ('lin', 'eqs', 'neqs'):
             setattr(weaker, name, [item for item in getattr(weaker, name) if id(item) not in dropped])
-        return any(bad.check_sat()[0] for bad in self.verifier._split_cond(cond, False, weaker, answer_val=branch.answer))
+        return any(bad.can_hold() for bad in self.verifier._split_cond(cond, False, weaker, answer_val=branch.answer))
 
     def changes(self, state, later):
         """What a sentence changed, as the prover recorded it."""

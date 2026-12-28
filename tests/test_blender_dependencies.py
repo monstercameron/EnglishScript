@@ -1,4 +1,6 @@
+import tempfile
 import unittest
+from pathlib import Path
 
 from englishscript import EnglishError, compile_source
 
@@ -313,6 +315,94 @@ To quote a customer, giving (money):
   Fee the customer and let f be the result.
   The answer is f.
 ''')
+
+
+class KeptAndSettledCountToo(unittest.TestCase):
+    """What a "Keep" or "Whenever everything has settled" sentence works out again after a verb is part of what the
+    verb's "depends only on" claim is about."""
+
+    THINGS = ('An applicant has a tier (text), a nickname (text).\n'
+              'A loan has a note (text), a fee (text), a mid (text).\n'
+              'There is an applicant called Alice whose tier is "t" and whose nickname is "A".\n'
+              'There is a loan called Home whose note is "" and whose fee is "" and whose mid is "".\n')
+
+    def refused(self, top, field, source):
+        verb = ('To report a loan for an applicant:\n'
+                f"  The loan's {field} depends only on the loan's {field}.\n"
+                "  Set Alice's tier to the applicant's nickname.\n"
+                'Report Home for Alice.\n')
+        with self.assertRaisesRegex(EnglishError, f"The loan's {field} also depends on {source}"):
+            compile_source(self.THINGS + top + verb)
+
+    def test_one_thing_kept(self):
+        self.refused("Keep Home's note as Alice's tier.\n", "note", "the applicant's tier")
+        self.refused("Keep Home's mid as Alice's tier.\nKeep Home's note as Home's mid.\n", "note", "the loan's mid")
+
+    def test_a_reaction_to_a_kept_value(self):
+        kept = "Keep Home's note as Alice's tier.\n"
+        self.refused(kept + 'Whenever Home\'s note changes:\n  Set Home\'s fee to "x".\n', "fee", "the loan's note")
+        self.refused(kept.replace("Home's note", "each loan's note")
+                     + 'Whenever a loan\'s note changes:\n  Set the loan\'s fee to "x".\n', "fee", "the loan's note")
+
+    def test_what_runs_once_everything_has_settled(self):
+        self.refused("Whenever everything has settled:\n  Set Home's fee to Alice's tier.\n",
+                     "fee", "the applicant's tier")
+        self.refused("Keep Home's note as Alice's tier.\n"
+                     "Whenever everything has settled:\n  Set Home's fee to Home's note.\n", "fee", "the loan's note")
+
+    def test_a_list_kept_in_step(self):
+        source = ('Use the page library.\n'
+                  'An applicant has a tier (text), a nickname (text).\n'
+                  'A loan has a note (text).\n'
+                  'A ticket has a title (text), a panel (panel).\n'
+                  'There is an applicant called Alice whose tier is "t" and whose nickname is "A".\n'
+                  'There is a loan called Home whose note is "".\n'
+                  'There is a panel called Shelf.\n'
+                  "Inside Shelf:\n  Keep a ticket for each loan:\n    title is Alice's tier.\n"
+                  'To report a loan for an applicant:\n'
+                  "  The ticket's title depends only on the ticket's title.\n"
+                  "  Set Alice's tier to the applicant's nickname.\n"
+                  'Report Home for Alice.\n')
+        with self.assertRaisesRegex(EnglishError, "The ticket's title also depends on the applicant's tier"):
+            compile_source(source)
+
+
+class KindNamesAcrossFiles(unittest.TestCase):
+    """A rule means the kind its own file means, not one of the same name in a chapter used under another name."""
+
+    CHAPTER = ('A memo has a line (text) and a source (text).\n'
+               'There is a memo called Board whose line is "" and whose source is "s".\n'
+               'To copy a memo:\n  Set the memo\'s line to the memo\'s source.\n')
+    OWN = ('Use the desk chapter as Desk.\n'
+           'An applicant has a nickname (text).\n'
+           'A memo has a line (text).\n'
+           'There is an applicant called Alice whose nickname is "Al".\n'
+           'There is a memo called Mine whose line is "".\n')
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+        Path(self.folder, "desk.english").write_text(self.CHAPTER, encoding="utf-8")
+
+    def refused(self, source, says):
+        with self.assertRaisesRegex(EnglishError, says):
+            compile_source(source, folder=self.folder)
+
+    def test_the_programs_own_kind_comes_first(self):
+        leak = "Set Mine's line to Alice's nickname.\n"
+        self.refused(self.OWN + "A memo's line may never depend on the applicant's nickname.\n" + leak,
+                     "may never depend on")
+        self.refused(self.OWN + "To report a memo for an applicant:\n"
+                     "  Changing only the applicant's nickname may never change the memo's line.\n"
+                     "  Set the memo's line to the applicant's nickname.\nReport Mine for Alice.\n",
+                     "Changing only the applicant's nickname changes")
+
+    def test_a_chapters_kind_is_named_through_the_alias(self):
+        self.refused('Use the desk chapter as Desk.\n'
+                     'A loan has a note (text).\nThere is a loan called Home whose note is "".\n'
+                     "A loan's note may never depend on a Desk's memo's source.\n"
+                     "In Desk, copy Desk's Board.\nSet Home's note to Desk's Board's line.\n", "may never depend on")
 
 
 if __name__ == "__main__":

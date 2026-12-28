@@ -50,6 +50,21 @@ To give back half the fee to a stall:
   Subtract the share from Market Purse's sum.
   Add the share to the stall's till.
 
+# Visitors spend tokens. The market may change what a dollar buys, within these promises.
+
+To count the tokens for a price (number), giving (number):
+  This verb may be rewritten.
+  This verb works only when the price is at least 0.
+  This verb changes nothing.
+  This verb produces no external effects.
+  This verb never fails.
+  By the end, the answer is at least 2 * the price.
+  By the end, the answer is at most 3 * the price.
+  The answer is 2 * the price.
+
+A revision called late prices for count the tokens:
+  The answer is 3 * the price.
+
 # Tokens are torn from strips of ten.
 
 To work out the whole strips (number) for a handful (number):

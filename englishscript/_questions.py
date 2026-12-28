@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import unicodedata
+from numbers import Number
 
 from ._walk import identity, walk as walk_nodes, walk_statements
 from .lexer import EnglishError
@@ -231,7 +232,7 @@ def _facts(condition, holds=True):
         left, right, op = right, left, op.replace("<", ">")
     found = {("at least", identity(left), identity(right))} if op in (">", ">=", "==") else set()
     for value, other, above in ((left, right, True), (right, left, False)):
-        if not isinstance(other, SConst) or isinstance(other.value, (bool, str)):
+        if not isinstance(other, SConst) or isinstance(other.value, bool) or not isinstance(other.value, Number):
             continue
         beyond = other.value > 0 if above else other.value < 0
         if (op == "!=" and other.value == 0 or op == ">" and (beyond or other.value == 0)

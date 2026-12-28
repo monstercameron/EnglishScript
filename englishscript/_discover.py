@@ -221,6 +221,10 @@ class _Search:
         block = self.lines[self.start + 1:end]
         self.until = []
         undecided = self.head["lead"] == UNDECIDED
+        if broken:
+            if not (undecided and broken.line is not None and self.start + 1 < broken.line.number <= end):
+                raise broken
+            self.compiled(source, prove=False)
         if undecided:
             after = end
             while after < len(self.lines) and not self.lines[after].strip():
@@ -230,19 +234,14 @@ class _Search:
         self.end = end
         self.points = _points(self.lines, self.head)
         self.contracts = [line for line in block if re.match(r"  (This value |By the end)", line)]
-        if broken:
-            if not (undecided and self.contracts):
-                raise broken
-            self.compiled("\n".join([*self.lines[:self.start + 1], *(line for line in block if line not in self.contracts),
-                                     *self.lines[self.start + 1 + len(block):]]) + "\n")
         self.supplied = undecided
         self.candidates = _ways([line for line in block if line not in self.contracts]) if undecided else None
         self.amounts = _domain(self.contracts, self.head, self.points, up_to)
         self.limit = limit
         self.inexact = set()
 
-    def compiled(self, source):
-        return self.compile(source, folder=self.path.parent, name=str(self.path))
+    def compiled(self, source, prove=True):
+        return self.compile(source, folder=self.path.parent, name=str(self.path), prove=prove)
 
     def heading(self, lead):
         head = self.head

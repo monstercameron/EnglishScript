@@ -112,7 +112,19 @@ class Summary:
         self.stands_for = []
         self.timing = False
         self.said = None
+        self.given = None
+        self.times_given = 0
         self._failing = None
+
+    def gives(self, marks):
+        """The body answers here, for reasons and from values with these marks."""
+        self.given = marks if self.given is None else self.given | marks
+        self.times_given += 1
+
+    def settle_given(self):
+        """Once the body is read, its answer is imagined where what it gives is, not wherever it looked at a forecast."""
+        if self.given is not None:
+            self.marks = replace(self.marks, imagined=self.given.imagined, outside=self.given.outside, via=self.given.via)
 
     @property
     def failing(self):
@@ -238,6 +250,7 @@ class Frame:
         self.hooked = False
         self.stopped = CLEAN
         self.catching = False
+        self.caught = False
         self.superseded = frozenset()
 
     def read(self, marks):

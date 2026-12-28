@@ -701,10 +701,10 @@ class NamedLoops(Base):
         )
         self.assertEqual(run(source), ["3", "1", "3", "X", "Y"])
 
-    def test_lists_are_not_said_or_compared(self):
+    def test_lists_are_not_said_or_compared_with_other_kinds(self):
         self.refuses('Say the words of "a b".', "can't be said")
         self.refuses('Say "{the words of "a b"}".', "")
-        self.refuses('If the words of "a" is the words of "a":\n  Say 1.', "can't be compared")
+        self.refuses('If the words of "a" is 5:\n  Say 1.', "can't compare a list of text with a plain number")
         self.refuses("Let x (list of dogs) be nothing.", 'a list of "dogs"')
         self.refuses("Say the number of items in 5.", "not a list")
 

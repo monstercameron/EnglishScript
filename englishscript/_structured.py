@@ -237,6 +237,14 @@ def _same_lines(old_lines, new_lines):
     return pairs
 
 
+def _only_rewording(old_lines, start, end, line):
+    def opening(text):
+        return len(text) - len(text.lstrip()), text.split()[:1]
+
+    found = [index for index in range(start, end) if opening(old_lines[index]) == opening(line)]
+    return found[0] if len(found) == 1 else None
+
+
 def _align_source_map(original, lowered, origin_map):
     from ._source_map import SourceMap, SourceSpan
 
@@ -328,6 +336,8 @@ def _align_source_map(original, lowered, origin_map):
                             if likeness.real_quick_ratio() > best and likeness.quick_ratio() > best \
                                     and likeness.ratio() > best:
                                 best, nearest = likeness.ratio(), source_index
+                        if nearest is None:
+                            nearest = _only_rewording(old_lines, source_start, source_end, new_lines[target_index])
                         if nearest is not None:
                             map_line(nearest, target_index)
     return SourceMap(lowered, origin_map.original, positions)

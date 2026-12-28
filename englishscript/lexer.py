@@ -194,7 +194,8 @@ RULES = {
     "fit": ("kinds", "A property, variable, role or answer holds only the kind of value it was described with.", "2"),
     "text_only": ("kinds", "Text is worked on only as text: a number or money is not text.", "5.6"),
     "list": ("kinds", "A list holds values of one kind, numbered from 1. It is written out only as the whole value "
-                      'of "Let", "Set", a "whose" part or "The answer is", and cannot yet be said or compared.', "2"),
+                      'of "Let", "Set", "For each ... in", a "whose" part or "The answer is", and cannot yet be said or '
+                      "compared.", "2"),
     "percent": ("kinds", "A percentage is taken of a number or of money.", "5.4"),
     "props_of": ("kinds", "Only a thing has properties and adjectives.", "5.2"),
     "yes_no_property": ("kinds", "A yes-or-no fact about a thing is an adjective, not a property.", "4.3"),
@@ -950,7 +951,10 @@ def _other_brackets(text, pos):
         return None
     before = text[:pos].split()
     if pos > 0 and text[pos - 1].isalnum():
-        return f'An item of a list is found by its place, from 1: "item 1 of {before[-1]}".'
+        if inside.isdigit():
+            return f'An item of a list is found by its place, from 1: "item 1 of {before[-1]}".'
+        return (f'What a map holds is found by its key: "the entry for {inside} in the {before[-1]}".\n'
+                f'An item of a list is found by its place, from 1: "item 1 of {before[-1]}".')
     if "," in inside or before and before[-1].lower() in ("be", "to", "is", "=") and text[close + 1:].strip() in ("", "."):
         items = [item.strip() for item in inside.split(",") if item.strip()]
         listed = " and ".join(filter(None, (", ".join(items[:-1]), items[-1])))
@@ -993,6 +997,10 @@ def _symbol_advice(text, pos, line):
             'Write "EnglishScript 1.25." on the first line of the file.',
             "sentence_form", pos, 1, None,
         )
+    if ch == "{" and re.match(r'\{\s*"[^"]*"\s*:', text[pos:]):
+        return ('EnglishScript doesn\'t use "{" outside quotes.',
+                'A lookup by key is a map, made empty and then filled: Let the totals be an empty map from text to '
+                'number.\nThen: Set the entry for "eggs" in the totals to 2.', "marks", pos, 1, None)
     if ch in PAIRS:
         hint = _other_brackets(text, pos)
         if hint:

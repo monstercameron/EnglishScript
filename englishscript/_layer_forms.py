@@ -8,7 +8,7 @@ import re
 
 from . import (
     _amount_forms, _effect_bounds, _expect_forms, _finish_with, _giving_forms, _group_loops, _grouped_rows, _history, _outline, _position_forms,
-    _project_inputs, _question_forms, _queue_forms, _range_rows, _relationships, _resource_tables, _return_checks, _secondary_index, _structured,
+    _question_forms, _queue_forms, _range_rows, _relationships, _resource_tables, _return_checks, _secondary_index, _structured,
     _tally_forms, _total_tables,
 )
 from ._source_map import SourceMap, SourceSpan
@@ -243,11 +243,7 @@ class Expansion:
 
     def imported(self, line, read):
         """A table whose rows come from a resource of the project, with the rows written out."""
-        def load(name):
-            if not self.compiler.project:
-                raise EnglishError(f'Using "{name}" needs a project.english manifest.')
-            return _project_inputs.resource(self.compiler.project, name)
-
+        load = (self.compiler.structured or _structured.FrontEnd(self.compiler)).load
         source = "\n".join([line.text.strip(), *("  " + child.text.strip() for child in line.children)])
         types = self.all_declarations
         try:

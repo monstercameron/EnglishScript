@@ -6,6 +6,18 @@ All notable changes to EnglishScript are documented in this file.
 
 These changes came after the recorded 1.13.0 release. They are in `main` and have no release number yet. `python -m englishscript --version` prints 1.41.0, the newest syntax header that the compiler accepts.
 
+- A measured value is now said as a plain number is: `2,500` where `Say` wrote `2500`, and `7.3` where it could write `73/10`. One that needs more than four decimal places is still said as an exact fraction, such as `25/18`. Programs that read this text back will see the commas. Saved state and JSON keep the exact number.
+- `is empty` and `is not empty` ask about a list, set, map, queue or text. `A chore has a stall.` needs no `(stall)`. A thing's name may begin with `The`. `is` compares two lists of the same type.
+- Fixed: a `Who ...?` question with words before its linking word, such as `Who has the say over a lost thing (find)?`, could not be asked.
+- Fixed: `at most 3`, `distinct` and `append-only` on a list were ignored unless the list was the kind's first property, and never checked for a new thing or a subkind. They are now rules of the kind, checked everywhere. Where a limit can't be kept, such as on a record's field, it is refused. The property after `unique by` has to be `permanent` when the items are things.
+- An `Example` in a chapter now begins after that chapter's sentences and those of the chapters it uses, not after everything the program does. It finds the same world in every program that uses the chapter.
+- An `Example` of a program whose `When the program starts:` asks a person something now begins before that block. It used to be reported as never begun.
+- Fixed: in a program with waits or strands, `Install` and `Restore` did nothing for a rewritable verb that the same strand had used before.
+- A chapter can write revisions of its own rewritable verbs, and the program installs, tries or restores them. No file can write one for another file's verb.
+- Fixed: `--questions` stopped with a Python error when a condition compared dates.
+- Fixed: adding to, or taking from, a list, set or map that may be nothing stopped with a Python error. It is now refused before the program runs, as it already was for numbers, unless the program checks or sets it first.
+- Fixed: replacing a chapter made its rules about the past, such as `may never decrease`, forget what they had seen.
+- Fixed: `For each batch of here grouped by table:` was refused when `here` held chosen things, such as `all seated guests`, when a property held the list, or when the kind had a stated plural, such as `loaves`.
 - Messages about everyday slips now mark the slip itself, name it, and offer a corrected sentence. This covers a misspelt word or name, a wrong article or preposition, a missing colon, period or quote, a wrong indent, and brackets or `=` from other languages. A slip in a declaration is shown there, not where the name is used. `python -m tests.typos` makes such mistakes in real programs and scores the messages.
 - Fixed: in structured English, a sentence without its period was joined to the next one.
 - Messages about the newest features say what is wrong in the program's own words, and more of them show a sentence to write instead. A test puts such sentences in place and checks that they compile.

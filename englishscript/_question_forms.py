@@ -95,9 +95,10 @@ def _parse_question(phrase):
         connector = slot.group("connector")
         suffix = slot.group("suffix") or ""
         binder = f"{slot.group('article')} {slot.group('name')} ({slot.group('type')}){suffix}"
-        call_prefix = verb
-        call_replacement = f"the {_result_name(call_prefix)}" + ("" if _starts_with_link(tail) else " of")
-        signature_tail = f"{prefix} {connector}{binder}".strip()
+        role_first = re.search(r"(?:^| )(?:a|an) ", prefix, re.IGNORECASE)
+        call_prefix = verb if role_first else f"{verb} {prefix}".strip()
+        call_replacement = f"the {_result_name(call_prefix)}" + (" of" if role_first else "")
+        signature_tail = f"{prefix} {connector}{binder}" if role_first else f"{connector}{binder}"
     elif _VALUE.search(tail):
         raise ValueError('A value given to a "Who" question follows a linking word, such as "for", "with" or "from".')
     else:

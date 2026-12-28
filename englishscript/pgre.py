@@ -1152,7 +1152,7 @@ def _check_kind_rules_implication(old_comp, new_comp) -> list[str]:
                         continue
                     for br in branches:
                         try:
-                            sat, _ = br.check_sat()
+                            sat = br.can_hold()
                         except _CantTell:
                             nxt.append(br)
                             continue
@@ -1271,7 +1271,7 @@ def _check_refinements_implication(old_comp, new_comp) -> list[str]:
                 new_cond = new_ref.sym_fn(v_sym)
                 if new_cond is not None and not isinstance(new_cond, SUnknown):
                     try:
-                        states = [b for b in new_verifier._split_cond(new_cond, True, st0) if b.check_sat()[0]]
+                        states = [b for b in new_verifier._split_cond(new_cond, True, st0) if b.can_hold()]
                     except _CantTell:
                         states = [st0]
             old_cond = old_ref.sym_fn(v_sym)

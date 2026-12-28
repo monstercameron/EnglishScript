@@ -1477,6 +1477,15 @@ def _same_cache_entry(old, new):
     )
 
 
+def remembered_too(held, other):
+    """What a history rule remembers, keeping what was once reached in `other` ("may never become")."""
+    if held is None:
+        return other
+    pairs = all(type(memory) is tuple and len(memory) == 2 and all(type(flag) is bool for flag in memory)
+                for memory in (held, other))
+    return (held[0] or other[0], held[1]) if pairs else held
+
+
 class HeldChanges:
     """What a strand's waiting "Try" has changed and not yet applied. While the strand runs, its
     changes are in the world; while it waits they are taken out (`leave`) and kept as what each
@@ -1495,6 +1504,7 @@ class HeldChanges:
         self.stale = {}  # (reaction, thing) run already -> the name of what it read that has changed since
         self.charged = set()  # (reaction, thing) whose run was charged for
         self.outside = None  # what others could change, as it was when these changes were last taken out
+        self.clashed = set()  # keys of what history rules remember that others have changed since it was learned here
         self.parent = parent  # the holding "Try:" this strand was started inside, whose changes these sit on
         self.look()
 
@@ -1553,6 +1563,9 @@ class HeldChanges:
             for key in old_entries:
                 if key not in entries:
                     changes.append(("cache_del", name, key))
+        for key, learned in world.past.items():
+            if key not in self.past or self.past[key] != learned:
+                changes.append(("past", key, learned))
         return changes
 
     def apply(self, changes):
@@ -1578,6 +1591,8 @@ class HeldChanges:
                 if thing in world.things.get(thing.kind, ()):
                     world.things[thing.kind].remove(thing)
                 thing.removed = True
+            elif what == "past":
+                world.past[change[1]] = change[2]
             elif what == "cache_table":
                 world.confirmed_caches.setdefault(change[1], {})
             elif what == "cache":
@@ -1651,6 +1666,7 @@ class HeldChanges:
         parent.later.extend(self.later)
         parent.stale.update(self.stale)
         parent.charged |= self.charged
+        parent.clashed |= self.clashed
         self.leave_parent()
 
     def enter(self):
@@ -1658,6 +1674,8 @@ class HeldChanges:
             self.note_stale()
         if self.parent is not None:
             self.parent.enter()
+        self.clashed.update(change[1] for change in self.kept
+                            if change[0] == "past" and self.world.past.get(change[1]) != self.past.get(change[1]))
         self.look()
         self.apply(self.kept)
         self.kept = []
@@ -1760,6 +1778,8 @@ class HeldChanges:
         world = self.world
         stuck = next((name for entry, name in self.stale.items() if not self.can_repeat(*entry)), None)
         changes = self.state()
+        learned = {change[1]: change[2] for change in changes if change[0] == "past" and change[1] in self.clashed}
+        changes = [change for change in changes if change[0] != "past" or change[1] not in self.clashed]
         self.put_outside()
         if stuck is not None:
             self.drop_steps()
@@ -1776,6 +1796,8 @@ class HeldChanges:
         try:
             world._check_rules(states)
             world.remember_changes(states)
+            for key, memory in learned.items():
+                world.past[key] = remembered_too(world.past.get(key), memory)
             world.changed = True
             later, self.later = self.later, []
             for start in later:
@@ -2903,6 +2925,8 @@ def fmt(value, type_):
         return ", ".join(fmt(item, "") for item in value.items)
     if isinstance(value, Thing):
         return value.name
+    if getattr(type(value), "__str__", None) is Fraction.__str__ and (value * 10000).denominator == 1:
+        return _number(value)
     return str(value)
 
 

@@ -474,6 +474,28 @@ class ShippedLoopsSettle(unittest.TestCase):
         self.assertEqual(unsettled, [])
 
 
+class PlainSetsCannotFail(unittest.TestCase):
+    def going(self, body):
+        return HEAD + SEVEN + "To go along:\n" + body + "Go along.\nSay Alice's balance.\n"
+
+    def test_putting_an_imagined_value_in_a_local_name_stops_nothing(self):
+        source = self.going('''  Let z be 0.
+  Repeat 2 times:
+    Set Alice's balance to $5.
+    Set z to ideal.
+  Set Alice's balance to $6.
+''')
+        self.assertEqual(run(source), ["$6"])
+
+    def test_a_value_that_can_fail_still_stops_what_follows(self):
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(self.going('''  Let z be 0.
+  Set z to 1 / ideal.
+  Set Alice's balance to $5.
+'''))
+        self.assertIn("imagined", caught.exception.message)
+
+
 class Allowed(unittest.TestCase):
     def test_an_imagined_value_may_be_said_and_changes_nothing_after(self):
         source = HEAD + SEVEN + '''Let x be ideal + 1.

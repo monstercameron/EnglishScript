@@ -31,6 +31,8 @@ from .ir import (
     EmptyList,
     EmptyMap,
     EmptySet,
+    ExpectFailure,
+    ExpectValue,
     Expression,
     FieldRead,
     HasAdjective,
@@ -50,6 +52,7 @@ from .ir import (
     Membership,
     Money,
     Name,
+    NamedExample,
     Negate,
     PriorValue,
     ProblemText,
@@ -144,6 +147,7 @@ class BaseParser:
         self.in_workout: bool = False
         self.workout_return_type: str | None = None
         self.in_try_handler: bool = False
+        self.in_example: bool = False
         self.in_verb_by_end: bool = False
         self.in_workout_by_end: bool = False
         self.noun_grammar: dict[str, tuple[str, str]] = {}
@@ -845,7 +849,15 @@ class BaseParser:
                     self.take(".", "expected '.' after loop invariant", "se esperaba '.' después del invariante del bucle", teach_key="period")
                     continue
                 self._count_statement()
+                opening = self.token
                 stmt = self.statement(in_block=True)
+                if isinstance(stmt, ExpectFailure) and not body:
+                    self.fail(
+                        "this needs the sentence that should fail just above it",
+                        "falta la oración que debe fallar justo encima",
+                        token=opening,
+                        teach_key="example",
+                    )
                 body.append(stmt)
                 self._expect_statement_terminator(stmt, allow_eof=False)
         finally:
@@ -858,6 +870,53 @@ class BaseParser:
                 teach_key="empty_block",
             )
         return tuple(promises), tuple(invariants), tuple(body)
+
+    def _parse_named_example(self, start_tok: Token, in_block: bool) -> NamedExample:
+        if in_block:
+            self.fail("an example belongs at the top level", "un ejemplo con nombre va en el nivel superior", teach_key="top_level")
+        self._ensure_line_start(start_tok)
+        self.i += 1
+        title_tok = self.take("text", "expected the example's name in quotes", "se esperaba el nombre del ejemplo entre comillas", teach_key="example")
+        title = self._parse_text_literal(title_tok)
+        if not isinstance(title, Text) or not title.value.strip() or "{" in title.value or "}" in title.value:
+            self.fail(
+                "an example's name is plain text, with no fill-ins",
+                "el nombre de un ejemplo es texto simple, sin sustituciones",
+                token=title_tok,
+                teach_key="example",
+            )
+        colon = self.take(":", "expected ':' after the example's name", "se esperaba ':' después del nombre del ejemplo", teach_key="colon")
+        self.in_example = True
+        try:
+            _, _, body = self._parse_block(start_tok.indent, colon.line)
+        finally:
+            self.in_example = False
+        self.consumed_terminator = True
+        return self.mark(NamedExample(title, body), start_tok)
+
+    def _require_example(self):
+        if not self.in_example:
+            self.fail(
+                "this expectation belongs in a named example",
+                "esta expectativa va dentro de un bloque 'Ejemplo \"...\":'",
+                teach_key="example",
+            )
+
+    def _expected_text(self) -> Expression:
+        text = self.expression()
+        if self.type_of(text) != "text":
+            self.fail("expected text here", "se esperaba texto aquí", teach_key="text_only")
+        return text
+
+    def _expected_value(self, left: Expression, negated: bool, start_tok: Token) -> ExpectValue:
+        right = self.expression()
+        if self.type_of(left) != self.type_of(right):
+            self.fail(
+                "a comparison requires values of the same type",
+                "una comparación requiere valores del mismo tipo",
+                teach_key="compare_kinds",
+            )
+        return self.mark(ExpectValue(left, right, negated), start_tok)
 
     def _check_list_target(self, target: Expression, *, require_mutable: bool = False) -> str:
         target_type = self.type_of(target)

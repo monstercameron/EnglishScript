@@ -370,7 +370,7 @@ def parse_depends_only(c, s, owner, is_workout):
         while not s.at_end() and not s.at_words("depends", "only", "on"):
             tgt_toks.append(s.next())
         target_kind = "target"
-        target_desc = " ".join(t.text for t in tgt_toks)
+        target_desc = " ".join(t.text for t in tgt_toks).replace(" 's ", "'s ")
         for _ in range(3):
             s.next()
     block = s.at_end() and s.line.terminator == ":"
@@ -606,6 +606,8 @@ def stmt_using(c, s):
         s.expect_word("clock", teach="sentence_form")
         c.end(s)
         c.record_oracle_dep(dt_expr)
+        if not dt_expr.literal:
+            c.clock_varies = True
         if dt_expr.literal:
             parsed = parse_date(dt_expr.fn(None))
             if parsed is None:
