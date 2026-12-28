@@ -75,7 +75,7 @@ def parse_double_universal(compiler, sentence):
         binding = Binding(token.low, item_type, focus=item_type in compiler.kinds, slot=slot)
         if coll.protected or compiler.type_contains_protected(item_type):
             binding.protected = True
-            binding.protected_from = coll.protected_from or compiler._protected_reason_for_type(item_type)
+            binding.protected_from = compiler.reason_or_type(coll.protected_from, coll.protected, item_type)
         binding.role_deps = coll.role_deps
         binding.global_deps = coll.global_deps
         inner.names[token.low] = binding
@@ -118,7 +118,7 @@ def _bound_variable(compiler, token, slot, item_type, coll):
     value.sym = SVar(slot, token.text, item_type)
     if coll.protected or compiler.type_contains_protected(item_type):
         value.protected = True
-        value.protected_from = coll.protected_from or compiler._protected_reason_for_type(item_type)
+        value.protected_from = compiler.reason_or_type(coll.protected_from, coll.protected, item_type)
     value.role_deps = coll.role_deps
     value.global_deps = coll.global_deps
     return value

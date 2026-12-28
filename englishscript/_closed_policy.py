@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from . import _policy_syntax as policy_syntax
+from ._reasons import fullest
 from .lexer import EnglishError
 from .prover import SBool, SFail, SIf, SNot, SReturn, Verifier, _CantTell
 
@@ -120,9 +121,10 @@ def _track_policy_expression(c, expr):
     )
     if protected:
         workout.returns_protected = True
-        workout.returns_protected_from = workout.returns_protected_from or (
-            getattr(expr, "protected_from", None) or getattr(expr, "text", "private policy input")
-        )
+        workout.returns_protected_from = fullest((
+            workout.returns_protected_from,
+            getattr(expr, "protected_from", None) or getattr(expr, "text", "private policy input"),
+        ))
     workout.result_depends_on_roles.update(getattr(expr, "role_deps", ()) or ())
     workout.result_global_deps.update(getattr(expr, "global_deps", ()) or ())
     workout.result_call_deps.update(getattr(expr, "call_deps", ()) or ())

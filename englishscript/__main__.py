@@ -1596,6 +1596,7 @@ def _proof_place(line, filename):
 
 
 def prove_file(filename, source, folder,write_case=None, *, strict_guarantees=False, allow_assumptions=False, prover="simplex", proved=None, model=None, write_cases=None, show_private=False):
+    from .lexer import sentence_on
     try:
         if proved is not None:
             results, proved_rules, compiler = proved
@@ -1615,7 +1616,7 @@ def prove_file(filename, source, folder,write_case=None, *, strict_guarantees=Fa
     printed = False
     for r in promises:
         where = _proof_place(r.line, filename)
-        sentence = r.line.text.strip() if r.line is not None else ""
+        sentence = sentence_on(r.line) if r.line is not None else ""
         tail = f": {sentence}" if sentence else ""
         printed = True
         if r.status == "holds":

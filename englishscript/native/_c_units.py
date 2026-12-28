@@ -36,11 +36,35 @@ class Units:
             return "D"
         if plain == "time":
             return "T"
-        if isinstance(plain, str) and plain.startswith("\0measure:"):
-            return "M"
+        if isinstance(plain, str) and "\0measure:" in plain:
+            return self.measure_letter(plain)
         if plain in self.compiler.currencies:
             return self._currency_code(plain)
         return None
+
+    def measure_letter(self, type_):
+        """The letter `es_show` takes for a measure, or for a list, set or map of them; None for anything else."""
+        def held(word, part):
+            return part.startswith(word + "\0measure:")
+
+        plain = self.compiler.runtime_type(type_).rstrip("?")
+        if held("", plain):
+            return "M"
+        if held("list of ", plain):
+            return "L"
+        if held("set of ", plain):
+            return "S"
+        if plain.startswith("map from "):
+            key, _, value = plain.removeprefix("map from ").partition("\0to\0")
+            keys, values = held("", key), held("", value)
+            return "B" if keys and values else "K" if keys else "V" if values else None
+        return None
+
+    def measure_fields_table(self):
+        entries = [f"    {{{_quoted(owner)}, {_quoted(name)}, '{self.measure_letter(type_)}'}},"
+                   for owner, fields in self.compiler.measure_fields().items()
+                   for name, type_ in fields.items() if self.measure_letter(type_)]
+        return ["const es_measure_field es_measure_fields[] = {", *entries, "    {0}", "};"]
 
     def other_constant(self, value, type_, line=None):
         if isinstance(value, datetime.date):
@@ -56,7 +80,8 @@ class Units:
             c_symbol = "NULL" if not symbol else _quoted(symbol)
             entries.append(f"    {{{_quoted(code)}, {c_symbol}, {decimals}, {'true' if blank else 'false'}}},")
         entries.append("    {0}")
-        return ["const es_currency es_currencies[] = {", *entries, "};", f"const int es_currency_count = {len(slots)};"]
+        return ["const es_currency es_currencies[] = {", *entries, "};", f"const int es_currency_count = {len(slots)};",
+                *self.measure_fields_table()]
 
     def other_first_values(self):
         if not self._currency_slots():

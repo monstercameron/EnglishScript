@@ -1,0 +1,11 @@
+# Three strokes of the bell call the ferry back, if a keeper has hold of the rope.
+
+Use the crossing chapter.
+
+# Taking the order back puts everything as it was, the fares in the box too.
+
+To call Puffin back from a step (text) as a person:
+  If the person is a keeper:
+    Undo the step called the step.
+  Otherwise:
+    Say "{The person} rings the bell, but only a keeper can call Puffin back.".

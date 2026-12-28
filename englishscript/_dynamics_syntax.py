@@ -472,6 +472,7 @@ def _rational_literal(value):
 
 def _lower_rate_sym(compiler, sym, kind, state_idents, field_param_map, var_param_map,
                     const_param_list, param_counter, s, span):
+    from .compiler import article
     from .prover import SBin, SConst, SField, SNeg, SVar
 
     if isinstance(sym, SConst):

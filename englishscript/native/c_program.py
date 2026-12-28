@@ -259,14 +259,21 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
         plain = self.need_type(type_, line)
         if plain in SHOWN_AS:
             return SHOWN_AS[plain]
-        if plain in self.compiler.choice_sets or plain == "nothing" or self.is_thing(plain):
+        if plain in self.compiler.choice_sets:
+            for fields in self.compiler.choice_sets[plain].payloads.values():
+                for inner in fields.values():
+                    if "\0measure:" in self.compiler.runtime_type(inner) and not self.measure_letter(inner):
+                        refuse(f"showing {self.compiler.describe(plain)}", line)
+            return "t"
+        if plain == "nothing" or self.is_thing(plain):
             return "t"
         if plain in self.kind_ids:
             for inner in self.compiler.kinds[plain].fields.values():
-                if not (base(inner) in SHOWN_AS or base(inner) in self.compiler.choice_sets or self.is_thing(inner)):
+                if not (base(inner) in SHOWN_AS or base(inner) in self.compiler.choice_sets or self.is_thing(inner)
+                        or self.measure_letter(inner)):
                     refuse(f"showing a {self.compiler.kinds[plain].word}", line)
             return "u"
-        return self.other_type(plain) or refuse(f"showing a {plain}", line)
+        return self.other_type(plain) or refuse(f"showing {self.compiler.describe(plain)}", line)
 
     def line_id(self, line):
         if line is None:

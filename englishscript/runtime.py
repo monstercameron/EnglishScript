@@ -17,11 +17,11 @@ from datetime import date as _Date, timedelta as _TimeDelta
 from fractions import Fraction
 import json as _json
 
-from .lexer import EnglishError
+from .lexer import EnglishError, sentence_on
 from ._allowance import charged_since, forget_charges, put_back_charges, refund
 from ._intervals import Interval as _Interval
 from ._real import RealValue
-from . import _exact, _sandbox
+from . import _exact, _held_state, _sandbox
 from ._step_changes import _same as _untouched
 
 
@@ -73,6 +73,17 @@ BUILTIN_CURRENCIES = {
     "CHF": (None, 2),
 }
 _ACTIVE_CURRENCIES = ContextVar("_ACTIVE_CURRENCIES", default=BUILTIN_CURRENCIES)
+
+
+class Currencies(dict):
+    """The currencies a program knows, and which fields of its records and choices hold measures."""
+
+    measures = {}
+
+    def copy(self):
+        other = Currencies(self)
+        other.measures = self.measures
+        return other
 
 
 def active_currencies():
@@ -706,7 +717,12 @@ class World:
         observe_cause = getattr(self.trace, "observe_cause", None)
         if cause_signal is not None and callable(observe_cause):
             observe_cause(cause_signal)
-        self.trace(depth, file, line.number, line.text.strip(), cause)
+        said = sentence_on(line)
+        if said != line.text.strip():
+            origin = line.original_at(None)
+            if origin is not None and origin.synthetic:
+                return
+        self.trace(depth, file, line.number, said, cause)
 
     # Finding things by a stored property, without a search ---------------------
 
@@ -1278,6 +1294,11 @@ class World:
             self.settling = False
             self.changed = False
 
+    def keep_before_waiting(self, line):
+        """A wait ends the turn, so the kept values are worked out before "Wait until" first looks."""
+        with _sandbox.turn(self):
+            self._keep_up(line)
+
     def _keep_up(self, line):
         """Put the kept values right, naming the sentence that formed the turn if that goes wrong."""
         if not self.keepers:
@@ -1488,6 +1509,9 @@ def remembered_too(held, other):
     return (held[0] or other[0], held[1]) if pairs else held
 
 
+DATA_CHANGES = ("new", "field", "marks", "removed", "var", "past")  # what a settled block follows
+
+
 class HeldChanges:
     """What a strand's waiting "Try" has changed and not yet applied. While the strand runs, its
     changes are in the world; while it waits they are taken out (`leave`) and kept as what each
@@ -1509,6 +1533,9 @@ class HeldChanges:
         self.clashed = set()  # keys of what history rules remember that others have changed since it was learned here
         self.parent = parent  # the holding "Try:" this strand was started inside, whose changes these sit on
         self.changed_before = world.changed  # whether the turn had changed something without these
+        self.counted_before = _held_state.counted(world)
+        self.counted_left = None  # the counters when these changes were last taken out
+        self.others = set()  # the counters others have moved since these changes began
         self.look()
 
     def look(self):
@@ -1520,7 +1547,21 @@ class HeldChanges:
                        for items in world.things.values() for thing in items]
         self.vars = dict(world.globals.vars)
         self.past = dict(world.past)
+        self.unique_index = {rule: dict(holders) for rule, holders in world.unique_index.items()}
         self.confirmed_caches = {name: dict(entries) for name, entries in world.confirmed_caches.items()}
+        self.held = _held_state.taken(world)
+
+    def moved_by_others(self):
+        if self.counted_left is not None:
+            now = _held_state.counted(self.world)
+            self.others.update(key for key in {*now, *self.counted_left}
+                               if now.get(key) != self.counted_left.get(key))
+            self.counted_left = None
+
+    def give_back(self):
+        """For changes that are dropped: the counters go back too, where no one else has moved them."""
+        self.moved_by_others()
+        _held_state.give_back(self.world, self.counted_before, self.others)
 
     def added(self, key, amount):
         self.adds[key] = self.adds.get(key, 0) + amount
@@ -1569,12 +1610,14 @@ class HeldChanges:
         for key, learned in world.past.items():
             if key not in self.past or self.past[key] != learned:
                 changes.append(("past", key, learned))
-        return changes
+        return changes + _held_state.differences(self.held, world)
 
     def apply(self, changes):
         world = self.world
         for change in changes:
             what = change[0]
+            if _held_state.apply(world, change):
+                continue
             if what == "new":
                 world.things.setdefault(change[1].kind, []).append(change[1])
             elif what == "field":
@@ -1608,6 +1651,10 @@ class HeldChanges:
                 _, slot, how, value = change
                 world.globals.vars[slot] = world.globals.vars.get(slot, 0) + value if how == "add" else value
         world.indexes = {}
+        for kind, prop, _, _ in world.unique_rules:
+            world.unique_index[kind, prop] = {world._key(thing.fields[prop]): thing
+                                              for thing in world.things.get(kind, ())
+                                              if not thing.removed and thing.fields.get(prop) is not None}
 
     def put_outside(self):
         world = self.world
@@ -1617,7 +1664,9 @@ class HeldChanges:
         world.globals.vars.clear()
         world.globals.vars.update(self.vars)
         world.past = dict(self.past)
+        world.unique_index = {rule: dict(holders) for rule, holders in self.unique_index.items()}
         world.confirmed_caches = {name: dict(entries) for name, entries in self.confirmed_caches.items()}
+        _held_state.put_back(world, self.held)
         world.indexes = {}
         from ._retention import redact_forgotten
         redact_forgotten(world)
@@ -1639,6 +1688,7 @@ class HeldChanges:
     def leave(self):
         self.take_charges()
         self.kept = self.state()
+        self.counted_left = _held_state.counted(self.world)
         self.put_outside()
         self.leave_parent()
         self.outside = self.seen_now() if self.fired else None
@@ -1652,6 +1702,7 @@ class HeldChanges:
         """Put the world back as it was before this strand's changes, for good."""
         self.put_outside()
         self.leave_parent()
+        self.give_back()
         self.not_settled()
 
     def not_settled(self):
@@ -1685,6 +1736,7 @@ class HeldChanges:
             self.note_stale()
         if self.parent is not None:
             self.parent.enter()
+        self.moved_by_others()
         self.clashed.update(change[1] for change in self.kept
                             if change[0] == "past" and self.world.past.get(change[1]) != self.past.get(change[1]))
         self.changed_before = self.world.changed
@@ -1693,14 +1745,28 @@ class HeldChanges:
         self.kept = []
 
     def keep_up(self):
-        """Work the kept values out again from what the strand sees, now that its changes are back."""
+        """Now that the strand's changes are back, carry out what time has brought to the obligations made in
+        them, and work the kept values out again from what the strand sees."""
         world = self.world
-        if world.keepers:
-            outer, world.hold = world.hold, self
-            try:
+        outer, world.hold = world.hold, self
+        try:
+            self.fall_due()
+            if world.keepers:
                 world.keep()
-            finally:
-                world.hold = outer
+        finally:
+            world.hold = outer
+
+    def fall_due(self):
+        """An obligation made here is hidden from the clock the others run by, until these changes are applied."""
+        world = self.world
+        obligations = world.things.get("obligation")
+        if not obligations:
+            return
+        from ._obligations import transition
+        outside, now = self.things.get("obligation", ()), world.strands.now()
+        for each in list(obligations):
+            if each not in outside and each.fields["status"] == "pending" and each.fields["due at"] <= now:
+                transition(world, each, "overdue")
 
     def seen_now(self):
         world = self.world
@@ -1759,7 +1825,7 @@ class HeldChanges:
     def mark(self):
         self.take_charges()
         return (self.state(), dict(self.adds), set(self.sets), len(self.steps_done), dict(self.charges),
-                set(self.fired), len(self.later), dict(self.stale))
+                set(self.fired), len(self.later), dict(self.stale), _held_state.counted(self.world), set(self.others))
 
     def drop_steps(self, since=0):
         """A step done in what is dropped was never done, unless it carried out something that stays. Nor was
@@ -1787,6 +1853,7 @@ class HeldChanges:
         del self.later[mark[6]:]
         self.stale = dict(mark[7])
         self.put_outside()
+        _held_state.give_back(self.world, mark[8], self.others - mark[9])
         self.look()
         self.apply(changes)
 
@@ -1806,6 +1873,7 @@ class HeldChanges:
         self.not_settled()
         if stuck is not None:
             self.drop_steps()
+            self.give_back()
             self.refund_charges({})
             raise EnglishError(
                 f'This "Try" could clash over "{stuck}": something else changed it while the "Try" waited, after a '
@@ -1818,10 +1886,12 @@ class HeldChanges:
         begun = None if world.strands is None else world.strands.count
         try:
             world._check_rules(states)
+            for unique in world.unique_rules:
+                world.index_unique_rule(*unique)
             world.remember_changes(states)
             for key, memory in learned.items():
                 world.past[key] = remembered_too(world.past.get(key), memory)
-            if changes or learned:
+            if learned or any(change[0] in DATA_CHANGES for change in changes):
                 world.changed = True
             later, self.later = self.later, []
             for start in later:
@@ -1834,6 +1904,7 @@ class HeldChanges:
             if begun is not None:
                 world.strands.put_back(begun)
             self.drop_steps()
+            self.give_back()
             self.refund_charges({})
             raise
 
@@ -2002,6 +2073,8 @@ class Strands:
             # Given up while it waited: its changes are already set aside, and the world is others' now.
             if not kept:
                 since = (0, {}) if mark is None else (mark[3], mark[4])
+                if mark is None:
+                    hold.give_back()
                 hold.drop_steps(since[0])
                 hold.refund_charges(since[1])
             return
@@ -2017,6 +2090,7 @@ class Strands:
             hold.drop_steps()
             hold.refund_charges({})
             hold.put_outside()
+            hold.give_back()
             hold.not_settled()
 
     # Going on -------------------------------------------------------------------
@@ -2945,23 +3019,41 @@ def fmt(value, type_):
     if isinstance(value, RecordValue):
         if value.kind == "\0explanation" and "summary" in value._map:
             return str(value._map["summary"])
-        parts = [f"{k} is {fmt(v, '')}" for k, v in value.fields]
+        held = active_currencies_measures(value.kind)
+        parts = [f"{k} is {_fmt_held(v, held.get(k, ''))}" for k, v in value.fields]
         return f"{value.kind.rpartition(chr(0))[2]} ({', '.join(parts)})"
     if isinstance(value, TaggedValue):
         if not value.fields:
             return value.tag
-        parts = [f"{k} is {fmt(v, '')}" for k, v in value.fields]
+        held = active_currencies_measures(value.tag)
+        parts = [f"{k} is {_fmt_held(v, held.get(k, ''))}" for k, v in value.fields]
         return f"{value.tag} ({', '.join(parts)})"
     if isinstance(value, ESMap):
-        parts = [f"{fmt(k, '')}: {fmt(v, '')}" for k, v in value.pairs]
+        key_type, _, value_type = type_.removeprefix("map from ").partition("\0to\0")
+        parts = [f"{_fmt_held(k, key_type)}: {_fmt_held(v, value_type)}" for k, v in value.pairs]
         return "{" + ", ".join(parts) + "}"
     if isinstance(value, ESSet):
-        return ", ".join(fmt(item, "") for item in value.items)
+        item_type = type_.removeprefix("set of ")
+        return ", ".join(_fmt_held(item, item_type) for item in value.items)
     if isinstance(value, Thing):
         return value.name
     if getattr(type(value), "__str__", None) is Fraction.__str__ and (value * 10000).denominator == 1:
         return _number(value)
     return str(value)
+
+
+def active_currencies_measures(owner):
+    """The fields of this kind of record, or of this choice, that hold measures."""
+    return getattr(active_currencies(), "measures", {}).get(owner, {})
+
+
+def _fmt_held(value, type_):
+    """A value in a record, choice, set or map. Only a measure needs its type there; the rest are said plainly."""
+    if "\0measure:" not in type_:
+        return fmt(value, "")
+    if type_.startswith("list of ") and isinstance(value, tuple):
+        return "(" + ", ".join(_fmt_held(item, type_.removeprefix("list of ")) for item in value) + ")"
+    return fmt(value, type_)
 
 
 def scaled(value, places):

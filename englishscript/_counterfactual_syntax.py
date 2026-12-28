@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from . import _marks
 from . import _policy_syntax as policy_syntax
 from . import _private_flow as private_flow
+from ._reasons import fullest
 from .lexer import EnglishError
 from .runtime import Env, _Signal
 
@@ -1229,7 +1230,7 @@ def _eval_branch_common_scope(c, outer_scope, branch_scopes):
             merged_type = opt(base(b0.type)) if any_opt else b0.type
             any_prot = any(bsc.names[name].protected for bsc in branch_scopes)
             any_op = any(bsc.names[name].integrity == "opinion" for bsc in branch_scopes)
-            prot_from = next((bsc.names[name].protected_from for bsc in branch_scopes if bsc.names[name].protected), None)
+            prot_from = fullest(bsc.names[name].protected_from for bsc in branch_scopes if bsc.names[name].protected)
             op_from = next((bsc.names[name].integrity_from for bsc in branch_scopes if bsc.names[name].integrity == "opinion"), None)
             merged = Binding(
                 b0.name,
@@ -1454,7 +1455,7 @@ def consider_chain(c, lines, i):
     for mb in mutated_outer_bindings:
         if sel_prot:
             mb.protected = True
-            mb.protected_from = mb.protected_from or sel_prot_src
+            mb.protected_from = fullest((mb.protected_from, sel_prot_src))
         if sel_roles_fs:
             mb.role_deps = mb.role_deps | sel_roles_fs
         if sel_globals_fs:

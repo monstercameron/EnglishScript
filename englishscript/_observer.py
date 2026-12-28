@@ -6,7 +6,7 @@ import re
 from ._diagnosis import OutOfTime
 from ._languages.base import LanguageSourceMap
 from .compiler import Compiler, Sentence, base, is_opt
-from .lexer import EnglishError
+from .lexer import EnglishError, own_words, sentence_on
 from .linter import _lint, chapter_file
 from .runtime import no_digit_limit
 
@@ -551,7 +551,8 @@ def _described(what, name, line, col, width, *, of=None, type_=None, roles=None,
              "line": None, "column": None, "width": None, "sentence": None}
     if line is not None and library is None:
         at = place(line, line.indent if col is None else col, width or 1)
-        found["sentence"] = (line.raw if line.raw is not None else line.text).strip()
+        found["sentence"] = line.raw.strip() if line.raw is not None else sentence_on(line)
+        found["name"], found["id"] = own_words(name, line.unit), own_words(ident, line.unit)
         if at is not None:
             found["line"] = at[0]
             if col is not None:

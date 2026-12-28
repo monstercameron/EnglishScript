@@ -314,8 +314,7 @@ def _kind(compiler, line, words):
     from .compiler import pluralize
 
     for name, kind in compiler.kinds.items():
-        if words in (name, kind.word, getattr(kind, "plural", None) or pluralize(kind.word)) or (
-                compiler.nouns.get(words, (None, False))[0] == name):
+        if words in (name, kind.word, getattr(kind, "plural", None) or pluralize(kind.word)):
             return kind
     _refuse(line, f'"{words}" isn\'t a kind of thing.', "An estimate follows things, such as orders and purchases.")
 

@@ -9,6 +9,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
+from .lexer import sentence_on
+
 VERSION = 1
 UNIT = "one sentence visited with one possible state"
 _current = ContextVar("proof_profile", default=None)
@@ -156,7 +158,7 @@ def _place(line, name):
         return None
     unit = getattr(line, "unit", None)
     file = getattr(line, "library", None) or getattr(unit, "file", None) or name
-    return {"file": str(file) if file is not None else None, "line": line.number, "sentence": line.text.strip()}
+    return {"file": str(file) if file is not None else None, "line": line.number, "sentence": sentence_on(line)}
 
 
 def _counts(sentences):

@@ -665,6 +665,8 @@ def complete(source, line, column=None, *, folder=None, name=None, read=None, se
     found, end = oracle.session(search)
     for (text, kind, extra), lines in found:
         result["suggestions"].append(at.written(text, kind, extra, lines))
+    if any(entry["text"] == "more" for entry in result["suggestions"]):
+        result["suggestions"] = [entry for entry in result["suggestions"] if entry["text"] != "greater"]
     result["expected"] = sorted({entry["slot"] for entry in result["suggestions"] if entry["kind"] == "slot"}
                                 | {entry["kind"] for entry in result["suggestions"] if entry["kind"] != "slot"})
     if end is not None:

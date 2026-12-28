@@ -127,9 +127,10 @@ class BracketAndConstructorTests(unittest.TestCase):
 
     def test_things_and_records_are_made_the_same_ways(self):
         record = "A dot is a record with an x (number) and a y (number).\n"
-        for made in ("a new dot whose x is 1 and whose y is 2", "a dot whose x is 1, y is 2"):
+        for made in ("a dot whose x is 1 and whose y is 2", "a dot whose x is 1, y is 2"):
             with self.subTest(made):
                 self.assertEqual(said(record + f"Let d be {made}.\nSay d's x + d's y.\n"), ["3"])
+        self.assertIn('write "a dot whose x is 1"', refusal(record + "Let d be a new dot whose x is 1.\n"))
         for made in ('a new dog whose tag is "A", age is 4', 'a new dog whose tag is "A" and age is 4'):
             with self.subTest(made):
                 self.assertEqual(said(f"Let r be {made}.\nSay r's age.\n"), ["4"])

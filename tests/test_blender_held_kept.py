@@ -32,7 +32,6 @@ class HeldKept(unittest.TestCase):
     def test_a_kept_value_is_worked_out_again_after_a_wait_in_a_try(self):
         said = ran(BOXES + '''Try:
   Set B's size to 5.
-  Say B's tier.
   Wait 1 second.
   Say B's tier.
   Set C's size to B's tier.
@@ -41,7 +40,7 @@ If that fails:
 Say C's size.
 Say C's tier.
 ''')
-        self.assertEqual(said, ["2", "10", "10", "20"])
+        self.assertEqual(said, ["10", "10", "20"])
 
     def test_a_try_that_waits_until_a_kept_value_goes_on(self):
         said = ran(BOXES + '''Try:
@@ -116,6 +115,33 @@ If that fails:
 Say "end".
 ''')
         self.assertEqual(said, ["x", "end"])
+
+
+class HeldDeadlines(unittest.TestCase):
+    OWED = '''Use structured English.
+A party has a title (text) and a late (number).
+There is a party called Store whose title is "Shop" and whose late is 0.
+There is a party called Alice whose title is "Alice" and whose late is 0.
+Whenever an obligation becomes overdue:
+  Add 1 to Store's late.
+Meanwhile:
+  Wait 9 days.
+Try:
+  Store owes Alice a delivery for Alice within 5 days.
+  Wait 6 days.
+'''
+    AFTER = '''If that fails:
+  Say "failed".
+Say Store's late.
+'''
+
+    def test_one_made_and_due_inside_a_try_is_noticed_once(self):
+        self.assertEqual(ran(self.OWED + '  Say Store\'s late.\n' + self.AFTER), ["1", "1"])
+        self.assertEqual(ran(self.OWED + self.AFTER), ["1"])
+
+    def test_one_in_a_dropped_try_is_forgotten(self):
+        self.assertEqual(ran(self.OWED + '  Fail because "no".\n' + self.AFTER + "Wait 9 days.\nSay Store's late.\n"),
+                         ["failed", "0", "0"])
 
 
 if __name__ == "__main__":

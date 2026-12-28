@@ -83,6 +83,13 @@ extern const int es_field_count;
 extern int (*const es_kind_rules[])(esv thing);
 extern const char *const es_rule_texts[];
 
+typedef struct {
+    const char *owner;
+    const char *field;
+    char letter;
+} es_measure_field;
+extern const es_measure_field es_measure_fields[];
+
 extern es_group es_groups[];
 extern int64_t es_made[];
 extern int es_line;
@@ -179,6 +186,7 @@ esv es_words(const char *text);
 esv es_join(const esv *parts, int count);
 esv es_joined(esv list, esv between, char type);
 esv es_show(esv value, char type);
+char es_measure_letter(esv owner, esv field);
 esv es_text_length(esv text);
 esv es_word_count(esv text);
 esv es_text_trim(esv text);

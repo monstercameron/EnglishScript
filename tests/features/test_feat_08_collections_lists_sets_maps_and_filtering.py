@@ -369,13 +369,10 @@ For each dog:
 """,
             "where each",
         )
-        assert_refused(
-            self,
-            """
+        self.assertEqual(run_output("""
 Let nums be a list of 1, 2 and 3.
 Say the number of items in nums where each n is more than 1.
-""",
-        )
+"""), ["2"])
 
     def test_typed_json_roundtrip_all_value_types(self):
         src = """

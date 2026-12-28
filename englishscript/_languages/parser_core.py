@@ -707,7 +707,7 @@ class BaseParser:
 
     def condition(self) -> Condition:
         start_tok = self.token
-        left = self._atomic_condition()
+        left = last = self._atomic_condition()
         op = None
         while self.token.kind in ("and", "or"):
             current = self.token.kind
@@ -719,9 +719,38 @@ class BaseParser:
                 )
             op = current
             self.i += 1
-            right = self._atomic_condition()
-            left = self.mark(Logical(current, left, right), start_tok)
+            last = self._continued_comparison(last) or self._atomic_condition()
+            left = self.mark(Logical(current, left, last), start_tok)
         return left
+
+    def _continued_comparison(self, previous: Condition) -> Condition | None:
+        if not isinstance(previous, Comparison):
+            return None
+        if previous.operator == "==" and self.token.kind in ("integer", "decimal", "money", "text"):
+            if self.peek().kind in (":", ".", "end"):
+                value = self.token.value
+                self.fail(
+                    f"say the subject again before '{value}': a whole comparison follows 'and' or 'or'",
+                    f"repita el sujeto antes de '{value}': después de 'y' u 'o' va una comparación completa",
+                    teach_key="comparison",
+                )
+        if previous.operator not in (">", "<", ">=", "<="):
+            return None
+        start_tok = self.token
+        if self._comparator_starts(0):
+            operator = self._comparator_words(previous.left)
+        elif self.token.kind in self.is_kinds and self._comparator_starts(1):
+            operator = self._parse_comparator(previous.left)
+        else:
+            return None
+        right = self.expression()
+        if self.type_of(right) != self.type_of(previous.left):
+            self.fail(
+                "a comparison requires values of the same type",
+                "una comparación requiere valores del mismo tipo",
+                teach_key="compare_kinds",
+            )
+        return self.mark(Comparison(operator, previous.left, right), start_tok)
 
     def _atomic_condition(self) -> Condition:
         start_tok = self.token
@@ -757,6 +786,12 @@ class BaseParser:
             self.i += 1
             return
         prev_tok = self.prev_token()
+        if self.token.kind in ("and", "or") and self.peek().kind != "end" and self._comparator_starts(1):
+            self.fail(
+                "a rule takes one comparison: write each bound as a rule of its own",
+                "una regla lleva una sola comparación: escriba cada límite como una regla propia",
+                teach_key="comparison",
+            )
         if (
             self.fill_ins
             and isinstance(stmt, Say)

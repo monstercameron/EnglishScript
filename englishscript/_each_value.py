@@ -136,6 +136,9 @@ def primary(compiler, s):
     s.i = _name_end(s, headers[0] + 2) + 1
     name = s.toks[headers[0] + 2:s.i - 1]
     source = _source(compiler, s)
+    kind = compiler.kind_listed_in(source)
+    if compiler.that_is_ahead(s, kind):
+        source = compiler.filter_that(s, source, kind)
     scope, binding = _item_scope(compiler, s, name, source)
     saved = compiler.scope, compiler.present, compiler.asking
     compiler.scope, compiler.asking = scope, False

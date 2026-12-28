@@ -210,7 +210,8 @@ def _read_part(c, s, scope):
         binding.marks = getattr(source, "marks", binding.marks)
         binding.integrity, binding.integrity_from = source.integrity, source.integrity_from
     if (source is not None and source.protected) or c.type_contains_protected(part.type):
-        binding.protected, binding.protected_from = True, c._protected_reason_for_type(part.type)
+        binding.protected = True
+        binding.protected_from = c.reason_or_type(None, source is not None and c.is_value_protected(source), part.type)
         if part.type not in c.kinds or _identity(c, part.type) in c.kinds[part.type].private_fields:
             s.fail(f"The report names each {name}, and that would show private data.", words[0], teach="privacy",
                    hint=PUBLIC_CASES)

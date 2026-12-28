@@ -357,6 +357,12 @@ static esv show_places(esv value, int places, bool trimmed, const char *symbol) 
 
 static esv show_number(esv value) { return es_is_whole(value) ? show_whole(value) : show_places(value, 4, true, ""); }
 
+char es_measure_letter(esv owner, esv field) {
+    for (const es_measure_field *at = es_measure_fields; at->owner; at++)
+        if (es_equal(owner, es_words(at->owner)) && es_equal(field, es_words(at->field))) return at->letter;
+    return 0;
+}
+
 static esv show_record(esv value) {
     int kind = (int)value.u.object->kind;
     size_t count = value.u.object->count;
@@ -366,10 +372,14 @@ static esv show_record(esv value) {
     parts[at++] = es_words(" (");
     for (size_t i = 0; i < count; i++) {
         if (i) parts[at++] = es_words(", ");
+        char letter = 0;
         for (int field = 0; field < es_field_count; field++)
-            if (es_kind_fields[kind][field] == (signed char)i) parts[at++] = es_words(es_field_names[field]);
+            if (es_kind_fields[kind][field] == (signed char)i) {
+                parts[at++] = es_words(es_field_names[field]);
+                letter = es_measure_letter(parts[0], parts[at - 1]);
+            }
         parts[at++] = es_words(" is ");
-        parts[at++] = es_show(items_of(value)[i], 'u');
+        parts[at++] = es_show(items_of(value)[i], letter ? letter : 'u');
     }
     parts[at++] = es_words(")");
     esv out = es_join(parts, at);
@@ -400,30 +410,45 @@ static esv show_measure(esv value) {
     return es_is_whole(es_multiply(value, es_int(10000))) ? show_number(value) : plain_ratio(value);
 }
 
-static esv show_set(esv value) {
+static esv show_set(esv value, char item) {
     size_t count = value.u.object->count;
     if (!count) return es_text("", 0);
     esv *parts = memory((count * 2 - 1) * sizeof(esv));
     int at = 0;
     for (size_t i = 0; i < count; i++) {
         if (i) parts[at++] = es_words(", ");
-        parts[at++] = es_show(items_of(value)[i], 'u');
+        parts[at++] = es_show(items_of(value)[i], item);
     }
     esv out = es_join(parts, at);
     free(parts);
     return out;
 }
 
-static esv show_map(esv value) {
+static esv show_list_of_measures(esv value) {
+    size_t count = value.u.object->count;
+    esv *parts = memory((count * 2 + 2) * sizeof(esv));
+    int at = 0;
+    parts[at++] = es_words("(");
+    for (size_t i = 0; i < count; i++) {
+        if (i) parts[at++] = es_words(", ");
+        parts[at++] = es_show(items_of(value)[i], 'M');
+    }
+    parts[at++] = es_words(")");
+    esv out = es_join(parts, at);
+    free(parts);
+    return out;
+}
+
+static esv show_map(esv value, char key, char held) {
     size_t count = value.u.object->count;
     esv *parts = memory((count * 2 + 2) * sizeof(esv));
     int at = 0;
     parts[at++] = es_words("{");
     for (size_t i = 0; i < count; i += 2) {
         if (i) parts[at++] = es_words(", ");
-        parts[at++] = es_show(items_of(value)[i], 'u');
+        parts[at++] = es_show(items_of(value)[i], key);
         parts[at++] = es_words(": ");
-        parts[at++] = es_show(items_of(value)[i + 1], 'u');
+        parts[at++] = es_show(items_of(value)[i + 1], held);
     }
     parts[at++] = es_words("}");
     esv out = es_join(parts, at);
@@ -437,8 +462,12 @@ esv es_show(esv value, char type) {
     case ES_BOOL: return es_words(es_true(value) ? "yes" : "no");
     case ES_TEXT: return value;
     case ES_THING: return es_thing_of(value)->name;
-    case ES_SET: return show_set(value);
-    case ES_MAP: return show_map(value);
+    case ES_SET: return show_set(value, type == 'S' ? 'M' : 'u');
+    case ES_MAP:
+        return show_map(value, type == 'K' || type == 'B' ? 'M' : 'u', type == 'V' || type == 'B' ? 'M' : 'u');
+    case ES_LIST:
+        if (type != 'L') abort();
+        return show_list_of_measures(value);
     case ES_RECORD: return show_record(value);
     case ES_CHOICE: return es_choice_show(value);
     case ES_NUMBER:

@@ -116,7 +116,7 @@ Text sits between double quotes. Anything inside `{braces}` is a value, worked o
 A fill-in cannot contain quotes of its own, because the first quote would end the text. Work such a value out with `Let` first.
 
 ```englishscript
-Say "Smaug is {Smaug's age} and guards {the hoard of Smaug}."   #> Smaug is 771 and guards $3,500.
+Say "Smaug is {Smaug's age} and guards {Smaug's hoard}."   #> Smaug is 771 and guards $3,500.
 Say "Half of that is {50% of Smaug's hoard}."                   #> Half of that is $1,750.
 Say "The ""Lonely"" Mountain"                                   #> The "Lonely" Mountain
 Say "{{Smaug}} is written {Smaug}."                             #> {Smaug} is written Smaug.
@@ -968,7 +968,7 @@ the <table> for <value> [<linking word> <value>]...
 - The heading names the columns after `give`, each with its type in brackets, and then the keys after `for`, each with its type and, after the first, a linking word of section 3. A type is number, money, percent, text or a set of choices. `give` and `gives` are both accepted, as a table's name may be plural or not.
 - A row writes its keys with the same linking words, in the same order as the heading, then `gives` and the values, or `gives:` and a named field for each column, as in a table of today's form. Each key and value is written out, and fits its type; choices are written without quotes. The same keys may not be given twice.
 - A lookup writes the keys the same way, each one value or a bracketed expression. It gives the row, or nothing when no row has those keys. Text keys match exactly.
-- When every key is a set of choices and there is a row for every combination, a lookup by values of those sets always gives a row, so it needs no check. A check written anyway is allowed. When only a few combinations have no row (no more than have one), a use that needs a check and has none is refused at the table, which is named with what is missing: this is what happens when a choice is added to a set and not to the table. A table with fewer rows than that is meant to be partial, and the use is refused where it is.
+- When every key is a set of choices, or a type of up to 257 whole numbers such as `A turn is a whole number from 1 through 4.`, and there is a row for every combination, a lookup by values of those types always gives a row, so it needs no check. A plain number may lie outside the range, so a lookup by one still needs the check. A check written anyway is allowed. When only a few combinations have no row (no more than have one), a use that needs a check and has none is refused at the table, which is named with what is missing: this is what happens when a choice is added to a set and not to the table. A table with fewer rows than that is meant to be partial, and the use is refused where it is.
 - A row of a table with several columns is said as its keys, with the heading's linking words: `"a" with 1`. With one column, it is said as that column's value.
 - Such a table has no thresholds, so `at` in it is always a key's linking word. A table in today's form keeps `has` in its rows.
 
@@ -1039,19 +1039,16 @@ For each dragon:
 
 ### 5.2 Properties
 
-A property can be reached in three ways, and they can be chained:
+Write a property with `'s`, or with `its` or `their` for a thing already in view. They can be chained. `the <property> of <thing>` means the same as `<thing>'s <property>` and is accepted too.
 
 ```text
 <thing>'s <property>
-the <property> of <thing>
 its | their <property>
 ```
 
 ```englishscript
 Say Goblet's worth.                    #> $3,000
-Say the worth of Goblet.               #> $3,000
 Say Goblet's owner's age.              #> 771
-Say the age of the owner of Goblet.    #> 771
 Say Goblet's name.                     #> Goblet
 ```
 
@@ -1190,9 +1187,11 @@ its | their [<adjective>]... <kinds> [whose <property> <comparison> [and whose .
 - The kind is plural.
 - Each adjective must be defined for that kind.
 - `of <thing>`, and the two possessive forms, keep the things that belong to the owner. This works only when the kind has **exactly one** property whose type is the owner's kind. With none, or with two, the sentence is refused.
-- `whose` keeps the things that pass a comparison on one of their properties. Several filters may be joined with `and whose`, and a thing must pass them all (`For each cell whose row is 1 and whose column is 2:`).
+- `whose` keeps the things that pass a comparison on one of their properties; write `where` for any other condition. Several filters may be joined with `and whose`, and a thing must pass them all (`For each cell whose row is 1 and whose column is 2:`).
 - Inside a `whose` part of a thing being made (`There is ... whose wage is ...`), a group takes one filter only, because a following `and whose` could belong to the group or to the new thing: such a sentence is refused with both readings, and the correction puts the group in brackets.
 - When a group is part of a value (`the number of ...`, `the total ... of ...`), the value at the end of its last filter may not be followed by `+ - * /` without brackets: `the number of knights whose courage is more than 5 + 1` is refused, with `(the number of knights whose courage is more than 5) + 1` and `the number of knights whose courage is more than (5 + 1)`.
+- `that is` or `that are`, with or without `not`, followed by one adjective of the kind, keeps the things the adjective is or is not true of. `all stalls that are not lit` means `all stalls where each one is not lit`, and it stands wherever a group or a list of things can take `where`, such as `the number of stalls that are lit` and `For each stall that is not lit:`. `and whose` may follow. Any other condition is written with `where`.
+- After `every`, `no`, `at least one` and `there is a`, the kind takes `whose`, `where` and `that is` in the same way: `every stall that is lit is tall`, `there is no stall where its price is more than $4`. A count of one or more is written `at least one` or `there is a`, not `any`. A promise about a quantifier with a filter is checked while running; the compiler can't prove it yet.
 
 Two expressions take a group:
 
@@ -1305,7 +1304,7 @@ Let the instructions be these lines:
   ""
   "Speak plainly.".
 Say the number of items in the lines of the instructions.   #> 3
-Say item 1 of the lines of the instructions.
+Say the first of the lines of the instructions.
 #> Write one short sentence as Smaug.
 ```
 
@@ -1467,7 +1466,7 @@ A comparison starts with an expression and continues in one of these ways. `are`
 |---|---|
 | `is <expression>` | The two are equal. Both sides must have the same type. |
 | `is less than <expression>` | |
-| `is more than <expression>`, `is greater than <expression>` | |
+| `is more than <expression>` | `is greater than` is accepted too |
 | `is at least <expression>` | |
 | `is at most <expression>` | |
 | `is divisible by <expression>` | Dividing leaves no remainder. Plain numbers only. |
@@ -1490,7 +1489,8 @@ A comparison starts with an expression and continues in one of these ways. `are`
 - Ends written the wrong way round are not swapped: `is between 29 and 26` is simply never so.
 - The linter suggests `between` for `is at least 26 and ... is less than 30` on one value, where both ends are whole numbers. It never mends it by itself, because for a fraction `less than 30` and `at most 29` differ.
 - `is one of` lists values of the same type as the value being tested: texts (compared exactly, capitals included), choices of one set, numbers, money, percentages, dates or `yes` and `no`. `If n is one of 1, 2 or 3:`.
-- `is 26 to 29` means `is between 26 and 29`. It is read where `to` cannot belong to the rest of the sentence: in `If`, `While`, `Otherwise if`, `Let`, `Say`, `Expect` and `Require`, with both ends written out.
+- After a comparison, `and` or `or` can go straight on to another comparison of the same value: `is at least 2 and at most 4`, `is less than 2 or more than 9`, `is more than 2 and less than 9`. It means what the sentence with the value said twice means. It is refused where that could be two things: after `not` or `never` (`is not less than 2 or more than 9`, unless each part says `not`), and where `and` and `or` would mix. A second value is not a comparison: write `the mood is "red" or the mood is "blue"`.
+- Write a range with `between`. `is 26 to 29` is accepted too and means `is between 26 and 29`; it is read where `to` cannot belong to the rest of the sentence: in `If`, `While`, `Otherwise if`, `Let`, `Say`, `Expect` and `Require`, with both ends written out.
 - `is` between two lists of the same type is true when they hold equal items in the same order: `If the errands is (a list of "post" and "shop"):`. Lists cannot be put in order.
 - Comparisons are joined with `and` or with `or`. `and` and `or` stop as soon as the answer is known: after a false part of `and`, or a true part of `or`, the rest is not worked out (so it may rely on what the earlier parts checked, section 2).
 - **`and` and `or` cannot be mixed** in one condition unless brackets show which belong together.
@@ -1598,7 +1598,7 @@ Set the total to 0.
 Add $100 to Robin's purse.
 Say Robin's purse.                #> $120
 Set Goblet's owner to Norbert.
-Say the hoard of Norbert.         #> $3,000
+Say Norbert's hoard.              #> $3,000
 ```
 
 ```refused
@@ -3193,6 +3193,7 @@ A stored property or a stored adjective that is kept in step with something else
 - A change made this way sets off reactions as any change does, and the kind's rules still hold for it.
 - A kept property or adjective can't be changed any other way unless it is a two-way `Keep` (`flowing in both directions` or with a `When ... is changed: Adjust ...` clause, section 18.9): otherwise `Set`, `Add` and the rest, and `Now`, are refused when the program is compiled, with the `Keep` sentence named. For the form with a named thing, that is a change written with the thing's name; a change made through a variable that holds the thing is put right at the end of the turn.
 - A kept property may still be given when a thing is made, which it must be if it is not `if any`; it is put right at the end of the turn.
+- **A kept value that is out of date can't be read.** After something a `Keep` reads has changed, a sentence of the same turn that reads the kept property or adjective is refused, naming the sentence that made the change. That holds for the next sentence, a verb used afterwards, a reaction, the next round of a loop, and another `Keep` that reads the first. Read it in a later turn, work it out again where you are, or, if the old value is the one you want, save it in a `Let` before the change. A wait works kept values out again, so a read after one is allowed, as is a read in or after `At the same time`, `Whichever finishes first` or `Every`. A read of another thing, and a change that is only supposed or imagined, are not refused. The kept property of a thing made in this turn may be read, and holds what the thing was made with until the turn ends. A kept variable and a two-way `Keep` are worked out at once.
 - `keep` is not reserved: a sentence is read as a kept value only when it is `Keep each ...`, or `Keep <thing>'s ... as ...`. If the program has a verb `keep` and the sentence could be either, it is refused.
 
 ```englishscript
@@ -3214,6 +3215,16 @@ A card has a line (text).
 There is a card called Milk whose line is ""
 Keep each card's line as "- milk"
 Set Milk's line to "- eggs"
+```
+
+```refused
+A card has a wording (text) and a line (text).
+There is a card called Milk whose wording is "milk" and whose line is ""
+Keep each card's line as "- {its wording}"
+To reword:
+  Set Milk's wording to "eggs"
+  Say Milk's line.
+Reword.
 ```
 
 ### 9.6 Chapters and books
@@ -3864,7 +3875,7 @@ Wait <time>.
 Wait until <condition>.
 ```
 
-`Wait <time>` pauses the work it is part of for that long. `Wait until` pauses until the condition holds; if it already holds, there is no pause. Other work carries on during either. `Ask`, `Ask the model` and `Judge` also wait for their answers. A `Try within` or `Try while` can abandon work at a wait; see section 8.5.
+`Wait <time>` pauses the work it is part of for that long. `Wait until` pauses until the condition holds; if it already holds, there is no pause. Kept values (section 9.5) are worked out before the condition is first looked at, so a condition that names one is never true of an old value. Other work carries on during either. `Ask`, `Ask the model` and `Judge` also wait for their answers. A `Try within` or `Try while` can abandon work at a wait; see section 8.5.
 
 ```text
 Say "The kettle is on."
@@ -4655,7 +4666,7 @@ While n is more than 0:
 - `Wait` changes nothing, and `Every ... until` is checked as a loop, so it can start with `Each time round`. After `Wait until`, the prover relies on the condition.
 - After `Whichever finishes first:`, any of its sentences may have won.
 - Other work may go on during a wait. In a program with `Meanwhile:`, `Keep`, `Whenever everything has settled:`, a reaction that waits, a supervisor or a page, the prover takes it that anything may have changed after a wait, an answer from a person or a model, or a verb that waits. Only the variables of the verb itself are kept. Test again what you rely on, for example with `If`.
-- The block of `Meanwhile:` is checked in the same way, from whatever state the rest of the program may have made by then.
+- The block of `Meanwhile:` is checked in the same way, from whatever state the rest of the program may have made by then. So are the block of a supervised worker, which may also find what its last attempt left, and the one after `If the restarts run out:`.
 
 ### 15.4 See how loops run
 
@@ -4885,7 +4896,7 @@ Say safe.                                              #> ok
 Let raw be the json of nums.
 Let parsed be raw from json as (list of numbers).
 If parsed is not nothing:
-  Say item 1 of parsed.                                #> 9
+  Say the first of parsed.                             #> 9
 ```
 
 ### 16.4 Encapsulated components, keyed lists, and debounced async reactions
@@ -5258,7 +5269,7 @@ There is a pass called Pass B whose code is "X-1".
 
 - **Parameterized generic records and choice sets:** Define templates with `A <name> of any <param> type is a record with:` or `is one of:` (and `of any <p1> type and any <p2> type` for multiple placeholders). Single-placeholder templates may refer to the placeholder as `(that type)` or `a <field> of that type`. Instantiate with `(result of text)`, `(page of product)`, `(pair of text and number)`, or nested `(result of (page of product))` and `(result of (text, if any))`.
 - **Behavioral contracts:** Declare required abilities with `A <contract> must know how to:` and optional behavioral promises (preconditions, effects, frame, totality, postconditions) with `A <contract> must promise that:` (before any provider implements or uses `<contract>`). Implement inline (`<Name> is a <contract>:`) or via a chapter alias (`<Alias> is a <contract>.`), and invoke through `In <provider>, ...` or `<provider>'s <value>`. Conformance statically checks signatures, effects, frames, precondition weakening, totality, and postconditions.
-- **Declarative filtering (`where`):** Filter groups, lists, and sets with `all <plural> where <cond>`, `<coll> where <cond>` (binding `it`/`its`), or `<coll> where each <word> <cond>` (binding `<word>`). Unbracketed `where` stands as the whole value of `Let`, `Set`, `The answer is`, `For each`, or inside `(...)`, and after the group in `the number of ...` and `the total <property> of ...`. A list or set of things takes `whose` as a group does, with one meaning: `the queue whose status is "late"` is `the queue where its status is "late"`.
+- **Declarative filtering (`where`):** Filter groups, lists, and sets with `all <plural> where <cond>`, `<coll> where <cond>` (binding `it`/`its`), or `<coll> where each <word> <cond>` (binding `<word>`). Unbracketed `where` stands as the whole value of `Let`, `Set`, `The answer is`, `For each`, or inside `(...)`, after the group in `the number of ...` and `the total <property> of ...`, and after the list in `the number of items in ...`. A list or set of things takes `whose` as a group does, with one meaning: `the queue whose status is "late"` is `the queue where its status is "late"`.
 - **The word that stands for each item:** in `every <word> in <list>`, `no <word> in ...` and `at least one <word> in ...` (and after `for`), `<word>` is a plain word of the writer's. `number` may stand for the items of a list of numbers, `text` for a list of texts, and `name` for a list of plain values. Where the items are things, or the word already means something, write `item`.
 - **A value for each item:** Write `the set of <value> for each <item> in <collection>`, or start it with `the list of`, `the total of` or `the product of`. Add `where <cond>` to leave items out. The item's name can be several words, such as `for each defending type in the types`. The collection can be a list, a set or a group of things. An empty total is zero and an empty product is one. Put an inner `for each` in brackets. The value and the condition cannot ask a model or a judge. A product accepts numbers only.
 - **Effect-safe first-class verbs and transforms:** Form first-class values with `the verb <name>` or `the worked-out value <name>`, typed as `(verb taking (<t1>) [, (<t2>)]... [, giving (<ret>)] [<effect-bound>])` or `(pure verb taking ..., giving (<ret>))`. Run with `Perform <fn> [with ...]`, evaluate pure verbs inline with `the result of <fn> [with ...]`, and transform or filter collections with `<list> transformed by <pure-verb>` and `<list-or-set> kept by <pure-predicate>`.
@@ -5368,7 +5379,7 @@ The following forms are part of EnglishScript itself and need no header. The hea
 | `Expect that to fail.`, `because "..."` | In an `Example`, checks that the sentence just above fails (section 7.4) |
 | `Require X to be Y.` | Fails with `Requirement failed: ...` unless the whole condition holds |
 | `a tally of moods`, `the count of glads in t`, `Set`, `Add`, `Subtract` that count | A map from a choice to a whole number of at least 0, reading 0 where nothing was counted |
-| `the only one of the xs, if any` | `item 1 of xs`, failing if the list has more than one; not in `While`, `Otherwise if` or a definition |
+| `the only one of the xs, if any` | `the first of xs`, failing if the list has more than one; not in `While`, `Otherwise if` or a definition |
 | `Change only the thing's field.` | `This verb changes only ...` |
 | `Finish with:`, `On return:` | Planned updates and checks before a verb ends |
 | `If X, stop.`, `If X, answer Y.`, `If X, say Y.` | One sentence after a comma (section 8.1), with `Otherwise` and `Otherwise if` alike |
@@ -6434,7 +6445,7 @@ A notice that fits the word limit can still say the opposite of the decision, or
 - **A wording that needs a value asks for one.** Give the sent wording its own worked-out value with a role such as `with a reference (text)`. A reference that may be nothing is then refused until it is checked. Written straight into a text, it would read `nothing`.
 - **Opinions stay out.** `A refund's status may never depend on an unconfirmed opinion.` and the same sentence about the amount, the reference and the notice's statement refuse any sentence that would let a model or a judge supply them.
 - **Private values stay out.** A private property can't be written into a public one, and a page can't show it. A page writes text as text, so markup in a value is not carried out.
-- **One version of the decision.** Work the statement out where you use it, not with `Keep`: a kept property changes at the end of the turn, so inside a verb it can still hold the old words. Before sending a prepared notice, check that its statement `is` what would be worked out now.
+- **One version of the decision.** Work the statement out where you use it, not with `Keep`: a kept property changes at the end of the turn, so a verb that changes the decision can't read the new words from it (section 9.5). Before sending a prepared notice, check that its statement `is` what would be worked out now.
 
 The compiler checks which values reach the statement and who may see them. It does not check that the words you wrote are true. `--decision <verb>` lists the values a verb reads, with a digest of the source.
 
@@ -7460,7 +7471,7 @@ A starting value chosen with `when` tells about the property it looks at, so if 
 
 A property can't be removed without saying what happens to its values, or while a rule uses it. The upgrade reaches every thing or none: if one of them would break a rule, nothing changes. Going back is refused when it would drop values. A property whose history has a rule, such as `may never decrease`, can't be renamed.
 
-`Replace the pricing chapter with "pricing_v2.english".` replaces a whole chapter: its verbs, worked-out values, reactions, `Keep` sentences, rules and added properties change together, or not at all. The new file has to be in the program's folder, share everything the old one shared in the same form, and keep the program's protected rules. `Restore the pricing chapter to the original.` goes back. Chapters used inside the replaced chapter are not replaced with it.
+`Replace the pricing chapter with "pricing_v2.english".` replaces a whole chapter: its verbs, worked-out values, reactions, `Keep` sentences, rules and added properties change together, or not at all. The new file has to be in the folder of the chapter it replaces, or a folder under it, share everything the old one shared in the same form, and keep the program's protected rules. `Restore the pricing chapter to the original.` goes back. Chapters used inside the replaced chapter are not replaced with it.
 
 The new file may change what a verb does, but it can't break what a sentence of the running program relies on. If a step, a `Together as one change:` block, a `Suppose:` block or a pure role uses a verb that now talks to the user, waits or changes something, the replacement is refused: the message names the verb, what it now does and the sentence that relied on it, and the old version carries on. The chapter's variables, things and adjectives keep their values. A variable the new file adds starts with the value written there, and one written with `always` has the value of the version in use. The new file can't make a new top-level thing or change the type of a variable.
 
@@ -7553,7 +7564,7 @@ To find quiet hours, giving (list of numbers):
 Find quiet hours and let hours be the result.
 Say the first of hours.   #> 2
 Remove 2 from hours.
-If the number of items in hours is more than 0:
+If hours is not empty:
   Say the first of hours.   #> 3
 ```
 
@@ -7824,7 +7835,7 @@ Wait 31 days.
 ```englishscript-dev
 EnglishScript 1.41.
 Propose 2 "Draft two distinct names." and let drafts (list of text) be the result.
-Say item 1 of drafts.
+Say the first of drafts.
 ```
 
 With a listener that first replies `alpha` twice and then replies `alpha` and `beta`, this says `alpha` after two calls. The result is a model proposal, not verified evidence.
@@ -8764,6 +8775,8 @@ python -m englishscript._location_build run built --place "customer device" --pe
 ```
 
 The customer device also gets a web page in `built/customer_device/web`. When a reply gets lost and `Try up to 3 times:` asks again, the server gives the same answer without doing the work twice, even after a restart. The parts talk over plain HTTP, so put a server that adds HTTPS in front of them outside your own network.
+
+With `--state-file`, a place keeps the fields and stored adjectives of the things the program makes, and what its history rules have learned, so `may never decrease` and `once shipped, never cancelled` still hold after a restart. Things made while serving and public variables are not kept yet. The file holds private values in plain text, so it is created readable only by its owner; keep it that way. It is replaced whole after each change. A place doesn't start from a file that is damaged, or whose values break a rule; it names the thing and the rule, leaves the file as it was, and you either change the rule or start with another `--state-file`. A rule the file doesn't know, because the file is older or the rule is new or reworded, starts from the saved values, and the place says so.
 
 #### Write a program in Spanish
 

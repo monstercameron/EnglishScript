@@ -264,5 +264,31 @@ class Commands(unittest.TestCase):
                     self.assertEqual(status, 0, text)
 
 
+class PromisesOfVerbs(unittest.TestCase):
+    BASE = '''A jar has a count (number).
+There is a jar called Oak whose count is 1.
+To fill a jar:
+  By the end, the jar's count is at least 5.
+  Let the first be 3.
+  Let the second be 3.
+  Set the jar's count to the first + the second.
+Fill Oak.
+'''
+
+    def checked(self, left, right):
+        both = edited(self.BASE, left, right)
+        return format_merge(check_merge(tree(self.BASE), tree(edited(self.BASE, left)), tree(edited(self.BASE, right)),
+                                        tree(both), pin_of(self.BASE)))
+
+    def test_one_that_still_holds(self):
+        self.assertIn("By the end, the jar's count is at least 5. (proved)",
+                      self.checked(("first be 3", "first be 4"), ("second be 3", "second be 4")))
+
+    def test_one_that_only_both_changes_break(self):
+        text = self.checked(("first be 3", "first be 2"), ("second be 3", "second be 2"))
+        self.assertIn("Broken only when both changes are in", text)
+        self.assertIn("By the end, the jar's count is at least 5.", text)
+
+
 if __name__ == "__main__":
     unittest.main()

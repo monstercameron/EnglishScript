@@ -1,0 +1,96 @@
+# An island light and its ferry, one evening at a time. Each run is the next evening: the logbook carries it over.
+
+Use the faro, weather, logbook, crossing, bell, fares and counsel chapters of the candle rock book.
+
+There is a faro called Candle Rock whose aceite is 12.
+
+# The logbook is a file. On the first evening there is none.
+
+To open the log, giving (text):
+  Try:
+    The answer is the text of the file "candle_rock.log".
+  If that fails because of a missing file:
+    The answer is "".
+
+Open the log and let the pages be the result.
+For each line in the lines of the pages:
+  Read back the line.
+
+Let the evening count be 1.
+For each entry:
+  Each time round, the evening count is at least 1.
+  Recall the entry.
+  Set the evening count to the entry's count + 1.
+  If the entry's oil is at least 0:
+    Set Candle Rock's aceite to the entry's oil.
+  Set Puffin's takings to the entry's takings.
+
+Let tonight be the almanac for the turn of the evening count.
+Let the sunset be the calendar day of the evening count.
+Say "Evening {the evening count}, {the sunset}. Morning: {the waking of the evening count}. Sky: {tonight's sky}.".
+There is a crossing called Last Boat whose fog is tonight's fog and whose swell is tonight's swell.
+Let the newest entry be a new entry whose count is the evening count and whose woke is the waking of the evening count and whose oil is Candle Rock's aceite and whose takings is Puffin's takings.
+Recall the newest entry.
+
+# Oil comes by boat when the tank is low. The first match of the evening is always damp.
+
+If Candle Rock's aceite is less than 3:
+  Say "A boat fills the oil tank.".
+  Set Candle Rock's aceite to 12.
+
+Let the matches be 0.
+Supervise worker "lamp" with up to 2 restarts in 1 minute, waiting 1 second between attempts:
+  Add 1 to the matches.
+  Wait 1 second.
+  Say "Ines climbs the stair with match {the matches}.".
+  If the matches is 1, fail because "the wick is wet".
+  If Candle Rock's aceite is at least 3:
+    Encender Candle Rock.
+Wait 5 seconds.
+
+# What the log knows about red skies. Three evenings are too few to say anything.
+
+Let the gale rate be an estimate, as known on the sunset:
+  Follow each evening whose sky is red for 1 day from its day, entered on its entry day.
+  Look for storms whose source is the evening, dated by their day and entered on their entry day.
+  The records are complete through the sunset.
+  Require at least 2 cases.
+Let the risk (percent) be (the gale rate's chance or else 10%) rounded to the nearest 1%.
+If the gale rate's chance is nothing:
+  Say "The log is too short to say what a red sky brings. Ines guesses {the risk}.".
+Otherwise:
+  Say "The log says a red sky brings a gale {the risk} of the time.".
+
+# Nell is told a fare, and waits on the quay with it while the late fares go up.
+
+Let the early fare be $0.
+Meanwhile:
+  Say "Nell has 2 bags, and is told {the fare for 2}.".
+  Wait 2 seconds.
+  Say "Nell steps aboard, and still pays {the fare for 2}.".
+  Set the early fare to the fare for 2.
+Wait 1 second.
+Replace the fares chapter with "late_fares.english".
+Say "Eight o'clock. Sam has 1 bag, and is told {the fare for 1}.".
+Wait 2 seconds.
+
+Clear Last Boat.
+Do as a step called "tonight's order":
+  Add the early fare + the fare for 1 to Puffin's takings.
+  Acting as Ines:
+    Send Puffin out as Ines.
+
+Listen to "Please let us cross tonight. My sister is to be married at nine.".
+
+# The log and the money decide. If the order is taken back, so are the fares.
+
+Weigh up the risk at the fare for 2 and let the plan be the result.
+If the plan is "staying":
+  Call Puffin back from "tonight's order" as Tom.
+  Call Puffin back from "tonight's order" as Ines.
+
+Say "The box holds {Puffin's takings}.".
+Set the newest entry's oil to Candle Rock's aceite.
+Set the newest entry's takings to Puffin's takings.
+Add "{the evening line of the newest entry}{new line}" to the file "candle_rock.log".
+Say "{the despedida of Candle Rock}".

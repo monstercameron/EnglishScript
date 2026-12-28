@@ -1,0 +1,8 @@
+# What a crossing costs before eight in the evening.
+
+This chapter shares only fare.
+
+To work out the fare (money) for a load (number):
+  This value works only when the load is at least 0.
+  By the end, the answer is at least $4.
+  The answer is $4 + $1 * the load.

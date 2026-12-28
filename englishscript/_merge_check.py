@@ -303,7 +303,7 @@ class MergeCheck:
             return
         found = self._holds("combined", key, text)
         if found is None:
-            self._by_proof(text, place, [name for name in ORDER if self._definition(name, key)], both, line)
+            self._by_proof(text, place, [name for name in ORDER if self._definition(name, key)])
             return
         if found.status == "met":
             self.say(text, "met", found.evidence, places=place)
@@ -411,7 +411,7 @@ class MergeCheck:
             return "undecided", next(result.message for result in found if result.status != "holds")
         return ("met", "") if found or text in version.proved_rules else (None, "")
 
-    def _by_proof(self, text, place, names, sentence, line, rule=None):
+    def _by_proof(self, text, place, names, rule=None):
         found = {name: self._proved(name, text) for name in names}
         if rule is not None:
             found = {name: ("met", "") if status is None and rule in self.versions[name].proved_rules else (status, why)
@@ -447,7 +447,7 @@ class MergeCheck:
             texts = [_plain(sentence.line)]
             texts += [text for name in names for text in self._goals(name, sentence) if text not in texts]
             for text in texts if len(texts) == 1 else texts[1:]:
-                self._by_proof(text, [f"{owner}: {self._place(unit, sentence.line)}"], names, sentence, sentence.line, rule)
+                self._by_proof(text, [f"{owner}: {self._place(unit, sentence.line)}"], names, rule)
         for (unit, _), (owner, sentence, rule) in gone.items():
             if owner == "base":
                 self._restored(unit, sentence, rule)

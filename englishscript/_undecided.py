@@ -46,6 +46,7 @@ class Until:
     steps: list
     kinds: list
     line: object
+    names: tuple = ()
 
 
 @dataclass(eq=False)
@@ -177,8 +178,8 @@ def past(lines, i):
     return None
 
 
-def refuse(c, line, message, hint=None):
-    raise EnglishError(message, line, line.indent, max(1, len(line.text.strip())), hint=hint, teach="undecided")
+def refuse(c, line, message, hint=None, teach="undecided"):
+    raise EnglishError(message, line, line.indent, max(1, len(line.text.strip())), hint=hint, teach=teach)
 
 
 def declaration(c, lines, i):
@@ -303,7 +304,7 @@ def compile_until(c, state, line, roles=None):
     finally:
         state.top = saved
         c.present = present
-    return Until(steps, kinds, line)
+    return Until(steps, kinds, line, tuple(phrase for phrase, _ in roles))
 
 
 def looks_bare(c, line):
@@ -867,7 +868,7 @@ def finish(c):
                     refuse(c, line, f"This reaction {OUTWARD[category]} and could be set off before an open "
                                     "question is met, and that could not be put back.",
                            "Do it in a sentence of its own, after the question has been asked.")
-    from .prover import SIf, SSeq
+    from .prover import SIf, SSeq, rename_sym_roles
 
     for at, unit in enumerate(state.units):
         if unit.until or not (id(unit) in asking_ids or reacting and may_set_off(c, state, unit)):
@@ -876,9 +877,12 @@ def finish(c):
             name = sorted(unit.names)[0]
             refuse(c, unit.line, f'This sentence names "{name}" but may be put back while a question is open, so '
                                  "later sentences could not rely on the name.",
-                   "Do what asks the question in a sentence of its own.")
-        unless = tuple(s for q in state.questions if q.until is not None for s in q.until.steps)
-        meanwhile = tuple(getattr(step, "sym", None) for step in unless)
+                   f'Say the value where it is needed, without "{unit.line.text.split()[0]}", or do this inside a '
+                   "verb and call the verb in a sentence of its own.", teach="held")
+        meanwhile = tuple(
+            rename_sym_roles(getattr(step, "sym", None),
+                             {phrase: f"\0open {at} {number} {phrase}" for phrase in q.until.names})
+            for number, q in enumerate(state.questions) if q.until is not None for step in q.until.steps)
         inside = SSeq(unit.sym.steps)
         branch = ((unsettled(f"\0meanwhile {at}", f"putting back of line {unit.line.number}"), meanwhile),)
         object.__setattr__(unit.sym, "steps", (SIf(branch, (inside,), unit.line),))

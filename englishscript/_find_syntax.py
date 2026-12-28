@@ -8,6 +8,7 @@ from . import _policy_syntax as policy_syntax
 from . import _priority_syntax as priority_syntax
 from . import solver as solver_mod
 from ._fixed_counts import count_of, in_a_limit, refuse_moving, what_moves
+from ._reasons import fullest
 from .lexer import EnglishError
 from .runtime import ESMap, ESSet, Env, alive
 
@@ -1715,7 +1716,7 @@ def find_chain(c, lines, i):
             find_imagined |= _marks.Marks(imagined=True, outside=ex.marks.outside)
         if c.is_value_protected(ex):
             find_prot = True
-            find_pfrom = find_pfrom or ex.protected_from or getattr(ex, "text", None)
+            find_pfrom = fullest((find_pfrom, ex.protected_from or getattr(ex, "text", None)))
         find_gdeps.update(getattr(ex, "global_deps", ()))
         find_rdeps.update(getattr(ex, "role_deps", ()))
         find_cdeps.update(getattr(ex, "call_deps", ()))
@@ -2126,7 +2127,7 @@ def find_chain(c, lines, i):
             b.unit = c.unit
         if find_prot or c.type_contains_protected(out_t):
             b.protected = True
-            b.protected_from = find_pfrom or c._protected_reason_for_type(out_t)
+            b.protected_from = c.reason_or_type(find_pfrom, find_prot, out_t)
         b.marks = b.marks | find_imagined
         b.global_deps = fg_fs
         b.role_deps = fr_fs

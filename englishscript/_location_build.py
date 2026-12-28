@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import socket
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 
@@ -27,8 +28,16 @@ from ._residency import (
 )
 from .compiler import base, carry_out, is_list, is_opt, may_wait
 from .lexer import EnglishError, read_source
-from .runtime import Env, Pause, Strands
+from .runtime import Env, Pause, Strands, fmt
 from .web_targets import BuildArtifact, build_web_app
+
+
+class StateFileError(Exception):
+    """A --state-file that a place cannot start from. The file is left as it is."""
+
+
+def _stored_adjectives(kind) -> set:
+    return {name for name, adjective in kind.adjectives.items() if adjective.stored}
 
 
 _PARAM_PREPS = (
@@ -637,6 +646,8 @@ class PlaceServerState:
         self.state_path = Path(state_path).resolve() if state_path else None
         self.idempotency_store: dict[str, dict] = {}
         self.execution_counts: dict[str, int] = {}
+        self.known_rules: set[tuple[str, str]] = set()
+        self.noted: dict[tuple[str, str], dict] = {}
         self.crossings = {}
         for cid, spec in self.manifest["crossings"].items():
             if spec["to"] != self.place:
@@ -649,22 +660,116 @@ class PlaceServerState:
             self._load_state()
 
     def _load_state(self):
-        saved = json.loads(self.state_path.read_text(encoding="utf-8"))
-        self.idempotency_store = dict(saved.get("idempotency_store", {}))
-        self.execution_counts = {k: int(v) for k, v in saved.get("execution_counts", {}).items()}
-        saved_things = saved.get("things", {})
+        try:
+            saved = json.loads(self.state_path.read_text(encoding="utf-8"))
+            self.idempotency_store = dict(saved.get("idempotency_store", {}))
+            self.execution_counts = {k: int(v) for k, v in saved.get("execution_counts", {}).items()}
+            self.known_rules = {(str(kind), str(rule)) for kind, rule in saved.get("rules", [])}
+            restored = self._put_back_things(saved.get("things", {}))
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError) as error:
+            raise StateFileError(
+                f"The state file {self.state_path} is damaged or only partly written, so the server didn't start. "
+                f"The file was not changed. Put back a whole copy of it, or start with another --state-file. "
+                f"({type(error).__name__}: {error})") from error
+        self._relearn_rules(restored)
+
+    def _put_back_things(self, saved_things):
+        restored = []
         for kind_name, entries in saved_things.items():
             K = self.compiler.kinds.get(kind_name)
             if K is None:
                 continue
             by_name = {t.name: t for t in self.world.things.get(kind_name, ())}
             for entry in entries:
-                thing = by_name.get(entry.get("name"))
+                thing = by_name.get(entry["name"])
                 if thing is None:
                     continue
                 for fname, raw_val in entry.get("fields", {}).items():
                     if fname in K.fields:
                         thing.fields[fname] = from_wire_value(self.compiler, raw_val, K.fields[fname])
+                if "marks" in entry:
+                    stored = _stored_adjectives(K)
+                    thing.marks = (thing.marks - stored) | (stored & set(entry["marks"]))
+                noted = dict(entry.get("remembered", {}))
+                self.noted[kind_name, thing.name] = noted
+                restored.append((K, thing, noted))
+        return restored
+
+    def _relearn_rules(self, restored):
+        """What the history rules learned from the program's starting values gives way to what they learn from
+        the saved ones; then every rule must hold for the state that was loaded."""
+        world, new_rules = self.world, {}
+        world.indexes = {}
+        for K, thing, noted in restored:
+            rules = world.rules_for(thing.kind)
+            try:
+                for rule in rules:
+                    if not hasattr(rule, "remember"):
+                        continue
+                    key = (id(rule), thing.serial)
+                    world.past.pop(key, None)
+                    if (rule.owner_kind, rule.text) in self.known_rules:
+                        record = noted.get(rule.text)
+                        if record and "value" in record:
+                            record = {"value": from_wire_value(self.compiler, record["value"], K.fields[rule.prop])}
+                        memory = (rule.recall(world, thing, record) if rule.recall
+                                  else rule.remember(world, thing, None))
+                    else:
+                        new_rules[rule.text] = None
+                        if not rule.fn(world, thing):
+                            self._refuse(K, thing, rule)
+                        memory = rule.remember(world, thing, None)
+                    if memory is not None:
+                        world.past[key] = memory
+                for rule in rules:
+                    if not rule.fn(world, thing):
+                        self._refuse(K, thing, rule)
+            except EnglishError as error:
+                self._refuse(K, thing, rule, error.message)
+        for unique in world.unique_rules:
+            try:
+                world.index_unique_rule(*unique)
+            except EnglishError as error:
+                raise StateFileError(f"The saved state breaks a rule, so the server didn't start. {error.message} "
+                                     f"{self._ways_out()}") from error
+        for text in new_rules:
+            print(f'The state file has no record for the rule "{text}", so it starts from the saved values.',
+                  file=sys.stderr)
+
+    def _refuse(self, K, thing, rule, reason=""):
+        hidden = self.compiler.type_contains_protected(K.name)
+        props = [prop for prop in getattr(rule, "props", ()) if prop in thing.fields] or list(thing.fields)
+        values = [f"{prop}: " + ("private" if hidden or prop in K.private_fields
+                                 else fmt(thing.fields[prop], K.fields.get(prop, "text"))) for prop in props]
+        marks = sorted(mark for mark in thing.marks & _stored_adjectives(K) if not K.adjectives[mark].protected)
+        if marks and not hidden and not getattr(rule, "props", ()):
+            values.append("it is " + ", ".join(marks))
+        raise StateFileError(
+            f'The saved state breaks a rule, so the server didn\'t start. Thing: {thing.name}. Rule: "{rule.text}" '
+            f'Saved: {"; ".join(values) or "nothing"}. {reason + " " if reason else ""}{self._ways_out()}')
+
+    def _ways_out(self):
+        return (f"The state file {self.state_path} was not changed. Either change the rule in the program and build "
+                "it again, or start with another --state-file.")
+
+    def _remembered(self, K, thing):
+        """What the rules about `thing` have learned that its saved values don't show."""
+        rules = [rule for rule in self.world.rules_for(thing.kind) if hasattr(rule, "remember")]
+        current = {rule.text for rule in rules}
+        noted = {text: record for text, record in self.noted.get((K.name, thing.name), {}).items()
+                 if text not in current}
+        hidden = self.compiler.type_contains_protected(K.name)
+        for rule in rules:
+            self.known_rules.add((rule.owner_kind, rule.text))
+            if rule.note is None:
+                continue
+            private = hidden or rule.prop in K.private_fields
+            record = rule.note(thing, self.world.past.get((id(rule), thing.serial)), private)
+            if record and "value" in record:
+                record = {"value": to_wire_value(self.compiler, record["value"], K.fields[rule.prop])}
+            if record:
+                noted[rule.text] = record
+        return noted
 
     def _save_state(self):
         if self.state_path is None:
@@ -683,6 +788,8 @@ class PlaceServerState:
                         for fname, fval in t.fields.items()
                         if fname in K.fields
                     },
+                    "marks": sorted(t.marks & _stored_adjectives(K)),
+                    "remembered": self._remembered(K, t),
                 }
                 for t in items
                 if not t.removed
@@ -691,11 +798,21 @@ class PlaceServerState:
             "place": self.place,
             "idempotency_store": self.idempotency_store,
             "execution_counts": self.execution_counts,
+            "rules": sorted(self.known_rules),
             "things": persisted_things,
         }
-        tmp = self.state_path.with_suffix(self.state_path.suffix + ".tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        os.replace(tmp, self.state_path)
+        text = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        handle, temporary = tempfile.mkstemp(prefix=self.state_path.name + ".", suffix=".tmp",
+                                             dir=self.state_path.parent)
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as out:
+                out.write(text)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(temporary, self.state_path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
 
     def _find_handler(self, verb_name: str):
         for _, proc in self.compiler.procs.every():
@@ -935,16 +1052,20 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.cmd == "serve":
         peers = _parse_peers(args.peer, parser)
-        server, _ = serve_place(
-            args.build_dir,
-            args.place,
-            host=args.host,
-            port=args.port,
-            drop_reply_once=args.drop_reply_once,
-            log_path=args.log,
-            peers=peers,
-            state_path=args.state_file,
-        )
+        try:
+            server, _ = serve_place(
+                args.build_dir,
+                args.place,
+                host=args.host,
+                port=args.port,
+                drop_reply_once=args.drop_reply_once,
+                log_path=args.log,
+                peers=peers,
+                state_path=args.state_file,
+            )
+        except StateFileError as error:
+            print(error, file=sys.stderr)
+            return 1
         host, port = server.server_address
         print(f"READY http://{host}:{port}", flush=True)
         try:

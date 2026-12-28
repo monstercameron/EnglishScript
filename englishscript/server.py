@@ -1264,8 +1264,7 @@ class Server:
             found.setdefault(name.words, []).append((doc.uri, name, doc.text, None))
         for name in reading.names:
             if name.what == "kind" and name.words[0] not in reading.plurals:  # a stated plural is a name already
-                for plural in {renaming.pluralize(name.text).lower(), renaming.older_plural(name.text)} - {None}:
-                    found.setdefault((plural,), []).append((doc.uri, name, doc.text, None))
+                found.setdefault((renaming.pluralize(name.text).lower(),), []).append((doc.uri, name, doc.text, None))
         for _, label, path, other, text in self.neighbours(doc):
             uri = self.uri_of(doc, path) if path is not None and text is not None else None
             there = Text(text) if text is not None else None
@@ -1489,8 +1488,6 @@ class Server:
             for uri, name, _, _ in entries:
                 mine = uri == doc.uri
                 plural = name.words != words  # the plural, formed by rule, of the kind `name`
-                if plural and words == (renaming.older_plural(name.text),):
-                    continue
                 label = renaming.pluralize(name.text) if plural else name.text
                 group = plural or name.what == "plural"  # ... or a plural stated in brackets after its kind
                 if possessive:

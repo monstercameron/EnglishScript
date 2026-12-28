@@ -6,9 +6,23 @@ All notable changes to EnglishScript are documented in this file.
 
 These changes came after the recorded 1.13.0 release. They are in `main` and have no release number yet. `python -m englishscript --version` prints 1.41.0, the newest syntax header that the compiler accepts.
 
+- **A change that can refuse older programs:** reading a kept property or adjective in the same turn after something its `Keep` reads has changed is now refused, naming the sentence that changed it. Such a read gave the value from before the change. Read it in a later turn or after a wait, work it out again where you are, or save it in a `Let` before the change.
+- Fixed: `Wait until` went straight on when its condition held only of a kept value from before the last change.
+- `all stalls that are not lit` is read as `all stalls where each one is not lit`: `that is` or `that are`, with or without `not`, and one adjective of the kind, wherever a group or a list of things can take `where`.
+- A comparison can go on: `is at least 2 and at most 4` and `is less than 2 or more than 9`, in conditions, filters, rules that say `is` or `always`, and in Spanish. It is refused after `not` or `never` and where `and` and `or` would mix, and `is "red" or "blue"` shows the sentence to write.
+- A measure inside a record, choice, set or map is said as any other measure is, also in built programs and pages. A page also says a set or map by its items, where it said `[object Object]`.
+- Where two spellings mean one thing, the guide, messages and completion now use one: `is more than`, `between`, `'s`, `the first of`, `is` and `is empty`.
+- `every`, `no`, `at least one` and `there is a` take `whose`, `where` and `that is` as other groups do, and `every s in <group>` takes a filtered group.
+- Clearer messages for `the number of days from a to b`, a group loop over a plural that isn't known, a `Let` that names a value whose way of working out is undecided, and `The answer is` under `Until decided`.
+- Fixed: a grammar mistake in a Spanish chapter was reported against the program that used it. A wrong name in a chapter's share list, and a replacement chapter that isn't found, now say what is wrong.
+- `covering every case` accepts numbers, money and percentages whose cases take every number, and names what is left out.
+- Fixed: a history reading in a `Say` whose date was a name or `today` was refused as an unclosed quote.
 - A measured value is now said as a plain number is: `2,500` where `Say` wrote `2500`, and `7.3` where it could write `73/10`. One that needs more than four decimal places is still said as an exact fraction, such as `25/18`. Programs that read this text back will see the commas. Saved state and JSON keep the exact number.
 - Fixed: `and let x be the result` accepted a name already in view and dropped its type, so a number kept between 0 and 5 could become 8. Every sentence that names something now refuses such a name, as `Let` does, also in a `Try`, a race and `Suppose`. A program that named two results alike in one block needs a second name, or `and set x to the result`.
 - Fixed: two names could be mixed up without a word. In a verb with a role called like a thing, the bare lower-case name read the thing. In `For each quote:`, `the quote` read a worked-out value called `quote`. Both are now refused where they are read, with what to write.
+- Fixed: a role, a variable of a block or a loop's thing could be called like a choice, and its bare name then read the choice. In `To check a calm (mood):`, `Say calm.` said `calm` whatever the role held. The bare name is now refused there, and `the calm` reads the role.
+- A table whose keys are whole-number types of up to 257 values, such as `A turn is a whole number from 1 through 4.`, needs no check for a missing row when every combination has one, as for choices. A key that is only a plain number still needs it.
+- Fixed: messages, proofs, `--trace`, `--scope-at` and the editor could show a name the compiler had made for itself, such as `esgroup1items`, for `group's items`. They now say what was written. A problem inside `with their positions:` or a group loop is marked on its own line.
 - `is empty` and `is not empty` ask about a list, set, map, queue or text. `A chore has a stall.` needs no `(stall)`. A thing's name may begin with `The`. `is` compares two lists of the same type.
 - Fixed: a `Who ...?` question with words before its linking word, such as `Who has the say over a lost thing (find)?`, could not be asked.
 - Fixed: after a shape revision renamed a list property, the message for its limit still used the old name. A shape revision that adds a list, set or map now says that it can't, where it said it did not know the type.
@@ -17,6 +31,8 @@ These changes came after the recorded 1.13.0 release. They are in `main` and hav
 - An `Example` of a program whose `When the program starts:` asks a person something now begins before that block. It used to be reported as never begun.
 - Fixed: in a program with waits or strands, `Install` and `Restore` did nothing for a rewritable verb that the same strand had used before.
 - A chapter can write revisions of its own rewritable verbs, and the program installs, tries or restores them. No file can write one for another file's verb.
+- Fixed: a program with a supervised worker was refused as soon as it held one promise to prove, such as a verb with `works only when`, even when the two had nothing to do with each other. The worker's block is now checked as the block of `Meanwhile:` is.
+- Fixed: the steps under `Until decided, if they disagree:` could be checked against a variable of the program that had the same name as their role. A `works only when` was then accepted that did not hold.
 - Fixed: `--questions` stopped with a Python error when a condition compared dates.
 - Fixed: adding to, or taking from, a list, set or map that may be nothing stopped with a Python error. It is now refused before the program runs, as it already was for numbers, unless the program checks or sets it first.
 - Fixed: replacing a chapter made its rules about the past, such as `may never decrease`, forget what they had seen.

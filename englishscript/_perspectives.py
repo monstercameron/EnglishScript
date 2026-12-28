@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ._reasons import fullest
 from .runtime import RecordValue, alive, fmt
 
 
@@ -465,6 +466,6 @@ def accounts(c, s):
         result.protected_from = f'{kind.word} account'
     _inherit_claim_metadata(c, result, subject.type)
     if result.protected:
-        result.protected_from = result.protected_from or f'{kind.word} account'
+        result.protected_from = fullest((result.protected_from, f'{kind.word} account'))
     c.affects(None, ("beliefs", subject.type))
     return result

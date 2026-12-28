@@ -7,7 +7,8 @@ from ._command_line import source_at
 from ._diagnosis import revision
 from ._languages.base import LanguageSourceMap
 from ._observer import Observer, declaration, declared_binding, declared_role, observe, place
-from .compiler import KEYWORDS, older_plural, pluralize, reserved_meaning
+from .compiler import KEYWORDS, pluralize, reserved_meaning
+from .lexer import own_words, sentence_on
 
 FORMAT = "englishscript-reading"
 VERSION = 1
@@ -72,7 +73,7 @@ class Phrases:
             self.roles(node)
         elif node.kind == "group" and node.error is None and declared is not None:
             names = {declared["name"].lower(), pluralize(declared["name"]).lower(),
-                     older_plural(declared["name"].lower()), getattr(node.declaration[1], "plural", "").lower()}
+                     getattr(node.declaration[1], "plural", "").lower()}
             nouns = [tok for tok in node.sentence.toks if tok.kind == "WORD" and node.start <= tok.col < node.end
                      and tok.low in names]
             if nouns:
@@ -165,7 +166,7 @@ def _refusal(compiler, line, attempt, error):
     col = error.col if own and error.col is not None else None
     found = {"message": error.message, "hint": error.hint, "code": error.key, "rule": error.rule,
              "at": None if col is None else written(line, col, col + max(1, error.width)),
-             "read_so_far": line.text[line.indent:col].rstrip() if col is not None else "",
+             "read_so_far": own_words(line.text[line.indent:col].rstrip(), line.unit) if col is not None else "",
              "expected": None, "supplied": None, "blocked": [], "candidates": []}
     if attempt is not None:
         if attempt.misfit is not None:
@@ -262,7 +263,7 @@ def _blocks(reading, observer):
     while parent is not None:
         lines = lines_of(parent)
         found.append({"line": min(lines) if lines else None,
-                      "sentence": (parent.raw if parent.raw is not None else parent.text).strip()})
+                      "sentence": parent.raw.strip() if parent.raw is not None else sentence_on(parent)})
         above = observer.readings.get(id(parent))
         parent = above.parent if above is not None else None
     return found

@@ -159,7 +159,9 @@ def prepare_multilingual(source: str, unit=None, read=None) -> LoweredProgram | 
     try:
         lowered = lower_with_map(source, language=language, fill_ins=True, folder=folder, read=read)
     except ControlledLanguageError as error:
-        raise frontend_error_to_english_error(error, source) from None
+        refused = frontend_error_to_english_error(error, source)
+        refused.line.unit = unit
+        raise refused from None
     if unit is not None:
         unit.source_map = lowered.source_map
         unit.source_language = lowered.language

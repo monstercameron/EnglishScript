@@ -1,0 +1,20 @@
+Este capítulo está escrito en español.
+Este capítulo comparte solo faro, brillante, encender y despedida.
+
+# El abuelo de Ines cuidó el faro, y escribió este capítulo en su lengua. Nadie lo ha traducido.
+
+Un faro tiene un aceite (número).
+Un faro puede ser brillante.
+El aceite de un faro nunca es menor que 0.
+
+Para encender una torre (faro):
+  Este verbo solo funciona cuando el aceite de torre es al menos 3.
+  Fije el aceite de torre al aceite de torre menos 3.
+  Ahora torre es brillante.
+  Diga "La luz de {torre} está encendida.".
+
+Para calcular la despedida (texto) de una torre (faro):
+  Si torre es brillante:
+    La respuesta es "Buenas noches desde {torre}.".
+  Si no:
+    La respuesta es "Hasta mañana, a oscuras.".

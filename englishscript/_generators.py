@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from ._policy_syntax import current_pc_deps, current_pc_protected
+from ._reasons import fullest
 from .lexer import EnglishError
 from .runtime import Env, Pause
 
@@ -118,7 +119,7 @@ def give(compiler, sentence):
     chosen, choice, _ = current_pc_protected(compiler)
     choice_globals, _, choice_calls = current_pc_deps(compiler)
     proc.generator_protected = getattr(proc, "generator_protected", False) or value.protected or chosen
-    proc.generator_protected_from = getattr(proc, "generator_protected_from", None) or value.protected_from or choice
+    proc.generator_protected_from = fullest((getattr(proc, "generator_protected_from", None), value.protected_from, choice))
     proc.generator_global_deps = (frozenset(getattr(proc, "generator_global_deps", ())) | value.global_deps
                                   | choice_globals)
     proc.generator_call_deps = frozenset(getattr(proc, "generator_call_deps", ())) | value.call_deps | choice_calls
@@ -208,8 +209,8 @@ def source(compiler, sentence):
     stream.text = f'the stream from "{proc.verb}"'
     stream.span = (sentence.toks[0].col, sentence.toks[-2].end)
     stream.protected = bool(getattr(proc, "generator_protected", False) or any(v.protected for v in args.values()))
-    stream.protected_from = getattr(proc, "generator_protected_from", None) or next(
-        (v.protected_from for v in args.values() if v.protected), None)
+    stream.protected_from = fullest((getattr(proc, "generator_protected_from", None),
+                                     *(v.protected_from for v in args.values() if v.protected)))
     stream.integrity = "unverified"
     stream.integrity_from = f'the pull generator "{proc.verb}"'
     stream.global_deps = frozenset(getattr(proc, "generator_global_deps", ())) | frozenset().union(
@@ -242,7 +243,7 @@ def finish_check(compiler, sentence, proc):
         return
     if compiler._last_block_pc_exit is not None:
         proc.generator_protected = True
-        proc.generator_protected_from = proc.generator_protected_from or compiler._last_block_pc_exit[0]
+        proc.generator_protected_from = fullest((proc.generator_protected_from, compiler._last_block_pc_exit[0]))
     if not getattr(proc, "generator_yields", 0):
         sentence.fail(f'"{proc.verb.capitalize()}" must give at least one value.',
                       sentence.peek(), teach="loop_form")

@@ -73,7 +73,7 @@ def read_version(source, folder, name=None):
     version.run_problem = problem
     if version.world is None:
         version.world = World(out=lambda _text: None, ask=lambda _question: None, testing=True)
-        version.world.currencies = dict(compiler.currencies)
+        version.world.currencies = compiler.currencies.copy()
         version.world.superkinds = {name: kind.parent for name, kind in compiler.kinds.items() if kind.parent}
     version.constants = _constants(compiler)
     return version

@@ -90,7 +90,7 @@ def record_sentences():
     return _POSITIONED_ENTRY.split("\n")
 
 
-def lower(source: str, declarations: str | None = None) -> str:
+def lower(source: str, declarations: str | None = None, stand_ins: dict | None = None) -> str:
     """Lower the two proposed ``with their positions`` forms.
 
     Input may contain multiple chapters already joined with newlines.  The
@@ -115,6 +115,8 @@ def lower(source: str, declarations: str | None = None) -> str:
             occupied = source + "\n" + inference_source + "\n" + "\n".join(output)
             value_name = alias
             position_name = _fresh_name(occupied, "position index")
+            if stand_ins is not None:
+                stand_ins[position_name] = f"{alias}'s position"
             output.append(f"{indent}For each {value_name} at {position_name} in {collection.strip()}:")
             index += 1
             while index < len(lines):
@@ -144,6 +146,8 @@ def lower(source: str, declarations: str | None = None) -> str:
             occupied = source + "\n" + inference_source + "\n" + "\n".join(output)
             member = _fresh_name(occupied, "position item")
             position = _fresh_name(occupied + "\n" + member, "position index")
+            if stand_ins is not None:
+                stand_ins.update({member: "each item", position: "its position"})
             output.append(f"{indent}For each {member} at {position} in {collection.strip()}:")
             output.append(
                 f"{indent}  Add (a {entry_type} whose position is {position} and whose value is {member}) to {variable}."

@@ -474,6 +474,40 @@ class ShippedLoopsSettle(unittest.TestCase):
         self.assertEqual(unsettled, [])
 
 
+class BeforeLeavingSettles(unittest.TestCase):
+    def said(self, source):
+        out = []
+        compile_source(source).run(out=out.append)
+        return out
+
+    def test_a_local_number_changed_before_leaving_in_a_loop(self):
+        source = '''To count:
+  Let total be 0.
+  Repeat 3 times:
+    Before leaving:
+      Add 1 to total.
+    Say "round".
+  Say total.
+Count.
+'''
+        self.assertEqual(self.said(source), ["round", "round", "round", "3"])
+
+    def test_the_same_in_a_try_in_a_loop(self):
+        source = '''To count:
+  Let total be 0.
+  Repeat 3 times:
+    Try:
+      Before leaving:
+        Add 1 to total.
+      Say "round".
+    If that fails:
+      Say "failed".
+  Say total.
+Count.
+'''
+        self.assertEqual(self.said(source), ["round", "round", "round", "3"])
+
+
 class PlainSetsCannotFail(unittest.TestCase):
     def going(self, body):
         return HEAD + SEVEN + "To go along:\n" + body + "Go along.\nSay Alice's balance.\n"

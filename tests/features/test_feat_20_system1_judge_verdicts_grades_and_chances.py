@@ -159,7 +159,7 @@ class System1JudgeVerdictsGradesAndChancesTests(unittest.TestCase):
             "      Stop.\n"
             "    For 30% to 70%:\n"
             "      Stop.\n"
-            "    For more than 70%:\n"
+            "    For 71% to 100%:\n"
             "      Stop.\n"
             '  Say "after".\n'
             "Triage.\n"

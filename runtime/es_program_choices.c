@@ -221,7 +221,8 @@ esv es_choice_show(esv choice) {
         if (i > 1) parts[at++] = es_words(", ");
         parts[at++] = items[i];
         parts[at++] = es_words(" is ");
-        parts[at++] = show_plain(items[i + 1]);
+        char letter = es_measure_letter(items[0], items[i]);
+        parts[at++] = letter ? es_show(items[i + 1], letter) : show_plain(items[i + 1]);
     }
     parts[at++] = es_words(")");
     esv out = es_join(parts, at);

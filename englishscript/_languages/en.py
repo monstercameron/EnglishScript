@@ -655,6 +655,14 @@ class EnglishParser(BaseParser):
         if self.token.kind == "not":
             self.i += 1
             return "!="
+        return self._comparator_words(left)
+
+    is_kinds = ("is",)
+
+    def _comparator_starts(self, offset: int) -> bool:
+        return self.peek(offset).kind in ("greater", "more", "less", "at")
+
+    def _comparator_words(self, left: Expression) -> str:
         if self.token.kind in ("greater", "more"):
             self.i += 1
             self.take("than", "expected 'than' after 'greater' or 'more'", "se esperaba 'que'", teach_key="comparison")

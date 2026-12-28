@@ -1372,6 +1372,7 @@ def _capture_initial_world_data(world, compiler) -> dict:
         "named": named_map,
         "nextSerial": max(things_by_serial.keys(), default=0) + 1,
         "currencies": currencies,
+        "measureFields": getattr(getattr(compiler, "currencies", None), "measures", {}),
         "containerLooks": container_looks,
     }
 
@@ -3040,6 +3041,7 @@ export class World {
     this.dirty = new Set();
     this.dirtyAll = true;
     this.currencies = data.currencies || {};
+    this.measureFields = data.measureFields || {};
     this.nextSerial = data.nextSerial || 1;
     this.title = data.title || "";
     this.theme = data.theme || "system";
@@ -3207,12 +3209,23 @@ export class World {
     if (typeof v === "object" && v.serial != void 0 && v.name != void 0) return v.name;
     if (typeof v === "object" && v.__es === "tagged") {
       if (!v.fields || v.fields.length === 0) return v.tag;
-      return v.tag + " (" + v.fields.map(([k, val]) => k + " is " + this.fmt(val)).join(", ") + ")";
+      return v.tag + " (" + v.fields.map(([k, val]) => k + " is " + this.fmtHeld(val, this.measureFields[v.tag]?.[k])).join(", ") + ")";
     }
     if (typeof v === "object" && v.__es === "record") {
-      return v.kind + " (" + v.fields.map(([k, val]) => k + " is " + this.fmt(val)).join(", ") + ")";
+      return v.kind + " (" + v.fields.map(([k, val]) => k + " is " + this.fmtHeld(val, this.measureFields[v.kind]?.[k])).join(", ") + ")";
+    }
+    if (typeof v === "object" && v.__es === "set") return v.items.map(x => this.fmtHeld(x, kind.slice("set of ".length))).join(", ");
+    if (v instanceof Map) {
+      const [key, held] = kind.slice("map from ".length).split(String.fromCharCode(0) + "to" + String.fromCharCode(0));
+      return "{" + Array.from(v).map(([k, x]) => this.fmtHeld(k, key) + ": " + this.fmtHeld(x, held)).join(", ") + "}";
     }
     return "" + v;
+  }
+
+  fmtHeld(v, type = "") {
+    if (!type.includes("measure:")) return this.fmt(v);
+    if (type.startsWith("list of ") && Array.isArray(v)) return "(" + v.map(x => this.fmtHeld(x, type.slice("list of ".length))).join(", ") + ")";
+    return this.fmt(v, type.endsWith("?") ? type.slice(0, -1) : type);
   }
 
   contains(container, needle) {

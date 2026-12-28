@@ -1,0 +1,8 @@
+# What a crossing costs after eight, when the crew is paid double.
+
+This chapter shares only fare.
+
+To work out the fare (money) for a load (number):
+  This value works only when the load is at least 0.
+  By the end, the answer is at least $4.
+  The answer is $6 + $1 * the load.

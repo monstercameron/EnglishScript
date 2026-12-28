@@ -1,0 +1,96 @@
+# Candle Rock on a page: the same light, ferry, fares and logbook as candle_rock.english, worked by hand.
+#
+# Each chapter is the one the console uses, and none of them knows about pages. The log is kept in the
+# browser, so the next visit is the next evening. "Say" goes to the harbour's radio, below the page.
+
+Use the page library and the faro, weather, logbook, crossing, bell, fares and counsel chapters of the candle rock book.
+
+There is a faro called Candle Rock whose aceite is 12.
+There is a crossing called Last Boat whose fog is 0 and whose swell is 0.
+Let the evening count be 1.
+Let the log kept (text) be "".
+
+There is a heading called Banner whose wording is "Candle Rock".
+There is a note called Sky Note.
+There is a note called Oil Note.
+There is a note called Box Note.
+There is a button called Match whose label is "Strike a match".
+There is a button called Ticket whose label is "Sell a ticket for one bag".
+There is a button called Order whose label is "Ines: send Puffin out".
+There is a button called Toms Rope whose label is "Tom: ring three bells".
+There is a button called Ines Rope whose label is "Ines: ring three bells".
+There is a button called Good Night whose label is "Write the log and say good night".
+There is a note called Notice.
+
+Keep Oil Note's wording as "Oil: {Candle Rock's aceite} cans.".
+Keep Box Note's wording as "The box holds {Puffin's takings}.".
+
+# An evening opens with what the log says of the last one.
+
+To open the evening:
+  This verb works only when the evening count is at least 1.
+  Let tonight be the almanac for the turn of the evening count.
+  Set Last Boat's fog to tonight's fog.
+  Set Last Boat's swell to tonight's swell.
+  Now Candle Rock is not brillante.
+  Now Puffin is not sailing.
+  Now Last Boat is not waiting.
+  Set Sky Note's wording to "Evening {the evening count}, {the calendar day of the evening count}. Morning: {the waking of the evening count}. Sky: {tonight's sky}.".
+
+Set the log kept to the memory of "candle rock log" or else "".
+For each line in the lines of the log kept:
+  Read back the line.
+For each entry:
+  Each time round, the evening count is at least 1.
+  Set the evening count to the entry's count + 1.
+  If the entry's oil is at least 0:
+    Set Candle Rock's aceite to the entry's oil.
+  Set Puffin's takings to the entry's takings.
+Open the evening.
+
+# What each button does.
+
+Whenever Match is pressed:
+  If Candle Rock's aceite is less than 3:
+    Set Candle Rock's aceite to 12.
+    Set Notice's wording to "A boat fills the oil tank. Strike again.".
+  Otherwise if Candle Rock is brillante:
+    Set Notice's wording to "The lamp is lit already.".
+  Otherwise:
+    Encender Candle Rock.
+    Set Notice's wording to "The lamp is lit.".
+
+Whenever Ticket is pressed:
+  Add the fare for 1 to Puffin's takings.
+  Set Notice's wording to "One bag, {the fare for 1}.".
+
+Whenever Order is pressed:
+  If Puffin is sailing:
+    Set Notice's wording to "Puffin is out already.".
+  Otherwise:
+    If Last Boat is not waiting:
+      Clear Last Boat.
+    Do as a step called "order {the evening count}":
+      Acting as Ines:
+        Send Puffin out as Ines.
+    Set Notice's wording to "Ines sends Puffin out.".
+
+Whenever Toms Rope is pressed:
+  Call Puffin back from "order {the evening count}" as Tom.
+  Set Notice's wording to "Only a keeper can call Puffin back.".
+
+Whenever Ines Rope is pressed:
+  If Puffin is sailing:
+    Call Puffin back from "order {the evening count}" as Ines.
+    Set Notice's wording to "Three bells: Puffin comes back.".
+  Otherwise:
+    Set Notice's wording to "Puffin is at the quay.".
+
+Whenever Good Night is pressed:
+  Set Notice's wording to the despedida of Candle Rock.
+  If the evening count is at least 1:
+    Let the newest entry be a new entry whose count is the evening count and whose woke is the waking of the evening count and whose oil is Candle Rock's aceite and whose takings is Puffin's takings.
+    Set the log kept to "{the log kept}{the evening line of the newest entry}{new line}".
+    Add 1 to the evening count.
+    Open the evening.
+    Remember the log kept under "candle rock log".

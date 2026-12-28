@@ -72,6 +72,8 @@ RULES = {
     "shares_first": ("layout", '"This chapter shares ..." is the first sentence of its file.', "9.6"),
     "chosen": ("layout", "A sentence that settles a choice on purpose may not contradict a rule.", "8.7"),
     "undecided": ("layout", 'An undecided question is asked by its own words, as the whole condition of an "If".', "8.7"),
+    "held": ("layout", "While a question is open, a sentence that needs its answer waits, and is done again once "
+                       "it is decided.", "8.7"),
     # Vocabulary
     "unknown": ("vocabulary", "A name is introduced by an earlier sentence before it is used.", "3"),
     "unknown_kind": ("vocabulary", 'A kind is described with "A ... has ..." before it is used.', "4.1"),
@@ -102,6 +104,7 @@ RULES = {
                               '<book> book.", and its name is made of plain words.', "9.6"),
     "shared": ("vocabulary", "A file can say only its own names and those shared by the chapters and libraries "
                              "it uses.", "9.6"),
+    "share_list": ("vocabulary", "A chapter lists only names it defines at its top level, each with one meaning.", "9.6"),
     "library_fault": ("vocabulary", "A library's own sentences have to be readable, like a program's.", "9.4"),
     # Grammar
     "verb_first": ("grammar", "A sentence begins with its verb, or is a definition.", "11"),
@@ -298,8 +301,8 @@ RULES = {
                                "program's.", "7.8"),
     "keep_rounds": ("running", "Kept values are kept in step at the end of each turn, and must settle within ten "
                                "rounds.", "9.5"),
-    "kept": ("meaning", 'A value made with "Keep" is kept in step by its own sentence, and is not changed in any '
-                        "other way.", "9.5"),
+    "kept": ("meaning", 'A value made with "Keep" is kept in step by its own sentence, is not changed in any '
+                        "other way, and is worked out again when the turn ends.", "9.5"),
     "keep_form": ("grammar", "A value is kept with \"Keep each <kind>'s <property> as ...\", \"Keep <thing>'s "
                              "<property> as ...\" or \"Keep each <kind> <adjective> when ...\".", "9.5"),
     "verb_shapes": ("vocabulary", "A verb may have several shapes only if they differ in their linking words: which "
@@ -474,6 +477,30 @@ def as_written(said):
     return re.sub("\0[0-9]*", "", said) if said else said
 
 
+def own_words(said, unit):
+    """What the author would call each name that the compiler made for a longer sentence of this file."""
+    stand_ins = getattr(unit, "stand_ins", None)
+    if not said or not stand_ins:
+        return said
+    names = "|".join(map(re.escape, sorted(stand_ins, key=len, reverse=True)))
+
+    def own(found):
+        name = stand_ins[found[1].lower()]
+        return name[:1].upper() + name[1:] if found[0][0].isupper() else name
+
+    return re.sub(rf"(?:\bthe )?\b({names})\b", own, said, flags=re.IGNORECASE)
+
+
+def sentence_on(line):
+    """The sentence on this line as its author wrote it, also when the compiler reads other sentences in its place."""
+    text = line.text.strip()
+    said = own_words(text, line.unit)
+    if said == text:
+        return text
+    whole = line.original_at(None)
+    return (line.source_map.line_text(whole.line).strip() if whole is not None else "") or said
+
+
 class EnglishError(Exception):
     """A problem with a program, phrased for the person who wrote it.
 
@@ -502,6 +529,25 @@ class EnglishError(Exception):
         self.trace = []
         self.fix_text = fix
         self.teach(teach or classify(message, stage), category)
+
+    @property
+    def message(self):
+        return own_words(self._message, getattr(getattr(self, "line", None), "unit", None))
+
+    @message.setter
+    def message(self, said):
+        self._message = said
+
+    @property
+    def hint(self):
+        return own_words(self._hint, getattr(getattr(self, "line", None), "unit", None))
+
+    @hint.setter
+    def hint(self, said):
+        self._hint = said
+
+    def __str__(self):
+        return self.message
 
     @property
     def kind(self):
@@ -952,9 +998,9 @@ def _other_brackets(text, pos):
     before = text[:pos].split()
     if pos > 0 and text[pos - 1].isalnum():
         if inside.isdigit():
-            return f'An item of a list is found by its place, from 1: "item 1 of {before[-1]}".'
+            return f'An item of a list is found by its place: "the first of {before[-1]}", or "item 2 of {before[-1]}".'
         return (f'What a map holds is found by its key: "the entry for {inside} in the {before[-1]}".\n'
-                f'An item of a list is found by its place, from 1: "item 1 of {before[-1]}".')
+                f'An item of a list is found by its place: "the first of {before[-1]}", or "item 2 of {before[-1]}".')
     if "," in inside or before and before[-1].lower() in ("be", "to", "is", "=") and text[close + 1:].strip() in ("", "."):
         items = [item.strip() for item in inside.split(",") if item.strip()]
         listed = " and ".join(filter(None, (", ".join(items[:-1]), items[-1])))

@@ -38,10 +38,9 @@ import re
 from dataclasses import asdict, dataclass
 
 from ._articles import article_for
-from .compiler import (BORROWED, KEYWORDS, PREPOSITIONS, ROLE_WORDS, Compiler, check_program, older_plural,
-                       pluralize)
+from .compiler import BORROWED, KEYWORDS, PREPOSITIONS, ROLE_WORDS, Compiler, check_program, pluralize
 from .lexer import (
-    CATEGORIES, NO_COLON, NO_PERIOD, RULES, EnglishError, _strip_comment, chapter_of, mark, read_source, swap,
+    CATEGORIES, NO_COLON, NO_PERIOD, RULES, EnglishError, _strip_comment, chapter_of, mark, own_words, read_source, swap,
 )
 from .runtime import no_digit_limit
 
@@ -201,6 +200,8 @@ def _table(compiler):
     """The table of names (see `names`) of what the compiler has read so far."""
     table = []
     for what, written, of, line, col, width, more in compiler.defined:
+        if written in compiler.stand_ins:
+            continue
         library = more["library"]
         entry = {"name": written, "what": what, "of": of, "file": chapter_file(line),
                  "line": None if library else line.number, "col": col, "width": width,
@@ -329,6 +330,7 @@ class Collector:
 
     def warn(self, line, col, width, message, hint=None, teach="unused", fix=None):
         if not line.library:
+            message, hint = own_words(message, line.unit), own_words(hint, line.unit)
             if line.source_map is not None:
                 origin = line.original_at(col, width)
                 if origin is not None:
@@ -500,15 +502,14 @@ class Collector:
                 return [name for name in names if name]
             if low[2] == "has":
                 # The kind, its plural, and each property: "a hoard (money)", "an owner (dragon)".
-                names = [(low[1],), (pluralize(low[1]),), (older_plural(low[1]),)]
+                names = [(low[1],), (pluralize(low[1]),)]
                 names += [run_of_words(k + 1) for k in range(3, len(words)) if low[k] in ("a", "an", "some")]
-                return [name for name in names if name and name[0]]
+                return [name for name in names if name]
             if low[2:4] == ["also", "has"]:
                 names = [run_of_words(k + 1) for k in range(4, len(words)) if low[k] in ("a", "an", "some")]
                 return [name for name in names if name]
             if low[2:6] == ["is", "a", "kind", "of"] or low[2:6] == ["is", "an", "kind", "of"]:
-                both = [(low[1],), (pluralize(low[1]),), (older_plural(low[1]),)]
-                return [name for name in both if name[0]]
+                return [(low[1],), (pluralize(low[1]),)]
             if low[2] in ("is", "can"):
                 at = 3 if low[2] == "is" else 4  # "A knight is <adjective>", "A knight can be <adjective>"
                 adjective = low[at] if len(low) > at else None

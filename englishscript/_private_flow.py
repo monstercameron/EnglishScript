@@ -6,6 +6,7 @@ from dataclasses import fields, is_dataclass, replace
 from types import SimpleNamespace
 
 from . import _policy_syntax as policy
+from ._reasons import fullest
 
 NOTHING = frozenset()
 MOST_PARTS = 200
@@ -106,7 +107,7 @@ def note_failable(c, exprs, waiting=None):
     if c.failure_excluded:
         return
     c.timing.may_fail()
-    found = next((value.protected_from for value in exprs if c.is_value_protected(value)), None)
+    found = fullest(value.protected_from for value in exprs if c.is_value_protected(value))
     if found is None:
         private, found, _ = policy.current_pc_protected(c)
         if not private:

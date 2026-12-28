@@ -1887,7 +1887,9 @@ def _safe_chapter_path(base_folder: str | None, file_name: str, line) -> Path:
     try:
         resolved = candidate.resolve(strict=True)
     except OSError:
-        raise EnglishError(f'I could not find the replacement chapter "{file_name}".', line, stage="run", recoverable=True, teach="file")
+        raise EnglishError(f'I could not find the replacement chapter "{file_name}". It is looked for beside the '
+                           f'chapter it replaces, in the folder "{root.name}".', line, stage="run", recoverable=True,
+                           teach="file")
     if root not in resolved.parents and resolved != root:
         raise EnglishError("A replacement chapter path cannot leave the program folder.", line, stage="run", recoverable=True, teach="chapter")
     if not resolved.is_file():
@@ -2086,6 +2088,8 @@ def stage_chapter_replace(world, chapter_key: str, file_name: str, line) -> str 
                                             cslot, line)
         _upgrade_fit.check_running_program(world, chapter_key, data)
     except EnglishError as err:
+        if err.key == "file":
+            raise
         return err.message
     except Exception as err:
         return f'The replacement chapter "{file_name}" could not be checked: {err}'

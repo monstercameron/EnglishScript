@@ -57,28 +57,63 @@ Tally all voters whose choice is "red".
             self.assertIn('private', str(refused.exception), body)
 
 
+class AWhereFilterKeepsWhatItsConditionReads(unittest.TestCase):
+    def test_a_private_value_compared_with_a_public_property_stays_private(self):
+        ranked = VOTERS.replace("and a ward (number).", "and a private rank (number) and a ward (number).") \
+            .replace('choice is "red" and', 'choice is "red" and whose rank is 3 and') \
+            .replace('choice is "blue" and', 'choice is "blue" and whose rank is 5 and')
+        for condition in ("each voter's ward is Ann's rank - 2", "each voter's ward is less than Ann's rank - 1",
+                          'each voter\'s ward is 1 and Ann\'s choice is "red"'):
+            for body in (f"Set Hall's turnout to the number of voters where {condition}.\n",
+                         f"Set Hall's turnout to the number of items in (all voters where {condition}).\n",
+                         f"Let picked be all voters where {condition}.\n"
+                         "Set Hall's turnout to the number of items in picked.\n"):
+                with self.assertRaisesRegex(EnglishError, "private (rank|choice)", msg=body):
+                    compile_source(ranked + body)
+
+    def test_a_condition_on_public_properties_alone_is_still_public(self):
+        self.assertEqual(counted("Set Hall's turnout to the number of voters where each voter's ward is 1.\n"), ['1'])
+
+
+class APrivateCheckIsNotReadBackOutOfAProperty(unittest.TestCase):
+    def test_a_map_property_changed_under_a_private_check_stays_private(self):
+        shelf = ('A shelf has a rows (map from number to list of voters).\n'
+                 'There is a shelf called S whose rows is an empty map from number to list of voters.\n'
+                 "Set the entry for 1 in S's rows to a list of Bo.\n")
+        changes = ('Set the entry for 1 in S\'s rows to a list of Ann.\n', "Add Ann to the entry for 1 in S's rows.\n",
+                   "Remove the entry for 1 from S's rows.\n")
+        uses = ("Let none be an empty list of voters.\nFor each voter in (the entry for 1 in S's rows or else none):\n"
+                "  Add 1 to Hall's turnout.\n",
+                "For each held in the values of S's rows:\n  For each voter in held:\n    Add 1 to Hall's turnout.\n")
+        for change in changes:
+            for use in uses:
+                with self.assertRaisesRegex(EnglishError, "private", msg=change + use):
+                    compile_source(VOTERS + shelf + 'If Ann\'s choice is "red":\n  ' + change + use)
+
+
 class AListIsPrivateForWhatDecidedIt(unittest.TestCase):
-    """Holding things that have private properties is not what makes a list private; being built, picked or changed
-    under something private is."""
+    """A list built, picked or changed under something private stays private. A program's own list of things with
+    private properties is still refused where a count or a loop would tell something."""
 
     CHECK = 'If Ann\'s choice is "red":\n  '
 
-    def test_a_programs_own_lists_of_things_can_be_counted_and_read(self):
+    def test_a_programs_own_lists_of_things_cannot_yet_be_counted_or_read(self):
         for body in ('Let reds be a list of Ann and Bo.\n',
                      'Let reds be an empty list of voters.\nAdd each of all voters to reds.\n',
                      'Let reds be a list of Ann.\nSet reds to a list of Ann and Bo.\n',
                      'Let reds be an empty list of voters.\nIf Bo\'s ward is 2:\n  Add Ann to reds.\n  Add Bo to reds.\n'):
             with self.assertRaisesRegex(EnglishError, "private"):
                 counted(body + "Set Hall's turnout to the number of items in reds.\n")
-        self.assertEqual(counted('Let reds be a list of Ann and Bo.\nFor each voter in reds:\n'
-                                 "  Add the voter's ward to Hall's turnout.\n"), ['3'])
+        with self.assertRaisesRegex(EnglishError, "private"):
+            counted('Let reds be a list of Ann and Bo.\nFor each voter in reds:\n'
+                    "  Add the voter's ward to Hall's turnout.\n")
 
-    def test_a_thing_picked_by_a_public_order_can_be_changed_and_one_picked_by_a_private_order_cannot(self):
+    def test_a_thing_picked_out_of_an_ordered_list_cannot_yet_be_changed(self):
         change = ('Let top be item 1 of leaders or else Ann.\nSet top\'s ward to 9.\n'
                   "For each voter in all voters:\n  Add the voter's ward to Hall's turnout.\n")
-        self.assertEqual(counted('Let leaders be all voters in reverse order of ward.\n' + change), ['10'])
-        with self.assertRaisesRegex(EnglishError, "private"):
-            counted('Let leaders be all voters in order of choice.\n' + change)
+        for order in ("in reverse order of ward", "in order of choice"):
+            with self.assertRaisesRegex(EnglishError, "private", msg=order):
+                counted(f'Let leaders be all voters {order}.\n' + change)
 
     def test_a_list_changed_under_a_private_check_stays_private_however_it_is_used(self):
         changes = (

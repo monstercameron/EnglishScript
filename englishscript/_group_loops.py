@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .compiler import article, is_hashable_type, older_plural, pluralize
+from .compiler import article, is_hashable_type, plural_hint_for, pluralize
 from .lexer import EnglishError
 
 
@@ -77,7 +77,6 @@ class _Declared:
 
     def __init__(self, source, header):
         self.plurals = {}
-        self.stated = set()
         self.parents = {}
         self.fields = {}
         self.private = set()
@@ -104,8 +103,6 @@ class _Declared:
 
     def _describe(self, match):
         kind = _name(match["kind"])
-        if match["plural"]:
-            self.stated.add(kind)
         if match["plural"] or kind not in self.plurals:
             self.plurals[kind] = _name(match["plural"] or pluralize(kind))
         if match["parent"]:
@@ -138,8 +135,7 @@ class _Declared:
         expression = _name(re.sub(r'"[^"]*"', '""', expression))
         found = []
         for kind, plural in self.plurals.items():
-            older = None if kind in self.stated else older_plural(kind)
-            found.extend((word, lambda kind=kind: kind) for word in (plural, older) if word)
+            found.append((plural, lambda kind=kind: kind))
         for name in {*self.before, *self.after} - set(seen):
             value = self.before.get(name, self.after.get(name))
             found.append((name, lambda name=name, value=value: self.held_kind(value, (*seen, name))))
@@ -206,6 +202,7 @@ class Loop:
         self.field = re.sub(r"^(?:the|a|an)\s+", "", header["field"].strip(), flags=re.IGNORECASE)
         self.kind = declared.held_kind(self.source)
         self.plural = declared.plurals.get(self.kind)
+        self.plurals = dict(declared.plurals)
         key = declared.owner(self.kind, _name(self.field)), _name(self.field)
         key_type = declared.fields.get(key)
         if key in declared.private:
@@ -227,12 +224,23 @@ class Loop:
     def stand_ins(self):
         """What the author would call each generated name."""
         items = f"{self.group}'s items"
-        said = (self.source, "the groups", "the groups", "each item", f"{self.group}'s key", items, items)
+        said = (self.source, "the groups", "the groups", "each item", f"{self.group}'s key", items, "the items found so far")
         return dict(zip(self.names, said))
 
     def sentences(self, unit):
         values, keys, groups, record, key, items, found = self.names
         if self.kind is None:
+            words = self.source.lower().split()
+            for start in range(1, len(words) if words[:1] == ["all"] else 0):
+                named = " ".join(words[start:])
+                hint = plural_hint_for(named, self.plurals.items())
+                if hint:
+                    raise EnglishError(f'I don\'t know the kind "{named}".', self.line, hint=hint,
+                                       teach="unknown_kind")
+            if words[:1] == ["all"] and len(words) == 2 and self.plurals:
+                raise EnglishError(f'I don\'t know the kind "{words[1]}".', self.line,
+                                   hint=f'A group is written in the plural: {", ".join(self.plurals.values())}.',
+                                   teach="unknown_kind")
             raise EnglishError(
                 f'I can\'t tell what kind of thing "{self.source}" holds, so I can\'t group it by {self.field}.',
                 self.line, hint='Group a list whose kind is written, such as "all patients".', teach="types",

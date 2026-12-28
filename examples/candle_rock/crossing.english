@@ -1,0 +1,40 @@
+# The ferry, the people, and who may say what.
+
+A person is a kind of thing.
+A keeper is a kind of person.
+There is a keeper called Ines.
+There is a person called Tom.
+
+A crossing has a fog (number) and a swell (number).
+A crossing's fog is always at least 0.
+A crossing's swell is always at least 0.
+A crossing can be waiting.
+
+A ferry has some takings (money).
+A ferry can be sailing.
+There is a ferry called Puffin whose takings is $0.
+
+# The harbour has never agreed how long a ferry waits in fog. Whatever it says, five minutes is the least.
+
+It is undecided how to work out the pause (number) for a crossing:
+  By the end, the answer is at least 5.
+  By the fog bell, use 5 + the crossing's fog.
+  By the swell, use 5 + 2 * the crossing's swell.
+Until decided, if they disagree:
+  Now the crossing is waiting.
+  Say "The bell and the swell disagree, so {the crossing} waits for Ines.".
+
+To clear a crossing:
+  If the pause for the crossing is at most 10:
+    Say "{The crossing} may go.".
+  Otherwise:
+    Say "{The crossing} stays tied up.".
+
+To send Puffin out as a person:
+  Now Puffin is sailing.
+  Say "{The person} sends Puffin out.".
+
+To compensate for sending Puffin out as a person:
+  Say "Three bells: Puffin comes back.".
+
+Only a keeper may send Puffin out.

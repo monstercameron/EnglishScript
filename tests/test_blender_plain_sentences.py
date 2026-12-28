@@ -177,7 +177,7 @@ class NamedSentenceTests(unittest.TestCase):
         for written, instead in (
             ("Let s be all stalls ordered by standing, greatest first.\n", '"in reverse order of standing"'),
             ("Let s be all stalls sorted by standing, least first.\n", '"in order of standing"'),
-            ("Say the number of stalls that are not lit.\n", '"... where it is not lit"'),
+            ("Say the number of stalls that are red.\n", "Say which ones with"),
             ('To send a gust along a stall:\n  Say "g".\n', "is not a linking word"),
             ('To fetch oil from the boathouse for a stall:\n  Say "g".\n', 'ends where "from" begins'),
         ):
@@ -241,6 +241,35 @@ class UpgradedListTests(unittest.TestCase):
             with self.assertRaises(EnglishError) as refused:
                 said(source)
             self.assertIn("A shape revision can't add a list, a set or a map", str(refused.exception))
+
+
+HELD = {
+    "record": ("A trip is a record with a span (length), a count (number), some legs (list of lengths).\n"
+               "Let t be a trip whose span is 25 metres / 18, whose count is 25 / 18 and whose legs are "
+               "a list of 25 metres / 18 and 2500 metres.\nSay t.\n",
+               "trip (span is 25/18, count is 1.3889, legs is (25/18, 2,500))"),
+    "set": ("Let s be a set of 25 metres / 18 and 2500 metres.\nSay s.\n", "25/18, 2,500"),
+    "map": ('Let m be an empty map from text to length.\nSet the entry for "a" in m to 25 metres / 18.\nSay m.\n',
+            "{a: 25/18}"),
+    "choice": ("A way is one of:\n  walked with a distance (length).\n  flown with a cost (number).\n"
+               "Let w (way) be walked whose distance is 25 metres / 18.\nSay w.\n", "walked (distance is 25/18)"),
+}
+
+
+class HeldMeasureTests(unittest.TestCase):
+    def test_a_measure_in_a_record_set_map_or_choice_is_said_as_a_measure(self):
+        for name, (source, expected) in HELD.items():
+            self.assertEqual(said("A metre is a unit of length.\n" + source), [expected], name)
+
+    @unittest.skipUnless(have_compiler(), "no C compiler")
+    def test_a_built_program_says_them_the_same_way(self):
+        for name, (source, expected) in HELD.items():
+            with tempfile.TemporaryDirectory() as folder:
+                path, built = Path(folder) / "program.english", Path(folder) / "program"
+                path.write_text("A metre is a unit of length.\n" + source, encoding="utf-8")
+                build_c_program(compile_file(path), built, source_name=str(path), optimize="O1")
+                ran = subprocess.run([str(built)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+            self.assertEqual(ran.stdout.splitlines(), [expected], name)
 
 
 @unittest.skipUnless(have_compiler(), "no C compiler")

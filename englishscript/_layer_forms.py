@@ -5,6 +5,7 @@ verb or name the program declares keeps its own sentences.
 """
 
 import re
+from dataclasses import replace
 
 from . import (
     _amount_forms, _effect_bounds, _expect_forms, _finish_with, _giving_forms, _group_loops, _grouped_rows, _history, _outline, _position_forms,
@@ -154,11 +155,14 @@ class Expansion:
         for line in _walk([trigger]):
             if (line.indent, line.text.strip()) not in written:
                 rewritten.setdefault(line.indent, line)
+        before, after = list(_walk([trigger])), list(_walk(made))
+        same_shape = [line.indent for line in before] == [line.indent + shift for line in after]
+        stood = {id(new): old for new, old in zip(after, before)} if same_shape else {}
 
         def place(line, by):
             line.indent += by
             old = unchanged.get((line.indent, line.text.strip()))
-            source = rewritten.get(line.indent, trigger)
+            source = stood.get(id(line)) or rewritten.get(line.indent, trigger)
             line.number, line.library = source.number, trigger.library
             if old:
                 original = old.pop(0)
@@ -196,7 +200,7 @@ class Expansion:
         loop = _group_loops.Loop(line, header, self.all_declarations, self.compiler.group_serial)
         step = line.children[0].indent - line.indent
         sentences = loop.sentences(" " * step)
-        made = self.parse(sentences, line)
+        made = self.parse(sentences, replace(line, children=[]))
         if made is None:
             return None
         self.compiler.stand_ins.update(loop.stand_ins())
@@ -279,7 +283,7 @@ class Expansion:
 
     def positioned(self, text):
         record = "\n".join(_position_forms.record_sentences())
-        return _position_forms.lower(text, self.all_declarations).removeprefix(record + "\n")
+        return _position_forms.lower(text, self.all_declarations, self.compiler.stand_ins).removeprefix(record + "\n")
 
     def sentence_forms(self, line):
         text = line.text.strip()

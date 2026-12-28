@@ -3390,8 +3390,8 @@ def _empirical_compare_workouts(old_compiler, new_compiler, old_w, new_w, sample
     rng = _SplitMixRng(seed)
     old_world = World(out=lambda _t: None, ask=lambda _q: None, testing=True)
     new_world = World(out=lambda _t: None, ask=lambda _q: None, testing=True)
-    old_world.currencies = dict(old_compiler.currencies)
-    new_world.currencies = dict(new_compiler.currencies)
+    old_world.currencies = old_compiler.currencies.copy()
+    new_world.currencies = new_compiler.currencies.copy()
     valid_runs = other_messages = 0
     attempted_runs = max(1, samples)
     stopped, first_stop = 0, None

@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import _reduce_tree as tree
-from .lexer import EnglishError
+from .lexer import EnglishError, sentence_on
 
 VERSION = 1
 MOST = 20
@@ -175,7 +175,7 @@ def refused(source, folder, name, error, read=None):
     if not problems:
         line = error.line
         return [{"file": getattr(getattr(line, "unit", None), "file", None) or Path(name).name, "line": line.number if line else None,
-                 "sentence": line.text.strip() if line else None, "used_from": [], "message": error.message, "hint": error.hint}]
+                 "sentence": sentence_on(line) if line else None, "used_from": [], "message": error.message, "hint": error.hint}]
     return [{"file": data["file"] or Path(name).name, "line": data["line"], "sentence": (data["sentence"] or "").strip(),
              "used_from": [], "message": data["message"], "hint": data["hint"]}
             for data in (problem.as_dict() for problem in problems[:MOST])]

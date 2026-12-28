@@ -9,6 +9,7 @@ from . import _marks
 from ._marks import ByKind
 from ._allowance import cannot_be_undone, record_charge
 from ._order import ProgramOrder
+from ._reasons import ByType
 from .runtime import ProviderValue, TaggedValue, Thing, alive, fmt, parse_date
 
 
@@ -238,7 +239,8 @@ def mark_binding_from_pc(c, binding):
     active, src, ln = current_pc_protected(c)
     if active:
         binding.protected = True
-        if not binding.protected_from or c.only_for_its_type(binding.protected_from, binding.type):
+        if (not binding.protected_from or c.only_for_its_type(binding.protected_from, binding.type)
+                or ln and isinstance(binding.protected_from, ByType)):
             where = f" checked on line {ln}" if ln else ""
             binding.protected_from = f"{src}{where}"
     pc_g, pc_r, pc_c = current_pc_deps(c)

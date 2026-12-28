@@ -8,7 +8,7 @@ from fractions import Fraction
 
 from ._settle import CHECK_LIMIT
 from ._shown import value_of
-from .lexer import EnglishError, chapter_of
+from .lexer import EnglishError, chapter_of, sentence_on
 from .prover import (
     SAssign, SAugAssign, SBin, SBool, SCmp, SConst, SCreate, SField, SIf, SLoop, SLoopCtrl, SNeg, SNoop, SNot,
     SPromise, SReturn, SFail, SSeq, SVar, _format_val,
@@ -684,7 +684,7 @@ def _suggested(source, folder, name, read, results, compiler, limit):
 
 
 def _place(line):
-    return {'line': line.number, 'sentence': line.text.strip()}
+    return {'line': line.number, 'sentence': sentence_on(line)}
 
 
 def _unsettled(reader, result, owner, near, candidates, ran_out):

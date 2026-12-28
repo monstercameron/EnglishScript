@@ -1,0 +1,110 @@
+# Checks for Candle Rock. Each example starts with the rock just set up, before the first evening.
+
+Use the faro, fares, weather, crossing, logbook and counsel chapters.
+
+There is a faro called Candle Rock whose aceite is 5.
+There is a crossing called Clear Water whose fog is 0 and whose swell is 0.
+There is a crossing called Thick Fog whose fog is 9 and whose swell is 1.
+There is a crossing called Big Swell whose fog is 10 and whose swell is 5.
+
+# Someone may have an opinion of a letter. It never sends a ferry out.
+
+Whether a ferry is sailing may never depend on an unconfirmed opinion.
+
+# The light.
+
+Example "One evening's light":
+  Encender Candle Rock.
+  Expect what is said to be "La luz de Candle Rock está encendida.".
+  Expect Candle Rock's aceite to be 2.
+
+Example "Not enough oil for the evening":
+  Set Candle Rock's aceite to 2.
+  Encender Candle Rock.
+  Expect that to fail.
+  Expect Candle Rock not to be brillante.
+
+Example "Good night, with and without a light":
+  Expect the despedida of Candle Rock to be "Hasta mañana, a oscuras.".
+  Encender Candle Rock.
+  Expect the despedida of Candle Rock to be "Buenas noches desde Candle Rock.".
+
+# The ferry.
+
+Example "Two bags before eight":
+  Expect the fare for 2 to be $6.
+
+Example "Still water, and nobody disagrees":
+  Clear Clear Water.
+  Expect what is said to be "Clear Water may go.".
+
+Example "The bell and the swell agree to stay":
+  Clear Big Swell.
+  Expect what is said to be "Big Swell stays tied up.".
+
+Example "In thick fog the bell says fourteen minutes and the swell says seven":
+  Clear Thick Fog.
+  Expect Thick Fog to be waiting.
+  Expect what is said to contain "waits for Ines".
+
+Example "Tom may not send Puffin out":
+  Acting as Tom:
+    Send Puffin out as Tom.
+    Expect that to fail.
+  Expect Puffin not to be sailing.
+
+# The weather.
+
+Example "The fifth evening is the first come round again":
+  Expect the turn of 4 to be 4.
+  Expect the turn of 5 to be 1.
+  Expect the calendar day of 5 to be the date "2026-06-23".
+  Expect the waking of 1 to be calm.
+  Expect the waking of 5 to be gale.
+
+# The logbook.
+
+Example "A line goes out as it came in":
+  Read back "3 calm 6 $13".
+  Expect the number of entries to be 1.
+  For each entry:
+    Expect the evening line of the entry to be "3 calm 6 $13".
+
+Example "A wet line is left out, and said so":
+  Read back "3 calm si".
+  Expect the number of entries to be 0.
+  Expect what is said to be "A line of the log is too wet to read.".
+
+Example "A gale in the morning belongs to the evening before":
+  Read back "1 calm 9 $13".
+  Read back "2 gale 6 $26".
+  For each entry in order of count:
+    Recall the entry.
+  Expect the number of evenings to be 2.
+  Expect the number of storms to be 1.
+  For each storm:
+    Expect the storm's source's sky to be red.
+
+# The counsel.
+
+Example "A small risk is worth taking":
+  Weigh up 10% at $8 and let the plan be the result.
+  Expect the plan to be "sailing".
+  Expect what is said to be "Sailing is worth $60, staying $5.".
+
+Example "An even chance of a gale is not":
+  Weigh up 50% at $8 and let the plan be the result.
+  Expect the plan to be "staying".
+
+Example "An opinion of a letter is said, and nothing sails for it":
+  The judge replies:
+    90%.
+  Listen to "Please let us cross tonight.".
+  Expect what is said to be "Someone thinks the letter sounds worried: 90%.".
+  Expect Puffin not to be sailing.
+
+Example "Nobody is there to listen":
+  The judge replies:
+    No model.
+  Listen to "Please let us cross tonight.".
+  Expect what is said to be "Nobody here can say how the letter sounds.".

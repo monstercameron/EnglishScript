@@ -833,6 +833,17 @@ class SpanishParser(BaseParser):
             self._take_es_is(es_number)
             return "!="
         self._take_es_is(es_number)
+        return self._comparator_words(left)
+
+    is_kinds = ("is_s", "is_p")
+
+    def _comparator_starts(self, offset: int) -> bool:
+        first, second = self.peek(offset).kind, self.peek(offset + 1).kind
+        return (first in ("greater_s", "greater_p", "less_s", "less_p")
+                or (first, second) in (("to_def_ms", "minus_word"), ("as_word", "most")))
+
+    def _comparator_words(self, left: Expression) -> str:
+        es_number = self._expr_es_number(left)
         greater_tok = "greater_p" if es_number == "p" else "greater_s"
         less_tok = "less_p" if es_number == "p" else "less_s"
         if self.token.kind == greater_tok:

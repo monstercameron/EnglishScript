@@ -6,7 +6,7 @@ from ._observer import Observer, declaration, declared_binding, observe
 from ._reading import REFUSED_WHOLE, cli as position_cli, declared_here, lines_of, unit_of
 from ._trials import STAND_IN
 from .compiler import is_opt, pluralize
-from .lexer import EnglishError
+from .lexer import EnglishError, own_words, sentence_on
 
 FORMAT = "englishscript-scope"
 VERSION = 1
@@ -63,25 +63,34 @@ class Shot:
         facts = {key: fact for key, fact in facts.items() if fact is not None}
         first = self.facts is None
         self.facts = facts if first else {key: fact for key, fact in self.facts.items() if key in facts}
-        self.bindings = [_binding(compiler, binding) for name, binding in compiler.scope.visible().items()
-                         if not name.startswith("\0")]
-        self.keys = [("var", binding.slot) for name, binding in compiler.scope.visible().items()
-                     if not name.startswith("\0")]
+        visible = {}
+        for name, binding in compiler.scope.visible().items():
+            visible.setdefault(_own_name(compiler, name), binding)
+        visible.pop(None, None)
+        self.bindings = [{**_binding(compiler, binding), "name": name} for name, binding in visible.items()]
+        self.keys = [("var", binding.slot) for binding in visible.values()]
         self.names, self.names_not_shown = _names(compiler)
         self.aliases = _aliases(compiler)
         self.restrictions = _restrictions(compiler)
 
 
+def _own_name(compiler, name):
+    """The author's name for a variable, or None for one that the author can't say."""
+    said = compiler.stand_ins.get(name, name)
+    return None if name.startswith("\0") or said != name and "'s " not in said else said
+
+
 def _sentence_of(line):
     lines = lines_of(line)
-    return {"line": min(lines) if lines else None, "sentence": (line.raw if line.raw is not None else line.text).strip()}
+    return {"line": min(lines) if lines else None,
+            "sentence": line.raw.strip() if line.raw is not None else sentence_on(line)}
 
 
 def _said(compiler, key):
     """The words for a place whose value a fact is about, or None."""
     if key[0] == "var":
         binding = next((b for b in compiler.scope.visible().values() if b.slot == key[1]), None)
-        return None if binding is None or binding.name.startswith("\0") else binding.name
+        return None if binding is None else _own_name(compiler, binding.name)
     if key[0] == "thing":
         return next((entry[0] for _, entry in compiler.names.items() if entry.slot == key[1]), None)
     if key[0] == "field" and isinstance(key[1], tuple) and isinstance(key[2], str) and "\0" not in key[2]:

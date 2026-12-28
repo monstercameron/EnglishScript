@@ -6,8 +6,7 @@ take a small sample; `--check` with again, agree, chapter, example, private or b
 
 REFUSALS has the message, the outer features and the inner ones. OPEN has faults that are known and not fixed yet, by
 their number in the list of findings: take a line out when it is fixed. DEEPER has refusals that only three features
-together can meet. LATER has what is given later: a kept value at the end of the turn, and a reaction that asks a model
-once the reply has come.
+together can meet. LATER has what is given later: a reaction that asks a model gives its value once the reply has come.
 """
 
 import itertools
@@ -53,6 +52,7 @@ REFUSALS = (
      "undecided way"),
     (r"The active allowance cannot call a listener without a declared execution profile\.", "allowance", "opinion"),
     (r"A fill-in can't contain quotes", "opinion", "map, comparison"),
+    (r"This reads .*, which line \d+ .* has just made out of date", BLOCKS + ", suppose, imagine, look ahead", "kept value"),
 )
 
 UNRECORDED = ("generator, look ahead, contract provider, approximate, known value, sandbox")
@@ -76,17 +76,16 @@ DEEPER = (
     r'Inside "Together as one change:", (it uses .*, which|a change can trigger a reaction .* that) (waits|asks a model)',
     r'Inside "Look ahead:", options and rules cannot call a (model|verb or workout that asks a model) or judge\.',
     r'Inside "Look ahead:" nothing is real, but the steps for an open question would act on the real world',
+    r"This reads .*, which line \d+ .* has just made out of date",
 )
 
-LATER = {(outer, "kept value"): "0" for outer in (BLOCKS + ", imagine, look ahead").split(", ")}
-LATER["reaction", "opinion"] = "0"
-LATER["suppose", "kept value"] = "wrong inside the Suppose"
+LATER = {("reaction", "opinion"): "0"}
 
 
 def given_later(names, kind, detail):
     """Whether this result of any number of features is one that comes from such a value."""
     waits = {"opinion", *WAITING.split(", ")}
-    late = "kept value" in names[1:] or "reaction" in names and waits & set(names[names.index("reaction") + 1:])
+    late = "reaction" in names and waits & set(names[names.index("reaction") + 1:])
     return bool(late) and (kind == "wrong" or kind == "refused" and detail.startswith("wrong"))
 
 

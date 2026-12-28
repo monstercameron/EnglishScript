@@ -698,7 +698,7 @@ def _build_shard_world(parent_world, frac_cls, thing_map, rev_map, cloned_rules,
     shard._fraction_cls = frac_cls
     shard.offline_from_caller = parent_world.offline
     shard.sandboxed = parent_world.sandboxed
-    shard.currencies = dict(parent_world.currencies)
+    shard.currencies = parent_world.currencies.copy()
     shard.superkinds = dict(parent_world.superkinds)
     shard.rules = cloned_rules
     shard.today_override = parent_world.today_override

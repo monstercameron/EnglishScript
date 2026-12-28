@@ -39,6 +39,17 @@ def run(source):
 
 
 class ContinuousSyntaxGoalTests(unittest.TestCase):
+    def test_a_rate_that_reads_another_thing_is_refused(self):
+        source = """Use the dynamics library.
+A pump has a push (speed).
+There is a pump called Main whose push is 2 metres per second.
+A vehicle has a position (approximate length).
+Continuously for each vehicle:
+  Its position changes at Main's push.
+"""
+        with self.assertRaisesRegex(EnglishError, "can read only that vehicle's own properties"):
+            compile_source(source)
+
     def test_vehicle_braking_simulation_and_cli(self):
         output = run(VEHICLE_PROGRAM)
         self.assertEqual(output[0], "1")

@@ -10,7 +10,7 @@ from ._satisfiable import KnownParts
 from ._cases import collect, pin
 from ._command_line import A_PLACE
 from ._confirm import is_a_guess
-from .lexer import EnglishError, chapter_of
+from .lexer import EnglishError, chapter_of, own_words, sentence_on
 from .prover import (
     SAnswer, SAssign, SAtomic, SAugAssign, SCall, SIf, SLoop, SPromise, SReturn, SSeq, SUnknown, Verifier, _CantTell, _format_val,
 )
@@ -253,7 +253,7 @@ class Explainer:
 
     def place(self, line):
         chapter = chapter_of(line)
-        return {'file': chapter.file if chapter else self.filename, 'line': int(line.number), 'sentence': line.text.strip()}
+        return {'file': chapter.file if chapter else self.filename, 'line': int(line.number), 'sentence': sentence_on(line)}
 
     def raw_lines(self, line):
         chapter = chapter_of(line)
@@ -320,7 +320,9 @@ class Explainer:
         if isinstance(key, tuple) and len(key) == 2 and key in state.fields:
             return f"{state.thing_labels.get(key[0], key[0])}'s {key[1]}"
         names = getattr(self, 'names', {})
-        return names.get(key, key if isinstance(key, str) else None)
+        name = names.get(key, key if isinstance(key, str) else None)
+        said = own_words(name, self.compiler.main)
+        return None if said != name and "'s " not in said else said
 
     def learn_names(self, roots):
         self.names, self.types = {}, {}

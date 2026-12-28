@@ -24,7 +24,7 @@ def variant(source, folder, name, answers):
 
 def bare_world(compiler):
     world = World(out=lambda text: None, ask=lambda question: None)
-    world.currencies = dict(compiler.currencies)
+    world.currencies = compiler.currencies.copy()
     return world
 
 

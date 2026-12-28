@@ -25,7 +25,7 @@ from .compiler import (
     set_item_type,
 )
 from . import _shown
-from .lexer import EnglishError
+from .lexer import EnglishError, sentence_on
 from ._teaching import TeachingConcept, concept_hash as teaching_concept_hash, summarize_failure_categories
 from .runtime import (
     BUILTIN_CURRENCIES,
@@ -2237,7 +2237,7 @@ def _collect_program_goals(compiler, proof_results: list) -> list[dict]:
         if pr.rule_text is not None:
             continue
         ln = getattr(pr.line, "number", 0) or 0
-        line_text = getattr(pr.line, "text", "").strip() if pr.line is not None else ""
+        line_text = sentence_on(pr.line) if pr.line is not None else ""
         text = line_text or pr.message
         _add("promise", text, ln, pr)
 
@@ -2985,7 +2985,7 @@ def challenge_program(
         if pr.rule_text is not None:
             continue
         ln = getattr(pr.line, "number", 0) or 0
-        line_text = getattr(pr.line, "text", "").strip() if pr.line is not None else ""
+        line_text = sentence_on(pr.line) if pr.line is not None else ""
         label_text = line_text or pr.message
         if pr.status in ("holds", "proved") and not getattr(pr, "uses_real", False) and not getattr(pr, "empirical", False):
             proved_result_keys.add((label_text, ln))
