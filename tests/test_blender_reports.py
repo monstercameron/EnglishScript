@@ -9,6 +9,7 @@ from englishscript import compile_source
 from englishscript.__main__ import main
 from englishscript._coverage import semantic_coverage
 from englishscript._gaps import missing_guarantees, suggest_invariants, unprotected_state
+from englishscript._proof_cache import Memory, remembered_proofs
 from englishscript._reprove import prove_changes_only
 
 BANK = """An account has a balance (money).
@@ -185,6 +186,12 @@ To age a dog:
         self.assertEqual(report["totals"]["proved_again"], 2)
         self.assertEqual(report["totals"]["taken_from_an_earlier_proof"], 0)
         self.assertEqual(report["totals"]["got_worse"], 1)
+
+    def test_nothing_is_taken_from_kept_proofs_while_the_report_says_proved_again(self):
+        memory = Memory()
+        with remembered_proofs(memory) as kept:
+            report = prove_changes_only(self.OLD, self.OLD)
+        self.assertEqual((report["totals"]["proved_again"], kept.reports, memory.entries), (2, [], {}))
 
     def test_a_removed_rule_is_reported(self):
         new = self.OLD.replace("A dog's age is never less than 0.\n", "")

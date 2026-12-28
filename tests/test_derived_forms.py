@@ -1,16 +1,10 @@
 import unittest
 
 from englishscript import compile_source
-from englishscript._derived_forms import lower
-from englishscript._structured import unfold
+from englishscript.lexer import EnglishError
 
 
-class TestDerivedForms(unittest.TestCase):
-    def setUp(self):
-        self.types = unfold('''
-Use structured English.
-
-A profile has:
+TYPES = '''A profile has:
   A score (number).
   A summary (text).
 
@@ -25,41 +19,67 @@ To work out the report (text) of a review:
 
 There is a profile called Research Lead whose score is 12 and whose summary is "Stored".
 There is a review called Annual Audit whose subject is Research Lead.
-''')
+'''
+HEADERS = ("", "Use structured English.\n")
 
-    def test_computed_path_reads_and_mutable_terminal_field(self):
-        chapter = unfold('''
-Use structured English.
 
-Say "{Annual Audit's author's score}".
+def said(source):
+    output = []
+    compile_source(source).run(out=output.append)
+    return output
+
+
+class TestWorkedOutValuesOfAThing(unittest.TestCase):
+    def check(self, program, expected):
+        for header in HEADERS:
+            with self.subTest(header):
+                self.assertEqual(said(header + TYPES + program), expected)
+
+    def test_reads_through_a_path_and_changes_the_stored_end(self):
+        self.check('''Say "{Annual Audit's author's score}".
 Set Annual Audit's author's score to 7.
 Say "{Research Lead's score}".
-''')
-        program = compile_source(lower(self.types) + lower(chapter))
-        output = []
-        program.run(out=output.append)
-        self.assertEqual(output, ["12", "7"])
+''', ["12", "7"])
 
-    def test_article_owner_phrase_is_lowered(self):
-        source = 'Say "{the chosen review\'s author}".\n'
-        output = []
-        compile_source(lower(self.types) + 'Let the chosen review be Annual Audit.\n' + source).run(output.append)
-        self.assertEqual(output, ["Research Lead"])
+    def test_reads_after_an_article(self):
+        self.check('''Let the chosen review be Annual Audit.
+Say "{the chosen review's author}".
+''', ["Research Lead"])
 
-    def test_computed_and_stored_names_are_scoped_to_their_owner(self):
-        source = self.types + """
-An office has a report (text).
+    def test_the_name_is_the_owners_as_a_property_name_is(self):
+        self.check('''An office has a report (text).
 There is an office called Annex whose report is "Stored".
 Say Annual Audit's report.
 Say Annex's report.
-"""
-        output = []
-        compile_source(lower(source)).run(out=output.append)
-        self.assertEqual(output, ["Reviewed", "Stored"])
+Say the report of Annual Audit.
+Say the report of Annex.
+Let author be 3.
+Say author.
+''', ["Reviewed", "Stored", "Reviewed", "Stored", "3"])
 
-    def test_no_computed_declarations_leaves_source_unchanged(self):
-        source = 'Say "{Office\'s capacity}".\n'
-        self.assertEqual(lower(source, "An office has a capacity (number).\n"), source)
+    def test_the_word_alone_means_the_kind(self):
+        self.check('''A badge has a colour (text).
+There is a badge called Boulder whose colour is "grey".
+To work out the badge (text) of a review:
+  The answer is "won".
+For each badge:
+  Say the badge's colour.
+Say the badge of Annual Audit.
+Say Annual Audit's badge.
+''', ["grey", "won", "won"])
+
+    def test_one_kind_cannot_own_both(self):
+        types = TYPES.replace("  A subject (profile).\n", "  A subject (profile).\n  A report (text).\n")
+        for header in HEADERS:
+            with self.subTest(header), self.assertRaisesRegex(EnglishError, "report"):
+                compile_source(header + types)
+    def test_the_owner_chooses_between_a_property_and_a_library_value(self):
+        program = ('Use the page and system libraries.\n'
+                   'There is a router called Site whose path is "/home".\n'
+                   'Say the path of "leaf" under "folder".\n'
+                   "Say Site's path.\n"
+                   'Say the path of Site.\n')
+        self.assertEqual(said(program)[:3], ["folder/leaf", "/home", "/home"])
 
 
 if __name__ == "__main__":

@@ -353,6 +353,72 @@ Say Alice's tier.
         self.assertEqual(out, ["gold", "silver"])
 
 
+NOTICES = '''EnglishScript 1.41.
+A notice has a wording (text).
+A warning is a kind of notice.
+A letter is a kind of notice.
+An applicant has a tier (text).
+A loan has a note (text).
+There is an applicant called Alice whose tier is "t".
+There is a loan called Home whose note is "".
+There is a warning called Red whose wording is "".
+There is a letter called Post whose wording is "".
+Ask the model "Choose?" and let guess (text) be the reply.
+'''
+ON_THE_NOTE = "No model's opinion alone may establish a loan's note.\n"
+ON_NOTICES = "No model's opinion alone may establish a notice's wording.\n"
+ON_WARNINGS = "No model's opinion alone may establish a warning's wording.\n"
+
+
+class OpinionsThroughAnotherName(unittest.TestCase):
+    def refused(self, rule, body):
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(NOTICES + rule + body)
+        self.assertIn("opinion", caught.exception.message)
+
+    def test_a_narrower_kind_written_and_a_wider_one_read(self):
+        self.refused(ON_THE_NOTE, '''Set Red's wording to guess.
+For each notice:
+  Set Home's note to the notice's wording.
+''')
+
+    def test_a_wider_kind_written_and_a_narrower_one_read(self):
+        self.refused(ON_THE_NOTE, '''For each notice:
+  Set the notice's wording to guess.
+Set Home's note to Red's wording.
+''')
+
+    def test_a_rule_on_a_wider_kind_covers_a_narrower_thing(self):
+        self.refused(ON_NOTICES, "Set Alice's tier to guess.\nSet Red's wording to Alice's tier.\n")
+
+    def test_a_rule_on_a_narrower_kind_covers_a_write_that_names_no_thing(self):
+        self.refused(ON_WARNINGS, "For each notice:\n  Set the notice's wording to guess.\n")
+        self.refused(ON_WARNINGS, '''Set Alice's tier to guess.
+For each notice:
+  Set the notice's wording to Alice's tier.
+''')
+
+    def test_a_rule_on_one_kind_leaves_another_kind_alone(self):
+        compile_source(NOTICES + ON_WARNINGS + "Set Post's wording to guess.\n")
+
+    def test_a_verb_passed_in_takes_what_it_is_given(self):
+        self.refused(ON_THE_NOTE, '''To mark an applicant with a word (text):
+  Set the applicant's tier to the word.
+To run a job (verb taking (applicant), (text)) on a word (text):
+  Perform the job with Alice and the word.
+Run the verb mark on guess.
+Set Home's note to Alice's tier.
+''')
+
+    def test_a_relation_answers_from_what_its_body_reads(self):
+        self.refused(ON_THE_NOTE, '''A seeker (applicant) suits a deal (loan) when:
+  the seeker's tier is "a".
+Set Alice's tier to guess.
+If Alice suits Home:
+  Set Home's note to "yes".
+''')
+
+
 class Allowed(unittest.TestCase):
     def test_an_imagined_value_may_be_said_and_changes_nothing_after(self):
         source = HEAD + SEVEN + '''Let x be ideal + 1.

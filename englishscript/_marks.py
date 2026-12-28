@@ -41,6 +41,56 @@ class Marks:
         return self.imagined or bool(self.via)
 
 
+class ByKind(dict):
+    """What is kept by (kind, property) is found through a related kind too. Keys that name something else are
+    kept as they are."""
+
+    def __init__(self, related, entries=()):
+        super().__init__(entries)
+        self.related = related
+
+    def copy(self):
+        return ByKind(self.related, self)
+
+    def has(self, key):
+        """Is this very kind's property here?"""
+        return dict.__contains__(self, key)
+
+    def near(self, key):
+        if dict.__contains__(self, key):
+            return key
+        asked = _property(key)
+        if asked is None:
+            return None
+        for stored in dict.keys(self):
+            found = _property(stored)
+            if found is not None and found[::2] == asked[::2] and self.related(asked[1], found[1]):
+                return stored
+        return None
+
+    def __contains__(self, key):
+        return self.near(key) is not None
+
+    def __missing__(self, key):
+        found = self.near(key)
+        if found is None:
+            raise KeyError(key)
+        return dict.__getitem__(self, found)
+
+    def get(self, key, default=None):
+        found = self.near(key)
+        return default if found is None else dict.__getitem__(self, found)
+
+
+def _property(key):
+    """A key that names a kind's property, as (tag, kind, property)."""
+    if not isinstance(key, tuple) or len(key) != 2:
+        return None
+    if key[0] == "field" and isinstance(key[1], tuple):
+        return ("field", *key[1])
+    return ("", *key) if isinstance(key[0], str) and isinstance(key[1], str) else None
+
+
 CLEAN = Marks()
 IMAGINED = Marks(imagined=True, outside=True)
 IN_IMAGINATION = Marks(imagined=True)
@@ -246,6 +296,17 @@ class MarkFlow:
         finally:
             self.close_block()
 
+    def here_left(self):
+        """What decided that something was left early in the block being compiled, so far."""
+        return self.frames[-1].left if self.frames else CLEAN
+
+    def rests_only_on(self, marks):
+        """What this sentence gives is imagined just where `marks` are. Everything else it saw stays."""
+        if self.frames:
+            frame = self.frames[-1]
+            found = marks | frame.pc
+            frame.seen = replace(frame.seen, imagined=found.imagined, outside=found.outside) | Marks(via=found.via)
+
     def undone(self):
         """What was left early inside a block that only tries things out says nothing about what follows it."""
         if self.frames:
@@ -327,14 +388,21 @@ class MarkFlow:
         if frame.writes and not frame.confirmed and (marks.opinion or marks.via):
             fields_written = frozenset(place[1:3] for place in frame.writes if place[0] == "field")
             if fields_written:
-                self.claims.append((marks, fields_written, line))
+                unnamed = frozenset(place[1:3] for place in frame.writes if place[0] == "generic")
+                self.claims.append((marks, fields_written, unnamed, line))
 
-    def check_claims(self, rules, is_subkind, lint=None):
-        """The sink for opinions, after the integrity check: a protected property, written from any opinion."""
-        for marks, writes, line in self.claims:
+    def check_claims(self, rules, is_subkind, stored, lint=None):
+        """The sink for opinions, after the integrity check: a protected property, written from any opinion. A
+        write that names no thing may reach a thing of a narrower kind, and that kind's rule with it."""
+        for marks, writes, unnamed, line in self.claims:
             for kind, prop in sorted(writes):
-                rule = next((rule for (of, name), rule in rules.items() if name == prop and is_subkind(kind, of)), None)
+                rule = rules.get((kind, prop))
                 sources = rule and opinions(marks)
+                if rule is None and (kind, prop) in unnamed:
+                    rule = next((rule for (of, name), rule in rules.items() if name == prop and is_subkind(of, kind)), None)
+                    sources = rule and (opinions(marks) or sorted(
+                        stored[place[1:3]][0] for place in marks.deps
+                        if place[0] == "field" and place[1:3] in stored))
                 if not sources:
                     continue
                 error = EnglishError(

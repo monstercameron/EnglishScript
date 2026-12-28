@@ -568,6 +568,7 @@ def _install(world, snapshot, prepared):
     world.globals.vars.update(globals_)
     world.globals.provenance.clear()
     world.globals.provenance.update(provenance)
+    world.has_origins = world.has_origins or any(type(key) is tuple for key in provenance)
     world.thing_parts = thing_parts
     world.kept_owners = kept_owners
     world.kept_order = kept_order

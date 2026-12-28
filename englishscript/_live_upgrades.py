@@ -1365,7 +1365,8 @@ def _check_starting_condition(compiler, K, kind_name, fname, ftype, private, con
     match = _STARTING_CONDITION_RE.fullmatch(cond_expr.strip())
     source = " ".join(match.group(1).casefold().split()) if match else None
     against = match.group(3).strip() if match else ""
-    if source is None or source not in K.fields or not re.fullmatch(r'\$?-?[\d,]+(?:\.\d+)?%?|"[^"]*"|yes|no', against):
+    if source is None or source not in K.fields or not re.fullmatch(
+            r'-?\$?\d[\d,]*(?:\.\d+)?%?|"[^"]*"|yes|no', against):
         raise EnglishError(
             f'I can\'t read the condition "{cond_expr}" on the starting value of "{fname}".',
             line, stage="compile", teach="starts_form",
@@ -1382,6 +1383,38 @@ def _check_starting_condition(compiler, K, kind_name, fname, ftype, private, con
             hint="Choose the starting value by a property anyone may see." if forgettable else
                  f"Add it as a private property: Add a private {fname} ({ftype}) starting as ... .",
         )
+    _check_compared_value(compiler, K, source, match.group(2).casefold(), against, line)
+
+
+_COMPARED_VALUES = {
+    "number": (r"-?\d[^%]*", "5"),
+    "money": (r"-?\$[^%]*", "$5"),
+    "percent": (r"-?\d.*%", "5%"),
+    "text": (r'".*"', '"x"'),
+    "yes or no": ("yes|no", "yes"),
+}
+
+
+def _check_compared_value(compiler, K, source, comparison, against, line):
+    """The value a starting condition names must be of the property's own type."""
+    held = K.fields[source].rstrip("?")
+    choices = compiler.choice_sets.get(held)
+    form, example = _COMPARED_VALUES.get(compiler.base_prim(held), (None, None))
+    if choices is not None:
+        form, example = "|".join(re.escape(f'"{one}"') for one in choices.displays), f'"{choices.displays[0]}"'
+    if form is None or not re.fullmatch(form, against):
+        raise EnglishError(
+            f"I can't compare the {K.word}'s {source} with {against}: the {source} is {compiler.describe(held)}.",
+            line, stage="compile", teach="compare_kinds",
+            hint=f"Compare it with a value such as {example}." if example else
+                 "Choose the starting value by a property that is a number, money, a percent, text or a choice.",
+        )
+    if comparison not in ("is", "is not") and example not in ("5", "$5", "5%"):
+        raise EnglishError(
+            f"The {K.word}'s {source} is {compiler.describe(held)}, which can't be more or less than another value.",
+            line, stage="compile", teach="compare_kinds",
+            hint=f'Use "is" or "is not": its {source} is {example}.',
+        )
 
 
 def _eval_default_cond(world, thing, cond_expr: str) -> bool:
@@ -1394,14 +1427,12 @@ def _eval_default_cond(world, thing, cond_expr: str) -> bool:
     lhs = thing.fields.get(fname)
     if lhs is None:
         return False
-    if raw_rhs.startswith("$"):
-        rhs = Fraction(raw_rhs[1:].replace(",", ""))
-    elif raw_rhs.startswith('"') and raw_rhs.endswith('"'):
+    if raw_rhs.startswith('"') and raw_rhs.endswith('"'):
         rhs = raw_rhs[1:-1]
     elif raw_rhs.casefold() in ("yes", "no"):
         rhs = raw_rhs.casefold() == "yes"
     else:
-        rhs = Fraction(raw_rhs.replace(",", ""))
+        rhs = Fraction(re.sub(r"[$,%]", "", raw_rhs)) / (100 if raw_rhs.endswith("%") else 1)
     if op == "is at least":
         return lhs >= rhs
     if op == "is at most":

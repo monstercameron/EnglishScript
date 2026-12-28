@@ -683,3 +683,404 @@ Example "A faster foe can end the exchange before the ally acts":
   Expect Combat's ally's health to be 0 HP.
   Expect Combat's foe's health to be the old health.
   Expect Combat's seed to be the old seed.
+
+Section Checked against the rules.
+
+Example "Stages double at two up, halve at two down and stop at six":
+  Expect the adjusted of 10 at 0 to be 10.
+  Expect the adjusted of 10 at 2 to be 20.
+  Expect the adjusted of 10 at -2 to be 5.
+  Expect the adjusted of 1 at -6 to be 1.
+  Expect the clamped stage from 0 by -2 to be -2.
+  Expect the clamped stage from 6 by 1 to be 6.
+  Expect the clamped stage from -6 by -1 to be -6.
+
+Example "A burn halves attack and paralysis quarters speed":
+  Enlist "Charmander".
+  Let the patient be Combat's ally.
+  Expect the effective attack of the patient to be 11.
+  Expect the effective speed of the patient to be 12.
+  Set the patient's status to burned.
+  Expect the effective attack of the patient to be 5.
+  Expect the effective speed of the patient to be 12.
+  Set the patient's status to paralyzed.
+  Expect the effective attack of the patient to be 11.
+  Expect the effective speed of the patient to be 3.
+
+Example "Equal speed goes to the ally, and a first strike beats speed":
+  Enlist "Bulbasaur".
+  Confront "Pidgey" at 3.
+  Let the leader be Combat's ally.
+  Set the leader's speed to 8.
+  Expect the leader to be quicker with "Tackle" against "Gust".
+  Set the leader's speed to 7.
+  Expect the leader not to be quicker with "Tackle" against "Gust".
+  Expect the leader to be quicker with "Quick Attack" against "Gust".
+  Set the leader's speed to 50.
+  Expect the leader not to be quicker with "Tackle" against "Quick Attack".
+
+Example "Brock's Onix adds Bide to the two moves it knows":
+  Enlist "Bulbasaur".
+  Challenge brock.
+  Expect Combat's foe's species to be "Geodude".
+  Expect the number of items in Combat's foe's moves to be 2.
+  Summon.
+  Expect Combat's foe's species to be "Onix".
+  Expect Combat's foe's level to be 14.
+  Expect the number of items in Combat's foe's moves to be 3.
+  Let the taught move be item 3 of Combat's foe's moves.
+  Require the taught move to exist.
+  Expect the taught move's label to be "Bide".
+  Expect the taught move's pp to be 10.
+
+Example "What protects a fighter from an ailment or a seed":
+  Enlist "Bulbasaur".
+  Confront "Pidgey" at 3.
+  Let the target be Combat's foe.
+  Expect the target not to be protected from "poison".
+  Expect the target not to be protected from "seed".
+  Set the target's status to burned.
+  Expect the target to be protected from "poison".
+  Expect the target to be protected from "paralyze".
+  Expect the target not to be protected from "seed".
+  Expect the target not to be protected from "lower attack".
+  Set the target's status to healthy.
+  Now the target is seeded.
+  Expect the target to be protected from "seed".
+  Expect the target not to be protected from "poison".
+  Expect Combat's ally to be protected from "seed".
+  Expect Combat's ally to be protected from "poison".
+  Confront "Diglett" at 3.
+  Expect Combat's foe to be protected from "paralyze".
+  Expect Combat's foe not to be protected from "burn".
+  Confront "Charmander" at 3.
+  Expect Combat's foe to be protected from "burn".
+
+Example "A draw equal to the critical chance is an ordinary hit":
+  Enlist "Bulbasaur".
+  Confront "Pidgey" at 3.
+  Expect the critical chance of Combat's foe to be 28.
+  Clear Combat.
+  Set Combat's seed to 239.
+  Strike Combat's ally with "Gust" from Combat's foe.
+  Expect Combat's ally's health to be 17 HP.
+  Expect Combat's message to be "".
+
+Example "A draw one below the critical chance is a critical hit":
+  Enlist "Bulbasaur".
+  Confront "Pidgey" at 3.
+  Clear Combat.
+  Set Combat's seed to 138.
+  Strike Combat's ally with "Gust" from Combat's foe.
+  Expect Combat's ally's health to be 15 HP.
+  Expect Combat's message to be "A critical hit!".
+
+Example "Each multiplier has its own words":
+  Enlist "Bulbasaur".
+  Challenge brock.
+  Let the attacker be Combat's ally.
+  Let the target be Combat's foe.
+  Expect the target's health to be 33 HP.
+  Clear Combat.
+  Set Combat's seed to 47.
+  Strike the target with "Vine Whip" from the attacker.
+  Expect the target's health to be 12 HP.
+  Expect Combat's message to be "It's super effective!".
+  Clear Combat.
+  Set Combat's seed to 47.
+  Strike the target with "Tackle" from the attacker.
+  Expect the target's health to be 11 HP.
+  Expect Combat's message to be "It's not very effective...".
+  Clear Combat.
+  Strike the target with "Thundershock" from the attacker.
+  Expect the target's health to be 11 HP.
+  Expect Combat's message to be "It doesn't affect Geodude!".
+
+Example "An added effect needs a draw below its chance":
+  Enlist "Squirtle".
+  Confront "Weedle" at 3.
+  Let the target be Combat's ally.
+  Set Combat's seed to 103.
+  Complete "Poison Sting" from Combat's foe on the target with 1 HP.
+  Expect the target's status to be healthy.
+  Set Combat's seed to 2.
+  Complete "Poison Sting" from Combat's foe on the target with 1 HP.
+  Expect the target's status to be poisoned.
+
+Example "Recoil takes half the hit, and at least one point":
+  Enlist "Squirtle".
+  Confront "Pidgey" at 3.
+  Let the attacker be Combat's ally.
+  Complete "Struggle" from the attacker on Combat's foe with 5 HP.
+  Expect the attacker's health to be 18 HP.
+  Complete "Struggle" from the attacker on Combat's foe with 1 HP.
+  Expect the attacker's health to be 17 HP.
+
+Example "Poison and burns take a sixteenth, other states take nothing":
+  Enlist "Squirtle".
+  Let the patient be Combat's ally.
+  Set the patient's maximum health to 100 HP.
+  Set the patient's health to 100 HP.
+  Harm the patient.
+  Expect the patient's health to be 100 HP.
+  Set the patient's status to paralyzed.
+  Harm the patient.
+  Expect the patient's health to be 100 HP.
+  Set the patient's status to poisoned.
+  Harm the patient.
+  Expect the patient's health to be 94 HP.
+  Set the patient's status to burned.
+  Harm the patient.
+  Expect the patient's health to be 88 HP.
+  Set the patient's health to 15 HP.
+  Set the patient's maximum health to 15 HP.
+  Harm the patient.
+  Expect the patient's health to be 14 HP.
+
+Example "Leech Seed gives what it takes, up to the seeder's maximum":
+  Enlist "Squirtle".
+  Confront "Pidgey" at 3.
+  Let the host be Combat's ally.
+  Let the seeder be Combat's foe.
+  Set the host's maximum health to 100 HP.
+  Set the host's health to 100 HP.
+  Set the seeder's health to 5 HP.
+  Sap the host for the seeder.
+  Expect the host's health to be 94 HP.
+  Expect the seeder's health to be 11 HP.
+  Sap the host for the seeder.
+  Expect the host's health to be 88 HP.
+  Expect the seeder's health to be 15 HP.
+
+Example "An action ends with poison, then the seed":
+  Enlist "Squirtle".
+  Confront "Pidgey" at 3.
+  Let the actor be Combat's ally.
+  Let the seeder be Combat's foe.
+  Set the actor's status to poisoned.
+  Now the actor is seeded.
+  Set the seeder's health to 10 HP.
+  Set Combat's seed to 47.
+  Act with "Tail Whip" from the actor against the seeder.
+  Expect the seeder's defense stage to be -1.
+  Expect the actor's health to be 18 HP.
+  Expect the seeder's health to be 11 HP.
+
+Example "A paralyzed fighter loses its action on a draw below 64":
+  Enlist "Squirtle".
+  Confront "Pidgey" at 3.
+  Let the actor be Combat's ally.
+  Set the actor's status to paralyzed.
+  Clear Combat.
+  Set Combat's seed to 190.
+  Act with "Tail Whip" from the actor against Combat's foe.
+  Expect Combat's message to be "Squirtle is fully paralyzed!".
+  Expect Combat's foe's defense stage to be 0.
+  Clear Combat.
+  Set Combat's seed to 35.
+  Act with "Tail Whip" from the actor against Combat's foe.
+  Expect Combat's message to be "Squirtle used Tail Whip!".
+  Expect Combat's foe's defense stage to be -1.
+
+Example "Bide waits, stores what it takes and gives back twice as much":
+  Enlist "Squirtle".
+  Confront "Pidgey" at 3.
+  Let the patient be Combat's ally.
+  Let the target be Combat's foe.
+  Set Combat's seed to 47.
+  Act with "Bide" from the patient against the target.
+  Expect the patient's bide turns to be 2.
+  Wound the patient by 3 HP.
+  Act with "Tackle" from the patient against the target.
+  Expect the patient's bide turns to be 1.
+  Expect the target's health to be 15 HP.
+  Wound the patient by 2 HP.
+  Expect the patient's stored damage to be 5 HP.
+  Act with "Tackle" from the patient against the target.
+  Expect the target's health to be 5 HP.
+  Expect the patient's bide turns to be 0.
+  Expect the patient's stored damage to be 0 HP.
+  Wound the patient by 1 HP.
+  Expect the patient's stored damage to be 0 HP.
+
+Example "An odd draw gives Bide a third turn, and nothing stored does nothing":
+  Enlist "Squirtle".
+  Confront "Pidgey" at 3.
+  Let the patient be Combat's ally.
+  Set Combat's seed to 92.
+  Act with "Bide" from the patient against Combat's foe.
+  Expect the patient's bide turns to be 3.
+  Set the patient's bide turns to 1.
+  Clear Combat.
+  Act with "Tackle" from the patient against Combat's foe.
+  Expect Combat's message to be "Squirtle's Bide failed!".
+  Expect Combat's foe's health to be 15 HP.
+
+Example "A trainer spends the turn and one Full Heal on a sick foe":
+  Enlist "Bulbasaur".
+  Challenge brock.
+  Let the ally be Combat's ally.
+  Expect Combat's trainer full heals to be 5.
+  Set Combat's foe's status to poisoned.
+  Clear Combat.
+  Counter with "Tackle".
+  Expect Combat's trainer full heals to be 4.
+  Expect Combat's foe's status to be healthy.
+  Expect Combat's message to be "BROCK used Full Heal on Geodude!".
+  Expect the ally's health to be 20 HP.
+  Set Combat's seed to 47.
+  Counter with "Defense Curl".
+  Expect Combat's trainer full heals to be 4.
+  Expect Combat's foe's defense stage to be 1.
+
+Example "Without a Full Heal the sick foe acts and is hurt":
+  Enlist "Bulbasaur".
+  Challenge brock.
+  Set Combat's trainer full heals to 0.
+  Set Combat's foe's status to poisoned.
+  Set Combat's seed to 47.
+  Counter with "Defense Curl".
+  Expect Combat's foe's defense stage to be 1.
+  Expect Combat's foe's status to be poisoned.
+  Expect Combat's foe's health to be 31 HP.
+
+Example "The reward that is one point short, and the one that is enough":
+  Enlist "Bulbasaur".
+  Let the student be Combat's ally.
+  Expect the student's experience to be 135.
+  Reward the student with 43.
+  Expect the student's level to be 5.
+  Set the student's health to 10 HP.
+  Reward the student with 1.
+  Expect the student's experience to be 179.
+  Expect the student's level to be 6.
+  Expect the student's maximum health to be 22 HP.
+  Expect the student's health to be 12 HP.
+  Expect the student's attack to be 11.
+
+Example "One reward can give two levels and a move":
+  Enlist "Bulbasaur".
+  Let the student be Combat's ally.
+  Reward the student with 101.
+  Expect the student's level to be 7.
+  Expect the number of items in the student's moves to be 3.
+  Let the learned seed be item 3 of the student's moves.
+  Require the learned seed to exist.
+  Expect the learned seed's label to be "Leech Seed".
+  Expect the learned seed's pp to be 10.
+
+Example "Caterpie evolves at level seven":
+  Enlist "Caterpie".
+  Let the student be Combat's ally.
+  Set the student's level to 6.
+  Set the student's experience to 216.
+  Reward the student with 126.
+  Expect the student's species to be "Caterpie".
+  Reward the student with 1.
+  Expect the student's level to be 7.
+  Expect the student's species to be "Metapod".
+  Expect the student's first form to be "Caterpie".
+  Expect the student's maximum health to be 25 HP.
+
+Example "Level one hundred is the last":
+  Enlist "Rattata".
+  Let the student be Combat's ally.
+  Set the student's level to 100.
+  Set the student's experience to 1000000.
+  Reward the student with 100000.
+  Expect the student's level to be 100.
+  Expect the student's experience to be 1100000.
+
+Example "A trainer's fighter is worth half as much again":
+  Enlist "Bulbasaur".
+  Confront "Weedle" at 6.
+  Expect the experience reward to be 44.
+  Challenge forest one.
+  Expect Combat's foe's species to be "Weedle".
+  Expect the experience reward to be 66.
+
+Example "An exchange with both standing changes nothing":
+  Enlist "Bulbasaur".
+  Confront "Pidgey" at 3.
+  Settle the exchange.
+  Expect Combat's active to be 1.
+  Expect Combat's outcome to be nothing.
+  Expect Combat's ally's experience to be 135.
+
+Example "Beating a wild foe pays its experience":
+  Enlist "Bulbasaur".
+  Confront "Pidgey" at 3.
+  Set Combat's foe's health to 0 HP.
+  Settle the exchange.
+  Expect Combat's outcome to be win.
+  Expect Combat's active to be 0.
+  Expect Combat's ally's experience to be 158.
+
+Example "A fallen ally ends the exchange without experience":
+  Enlist "Bulbasaur".
+  Confront "Pidgey" at 3.
+  Set Combat's ally's health to 0 HP.
+  Settle the exchange.
+  Expect Combat's outcome to be fainted.
+  Expect Combat's active to be 0.
+  Expect Combat's ally's experience to be 135.
+
+Example "Each effect changes its own stage or status":
+  Enlist "Squirtle".
+  Confront "Pidgey" at 3.
+  Let the actor be Combat's ally.
+  Let the target be Combat's foe.
+  Bring about "lower attack" from the actor on the target.
+  Bring about "sharply lower defense" from the actor on the target.
+  Bring about "lower speed" from the actor on the target.
+  Bring about "lower accuracy" from the actor on the target.
+  Bring about "raise defense" from the actor on the target.
+  Expect the target's attack stage to be -1.
+  Expect the target's defense stage to be -2.
+  Expect the target's speed stage to be -1.
+  Expect the target's accuracy stage to be -1.
+  Expect the actor's defense stage to be 1.
+  Bring about "lower defense" from the actor on the target.
+  Expect the target's defense stage to be -3.
+  Bring about "burn" from the actor on the target.
+  Expect the target's status to be burned.
+  Bring about "paralyze" from the actor on the target.
+  Expect the target's status to be paralyzed.
+
+Example "A draw equal to the accuracy misses":
+  Enlist "Bulbasaur".
+  Confront "Pidgey" at 3.
+  Let the attacker be Combat's ally.
+  Let the target be Combat's foe.
+  Expect the hit chance of "Tackle" for the attacker to be 242.
+  Set Combat's seed to 93.
+  Perform "Tackle" from the attacker against the target.
+  Expect the target's health to be 15 HP.
+  Set Combat's seed to 248.
+  Perform "Tackle" from the attacker against the target.
+  Expect the target's health to be less than 15 HP.
+  Set the attacker's accuracy stage to -1.
+  Expect the hit chance of "Tackle" for the attacker to be 161.
+
+Example "A protected fighter makes the move fail":
+  Enlist "Bulbasaur".
+  Confront "Pidgey" at 3.
+  Let the target be Combat's foe.
+  Now the target is seeded.
+  Clear Combat.
+  Set Combat's seed to 47.
+  Perform "Leech Seed" from Combat's ally against the target.
+  Proceed with Combat.
+  Expect Combat's message to be "But it failed!".
+
+Example "The draw chooses the slot in the grass":
+  Expect the wild slot for 0 to be 1.
+  Expect the wild slot for 50 to be 1.
+  Expect the wild slot for 51 to be 2.
+  Expect the wild slot for 252 to be 9.
+  Expect the wild slot for 255 to be 10.
+  Enlist "Squirtle".
+  Set Combat's seed to 132.
+  Encounter "Route 1".
+  Expect Combat's foe's species to be "Rattata".
+  Expect Combat's foe's level to be 2.

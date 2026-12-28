@@ -8,7 +8,7 @@ import itertools
 import json
 from pathlib import Path
 
-from . import _shown, _undecided
+from . import _expected, _shown, _undecided
 from .lexer import EnglishError, Line
 from .runtime import (
     Example, RecordValue, _MISSING_JSON, _from_json_typed, _lookup_json_field, _norm_field_key, fmt, read_file, said,
@@ -42,6 +42,8 @@ class Block:
     steps: list = field(default_factory=list)
     records: dict = field(default_factory=dict)
     scripts: dict = field(default_factory=dict)
+    expected: list = field(default_factory=list)
+    listens: bool = False
 
     @property
     def file(self):
@@ -120,8 +122,9 @@ def compile_body(c, block, lines, line=None):
     try:
         if line is not None:
             _read_parts(c, block, line, scope)
-        _undecided.starting(c, lines)
-        block.steps = c.block(lines, scope)
+        made = _expected.paired(c, lines)
+        _undecided.starting(c, [*lines, *made])
+        block.steps = c.block(made, scope)
     finally:
         c.example_block, c.scope = outer
         c.present = present
@@ -358,7 +361,7 @@ def _row_fault(c, raw, type_, within=""):
 def ahead(c, s):
     if s.line.terminator == ":" and s.line.text.strip() in CHANNELS.values():
         return True
-    return s.at_word("report") and not c.verbs_ahead(s)
+    return _expected.ahead(s) or s.at_word("report") and not c.verbs_ahead(s)
 
 
 def _only_in_example(c, s, what):
@@ -369,6 +372,8 @@ def _only_in_example(c, s, what):
 def statement(c, s):
     if s.at_word("report"):
         return _figure(c, s)
+    if _expected.ahead(s):
+        return _expected.statement(c, s)
     return _script(c, s)
 
 
@@ -641,6 +646,8 @@ def carry_out(program, block, chosen, seed, watching=None):
 
     def begin(env):
         run.started = True
+        if block.listens:
+            _expected.listen(env.world)
         if env.world.ask is held["ask"] and "person" not in block.scripts:
             _install(env.world, "person", Script(env.world, "person", block.line, None), env.world.scripts)
         for part, (_, value, index) in zip(block.parts, chosen):
@@ -652,7 +659,8 @@ def carry_out(program, block, chosen, seed, watching=None):
     watch.line = begin.line = reached.line = block.line
     ready = type(program)([watch, *program.steps, begin, *block.steps, reached], program.notes, c)
     try:
-        ready.test(seed)
+        with _expected.Guards(c, block):
+            ready.test(seed)
     except EnglishError as error:
         run.problem = _shown.quiet(c, error)
     world = held.get("world")

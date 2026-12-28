@@ -101,6 +101,18 @@ class StillImagined(unittest.TestCase):
         attempt = f"Let k be guess.\nTry:\n  {real}If that fails:\n  Say 1.\nIf k is more than 0:\n  {CHANGE}"
         self.assertEqual(self.outcome(attempt), "refused")
 
+    def test_a_set_that_may_not_have_run_leaves_what_a_variable_rests_on(self):
+        head = ("A firm has a size (number), a tag (number) and a rank (number).\n"
+                "A firm's rank may never depend on a firm's size.\n"
+                "There is a firm called Acme whose size is 1 and whose tag is 2 and whose rank is 0.\n")
+        reset = "Set k to 0.\n"
+        steps = ["Let k be Acme's size.\n", f"If Acme's tag is 1:\n  {reset}", "Set Acme's rank to k.\n"]
+        body = "To go:\n" + "".join(f"  {line}\n" for line in "".join(steps).splitlines()) + "Go.\n"
+        for source in ("".join(steps), body):
+            with self.subTest(source), self.assertRaisesRegex(EnglishError, "may never depend on"):
+                compile_source(head + source)
+        compile_source(head + body.replace(f"  If Acme's tag is 1:\n    {reset}", f"  {reset}"))
+
     def test_a_set_that_surely_ran_makes_it_real(self):
         self.assertEqual(self.outcome(f"Let k be guess.\nSet k to 0.\nIf k is more than 0:\n  {CHANGE}"), "accepted")
         self.assertEqual(self.outcome("Let k be guess.\nIf East's load is 4:\n  Set k to 0.\n  If k is more than 0:\n"

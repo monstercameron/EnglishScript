@@ -326,6 +326,15 @@ def _parse_query(stripped):
     return None
 
 
+def dated(source):
+    """Does a sentence of this file change or read a property as of a date?"""
+    if not any(words in source for words in ("effective on", " as of ", " as known on ", " as recorded on ",
+                                             "retroactively changed")):
+        return False
+    return any(_SET.fullmatch(text) or _CORRECT.fullmatch(text) or _RETROACTIVE.fullmatch(text)
+               or _parse_query(text) is not None for text in map(str.strip, source.splitlines()))
+
+
 def _read_in_brackets(line, find_property):
     """A dated reading in brackets is a value like any other, wherever the brackets stand."""
     outside = _without_strings(line)
@@ -531,7 +540,7 @@ def _expand(source, declarations, chapter, named, at):
     index = 0
     while index < len(lines):
         line = lines[index]
-        otherwise_if = re.fullmatch(r'(\s*)Otherwise if (.+):', line, re.I)
+        otherwise_if = re.fullmatch(r'(\s*)Otherwise,? if (.+):', line, re.I)
         if not otherwise_if or not reads_history(line):
             index += 1
             continue
@@ -542,7 +551,7 @@ def _expand(source, declarations, chapter, named, at):
         while cursor < len(lines):
             branch_indent = lines[cursor][:len(lines[cursor]) - len(lines[cursor].lstrip())]
             branch = lines[cursor].strip()
-            conditional = re.fullmatch(r'Otherwise if (.+):', branch, re.I)
+            conditional = re.fullmatch(r'Otherwise,? if (.+):', branch, re.I)
             plain = re.fullmatch(r'Otherwise:', branch, re.I)
             if len(branch_indent) != base_indent or not (conditional or plain):
                 break

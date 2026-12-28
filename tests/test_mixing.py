@@ -1,7 +1,8 @@
 """Every feature works inside every other one, or is refused for a reason that is listed here.
 
 A new refusal, a listed one that has gone, a wrong value, a crash and a hang all fail. `python -m tests.mixing
---show OUTER INNER` prints a program and what it does, and `--triples` tries three features at a time.
+--show OUTER INNER` prints a program and what it does, and `--triples` tries three features at a time. The other tests
+take a small sample; `--check` with again, agree, chapter or private goes through every program.
 
 REFUSALS has the message, the outer features and the inner ones. OPEN has faults that are known and not fixed yet, by
 their number in the list of findings: take a line out when it is fixed. DEEPER has refusals that only three features
@@ -14,7 +15,8 @@ import re
 import unittest
 from concurrent.futures import ProcessPoolExecutor
 
-from tests.mixing import FEATURES, every, result_of
+from tests.mixing import (CHECKS, FEATURES, SAFE, SECRETS, SENDING, START, compiled, every, result_of, sampled,
+                          under_seeds)
 
 
 BLOCKS = ("if, otherwise, try, recovery, step, one change, at the same time, every, wait, for each, repeat, while, "
@@ -58,6 +60,7 @@ OPEN = (
 
 DEEPER = (
     r"This sentence changes real state because of an imagined value",
+    r"This reaction waits and could meet an open question",
     r'".*" changes real state here because of an imagined value: ',
     r"Cannot adapt an imagined value under an imagined condition\.",
     r'Verb ".*" waits while running, and a reversible step cannot wait\.',
@@ -125,6 +128,25 @@ class MixingTests(unittest.TestCase):
         for name in FEATURES:
             with self.subTest(name):
                 self.assertEqual(result_of((name,), table=True), ("runs", ""))
+
+    def faults_of(self, check, size=40):
+        self.assertEqual([(names, fault) for names in sampled(size) if (fault := CHECKS[check](names))], [])
+
+    def test_a_program_does_the_same_every_time(self):
+        self.faults_of("again")
+        self.assertEqual(under_seeds(sampled(40)), [])
+
+    def test_the_compiler_the_linter_and_the_command_agree(self):
+        self.faults_of("agree")
+
+    def test_definitions_can_stand_in_a_chapter(self):
+        self.faults_of("chapter")
+
+    def test_a_private_number_cannot_be_told_from_outside(self):
+        for how in ("private change", "wait", "caught failure"):
+            with self.subTest(how):
+                compiled("EnglishScript 1.41.\n" + START + "\n".join((SAFE.replace("SECRET", "3"), SECRETS[how], *SENDING)))
+        self.faults_of("private", 25)
 
     def test_the_lists_name_only_features(self):
         self.assertLessEqual({name for pair in (*expected(), *LATER) for name in pair}, set(FEATURES))

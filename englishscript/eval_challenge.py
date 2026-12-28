@@ -24,6 +24,7 @@ from .compiler import (
     map_types,
     set_item_type,
 )
+from . import _shown
 from .lexer import EnglishError
 from ._teaching import TeachingConcept, concept_hash as teaching_concept_hash, summarize_failure_categories
 from .runtime import (
@@ -2936,6 +2937,7 @@ def challenge_program(
     max_depth: int = 12,
     seed: int = 0,
     red_team_model=None,
+    show_private: bool = False,
 ) -> ChallengeReport:
     if not isinstance(runs, int) or isinstance(runs, bool) or runs < 0:
         raise EnglishError('The challenge run count must be a whole number of at least 0.', stage="run")
@@ -2948,6 +2950,11 @@ def challenge_program(
     compiler.check_conflicts()
     proof_results = compiler.check_promises(steps, linting=True, check_rules=True)
     program = Program(steps, compiler.notes, compiler)
+
+    if not show_private and runs and _shown.holds_private(compiler):
+        raise EnglishError("This program has private information, and a challenge runs its verbs from the program's own "
+                           "values, so what it finds can follow from them.",
+                           hint="Add --show-private to challenge it, or --runs 0 to see only what is proved.", stage="run")
 
     actor_kind = None
     if actor is not None:

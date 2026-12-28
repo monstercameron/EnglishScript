@@ -10,7 +10,7 @@ The thirsts give a lowest (number) and a dose (number) for a plant (crop):
   basil gives 50 and 20.
   cactus gives 10 and 10.
 
-A bed is dry when its moisture is less than the lowest of the thirsts for its crop or else 0.
+A bed is dry when its moisture is less than the lowest of the thirsts for its crop.
 
 Let the tank be 200.
 Let the passes be 0.
@@ -18,7 +18,7 @@ Let the alarms be an empty list of text.
 
 To water a bed:
   This verb works only when the bed is open.
-  Let dose be the dose of the thirsts for the bed's crop or else 0.
+  Let dose be the dose of the thirsts for the bed's crop.
   If the tank is less than dose:
     Fail because "the tank is low".
   Let room be 100 minus the bed's moisture.

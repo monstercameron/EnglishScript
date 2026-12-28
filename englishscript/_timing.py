@@ -442,8 +442,12 @@ class Timing:
     def replaces(self, binding, marks):
         """A variable gets a new value. Outside the block that made it, the old one may still stand once this block
         is over, because the block may not have run."""
-        if binding.slot not in self.c.scope.names and self.replaced:
-            self.replaced[-1].setdefault(id(binding), (binding, binding.marks))
+        if binding.slot not in self.c.scope.names and self.replaced and id(binding) not in self.replaced[-1]:
+            old = binding.marks
+            if self.c.globals.names.get(binding.slot) is binding and binding.type not in self.c.kinds:
+                self.c.dependencies.rests_on(("var", binding.slot, binding.name), old.deps, self.c.line)
+                old = replace(old, deps=NOTHING)
+            self.replaced[-1][id(binding)] = binding, old
         binding.marks = marks
 
     def enter_block(self):

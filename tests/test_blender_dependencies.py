@@ -93,6 +93,33 @@ If n is more than 1:
         self.refused("", "A loan's status may never depend on the applicant's shoe size.\n", "I don't know what")
         self.refused("", "The mood may never depend on the applicant's nickname.\n", "I don't know what")
 
+    def test_a_narrower_kind_is_read_through_the_wider_one(self):
+        kinds = ('A notice has a wording (text).\nA warning is a kind of notice.\n'
+                 'There is a warning called Red whose wording is "b".\n')
+        spread = "Set Red's wording to Alice's nickname.\n"
+        cases = {
+            "a loop": spread + "For each notice:\n  Set Home's status to the notice's wording.\n",
+            "a role": "To copy a notice:\n  Set Home's status to the notice's wording.\n" + spread + "Copy Red.\n",
+            "a write by role": "To mark a notice with a word (text):\n  Set the notice's wording to the word.\n"
+                               "Mark Red with Alice's nickname.\nSet Home's status to Red's wording.\n",
+            "a write by loop": "For each notice:\n  Set the notice's wording to Alice's nickname.\n"
+                               "Set Home's status to Red's wording.\n",
+        }
+        for route, body in cases.items():
+            with self.subTest(route):
+                self.refused(body, kinds + STATUS)
+
+    def test_what_one_named_thing_is_told_is_not_read_from_another(self):
+        other = 'There is an applicant called Bea whose nickname is "Bb", whose spend is $1 and whose tier is "gold".\n'
+        told = "Set Alice's tier to Alice's nickname.\n"
+        compile_source(HEAD + other + STATUS + told + "Set Home's status to Bea's tier.\n")
+        for body in ("Set Home's status to Alice's tier.\n",
+                     "For each applicant:\n  Set Home's status to the applicant's tier.\n",
+                     "Let one be Alice.\nSet one's tier to Alice's nickname.\nSet Home's status to Bea's tier.\n",
+                     "To copy an applicant:\n  Set Home's status to the applicant's tier.\nCopy Bea.\n"):
+            with self.subTest(body):
+                self.refused(other + STATUS + told + body, "")
+
     def test_or_lists_things_as_and_does(self):
         rule = "A loan's status may never depend on the applicant's spend or the applicant's nickname.\n"
         message = self.refused("Set Home's status to Alice's nickname.\n", rule)
@@ -258,6 +285,25 @@ To quote a customer:
     Say "no".
   Mark the customer.
 ''')
+
+    def test_a_property_written_by_a_reaction_the_verb_sets_off(self):
+        program = ('A customer can be flagged.\n'
+                   'Whenever a customer becomes flagged:\n  Set the customer\'s price to {VALUE}.\n'
+                   'To quote a customer:\n  The customer\'s price depends only on the customer\'s spend.\n'
+                   '  If the customer\'s spend is more than $1:\n    Now the customer is flagged.\n')
+        self.refused(program.replace("{VALUE}", "$1 * the length of the customer's nickname"))
+        compile_source(self.CUSTOMER + 'A customer is large when its spend is more than $10.\n'
+                       'Whenever a customer becomes large:\n  Set the customer\'s price to the customer\'s spend.\n'
+                       'To quote a customer:\n  The customer\'s price depends only on the customer\'s spend.\n'
+                       '  Add $1 to the customer\'s spend.\n'
+                       'A customer can be rude.\nWhenever a customer becomes rude:\n'
+                       "  Set the customer's price to $1 * the length of the customer's nickname.\n")
+
+    def test_the_claim_is_named_as_written(self):
+        with self.assertRaisesRegex(EnglishError, "The customer's price also depends on"):
+            compile_source(self.CUSTOMER + 'To mark a customer:\n  Set the customer\'s price to '
+                           '$1 * the length of the customer\'s nickname.\nTo quote a customer:\n'
+                           '  The customer\'s price depends only on the customer\'s spend.\n  Mark the customer.\n')
 
     def test_a_helper_that_reads_only_what_is_listed(self):
         compile_source(self.CUSTOMER + '''To fee a customer, giving (money):

@@ -229,3 +229,14 @@ To converse with a guest (text) about a question (text):
   If story answered is 1, stop.
   If the mood is "warm":
     Set Speaker's response to "{the guest}: {the character's warm response}".
+
+Section Checked against the rules.
+
+Example "Words that only add force are set aside":
+  Let the telling be the telling words of "You are SO very mean!".
+  Expect the telling joined with " " to be "you are mean".
+  Expect the attitude of "You're really so mean" to be "firm".
+
+Example "A plural also counts as one, unless the word is short":
+  Let the topics be the topic words of "Yes, badges!".
+  Expect the topics joined with " " to be "yes badges badge".

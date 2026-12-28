@@ -157,6 +157,15 @@ class Ranges(CompletionCase):
         self.assertEqual(texts(found), ["amount"])
         self.assertEqual(found["replace"], {"line": END, "start": 37, "end": 39})
 
+    def test_a_role_of_several_words_begun(self):
+        source = ('An account has a balance (money).\n'
+                  'To charge an account by a late fee (money):\n'
+                  "  Say the late f")
+        found = complete(source, 3, **BUDGET)
+        self.assertEqual(texts(found), ["fee"])
+        self.assertEqual(found["replace"], {"line": 3, "start": 16, "end": 17})
+        self.assert_all_compile(source, found)
+
     def test_a_name_in_another_alphabet(self):
         source = 'A dragon has an age (number).\nThere is a dragon called Fáfnir whose age is 9.\nSay the age of Fá'
         found = complete(source, 3, **BUDGET)

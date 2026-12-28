@@ -75,6 +75,21 @@ class Desk(unittest.TestCase):
             ("approve refund(for:claim)", "writes", "claim.status"),
             ("approve refund for first", "calls", "approve refund(for:claim)")})
 
+    def test_two_chapters_given_the_same_alias_stay_apart(self):
+        for name, said in (("flat", "flat"), ("tiered", "tiered")):
+            (self.folder / f"{name}.english").write_text(f'To quote an amount (money):\n  Say "{said}".\n',
+                                                         encoding="utf-8")
+        (self.folder / "billing.english").write_text(
+            "Use the tiered chapter as Rates.\n\nTo bill an amount (money):\n  In Rates, quote the amount.\n",
+            encoding="utf-8")
+        source = "Use the flat chapter as Rates.\nUse the billing chapter.\nIn Rates, quote $1.\nBill $2.\n"
+        with self.assertRaisesRegex(ValueError, r"chapter:flat/verb/quote.*chapter:tiered/verb/quote"):
+            self.ask("quote", source)
+        for chapter, caller in (("flat", "program/start/in rates, quote $1"),
+                                ("tiered", "chapter:billing/verb/bill(_:money)")):
+            found = self.ask(f"chapter:{chapter}/verb/quote(_:money)", source, direction="reverse", depth=1)
+            self.assertEqual([e["from"] for e in found["edges"]], [caller])
+
     def test_the_data_is_versioned_and_each_edge_has_its_sentence(self):
         result = self.ask("approve refund", direction="forward", depth=1)
         self.assertEqual(json.loads(json.dumps(result)), result)

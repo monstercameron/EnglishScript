@@ -5,6 +5,7 @@ Each function takes two closures and gives one. What isn't a pair of plain Fract
 from __future__ import annotations
 
 from fractions import Fraction
+from math import gcd
 
 _new = object.__new__
 
@@ -16,11 +17,21 @@ def whole(number):
     return out
 
 
+def _over(top, bottom):
+    if bottom == 1:
+        return whole(top)
+    shared = gcd(top, bottom)
+    out = _new(Fraction)
+    out._numerator = top // shared
+    out._denominator = bottom // shared
+    return out
+
+
 def adding(lf, rf):
     def fn(env):
         a, b = lf(env), rf(env)
-        if type(a) is Fraction and type(b) is Fraction and a._denominator == 1 and b._denominator == 1:
-            return whole(a._numerator + b._numerator)
+        if type(a) is Fraction and type(b) is Fraction and a._denominator == b._denominator:
+            return _over(a._numerator + b._numerator, a._denominator)
         return a + b
     return fn
 
@@ -28,8 +39,8 @@ def adding(lf, rf):
 def subtracting(lf, rf):
     def fn(env):
         a, b = lf(env), rf(env)
-        if type(a) is Fraction and type(b) is Fraction and a._denominator == 1 and b._denominator == 1:
-            return whole(a._numerator - b._numerator)
+        if type(a) is Fraction and type(b) is Fraction and a._denominator == b._denominator:
+            return _over(a._numerator - b._numerator, a._denominator)
         return a - b
     return fn
 

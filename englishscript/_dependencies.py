@@ -42,7 +42,10 @@ def depends_on(*places):
 
 
 def place_of(key):
-    """The place a compiler's read or change key stands for, or None for one kept inside a body."""
+    """The place a compiler's read or change key stands for, or None for one kept inside a body. The property of
+    a thing written by its name has a fourth part, which thing."""
+    if key[0] == "field" and len(key) > 3 and isinstance(key[3], tuple) and key[3][0] == "thing":
+        return ("field", key[1], key[2], key[3][1])
     if key[0] in ("field", "mark"):
         return (key[0], key[1], key[2])
     if key[0] == "things":
@@ -58,7 +61,7 @@ def wrote(flow, key):
     if place is None:
         return
     flow.wrote(place)
-    if place[0] == "field" and not (len(key) > 3 and isinstance(key[3], tuple) and key[3][0] == "thing"):
+    if place[0] == "field" and len(place) == 3:
         flow.wrote(("generic", *place[1:]))
 
 
@@ -106,6 +109,8 @@ class Records:
         self.touched = []
         self.reactions = []
         self.held = []
+        self.parents = {}
+        self.indexed = None
 
     def edge(self, target, source, line, read_line=None):
         if target != source:
@@ -287,6 +292,7 @@ class Records:
 
     def link(self, c):
         """Join what is only known once every body is compiled: providers, verbs as values, rules that stop."""
+        self.parents = {name: kind.parent for name, kind in c.kinds.items()}
         for token, kinds, sources, stops, line in self.checks:
             checked = [kind for kind in kinds if any(
                 K.rules or K.history_rules for other, K in c.kinds.items()
@@ -314,14 +320,45 @@ class Records:
                 if place[0] == "answer":
                     self.edge(place, ("unknown", None, "a definition this check does not record"), None)
 
+    def wider(self, kind):
+        """`kind` and every kind it is a kind of."""
+        chain = [kind]
+        while self.parents.get(chain[-1]) is not None:
+            chain.append(self.parents[chain[-1]])
+        return chain
+
+    def reaching(self, place):
+        """The written places a read of this property may see. A thing of a narrower kind is one of the wider kind
+        too, and what is written to one thing by its name is not read from another."""
+        if self.indexed != len(self.edges):
+            self.indexed, self.fields, self.created = len(self.edges), {}, []
+            for target in self.edges:
+                if target[0] == "field":
+                    self.fields.setdefault(target[2], []).append(target)
+                elif target[0] == "field-of":
+                    self.created.append(target)
+        _, kind, prop, *thing = place
+        above = self.wider(kind)
+        written = [t for targets in self.fields.values() for t in targets] if prop == "*" else \
+            [*self.fields.get(prop, ()), *self.fields.get("*", ())]
+        for other in written:
+            _, its, _, *named = other
+            narrower = not thing and kind in self.wider(its)
+            if named and (named == thing or narrower) or not named and (its in above or narrower):
+                yield other
+
     def sources_of(self, place):
         yield from self.edges.get(place, {}).items()
+        if place[0] == "by" and place[2][0] == "field":
+            for other in self.reaching(place[2]):
+                yield from self.edges.get(("by", place[1], other), {}).items()
         if place[0] == "field":
-            yield from self.edges.get(("field-of", place[1]), {}).items()
-            if place[2] == "*":
-                for other, sources in self.edges.items():
-                    if other[0] == "field" and other[1] == place[1]:
-                        yield from sources.items()
+            for other in self.reaching(place):
+                yield from self.edges[other].items()
+            above = self.wider(place[1])
+            for target in self.created:
+                if target[1] in above or place[1] in self.wider(target[1]):
+                    yield from self.edges[target].items()
         if place[0] in STATE:
             yield from ((source, where) for source, where in [(ANYWHERE, (None, None))] if ANYWHERE in self.edges)
 
@@ -363,6 +400,48 @@ class Records:
                 seen.append(each)
                 waiting.extend(self.calls.get(each, ()))
         return seen
+
+    def bodies_after(self, summary):
+        """Every body that can write because `summary` ran: what it calls, and the reactions that its changes, and
+        theirs, set off, with what those call."""
+        bodies = set(self.reached_by(summary))
+        waiting = [effects.summary for effects, _ in self.reactions]
+        while True:
+            written = {target[2][:3] for target in self.edges if target[0] == "by" and target[1] in bodies}
+            started = [each for each in waiting if self.sets_off(written, each)]
+            if not started:
+                return bodies
+            for reaction in started:
+                waiting.remove(reaction)
+                for target, sources in self.edges.items():
+                    if ("runs", reaction) not in sources:
+                        continue
+                    if target[0] == "by":
+                        bodies.add(target[1])
+                    elif target[0] == "runs":
+                        bodies.update(self.reached_by(target[1]))
+
+    def sets_off(self, written, reaction):
+        """Can a change to one of `written` be what the reaction watches? One that watches nothing stored always may."""
+        seen, waiting, watched = set(), [("runs", reaction)], []
+        while waiting:
+            for source, _ in self.sources_of(waiting.pop()):
+                if source in seen:
+                    continue
+                seen.add(source)
+                if source[0] in STATE:
+                    watched.append(source)
+                elif source[0] == "answer":
+                    waiting.append(source)
+        return not watched or any(self.same_stored(one, other) for one in watched for other in written)
+
+    def same_stored(self, one, other):
+        if one[0] != other[0]:
+            return False
+        if one[0] == "var":
+            return one == other
+        related = one[1] in self.wider(other[1]) or other[1] in self.wider(one[1])
+        return related and (one[0] == "things" or one[2] == other[2] or "*" in (one[2], other[2]))
 
     def describe(self, place):
         sort = "field" if place[0] == "generic" else place[0]
@@ -602,7 +681,8 @@ def _subject_places(c, owner, subject, line):
                            if c.is_subkind(kind, name) and adjective in K.adjectives), None)
             adjective = getattr(stored, "mark", None) or adjective
             found = [("mark", each, adjective) for each in _family(c, kind) if ("mark", each, adjective) in records.edges]
-            found += [("field", each, adjective) for each in _family(c, kind) if ("field", each, adjective) in records.edges]
+            found += [("field", each, adjective) for each in _family(c, kind)
+                      if any(t[:3] == ("field", each, adjective) for t in records.edges)]
             return found + _definition_places(c, adjective, records)
     places = _property_places(c, subject, owner)
     found = places and _above(c, subject, owner, places) or _definition_places(c, subject, records)
@@ -631,7 +711,7 @@ def _wanted(c, owner, thing):
         places = [("var", b.slot, b.name) for b in c.globals.names.values() if b.name.lower() == thing]
     if not places:
         return None
-    return lambda place: place in places
+    return lambda place: place[:3] in places
 
 
 def _named(thing):
@@ -693,7 +773,8 @@ def only_depends_findings(c):
     """What "depends only on" forbids but its own body never reads: it came through a helper."""
     records = c.dependencies
     for owner, is_workout, target_kind, target_desc, allowed, line in c.depends_only_rules:
-        subject = _strip(target_desc.lower().replace(" 's ", "'s ").split())
+        target_desc = target_desc.replace(" 's ", "'s ")
+        subject = _strip(target_desc.lower().split())
         if target_kind == "answer" or subject in ("this value", "this verb"):
             starts = [("answer", owner.summary)]
         else:
@@ -702,10 +783,12 @@ def only_depends_findings(c):
                 yield _problem(f'I don\'t know what "{target_desc}" is here, so I can\'t check what it depends on. '
                                'Write "The answer depends only on ..." or name a property.', line)
                 continue
-            starts = [("by", each, place) for each in records.reached_by(owner.summary) for place in places]
+            bodies = records.bodies_after(owner.summary)
+            starts = [("by", each, place) for each in bodies for place in places]
+            starts += [place for place in places if place[0] == "field" and place[2] in c.kinds[place[1]].kept]
         permitted, names, whole = set(), set(), set()
         if starts[0][0] == "by":
-            permitted.update(place for _, _, place in starts)
+            permitted.update(places)
         for thing in allowed:
             thing = _strip(thing.split())
             names.add(thing)
@@ -720,7 +803,7 @@ def only_depends_findings(c):
             permitted.update(_property_places(c, name.lower(), owner) or ())
 
         def unlisted(place):
-            if place[0] not in STATE or place in permitted:
+            if place[0] not in STATE or place[:3] in permitted:
                 return False
             if place[0] == "var" and place[2].lower() in direct:
                 return False
@@ -731,7 +814,8 @@ def only_depends_findings(c):
         found = records.search(starts, unlisted, through_state=False, avoid=("anywhere", "unknown"))
         if not found:
             unknown = records.search(starts, lambda place: place[0] == "unknown", through_state=False)
-            opaque = next((each for each in records.reached_by(owner.summary) if each in records.opaque), None)
+            ran = records.reached_by(owner.summary) if starts[0][0] == "answer" else records.bodies_after(owner.summary)
+            opaque = next((each for each in ran if each in records.opaque), None)
             if unknown is not None or opaque is not None:
                 why = _why(records, unknown[0]) if unknown else "something it does is not recorded."
                 yield _problem(f"I can't tell whether {target_desc} depends only on what is listed: {why}", line)

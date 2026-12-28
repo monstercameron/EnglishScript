@@ -151,6 +151,9 @@ def check_lines(line):
 def statement(compiler, s):
     """An Expect or Require sentence that no verb of the program starts, or None."""
     line = s.line
+    from . import _expected
+    if _expected.expects_failure(line):
+        return _expected.alone(compiler, s)
     if line.terminator != "." or line.children:
         return None
     made = check_lines(line)

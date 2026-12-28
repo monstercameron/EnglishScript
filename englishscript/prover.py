@@ -5,7 +5,7 @@ from datetime import date
 from dataclasses import dataclass, field, replace, fields as dataclass_fields, is_dataclass
 from fractions import Fraction
 
-from .runtime import active_currencies, read_reply, using_currencies
+from .runtime import active_currencies, read_reply, rounded, using_currencies
 from .solver import InfVal, ZERO_INF, LinTerm, SimplexSolver
 from .lexer import EnglishError
 from ._semantic_proof import SSemanticFilter, constrain_semantic_length
@@ -31,6 +31,15 @@ from . import _products
 MAX_PATHS = 1024
 MAX_UNKNOWNS = 10_000
 _MISSING = object()
+
+
+def _without_promise(line):
+    """Says that a loop has no "Each time round", naming the sentence its author wrote."""
+    written = getattr(line, "written", None)
+    if written:
+        return (f'"{written}" on line {line.number} is a loop with no "Each time round" promise '
+                '(write it with "For each" to give it one)')
+    return f'the loop on line {line.number} has no "Each time round" promise'
 
 
 def pick_nice_value(lo, lo_strict, hi, hi_strict, current, preferred=()):
@@ -511,7 +520,15 @@ class PathState:
                 model[meta.vid] = rat_model.get(meta.vid, Fraction(0))
             else:
                 model[meta.vid] = self._settled_value(meta, settled)
+        if any(meta.source == "round" and meta.subject and not self._rounds_to(meta, model) for meta in self.metas):
+            raise _CantTell("I couldn't settle which step a rounded value lands on")
         return True, model
+
+    @staticmethod
+    def _rounds_to(meta, model):
+        how, const, coeffs = meta.subject
+        units = const + sum(factor * model.get(vid, Fraction(0)) for vid, factor in coeffs)
+        return model[meta.vid] == rounded(units, Fraction(1), how)
 
     def _settled_value(self, meta, settled):
         root = settled.find(("sym", meta.vid))
@@ -1771,6 +1788,7 @@ class ProofResult:
     proof_condition: object = None
     witness: object = field(default=None, repr=False, compare=False)
     paired: object = None
+    cases_run: int = field(default=0, repr=False, compare=False)
 
 
 def first_of(steps, line, reason):
@@ -2081,6 +2099,7 @@ class Verifier:
         self.active_pre_checks = set()
         self.fail_record = None
         self.active_fail_bucket = None
+        self.expected_line = None
         self.carrying_out = False
         self.own_reactions = None
         self.reaction_reach = ReactionReach(self)
@@ -2129,6 +2148,49 @@ class Verifier:
             return True
         wholes = state.all_whole_vids()
         return all(c.denominator == 1 and v in wholes for v, c in term.coeffs.items())
+
+    def _rounded_to_step(self, value, step, how, state, answer_val):
+        out = []
+        for st, v in self._eval_expr_branches(value, state, answer_val):
+            for nst, size in self._eval_expr_branches(step, st, answer_val):
+                if v[0] != "rat" or size[0] != "rat":
+                    raise _CantTell("rounding a value that isn't a number")
+                if not size[1].is_const() or size[1].const <= 0:
+                    raise _CantTell("the step it is rounded to isn't known to be one amount of more than nothing")
+                out.extend((branch, ("rat", whole.scale(size[1].const)))
+                           for branch, whole in self._whole_steps(nst, v[1].scale(1 / size[1].const), how))
+        return out
+
+    def _whole_steps(self, state, units, how):
+        """The whole number of steps that rounding gives, and what has to hold for it to be that number."""
+        if units.is_const():
+            return [(state, LinTerm.num(rounded(units.const, Fraction(1), how)))]
+        if self._is_whole_term(state, units):
+            return [(state, units)]
+        one, half = LinTerm.num(1), LinTerm.num(Fraction(1, 2))
+        if how == "down":
+            cases = [[(">", units - one), ("<=", units)]]
+        elif how == "up":
+            cases = [[(">=", units), ("<", units + one)]]
+        else:
+            cases = [[(">", units - half), ("<=", units + half), (None, ">=")],
+                     [(">=", units - half), ("<", units + half), (None, "<")]]
+        key = (how, units.const, tuple(sorted(units.coeffs.items())))
+        out = []
+        for case in cases:
+            nst = state.copy()
+            vid = next((meta.vid for meta in nst.metas if meta.source == "round" and meta.subject == key), None)
+            if vid is None:
+                vid = nst.fresh_var("rat", "number", "rounded value", source="round", subject=key, whole=True)
+            whole = LinTerm.var(vid)
+            for op, bound in case:
+                if op is None:
+                    nst.add_lin(units, bound, Fraction(0))
+                else:
+                    nst.add_lin(whole, op, bound)
+            if nst.can_hold():
+                out.append((nst, whole))
+        return out
 
     @staticmethod
     def _to_lin(val):
@@ -3390,6 +3452,7 @@ class Verifier:
             self._check_nested_workouts(expr, state)
             raise _CantTell(expr.reason, expr.line)
         if isinstance(expr, SUnknown):
+            form, parts = detail_of(expr).get("exact", (None, None))
             self._check_nested_workouts(expr, state)
             raise _CantTell(expr.reason)
         if isinstance(expr, SIntervalRange):
@@ -3461,34 +3524,7 @@ class Verifier:
             for st, v in self._eval_expr_branches(expr.inner, state, answer_val):
                 if v[0] != "rat":
                     raise _CantTell("rounding a value that isn't a number")
-                t = v[1]
-                if t.is_const():
-                    c = t.const
-                    if expr.how == "down":
-                        r = Fraction(math.floor(c))
-                    elif expr.how == "up":
-                        r = Fraction(math.ceil(c))
-                    else:
-                        r = Fraction(math.floor(c + Fraction(1, 2)))
-                    out.append((st, ("rat", LinTerm.num(r))))
-                    continue
-                if self._is_whole_term(st, t):
-                    out.append((st, v))
-                    continue
-                nst = st.copy()
-                rvid = nst.fresh_var("rat", expr.type_, "rounded value", source="round", whole=True)
-                rt = LinTerm.var(rvid)
-                if expr.how == "down":
-                    nst.add_lin(rt, "<=", t)
-                    nst.add_lin(rt, ">", t - LinTerm.num(1))
-                elif expr.how == "up":
-                    nst.add_lin(rt, ">=", t)
-                    nst.add_lin(rt, "<", t + LinTerm.num(1))
-                else:
-                    nst.add_lin(rt, ">=", t - LinTerm.num(Fraction(1, 2)))
-                    nst.add_lin(rt, "<=", t + LinTerm.num(Fraction(1, 2)))
-                if nst.can_hold():
-                    out.append((nst, ("rat", rt)))
+                out.extend((nst, ("rat", whole)) for nst, whole in self._whole_steps(st, v[1], expr.how))
             return out
         if isinstance(expr, SMustSucceed):
             out = []
@@ -5952,6 +5988,81 @@ class Verifier:
             return f"{header} Here {_join_english(conseq)}."
         return header
 
+    def _describe_unmet(self, state, model, cond, opening, text, start, line):
+        parts, named = self._flatten_conjunction(cond), "that"
+        said = text.split(" and ")
+        if len(parts) > 1 and len(said) == len(parts):
+            for at, part in enumerate(parts):
+                leading = part if not at else SBool("and", tuple(parts[:at + 1]))
+                if self._check_cond_holds(leading, [start.copy()], line, lambda *seen: "").status != "holds":
+                    cond, named = part, f'"{said[at]}"'
+                    break
+        header = f"{opening}{named} may not hold."
+        read = self._values_read(state, model, cond)
+        if not read:
+            return self._describe_failure(state, model, cond, header, filter_inputs=True)
+        return f"{header} This fails when {_join_english(read)}."
+
+    def _values_read(self, state, model, cond):
+        """What the things a condition reads hold, in the case that breaks it."""
+        found = {}
+
+        def branch(node, at):
+            pairs = self._eval_expr_branches(node, at.copy(), None)
+            return pairs[0] if len(pairs) == 1 else (at, ("unknown", None))
+
+        def said(at, value, type_):
+            if value[0] == "thing":
+                label = self._thing_label(at, value[1])
+                return "not nothing" if "'s " in str(label) else label
+            if value[0] == "lit" and value[1] is None:
+                return "nothing"
+            return self._eval_concrete_val(value, model, type_)
+
+        def note(label, text):
+            if text is not None:
+                found.setdefault(label, f"{label} is {text}")
+
+        def walk(node, at):
+            if isinstance(node, SAdj):
+                at, target = branch(node.target, at)
+                if target[0] != "thing":
+                    return
+                K = self.compiler.kinds.get(at.thing_kinds.get(target[1]) or node.kind)
+                adj = _meaning(K.adjectives, node.adj) if K is not None else None
+                if adj is not None and not adj.stored and getattr(adj, "sym", None) is not None:
+                    bound = at.copy()
+                    bound.env[getattr(adj, "owner_kind", None) or node.kind] = target
+                    walk(adj.sym, bound)
+                    return
+                holds = bool(self._split_cond(node, True, at.copy()))
+                if holds != bool(self._split_cond(node, False, at.copy())):
+                    label = f"{self._thing_label(at, target[1])} is"
+                    found.setdefault(label, f"{label} {'' if holds else 'not '}{node.adj}")
+                return
+            if isinstance(node, SField):
+                walk(node.target, at)
+                owner_state, owner = branch(node.target, at)
+                value_state, value = branch(node, owner_state)
+                if owner[0] == "thing":
+                    note(f"{self._thing_label(owner_state, owner[1])}'s {node.prop}",
+                         said(value_state, value, node.type_))
+                return
+            if isinstance(node, SVar):
+                value = at.env.get(node.slot)
+                if isinstance(value, tuple) and value[0] not in ("thing", "unknown"):
+                    note(nice_label(node.name), said(at, value, node.type_))
+                return
+            for child in node if isinstance(node, tuple) else (
+                    getattr(node, one.name) for one in getattr(node, "__dataclass_fields__", {}).values()):
+                walk(child, at)
+
+        try:
+            walk(cond, state)
+        except _CantTell:
+            return []
+        return list(found.values())
+
     def _flatten_conjunction(self, cond):
         if isinstance(cond, SBool) and cond.op == "and":
             out = []
@@ -6513,14 +6624,14 @@ class Verifier:
                 kind_word = "value" if hasattr(self.active_proc, "type") and not hasattr(self.active_proc, "verb") else "verb"
                 hint = f'Show that it holds before this sentence, with an "If" or in this {kind_word}\'s "works only when".'
             clauses = pre_clauses if pre_clauses else ((pre_sym, pre_line),)
+            if self._expected_refusal(clauses, sub, state, call_line):
+                return
             for c_sym, c_line in clauses:
                 cond_text = c_line.text.strip().split("when ", 1)[-1].rstrip(".")
                 res = self._check_cond_holds(
                     c_sym, [sub], call_line,
-                    lambda st, m, ce, ans, ec, ev, cs=c_sym, ct=cond_text: self._describe_failure(
-                        st, m, cs,
-                        f"{cap_name} works only when {ct}, and here that may not hold.",
-                        filter_inputs=True,
+                    lambda st, m, ce, ans, ec, ev, cs=c_sym, ct=cond_text: self._describe_unmet(
+                        st, m, cs, f"{cap_name} works only when {ct}, and here ", ct, sub, call_line,
                     ),
                     hint=hint,
                     teach="promise_precondition",
@@ -6540,6 +6651,26 @@ class Verifier:
                     sub.env.pop(pname, None)
                 else:
                     sub.env[pname] = old_v
+
+    def _expected_refusal(self, clauses, sub, state, call_line):
+        """Whether an example expects this call to fail and a condition of it is false in every case here.
+        The call then goes no further, so nothing is known to go wrong after it."""
+        expected = self.expected_line
+        if (expected is None or self.active_fail_bucket is None or call_line is None
+                or call_line.unit is not expected.unit or call_line.number != expected.number):
+            return False
+        for condition, _ in clauses:
+            if condition is None or isinstance(condition, SUnknown):
+                continue
+            try:
+                allowed = self._split_cond(condition, True, sub.copy())
+            except _CantTell:
+                continue
+            if not any(branch.check_sat()[0] for branch in allowed):
+                self.active_fail_bucket.append(state.copy())
+                state.add_lin(LinTerm(Fraction(-1)), ">=", Fraction(0))
+                return True
+        return False
 
     def _evict_thing_judges(self, state, tid=None):
         if not state.known_judges:
@@ -7902,9 +8033,11 @@ class Verifier:
                 self.caught_all_depth += 1
             elif specific_caught:
                 self.caught_kinds_stack.append(specific_caught)
+            outer, self.expected_line = self.expected_line, step.line if stry_info.get("expects_failure") else None
             try:
                 ok_out = self._exec_steps(step.body, states, local_returns, local_loops, fail_bucket=body_fails)
             finally:
+                self.expected_line = outer
                 if has_catch_all:
                     self.caught_all_depth -= 1
                 elif specific_caught:
@@ -9470,7 +9603,7 @@ class Verifier:
             return False
         finally:
             self.results, self.fail_record, self.rule_broken = results, failures, broken
-        missing = f'the loop on line {step.line.number} has no "Each time round" promise'
+        missing = _without_promise(step.line)
         unsettled = {result.rule_text for result in found if result.status == "fails"} - {None}
         self.rule_checked.update(dict.fromkeys(unsettled, False))
         unsettled -= self._provable_rules()
@@ -9512,7 +9645,8 @@ class Verifier:
             if step.cond is not None:
                 for st in states:
                     self._check_nested_workouts(step.cond, st)
-            reason = f'it is changed by the loop on line {step.line.number}, which has no "Each time round" promise'
+            reason = (f'it is changed by the loop on line {step.line.number}, which has no "Each time round" promise'
+                      if not getattr(step.line, "written", None) else _without_promise(step.line))
             outer_ids = [ctx["id"] for ctx in loop_stack]
             has_promise, has_return, has_pre_call, has_rule_mut, outer_ctrls = self._scan_unproved_loop(step.body, outer_ids)
             unsettled = ((has_promise and not group_claims_checked) or has_pre_call or outer_ctrls

@@ -57,6 +57,10 @@ class AddingEachOfAList(unittest.TestCase):
         self.assertIn("puts items into a list", refusal(FINDS + "Let n be 0.\nAdd each of the finds to n.\n").message)
         self.assertIn("holds numbers", refusal(FINDS + "Let ns be an empty list of numbers.\nAdd each of the finds to ns.\n").message)
 
+    def test_a_proof_names_the_sentence_and_not_a_loop_nobody_wrote(self):
+        source = FINDS + "Add each of the finds to the arrivals.\nIn every case, the number of items in the arrivals is 2.\n"
+        self.assertIn('"Add each of the finds to the arrivals." on line 3 is a loop with no', refusal(source).message)
+
     def test_private_items_are_treated_as_a_for_each_treats_them(self):
         short = PRIVATE + "Add each of notes to out.\n"
         long = PRIVATE + "For each word in notes:\n  Add the word to out.\n"

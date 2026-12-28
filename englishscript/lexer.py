@@ -231,6 +231,10 @@ RULES = {
     "example_block": ("grammar", 'Inside an Example, "The model replies:", "The judge replies:" and "The person '
                                  'replies:" list one reply on each line, and "Report" puts a figure in the test '
                                  'report.', "7.4"),
+    "expected_failure": ("grammar", '"Expect that to fail." stands in an Example, straight after the sentence that '
+                                    'should fail.', "7.4"),
+    "expected_words": ("grammar", '"What is said" is what an Example has said since its first sentence, one line for '
+                                  'each time something is said.', "7.4"),
     "case_file": ("running", "A file of cases is a JSON list of rows, and each row gives every value the example asks "
                              "for, written as a value of its kind.", "7.4"),
     "zero": ("running", "Nothing can be divided by zero.", "5.3"),
@@ -1279,6 +1283,8 @@ def read_source(source, library=None, problems=None, unit=None, source_map=None,
             line.tokens = tokens
             k += 1
             continue
+        if len(tokens) > 2 and tokens[0].is_word("otherwise") and tokens[1].is_punct(",") and tokens[2].is_word("if"):
+            del tokens[1]
         if _two_sentences(line, tokens, report):
             line.broken = True
             line.terminator = ":" if text.endswith(":") else "."

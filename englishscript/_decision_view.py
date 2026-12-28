@@ -801,7 +801,8 @@ def _current_source_digest(compiler):
             return None
         label = getattr(unit, "file", None) or getattr(unit, "name", None) or "<entry>"
         sources.append((str(label), source))
-    return _digest(sorted(sources))
+    from . import _shown
+    return _shown.digest(_canonical_json(sorted(sources)).encode("utf-8"), _shown.holds_private(compiler))
 
 
 def _evidence_digest(proc, proof_evidence, declared_examples, scenario_evidence):

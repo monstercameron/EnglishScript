@@ -4,7 +4,8 @@ from dataclasses import replace
 from fractions import Fraction
 
 
-FORMS = ("set", "list", "total", "product")
+PICKS = ("largest", "smallest", "average", "median")
+CLAIMED = ("set", "list", "total", "product")
 
 
 def _name_end(s, start):
@@ -31,7 +32,11 @@ def _header(s, start):
 
 
 def ahead(s):
-    return s.at_word("the") and s.peek(1).is_word(*FORMS) and s.peek(2).is_word("of") and bool(_header(s, s.i + 3))
+    return s.at_word("the") and s.peek(1).is_word(*CLAIMED) and s.peek(2).is_word("of") and bool(_header(s, s.i + 3))
+
+
+def pick_ahead(s):
+    return s.at_word(*PICKS) and s.peek(1).is_word("of") and bool(_header(s, s.i + 2))
 
 
 def _source(compiler, s):
@@ -120,7 +125,8 @@ def primary(compiler, s):
     from .prover import SEachValue, SFilter, SVar
 
     first = s.next()
-    form = s.next().low
+    asked = s.next().low
+    form = "list" if asked in PICKS else asked
     s.next()
     start = s.i
     headers = _header(s, start)
@@ -166,4 +172,5 @@ def primary(compiler, s):
         else:
             out.sym = SEachValue(form, source.sym, slot, condition.sym if condition is not None else None,
                                  body.sym, type_, binding.type, s.line)
-    return compiler.stamp(s, out, first.col)
+    out = compiler.stamp(s, out, first.col)
+    return compiler.extreme(s, asked, out) if asked in PICKS else out

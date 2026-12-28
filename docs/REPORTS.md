@@ -111,7 +111,7 @@ Lists every verb and worked-out value with the sentences said about it and the e
 
 Proves both versions and reports each guarantee of the new one, what it was before, what it is now, and why the change could or could not affect it. A change can affect a block that shares a declared name with a changed block, directly or through other blocks. Guarantees that are gone or reworded are listed, so deleting a rule does not pass unnoticed. The exit status is 1 if a guarantee fails or got worse.
 
-Nothing is skipped: every guarantee is proved again, and the report says so. The explanation of what a change affects is a reading of shared names and is not used to leave out any proof.
+Nothing is skipped: every guarantee is proved again, without [kept proofs](#fast-rechecks), and the report says so. The explanation of what a change affects is a reading of shared names and is not used to leave out any proof.
 
 ## Reviewing what was left unsaid
 
@@ -146,7 +146,7 @@ In a program of several files, each sentence to add is shown with its file. A ca
 | `python -m englishscript FILE --prove --explain-cache` | Also says which proofs were reused, and why each other one was made again. |
 | `python -m englishscript FILE --prove --watch` | Proves again after each change to the files, with proofs kept in memory only. Add `--explain-cache` for the reasons. |
 
-A program is proved in parts: the top level, each verb, each worked-out value, and the reactions together. Every run reads and compiles the whole project. A part is reused only if everything that its verdict can depend on is the same: its sentences, the bodies and promises of all it calls, every kind, rule, unit, assumption and reaction of the program, the prover's limits, the version of Python and the source of the compiler itself. Notes and blank lines make no difference, unless they move a reaction: the compiler records some changes as "a reaction on line 74", so what depends on it is proved again.
+A program is proved in parts: the top level, each verb, each worked-out value, each reaction, and the kept values together. Every run reads and compiles the whole project. A part is reused only if everything that its verdict can depend on is the same: its sentences, the bodies and promises of all it calls, every kind, rule, unit, assumption and reaction of the program, the prover's limits, the version of Python and the source of the compiler itself. Notes and blank lines make no difference, unless they move a reaction: the compiler records some changes as "a reaction on line 74", so what depends on it is proved again.
 
 In a program whose reactions call most of its verbs, a change to one of those verbs is a change to nearly every part. Such an edit costs about as much as a first proof.
 

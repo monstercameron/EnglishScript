@@ -35,6 +35,7 @@ class Relation:
     summary: object = field(default_factory=_marks.Summary)
     global_deps: frozenset = frozenset()
     call_deps: frozenset = frozenset()
+    field_deps: frozenset = frozenset()
 
     @property
     def key(self):
@@ -352,6 +353,7 @@ def _part(c, s, relation):
         relation.protected, relation.protected_from = True, condition.protected_from
     relation.global_deps |= condition.global_deps
     relation.call_deps |= condition.call_deps
+    relation.field_deps |= condition.field_deps
     direct = next((use for use in used if use.condition is condition and not use.negative), None)
     relation.uses.extend((use.relation, use is not direct) for use in used)
     if direct is not None:

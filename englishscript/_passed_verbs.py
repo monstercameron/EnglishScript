@@ -45,6 +45,31 @@ class PassedVerbs:
         if given:
             self.calls.setdefault((id(proc), id(line)), []).append((proc, line, given))
 
+    def ever_given(self, compiler, owner, binding):
+        """Every verb that any call could put in this binding of this verb, once every block has been read."""
+        callers = {id(line): caller for caller, _, _, line in compiler.call_edges}
+        found, seen, waiting = {}, set(), [(owner, binding)]
+        while waiting:
+            owner, binding = waiting.pop()
+            if (id(owner), id(binding)) in seen:
+                continue
+            seen.add((id(owner), id(binding)))
+            found.update((id(verb), verb) for verb in binding.verb_targets or () if hasattr(verb, "verb"))
+            waiting.extend((owner, source) for source in binding.verb_source_bindings)
+            if id(binding) not in self.roles:
+                continue
+            for (callee, _), calls in self.calls.items():
+                if callee != id(owner):
+                    continue
+                for _, line, given in calls:
+                    value = given.get(binding.name)
+                    if value is None:
+                        continue
+                    found.update((id(verb), verb) for verb in value.targets if hasattr(verb, "verb"))
+                    if value.binding is not None:
+                        waiting.append((callers.get(id(line)), value.binding))
+        return tuple(found.values())
+
     def settle(self, compiler):
         """Work out every call again now that each verb's block has been read."""
         if self.edges or not self.calls and not any(map(self._filled_later, compiler._all_procs())):

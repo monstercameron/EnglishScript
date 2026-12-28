@@ -3,24 +3,37 @@
 `python -m tests.mixing` runs every feature alone and every ordered pair, and prints each result that isn't listed
 in tests/test_mixing.py.
 `python -m tests.mixing --triples [--part 1/8]` runs triples, which takes much longer.
+`python -m tests.mixing --check again|agree|chapter|private [--triples] [--part 1/8] [--sample 100]` checks more about
+the same programs: that each does the same every time and under another hash seed, that the compiler, the linter and
+--check agree, that its definitions can stand in a chapter, and that a private number in it can't be told from outside.
 """
 
 from __future__ import annotations
 
 import argparse
 import atexit
+import contextlib
 import functools
+import io
 import itertools
+import json
+import os
+import random
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from englishscript import EnglishError, compile_source
+from englishscript.__main__ import main as command_line
+from englishscript.linter import lint
 
 
 COLOURS = ("Red", "Blue", "Green")
@@ -281,23 +294,35 @@ def shelf():
     return folder
 
 
-def program_of(names, table=False):
-    """The program with the last feature innermost, or with its steps in an "Example" with two cases."""
-    piece = Piece()
+def pieces_of(names, inside=Piece()):
+    """What the features come to together, the last one innermost and around what is `inside`."""
     for name, colour in reversed(tuple(zip(names, COLOURS))):
-        piece = FEATURES[name](piece, colour)
+        inside = FEATURES[name](inside, colour)
+    return Piece(tuple(line.replace("SHELF", shelf()) for line in inside.top), inside.steps, inside.value)
+
+
+def heading(names):
     head = "EnglishScript 1.41.\n" + ("Use structured English.\n" if "dated property" in names else "")
-    if "chapter verb" in names:
-        head += "Use the carrying chapter.\n"
-    if "sandbox" in names:
-        head += "Use the sandbox library.\n"
+    return (head + ("Use the carrying chapter.\n" if "chapter verb" in names else "")
+            + ("Use the sandbox library.\n" if "sandbox" in names else ""))
+
+
+def program_of(names, table=False):
+    """The program, or the program with its steps in an "Example" with two cases."""
+    piece = pieces_of(names)
     steps = (*piece.steps, f"Say {piece.value}.")
     if table:
         replies = ("The model replies:", '  "7".') if "opinion" in names else ()
         steps = ("Let the tried cases be a list of 1, 2.", 'Example "Carried" for each tried case in the tried cases:',
                  *indented((*replies, *piece.steps, f"Expect {piece.value} to be 7.")))
-    text = "\n".join((*piece.top, *steps)).replace("SHELF", shelf())
-    return head + START + text + "\n"
+    return heading(names) + START + "\n".join((*piece.top, *steps)) + "\n"
+
+
+def in_two_files(names):
+    """(the program, its chapter): the same sentences, with what the features define in the chapter."""
+    piece = pieces_of(names)
+    chapter = heading(names) + START + "\n".join(piece.top) + "\n"
+    return heading(names) + "Use the defining chapter.\n" + "\n".join((*piece.steps, f"Say {piece.value}.")) + "\n", chapter
 
 
 class TooSlow(Exception):
@@ -308,42 +333,189 @@ def model(question, state, shape, complaint):
     return re.search(r"-?\d+", question).group()
 
 
-def result_of(names, table=False):
-    """"runs", or what went wrong: ("refused", message), ("wrong", what it said), ("crash", what) or ("slow", "")."""
-    said = []
+def reading(**chapters):
+    texts = {"carrying": CHAPTER, **chapters}
+    return lambda path: texts.get(Path(str(path)).stem)
 
+
+@contextmanager
+def in_time():
     def late(*_):
         raise TooSlow
 
     before = signal.signal(signal.SIGALRM, late)
     signal.alarm(LIMIT)
     try:
-        source = program_of(names, table)
-        program = compile_source(source, folder="/", name="/main.english",
-                                 read=lambda path: CHAPTER if str(path).endswith("carrying.english") else None)
-        if table:
-            report = program.test_report()
-            problem = report.base_problem or next((run.problem for run in report.runs if run.problem), None)
-            if problem is not None:
-                raise problem
-            if [run.status for run in report.runs] == ["passed"] * 2 and all(run.outcomes for run in report.runs):
-                said = [ANSWER]
-        else:
-            program.run(out=said.append, model=model, testing=True)
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, before)
+
+
+def outcome_of(attempt):
+    """What `attempt` gives back, or what went wrong: ("refused", message), ("crash", what) or ("slow", "")."""
+    try:
+        with in_time():
+            return attempt()
     except EnglishError as error:
         return "refused", error.message
     except TooSlow:
         return "slow", f"still going after {LIMIT} seconds"
     except Exception as error:
         return "crash", f"{type(error).__name__}: {error}"
-    finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, before)
+
+
+def compiled(source, **chapters):
+    return compile_source(source, folder="/", name="/main.english", read=reading(**chapters))
+
+
+def said_by(program, asked=model):
+    said = []
+    program.run(out=said.append, model=asked, testing=True)
+    return said
+
+
+def judged(said):
     return ("runs", "") if said == [ANSWER] else ("wrong", said)
+
+
+def tabled(program):
+    report = program.test_report()
+    problem = report.base_problem or next((run.problem for run in report.runs if run.problem), None)
+    if problem is not None:
+        raise problem
+    held = [run.status for run in report.runs] == ["passed"] * 2 and all(run.outcomes for run in report.runs)
+    return ("runs", "") if held else ("wrong", [])
+
+
+def result_of(names, table=False):
+    """"runs", or what went wrong: ("refused", message), ("wrong", what it said), ("crash", what) or ("slow", "")."""
+    def attempt():
+        program = compiled(program_of(names, table))
+        return tabled(program) if table else judged(said_by(program))
+
+    return outcome_of(attempt)
+
+
+def again(names):
+    """The same program, run twice and compiled again, does the same."""
+    def attempt():
+        source = program_of(names)
+        program = compiled(source)
+        first = said_by(program)
+        for other in (program, compiled(source)):
+            if (then := said_by(other)) != first:
+                return "differs", f"said {first}, and then {then}"
+        return judged(first)
+
+    kind, detail = result_of(names)
+    found = outcome_of(attempt)
+    return None if found == (kind, detail) else f"{kind} {detail}, and then {found[0]} {found[1]}"
+
+
+def agree(names):
+    """The compiler, the linter and --check refuse the same programs, for the same reason."""
+    source = program_of(names)
+    refusal = outcome_of(lambda: compiled(source) and None)
+    problems = outcome_of(lambda: lint(source, folder="/", name="/main.english", read=reading()))
+    if isinstance(problems, tuple):
+        return f"the linter: {problems[0]} {problems[1]}"
+    errors = [problem.message for problem in problems if problem.kind == "error"]
+    with tempfile.TemporaryDirectory() as folder:
+        Path(folder, "main.english").write_text(source, encoding="utf-8")
+        Path(folder, "carrying.english").write_text(CHAPTER, encoding="utf-8")
+        shown = io.StringIO()
+        with contextlib.redirect_stdout(shown), contextlib.redirect_stderr(shown):
+            status = command_line(["--check", str(Path(folder, "main.english"))])
+    if refusal is None:
+        if errors or status:
+            return f"compiles, but the linter says {errors[:1]} and --check gives {status}"
+    elif refusal[0] != "refused" or refusal[1] not in errors or status != 1:
+        return f"{refusal[0]} {refusal[1]}, but the linter says {errors[:2]} and --check gives {status}"
+    return None
+
+
+def without_places(detail):
+    return re.sub(r"\bline \d+( of [\w./]+)?", "line N", str(detail))
+
+
+def chapter(names):
+    """What the features define can stand in a chapter."""
+    source, defining = in_two_files(names)
+    kind, detail = result_of(names)
+    found = outcome_of(lambda: judged(said_by(compiled(source, defining=defining))))
+    if found[0] == kind and (kind != "wrong" or found[1] == detail):
+        return None
+    return f"{kind} {without_places(detail)}, but with a chapter {found[0]} {without_places(found[1])}"
+
+
+SAFE = """A white vault has a private code (number) and a private tally (number).
+There is a white vault called White Safe whose code is SECRET and whose tally is 0.
+There is a tray called White Tray whose amount is 0."""
+SECRETS = {
+    "private change": "If White Safe's code is more than 5:\n  Set White Safe's tally to 9.",
+    "wait": "If White Safe's code is more than 5:\n  Wait 1 second.",
+    "failure": "Set White Safe's tally to 1 / (White Safe's code - 7).",
+    "caught failure": "Try:\n  Set White Safe's tally to 1 / (White Safe's code - 7).\nIf that fails:\n"
+                      "  Set White Safe's tally to 2.",
+    "public change": "If White Safe's code is more than 5:\n  Set White Tray's amount to 1.",
+}
+SENDING = ("Say White Tray's amount.", 'Ask the model "Tell 1" and let white heard (number) be the reply.')
+
+
+def private(names):
+    """No accepted program lets a private number be told from what is sent, or from what is said once it has ended."""
+    faults = []
+    for how, steps in SECRETS.items():
+        seen = []
+        for secret in ("3", "7"):
+            sent = []
+
+            def asked(question, *rest):
+                sent.append(question)
+                return model(question, *rest)
+
+            piece = pieces_of(names, Piece(lines(SAFE.replace("SECRET", secret)), lines(steps)))
+            source = heading(names) + START + "\n".join((*piece.top, *piece.steps, f"Say {piece.value}.", *SENDING)) + "\n"
+            program = outcome_of(lambda: compiled(source))
+            if isinstance(program, tuple):
+                seen.append(("refused before it ran", program[0]))
+                continue
+            seen.append((outcome_of(lambda: ("ended", said_by(program, asked))), sent))
+        if seen[0] != seen[1]:
+            faults.append(f"{how}: {seen[0]} with 3 and {seen[1]} with 7")
+    return "; ".join(faults) or None
+
+
+CHECKS = {"again": again, "agree": agree, "chapter": chapter, "private": private}
+
+
+def under_seeds(programs, seeds=("1", "2")):
+    """The faults of `programs` that differ with the order Python gives a set."""
+    asked = json.dumps([list(names) for names in programs])
+    running = [subprocess.Popen([sys.executable, "-m", "tests.mixing", "--outcomes"], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, text=True, env={**os.environ, "PYTHONHASHSEED": seed})
+               for seed in seeds]
+    with ThreadPoolExecutor(len(seeds)) as pool:
+        first, *others = [json.loads(out) for out, _ in pool.map(lambda child: child.communicate(asked), running)]
+    return [f"{' > '.join(names)}: {one}, and under another hash seed {then}"
+            for other in others for names, one, then in zip(programs, first, other) if one != then]
+
+
+def every_outcome():
+    """For `under_seeds`: what each program given on standard input does."""
+    found = [result_of(tuple(names)) for names in json.load(sys.stdin)]
+    print(json.dumps([[kind, json.loads(json.dumps(detail).replace(shelf(), "SHELF"))] for kind, detail in found]))
 
 
 def every(size):
     return itertools.product(FEATURES, repeat=size)
+
+
+def sampled(size=None, triples=False):
+    """Every program, or `size` of them spread over all, the same each time."""
+    programs = [*every(3)] if triples else [*every(1), *every(2)]
+    return programs if size is None else random.Random(1).sample(programs, size)
 
 
 def main(arguments=None):
@@ -351,7 +523,13 @@ def main(arguments=None):
     reader.add_argument("--triples", action="store_true")
     reader.add_argument("--part", default="1/1", help="which share of the programs to run, such as 2/8")
     reader.add_argument("--show", nargs="+", metavar="FEATURE", help="print one program and what it does")
+    reader.add_argument("--check", choices=sorted(CHECKS), help="check more about each program than that it runs")
+    reader.add_argument("--sample", type=int, metavar="N", help="run only N of the programs, always the same ones")
+    reader.add_argument("--outcomes", action="store_true", help=argparse.SUPPRESS)
     chosen = reader.parse_args(arguments)
+    if chosen.outcomes:
+        every_outcome()
+        return 0
     if chosen.show:
         print(program_of(chosen.show), result_of(chosen.show), sep="\n")
         return 0
@@ -360,15 +538,22 @@ def main(arguments=None):
     listed = re.compile("|".join(sorted({*messages.values(), *DEEPER})))
     part, parts = map(int, chosen.part.split("/"))
     began, bad = time.time(), 0
-    programs = every(3) if chosen.triples else itertools.chain(every(1), every(2))
-    for number, names in enumerate(programs):
-        if number % parts != part - 1:
-            continue
-        kind, detail = result_of(names)
-        fits = kind == "runs" or kind == "refused" and listed.search(detail) or given_later(names, kind, detail)
-        if not fits and not stopped_while_running(names, kind, detail, messages):
+    programs = sampled(chosen.sample, chosen.triples)[part - 1::parts]
+    for names in programs:
+        if chosen.check:
+            fault = CHECKS[chosen.check](names)
+        else:
+            kind, detail = result_of(names)
+            fits = kind == "runs" or kind == "refused" and listed.search(detail) or given_later(names, kind, detail)
+            fault = None if fits or stopped_while_running(names, kind, detail, messages) else f"{kind} | {detail}"
+        if fault:
             bad += 1
-            print(" > ".join(names), kind, detail, sep=" | ", flush=True)
+            print(" > ".join(names), fault, sep=" | ", flush=True)
+    if chosen.check == "again":
+        for at in range(0, len(programs), 200):
+            for fault in under_seeds(programs[at:at + 200]):
+                bad += 1
+                print(fault, flush=True)
     print(f"{bad} faults in {time.time() - began:.0f} seconds", file=sys.stderr)
     return bool(bad)
 

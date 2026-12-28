@@ -574,8 +574,9 @@ def compute_ast_sha256(source, *, folder=None, name=None, program=None) -> str:
             chunks.append(f"FILE:{label}")
             _pin_text(ch_text, chunks)
     chunks += _pin_project(source, folder, name, compiler if hasattr(compiler, "chapters") else None)
+    from . import _shown
     payload = "\n".join(chunks).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
+    return _shown.digest(payload, any(map(_shown.names_private, chunks)))
 
 
 def _line_file(line, default_file):

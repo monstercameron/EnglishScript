@@ -6,6 +6,7 @@ from pathlib import Path
 from . import _inventory as inv
 from .compiler import KEYWORDS
 from .lexer import EnglishError, chapter_of
+from ._proof_cache import no_kept_proofs
 
 _FUNCTION_WORDS = {"a", "an", "the", "of", "to", "is", "are", "and", "or", "if", "then", "be", "by", "in", "on",
                    "at", "for", "with", "from", "it", "its", "their", "this", "that", "verb", "value", "when",
@@ -152,12 +153,13 @@ def _keyed(inventory, blocks):
 
 
 def prove_changes_only(old_source, new_source, *, old_folder=None, new_folder=None, old_name=None, new_name=None):
-    try:
-        old = inv.load(old_source, folder=old_folder, name=old_name)
-    except EnglishError as error:
-        error.message = f"In the earlier version, {old_name or 'OLD'}: {error.message}"
-        raise
-    new = inv.load(new_source, folder=new_folder, name=new_name)
+    with no_kept_proofs():
+        try:
+            old = inv.load(old_source, folder=old_folder, name=old_name)
+        except EnglishError as error:
+            error.message = f"In the earlier version, {old_name or 'OLD'}: {error.message}"
+            raise
+        new = inv.load(new_source, folder=new_folder, name=new_name)
     old_blocks, new_blocks = blocks_of(old, old_source), blocks_of(new, new_source)
     why, changed, removed = reasons(old_blocks, new_blocks, _declared_names(old), _declared_names(new))
     earlier, later = _keyed(old, old_blocks), _keyed(new, new_blocks)

@@ -157,7 +157,7 @@ def _record_kind(c, key, word, fields):
 
     if key not in c.kinds:
         kind = Kind(key, word + "s", None, word=word, is_record=True)
-        kind.unit = c.main
+        kind.unit = None
         kind.fields.update(fields)
         kind.private_fields = set()
         c.kinds[key] = kind

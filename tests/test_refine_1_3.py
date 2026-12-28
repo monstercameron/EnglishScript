@@ -332,7 +332,7 @@ A fighter also has some moves (list of text) and some pp (list of numbers).
                              "Say Bag's some."), ["3"])
         self.refuses("A pack has some (number).", 'A property called "some" is written with "a": "a some".')
         self.refuses("A pack has some some (number).", 'A property whose name starts with "some" is written with "a"')
-        self.refuses("A pack has potions (number).", 'A property takes an article: "a potions".')
+        self.refuses("A pack has potions (number).", 'A property takes an article: "some potions".')
 
     def test_some_goes_only_with_a_plural_name_or_a_list(self):
         error = self.refuses("A fighter has some level (number).", '"level" is one value, so it takes "a", not "some".')

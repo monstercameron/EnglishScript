@@ -11,6 +11,7 @@ from . import (
     _project_inputs, _question_forms, _queue_forms, _range_rows, _relationships, _resource_tables, _return_checks, _secondary_index, _structured,
     _tally_forms, _total_tables,
 )
+from ._source_map import SourceMap, SourceSpan
 from .lexer import EnglishError, read_source
 
 
@@ -29,6 +30,32 @@ def _walk(lines):
 def _text(line):
     own = " " * line.indent + line.text.strip()
     return "\n".join([own, *(_text(child) for child in line.children)])
+
+
+def _as_written(source):
+    """A source map of the lines a sentence was written on, for a file that no front end rewrote."""
+    rows, places = {}, []
+    for at in range(len(source.text)):
+        number, row, column, _ = source.physical_at(at)
+        rows[number] = row
+        places.append(SourceSpan(number, column, 1))
+    original = "\n".join(rows.get(number, "") for number in range(1, max(rows, default=0) + 1))
+    return SourceMap(source.text, original, places)
+
+
+def _stand_for(line, source):
+    """Let a new line be reported where `source` was written, word for word where the two agree."""
+    written, offsets, new, old = source.source_map, source.source_offsets, line.text, source.text
+    if written is None:
+        written, offsets = _as_written(source), range(len(old))
+    if len(offsets) != len(old):
+        return
+    shared = min(len(new), len(old))
+    start = next((at for at in range(shared) if new[at] != old[at]), shared)
+    kept = next((at for at in range(shared - start) if new[-at - 1] != old[-at - 1]), shared - start)
+    between = [None] * (len(new) - start - kept)
+    line.source_map = written
+    line.source_offsets = [*offsets[:start], *between, *offsets[len(old) - kept:]]
 
 
 def _verbs(compiler, lines):
@@ -118,12 +145,13 @@ class Expansion:
         rewritten = {}
         for line in _walk([trigger]):
             if (line.indent, line.text.strip()) not in written:
-                rewritten.setdefault(line.indent, line.number)
+                rewritten.setdefault(line.indent, line)
 
         def place(line, by):
             line.indent += by
             old = unchanged.get((line.indent, line.text.strip()))
-            line.number, line.library = rewritten.get(line.indent, trigger.number), trigger.library
+            source = rewritten.get(line.indent, trigger)
+            line.number, line.library = source.number, trigger.library
             if old:
                 original = old.pop(0)
                 line.number, line.raw, line.segments = original.number, original.raw, original.segments
@@ -137,6 +165,7 @@ class Expansion:
                         token.col += by
                         if token.span_end is not None:
                             token.span_end += by
+                _stand_for(line, source)
             for child in line.children:
                 place(child, by)
 
@@ -150,6 +179,7 @@ class Expansion:
         made = read_source("\n".join(text for text, _ in sentences), unit=first.unit, math_symbols=first.math_symbols)
         for line, (_, source) in zip(_walk(made), sentences, strict=True):
             line.number, line.library, line.raw = source.number, source.library, None
+            _stand_for(line, source)
         return made
 
     def group_loop(self, line, header):

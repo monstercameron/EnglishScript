@@ -1,13 +1,20 @@
 import contextlib
+import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
-from englishscript import _debug, _reduce, compile_source
+from englishscript import EnglishError, _debug, _reduce, compile_source
+from englishscript.__main__ import main
+from englishscript._cases import pin
+from englishscript._shown import words_without_values
 from englishscript._debug_record import record
 from englishscript._run_record import record as record_run
+from englishscript.describe import compute_ast_sha256
 
 SHOP = '''A guest has a label (text) and a private pin (number) and a private visits (number).
 There is a guest called Ada whose label is "front" and whose pin is {pin} and whose visits is 0.
@@ -89,6 +96,49 @@ class PrivateToolTests(unittest.TestCase):
                 shown = self.alike(lambda source: reduced(source, *options), failing, (4821, 0))
                 self.assertIn("--show-private", shown)
         self.assertIn("divide by zero", reduced(failing.format(pin=0), "--list", "--show-private"))
+
+    def test_a_record_does_not_say_it_stopped_when_private_data_can_decide_that(self):
+        source = 'A guest has a private pin (number).\nThere is a guest called Ada whose pin is {pin}.\nLet share be 100 / Ada\'s pin.\n'
+        self.assertIn('"ended": "not told"', self.alike(recorded, source, (4821, 0)))
+        self.assertIn('"ended": "finished"', recorded(SHOP.format(pin=4821)))
+
+    def test_test_data_does_not_say_a_case_stopped_when_private_data_can_decide_that(self):
+        source = ("A guest has a private pin (number).\nThere is a guest called Ada whose pin is {pin}.\n"
+                  'Example "x":\n  Let share be 100 / Ada\'s pin.\n  Expect 1 to be 2.\n')
+        for value in (4821, 0):
+            out = io.StringIO()
+            with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(out):
+                Path(folder, "main.english").write_text(source.format(pin=value), encoding="utf-8")
+                main(["--test", "--json", str(Path(folder, "main.english"))])
+            self.assertNotIn("stopped\"", out.getvalue().replace('"stopped": 0', ""))
+
+    def test_no_digest_of_a_private_source_can_be_guessed_against(self):
+        source = SHOP.format(pin=4821)
+        self.assertNotEqual(compute_ast_sha256(source), hashlib.sha256(source.encode()).hexdigest())
+        self.assertEqual(compute_ast_sha256(source), compute_ast_sha256(source))
+        with mock.patch.dict(os.environ, {"ENGLISHSCRIPT_PROOF_SECRET": "a" * 40}):
+            first = pin(source)
+        with mock.patch.dict(os.environ, {"ENGLISHSCRIPT_PROOF_SECRET": "b" * 40}):
+            self.assertNotEqual(pin(source), first)
+        self.assertEqual(pin('Say "a".\n'), hashlib.sha256(b'Say "a".\n').hexdigest())
+
+    def test_a_run_does_not_quote_a_private_value_in_its_problem_unless_asked(self):
+        program = compile_source('A member has a private code (number).\nThere is a member called Ann whose code is 5173.\n'
+                                 "Repeat Ann's code * -1 times:\n  Say \"x\".\n")
+        for shown, value in ((False, "(private)"), (True, "-5,173")):
+            program.compiler.show_private = shown
+            with self.assertRaises(EnglishError) as caught:
+                program.run(out=print)
+            self.assertIn(value, caught.exception.message)
+
+    def test_a_problem_keeps_names_sentences_and_lines_and_hides_values(self):
+        compiler = compile_source('A user has a private pin (text).\nThere is a user called Ada whose pin is "4142".\n'
+                                  'To log a note (text):\n  Say "noted".\n').compiler
+        said = words_without_values(compiler, '"log" now asks on line 12: "Say \\"noted\\"."  "Log Ada\'s pin." "4142" "shingles" -5,173')
+        for kept in ('"log" now', "line 12"):
+            self.assertIn(kept, said)
+        for hidden in ("4142", "shingles", "5,173"):
+            self.assertNotIn(hidden, said)
 
     def test_a_test_report_shows_no_number_that_the_run_took_from_private_data(self):
         source = ('A member has a private code (number).\nThere is a member called Ann whose code is 5173.\n'

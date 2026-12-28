@@ -5,6 +5,7 @@ from datetime import date as _Date
 from fractions import Fraction
 
 from .lexer import EnglishError
+from ._marks import ByKind
 from ._allowance import cannot_be_undone, record_charge
 from ._order import ProgramOrder
 from .runtime import ProviderValue, TaggedValue, Thing, alive, fmt, parse_date
@@ -93,8 +94,8 @@ def init_policy_state(c):
     c.pc_exit_integrity_deps = (frozenset(), frozenset(), frozenset(), frozenset())
     c.try_saw_opinion_stack = []
     c.opinion_globals = {}
-    c.opinion_fields = {}
-    c.no_opinion_establish_rules = {}
+    c.opinion_fields = ByKind(lambda asked, stored: c.is_subkind(asked, stored) or c.is_subkind(stored, asked))
+    c.no_opinion_establish_rules = ByKind(c.is_subkind)
     c.establish_checks = []
     c.unverified_establish_sources = {}
     c.field_write_deps = []
@@ -1884,9 +1885,9 @@ def check_integrity_graph(c, linting=False):
     from .compiler import Proc, is_verified_type
     in_order = c.program_order = ProgramOrder(c)
     opinion_globals = dict(c.opinion_globals)
-    opinion_fields = dict(c.opinion_fields)
+    opinion_fields = c.opinion_fields.copy()
     unverified_globals = {}
-    self_reported_globals = {}
+    self_reported_globals = ByKind(c.opinion_fields.related)
     all_callables_by_id = c.callables_by_id()
     all_callables = list(all_callables_by_id.values())
 
@@ -2086,6 +2087,22 @@ def check_integrity_graph(c, linting=False):
                 if reported is not None:
                     self_reported_globals[slot] = (reported, 0)
                     changed = True
+        for relation in (each for group in c.relations.values() for each in group):
+            if relation.key not in opinion_globals:
+                found = next((opinion_globals[dep][0] for dep in in_order(relation.global_deps) if dep in opinion_globals), None)
+                found = found or next((opinion_fields[dep][0] for dep in in_order(relation.field_deps) if dep in opinion_fields), None)
+                found = found or next((source for cid in in_order(relation.call_deps) if (source := _callable_opinion(cid))), None)
+                if found:
+                    opinion_globals[relation.key] = (found, 0)
+                    changed = True
+            if relation.key not in self_reported_globals:
+                found = next((self_reported_globals[dep][0] for dep in in_order(relation.global_deps) if dep in self_reported_globals), None)
+                found = found or next((self_reported_globals[("field", dep)][0] for dep in in_order(relation.field_deps)
+                                       if ("field", dep) in self_reported_globals), None)
+                found = found or next((source for cid in in_order(relation.call_deps) if (source := _callable_self_reported(cid))), None)
+                if found:
+                    self_reported_globals[relation.key] = (found, 0)
+                    changed = True
         for caller in all_callables:
             if getattr(caller, "returns_integrity", "verified") != "opinion":
                 found = None
@@ -2238,7 +2255,7 @@ def check_integrity_graph(c, linting=False):
                     if ret_binding.slot in c.globals.names and ret_binding.slot not in opinion_globals:
                         opinion_globals[ret_binding.slot] = (op, call_line.number)
                         changed = True
-                if set_fkey is not None and set_fkey not in opinion_fields:
+                if set_fkey is not None and not opinion_fields.has(set_fkey):
                     opinion_fields[set_fkey] = (op, call_line.number)
                     changed = True
         for caller, ckey, wname, target_expr, call_line in getattr(c, "contract_workout_call_sites", ()):
@@ -2264,7 +2281,7 @@ def check_integrity_graph(c, linting=False):
                         if ret_binding.slot in c.globals.names and ret_binding.slot not in opinion_globals:
                             opinion_globals[ret_binding.slot] = (op, call_line.number)
                             changed = True
-                    if set_fkey is not None and set_fkey not in opinion_fields:
+                    if set_fkey is not None and not opinion_fields.has(set_fkey):
                         opinion_fields[set_fkey] = (op, call_line.number)
                         changed = True
                 if caller is not None:
@@ -2277,7 +2294,7 @@ def check_integrity_graph(c, linting=False):
                                     caller.opinion_role_info[r] = info
                                     changed = True
         for fkey, gdeps, fdeps, cdeps, ln in getattr(c, "field_write_deps", ()):
-            if fkey in opinion_fields:
+            if opinion_fields.has(fkey):
                 continue
             found = None
             for dep in in_order(gdeps):
@@ -2330,7 +2347,7 @@ def check_integrity_graph(c, linting=False):
                             opinion_globals[gslot] = (arg_op, ln)
                             changed = True
                     for fkey, ln in f_wroles.get((id(callee), pname), ()):
-                        if fkey not in opinion_fields:
+                        if not opinion_fields.has(fkey):
                             opinion_fields[fkey] = (arg_op, ln)
                             c.opinion_mutated_kinds.setdefault(fkey[0], (arg_op, ln))
                             changed = True
@@ -2342,7 +2359,7 @@ def check_integrity_graph(c, linting=False):
                                 self_reported_globals[gslot] = (arg_report, ln)
                                 changed = True
                         for fkey, ln in f_wroles.get((id(callee), pname), ()):
-                            if ("field", fkey) not in self_reported_globals:
+                            if not self_reported_globals.has(("field", fkey)):
                                 self_reported_globals[("field", fkey)] = (arg_report, ln)
                                 changed = True
                     if caller is not None and rdeps:
@@ -2545,7 +2562,9 @@ def check_integrity_graph(c, linting=False):
                     ))
 
     for kind_key, rx_eff, trig_adjs in getattr(c, "reaction_integrity_records", ()):
-        op_trigger_src = c.opinion_mutated_kinds.get(kind_key)
+        op_trigger_src = c.opinion_mutated_kinds.get(kind_key) or next(
+            (source for kind, source in c.opinion_mutated_kinds.items()
+             if c.is_subkind(kind, kind_key) or c.is_subkind(kind_key, kind)), None)
         if op_trigger_src is None:
             for adj in trig_adjs:
                 if getattr(adj, "integrity", "verified") == "opinion":

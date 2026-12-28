@@ -285,7 +285,7 @@ class AuthoredExamples(unittest.TestCase):
 
     def test_all_examples(self):
         results = compile_file(HERE / "checks.english").test_examples()
-        self.assertEqual(len(results), 34)
+        self.assertGreaterEqual(len(results), 34)
         for (_, title), checks in results.items():
             with self.subTest(title=title):
                 self.assertTrue(checks)

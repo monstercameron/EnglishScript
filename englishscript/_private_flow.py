@@ -73,6 +73,7 @@ def init_private_flow(c):
     c.verifiers = {}
     c.failure_excluded = False
     c.may_fail_on_private = False
+    c.example_may_fail = False
 
 
 def related(c, one, other):
@@ -388,6 +389,7 @@ def refusals(c, tainted):
 def note_step(c, what, item):
     """What each body does, in order: a failure nothing catches ends the program before what follows."""
     if c.example_block is not None:
+        c.example_may_fail = c.example_may_fail or what in ("fail", "wait") and not c.flow.caught()
         return
     _body(c).append((what, c.line, c.flow.caught(), item))
 
@@ -407,6 +409,14 @@ def round_repeats(c, start):
     once = {(what, id(line), caught, item if isinstance(item, str) else id(item)): (what, line, caught, item)
             for what, line, caught, item in steps[start:]}
     steps[start:] = [*once.values(), *once.values()]
+
+
+def can_stop(c):
+    """Whether private data can decide that a run ends early: something uncaught that can fail on it."""
+    rules = tuple(private_rules(c, c.privacy_global_tainted))
+    return c.example_may_fail or any(not caught and (what in ("fail", "wait") or what == "change" and any(
+        can_break(c, item[0], kind, props, reads) and (line.number, rule.number) not in c.rules_kept
+        for kind, props, reads, rule in rules)) for _, steps in c.bodies.values() for what, line, caught, item in steps)
 
 
 def stops(c, tainted):

@@ -775,9 +775,10 @@ class World:
             self.remember(thing)
 
     def base_kind(self, kind, choices):
-        for k in self.ancestors(kind):
-            if k in choices:
-                return k
+        while kind is not None:
+            if kind in choices:
+                return kind
+            kind = self.superkinds.get(kind)
         return None
 
     def changed_field(self, thing, name, old):
@@ -817,11 +818,12 @@ class World:
         hold = self.hold
         if hold is None:
             return restore
-        adds, sets = dict(hold.adds), set(hold.sets)
+        adds, sets, fired, later = dict(hold.adds), set(hold.sets), set(hold.fired), len(hold.later)
 
         def put_back():
             restore()
-            hold.adds, hold.sets = dict(adds), set(sets)
+            hold.adds, hold.sets, hold.fired = dict(adds), set(sets), set(fired)
+            del hold.later[later:]
         return put_back
 
     def imagined(self, env, extra_things=()):
@@ -1146,12 +1148,26 @@ class World:
         found = test(self, thing)
         return found if getattr(test, "watches_value", False) else bool(found)
 
-    def react(self, before):
+    def as_set_off(self, start):
+        """`start`, to be called later under the abilities, person and allowance that hold now."""
+        kept = self.snapshot_handlers(), list(self.actor_stack), self.model_tainted, list(self.allowance_stack)
+
+        def later():
+            saved = self.handler_stacks, self.actor_stack, self.model_tainted, self.allowance_stack
+            self.handler_stacks, self.actor_stack, self.model_tainted, self.allowance_stack = kept
+            try:
+                start()
+            finally:
+                self.handler_stacks, self.actor_stack, self.model_tainted, self.allowance_stack = saved
+        return later
+
+    def react(self, before, done=()):
         """Carry out the reactions to what changed since `before` (from noting).
 
         Only things that existed before can "become"; a thing removed since
         becomes nothing. The things are taken in the order they were made, and
-        for each one the reactions in the order they were written.
+        for each one the reactions in the order they were written. Those in `done`,
+        (reaction, thing), have run already.
         """
         due = []
         for key, (test, fits) in before.items():
@@ -1172,8 +1188,10 @@ class World:
         from ._live_upgrades import turn_pin_scope
         with turn_pin_scope(self):
             for _, _, thing, reaction in due:
-                if thing.removed:
+                if thing.removed or (reaction, thing) in done:
                     continue
+                if self.hold is not None:
+                    self.hold.fired.add((reaction, thing))
                 self.reacting += 1
                 self.chain.append((reaction.text, thing.name))
                 if self.trace is not None and reaction.line is not None:
@@ -1460,6 +1478,8 @@ class HeldChanges:
         self.sets = set()  # those keys once something else has changed them too
         self.kept = []
         self.charges = {}
+        self.fired = set()  # (reaction, thing): run already, so not again when these are applied
+        self.later = []  # reactions that run on their own, started only once these are applied
         self.parent = parent  # the holding "Try:" this strand was started inside, whose changes these sit on
         self.look()
 
@@ -1611,6 +1631,8 @@ class HeldChanges:
         for entry, amount in self.charges.items():
             parent.charges[entry] = parent.charges.get(entry, 0) + amount
         parent.steps_done.extend(self.steps_done)
+        parent.fired |= self.fired
+        parent.later.extend(self.later)
         self.leave_parent()
 
     def enter(self):
@@ -1622,7 +1644,8 @@ class HeldChanges:
 
     def mark(self):
         self.take_charges()
-        return self.state(), dict(self.adds), set(self.sets), len(self.steps_done), dict(self.charges)
+        return (self.state(), dict(self.adds), set(self.sets), len(self.steps_done), dict(self.charges),
+                set(self.fired), len(self.later))
 
     def drop_steps(self, since=0):
         """A step done in what is dropped was never done, unless it carried out something that stays. Nor was
@@ -1646,12 +1669,15 @@ class HeldChanges:
         self.drop_steps(mark[3])
         self.refund_charges(mark[4])
         changes, self.adds, self.sets = mark[0], dict(mark[1]), set(mark[2])
+        self.fired = set(mark[5])
+        del self.later[mark[6]:]
         self.put_outside()
         self.look()
         self.apply(changes)
 
     def commit(self):
-        """Apply the changes as one step: the rules are checked, and the reactions carried out. If a
+        """Apply the changes as one step: the rules are checked, the reactions that wait for it are
+        started, and those that only the two sets of changes together set off are carried out. If a
         rule would be broken, nothing is applied."""
         if self.parent is not None:
             self.into_parent()
@@ -1662,17 +1688,23 @@ class HeldChanges:
         before = world.noting() if world.reactions else None
         restore, states = world._snapshot(world.globals)
         self.apply(changes)
+        begun = None if world.strands is None else world.strands.count
         try:
             world._check_rules(states)
             world.remember_changes(states)
+            world.changed = True
+            later, self.later = self.later, []
+            for start in later:
+                start()
+            if before is not None:
+                world.react(before, self.fired)
         except EnglishError:
             restore()
+            if begun is not None:
+                world.strands.put_back(begun)
             self.drop_steps()
             self.refund_charges({})
             raise
-        world.changed = True
-        if before is not None:
-            world.react(before)
 
 
 class Strand:
@@ -2828,6 +2860,8 @@ def remainder(value, divisor):
     -7 divided by 2 is 1, and of 7 divided by -2 is -1."""
     if divisor == 0:
         raise _problem("I can't divide by zero, so there is no remainder.", teach="zero")
+    if type(value) is Fraction and type(divisor) is Fraction and value._denominator == divisor._denominator == 1:
+        return _exact.whole(value._numerator % divisor._numerator)
     if hasattr(value, "_numerator") and hasattr(divisor, "_numerator"):
         return value - divisor * ((value._numerator * divisor._denominator) // (value._denominator * divisor._numerator))
     return value - divisor * (Fraction(value) / divisor).__floor__()

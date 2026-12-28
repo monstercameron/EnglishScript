@@ -452,7 +452,8 @@ def _find_unit(compiler, name):
 
 
 def _sha256(source):
-    return hashlib.sha256(source.encode("utf-8")).hexdigest()
+    from . import _shown
+    return _shown.digest(source.encode("utf-8"), _shown.names_private(source))
 
 
 def _endpoints(compiler):

@@ -1250,6 +1250,7 @@ def _runtime_contrast(world, state):
         )
     failing_looks = {finding.subject for finding in findings}
     tree = []
+    omitted = _omitted_serials(world, [binding.thing for binding in state.get("bound", {}).values()])
     for binding in state.get("bound", {}).values():
         thing = binding.thing
         holder = thing.fields.get(INSIDE.get(binding.kind, "panel"))
@@ -1265,7 +1266,7 @@ def _runtime_contrast(world, state):
             "layers": tuple(thing.fields.get("\0layers") or ()),
             "style": style,
             "inline": bool(style),
-            "hidden": ("hidden" in thing.marks or _omitted_in_tree(world, thing)
+            "hidden": ("hidden" in thing.marks or thing.serial in omitted
                        or not style and thing.fields.get("look") in failing_looks),
         })
     kind_looks = dict(world.globals.vars.get("\0page:kind_looks") or ())
@@ -1307,6 +1308,23 @@ def _omitted_in_tree(world, thing):
         holder = current.fields.get(INSIDE.get(kind, "panel"))
         current = holder if holder is not None and not holder.removed else None
     return False
+
+
+def _omitted_serials(world, things):
+    """The serials of those that `_omitted_in_tree` holds for, with each holder looked at once."""
+    known = {}
+    for thing in things:
+        passed, current = {}, thing
+        while current is not None and current.serial not in known and current.serial not in passed:
+            if "omitted" in current.marks:
+                known[current.serial] = True
+                break
+            passed[current.serial] = True
+            holder = current.fields.get(INSIDE.get(_kind(world, current), "panel"))
+            current = holder if holder is not None and not holder.removed else None
+        omitted = current is not None and known.get(current.serial, False)
+        known.update(dict.fromkeys(passed, omitted))
+    return {serial for serial, omitted in known.items() if omitted}
 
 
 def _look_class(value):
@@ -2738,8 +2756,9 @@ def sync(world):
             if not thing.removed and thing.serial not in by_serial:
                 by_serial[thing.serial] = thing
     things = sorted(by_serial.values(), key=lambda thing: thing.serial)
+    omitted = _omitted_serials(world, things)
     for thing in things:
-        if _omitted_in_tree(world, thing):
+        if thing.serial in omitted:
             continue
         if thing.serial not in bound:
             bound[thing.serial] = _make(world, state, thing)
@@ -2760,7 +2779,7 @@ def sync(world):
         order.pop(serial, None)
         state["lists"].pop(serial, None)
         state["choices"].discard(serial)
-    renderable = [thing for thing in things if not _omitted_in_tree(world, thing)]
+    renderable = [thing for thing in things if thing.serial not in omitted]
     renderable_serials = {thing.serial for thing in renderable}
     wanted = {ROOT: []}
     wanted.update((thing.serial, []) for thing in renderable if bound[thing.serial].kind in HOLDERS)

@@ -94,6 +94,19 @@ class ConfirmedFailures(unittest.TestCase):
         with mock.patch.object(_confirm, '_run_whole', side_effect=AssertionError):
             self.assertEqual(only(source).status, 'unknown')
 
+    def test_cases_are_only_spoken_of_when_some_were_run(self):
+        nudge = HEADER + ('Let seen be 0.\nTo nudge:\n  Add 1 to seen.\nTo go with a thing it needs ({}):\n  Nudge.\n'
+                          '  Set seen to 5.\n  In every case, seen is 6.\n').replace('thing it needs', 'reading')
+        self.assertEqual(only(nudge.format('number')).status, 'fails')
+        unrun = [nudge.format(one) for one in ('date', 'time', 'list of numbers', 'set of numbers', 'number, if any')]
+        for source in (*unrun, LOOP.format(4) + 'Write "x" to the file "out.txt".\n'):
+            found = only(source)
+            self.assertEqual(found.status, 'unknown', source)
+            self.assertIn("I couldn't run a case to find out.", found.message)
+            self.assertNotIn('the cases I ran', found.message)
+        for source in (LOOP.format(5), COUNT.format(5), ACCOUNT.format(15)):
+            self.assertIn("I didn't see a case break it in the cases I ran.", only(source).message)
+
     def test_a_rule_is_said_to_break_only_after_a_run_broke_it(self):
         for provably in ('', 'provably '):
             [(status, said)] = told(TANK.format(provably, 5) + FILL)

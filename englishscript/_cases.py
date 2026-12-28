@@ -183,8 +183,10 @@ def _is_private(c, shown):
                for label in shown)
 
 
-def pin(source):
-    return hashlib.sha256(source.encode("utf-8")).hexdigest()
+def pin(source, compiler=None):
+    from . import _shown
+    private = _shown.names_private(source) if compiler is None else _shown.holds_private(compiler)
+    return _shown.digest(source.encode("utf-8"), private)
 
 
 def collect(source, results, c, *, folder=None, name=None):
@@ -249,7 +251,7 @@ def collect(source, results, c, *, folder=None, name=None):
         else:
             case.update(status=SYMBOLIC, reason=f"The case was not seen to fail when it was run: {observed}"
                         if verdict == HOLDS else f"It has no setup that can be run: {observed}")
-    return {"format": FORMAT, "version": VERSION, "file": name, "source_sha256": pin(source), "cases": cases}
+    return {"format": FORMAT, "version": VERSION, "file": name, "source_sha256": pin(source, c), "cases": cases}
 
 
 def _transcript(result):
@@ -726,7 +728,7 @@ def recheck(source, data, *, folder=None, name=None):
     found = []
     for case in data["cases"]:
         verdict = {"id": case["id"], "obligation": case["obligation"]["text"], "status": None, "detail": None,
-                   "source_changed": data["source_sha256"] != pin(source)}
+                   "source_changed": data["source_sha256"] != pin(source, c)}
         found.append(verdict)
         if case["status"] in (INCONCLUSIVE, PRIVATE, SYMBOLIC):
             verdict.update(status=SKIPPED, detail=case["reason"] or f"The case is {case['status']}.")
@@ -736,7 +738,7 @@ def recheck(source, data, *, folder=None, name=None):
             verdict.update(status=UNMATCHED, detail=problem)
             continue
         verdict["status"], verdict["detail"] = replay(program, copy.deepcopy(case))
-    return {"format": FORMAT + " rechecked", "version": VERSION, "file": name, "source_sha256": pin(source),
+    return {"format": FORMAT + " rechecked", "version": VERSION, "file": name, "source_sha256": pin(source, c),
             "results": found}
 
 

@@ -219,7 +219,7 @@ class Reading:
             return [getattr(value, name) for name in _LINE]
         if kind.__name__ == "View":
             self.say("view", len(value.all))
-            return [value.all, [key for key in value]]
+            return [value.all, list(value.items())]
         if isinstance(value, Path) or isinstance(value, type):
             self.say(kind.__name__, str(value))
             return []

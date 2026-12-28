@@ -31,6 +31,7 @@ COMMANDS = {
     "compare-runs": ("_compare_runs", "main"),
     "causes": ("_cause_cli", "main"),
     "improve": ("_evolution", "improvement_cli"),
+    "discover": ("_discover", "main"),
     "extract": ("extract", "main"),
     "migrate": ("_migrate_cli", "main"),
     "native": ("native.cli", "main"),
@@ -75,7 +76,7 @@ WITH_JSON = ("--lint", "--partial", "--test", "--explain-proof", "--proof-profil
 
 IN_PROJECTS = {
     "check": ("--partial", "--strict-a11y", "--json"),
-    "test": ("--case", "--seed", "--json"),
+    "test": ("--case", "--seed", "--json", "--show-private"),
     "prove": ("--explain-proof", "--write-case", "--write-cases", "--watch", "--proof-cache", "--no-proof-cache",
               "--explain-cache", "--proof-profile", "--proof-work-limit", "--prover", "--strict-guarantees",
               "--allow-assumptions", "--json"),
@@ -225,6 +226,7 @@ HELP = (
         ("FILE --check", "compile only"),
         ("FILE --lint", "list every problem"),
         ("FILE --test", "check the examples"),
+        ("discover FILE", "find calculations that fit a value's examples, and ask where they differ"),
         ("FILE --prove", "check every promise and rule for all cases"),
         ("FILE --challenge", "look for calls that break a promise"),
         ("check-tests FILE", "find mistakes that the promises and examples would miss"),
@@ -255,7 +257,7 @@ HELP = (
 )
 
 IN_FULL = (
-    ("Run", "--model --web --web-key --seed --trace --write-referrals --revision-ledger --serve --strict-a11y"),
+    ("Run", "--model --web --web-key --seed --trace --show-private --write-referrals --revision-ledger --serve --strict-a11y"),
     ("Check", "--check --partial --lint --group-causes --style --test --case --report-perf --pin"),
     ("Prove", "--prove --explain-proof --write-case --write-cases --recheck-cases --as-examples --watch --proof-cache "
               "--no-proof-cache --explain-cache --proof-profile --proof-work-limit --prover --emit-lean --certificate "

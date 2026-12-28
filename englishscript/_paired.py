@@ -241,7 +241,7 @@ def _route(c, rule, varied, observed):
              or _kind(c, next(p for p in rule.owner.params if p.name == v.role).type).is_record}
     wanted = {place for place in _wanted_places(c, rule, varied) if place[0] == "field" or place[2] in whole}
     opaque = any(each in records.opaque for each in records.reached_by(rule.owner.summary))
-    found = records.search(starts, lambda place: place in wanted, avoid=("anywhere", "unknown"))
+    found = records.search(starts, lambda place: place[:3] in wanted, avoid=("anywhere", "unknown"))
     if found is not None:
         return False, records.path(found[1], rule.line)
     doubt = records.search(starts, lambda place: place[0] == "unknown")

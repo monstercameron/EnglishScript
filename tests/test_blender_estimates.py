@@ -191,6 +191,15 @@ class Care(unittest.TestCase):
                   money("the value"))
         self.assertIn("private", refusal(source).lower())
 
+    def test_the_refusal_names_the_private_property(self):
+        for declared, named in (("a permanent remedy (text)", "order's private remedy"),
+                                ("a permanent source (order)", "purchase's private source")):
+            with self.subTest(named=named):
+                world = forty().replace(declared, declared.replace("a permanent", "a private permanent"))
+                said = refusal(world + estimate("the rate") + told("the rate"))
+                self.assertIn("An estimate can't use private data", said)
+                self.assertIn(named, said)
+
     def test_an_estimate_is_no_proof_of_its_own_rate(self):
         source = (forty() + estimate("the return rate") +
                   "In every case, the return rate's chance or else 0% is at least 50%.\n")

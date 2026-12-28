@@ -68,6 +68,7 @@ def dispatch(argv, main):
         parser.add_argument('--model')
         parser.add_argument('--write-case')
         parser.add_argument('--json', action='store_true')
+        parser.add_argument('--show-private', action='store_true')
     elif command == 'lint':
         parser.add_argument('project', nargs='?', default='.')
         parser.add_argument('--program', default='main')
@@ -97,6 +98,7 @@ def dispatch(argv, main):
         project_path = rest.pop(0) if rest and not rest[0].startswith('-') else '.'
         selected = 'main'
         strict_a11y = False
+        show_private = False
         revision_ledger = None
         program_args = []
         while rest:
@@ -112,6 +114,8 @@ def dispatch(argv, main):
                 selected = item.split('=', 1)[1]
             elif item == '--strict-a11y':
                 strict_a11y = True
+            elif item == '--show-private':
+                show_private = True
             elif item == '--revision-ledger':
                 if not rest:
                     parser.error('--revision-ledger needs a value')
@@ -121,7 +125,7 @@ def dispatch(argv, main):
             else:
                 program_args.append(item)
         args = argparse.Namespace(project=project_path, program=selected, strict_a11y=strict_a11y,
-                                  revision_ledger=revision_ledger)
+                                  show_private=show_private, revision_ledger=revision_ledger)
     else:
         args = parser.parse_args(rest)
     try:
@@ -221,6 +225,8 @@ def dispatch(argv, main):
                     forwarded.extend(['--model', args.model])
             if args.write_case:
                 forwarded.extend(['--write-case', args.write_case])
+            if args.show_private:
+                forwarded.append('--show-private')
             if args.json:
                 forwarded.append('--json')
             return main(forwarded)
@@ -255,6 +261,8 @@ def dispatch(argv, main):
             prefix = [selected]
             if args.strict_a11y:
                 prefix.append('--strict-a11y')
+            if args.show_private:
+                prefix.append('--show-private')
             if args.revision_ledger is not None:
                 prefix.extend(['--revision-ledger', args.revision_ledger])
             return main([*prefix, '--', *program_args])

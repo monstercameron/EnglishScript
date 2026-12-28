@@ -31,19 +31,19 @@ class Privacy:
         self.withheld = 0
 
     def redacted(self, text):
-        return re.sub(r'"[^"]*"|\d[\d,.]*(?=\d)|\d', "...", text)
+        return re.sub(r'"[^"]*"|\d+(?:[,.]\d+)*', "...", text)
 
     def sentence(self, text):
-        """A sentence that names something private may state its value, and any other may pass one on."""
-        if not self.any:
-            return text
+        """The sentence without the values written in it, which may be private or become so."""
+        return self.redacted(text) if self.any else text
+
+    def names_private(self, text):
         words = [word.strip('.,:;"(){}').removesuffix("'s") for word in text.lower().split()]
-        named = any(tuple(words[at:at + len(name)]) == name for name in self.words for at in range(len(words)))
-        return WITHHELD if named else self.redacted(text)
+        return any(tuple(words[at:at + len(name)]) == name for name in self.words for at in range(len(words)))
 
     def said(self, text, sentence):
         """In a program with private information, only words the sentence itself writes out are shown."""
-        if not self.any or f'"{text}"' in sentence and "{" not in sentence and self.sentence(sentence) != WITHHELD:
+        if not self.any or f'"{text}"' in sentence and "{" not in sentence and not self.names_private(sentence):
             return text
         return WITHHELD
 
@@ -74,7 +74,8 @@ class Telling:
             if each.problem is not None:
                 found.append((each.ended, "stopped" if each.problem is self.recording.error else "failed", each.index, each.problem.message))
         error = self.recording.error
-        if error is not None and all(each.problem is not error for each in self.sentences):
+        if error is not None and all(each.problem is not error for each in self.sentences) \
+                and _shown.may_tell_whether_it_stopped(self.compiler):
             at = self.sentences[-1].index if self.sentences and not self.privacy.any else None
             found.append((float("inf"), "stopped", at, error.message))
         told = [self.event(*each) for each in sorted(found, key=lambda each: each[0])]
@@ -86,8 +87,6 @@ class Telling:
             more = self.change(said, text)
             if more is None:
                 return None
-        elif what == "stopped" and self.privacy.any:
-            more = {"text": WITHHELD}
         elif what == "asked":
             more = {"text": str(said)}
         else:
@@ -98,7 +97,7 @@ class Telling:
         key, binding = change.key, None
         if key[0] == "variable":
             binding = self.compiler.globals.names.get(key[1])
-            if binding is None or isinstance(change.after, Thing) and str(change.after.name) == key[1]:
+            if binding is None or change.after == WITHHELD or isinstance(change.after, Thing) and str(change.after.name) == key[1]:
                 return None
             kind, subject, private, type_ = "", f"the {key[1]}", key[1] in self.privacy.values, binding.type
         else:
@@ -177,7 +176,8 @@ def record(source, folder, name, *, seed=0, answers=None, limit=MOST_SENTENCES):
         "kind": KIND, "format": FORMAT, "program": Path(name).name,
         "pin": "sha256:" + compute_ast_sha256(source, folder=folder, name=name),
         "seed": seed, "answers": hashlib.sha256(Path(answers).read_bytes()).hexdigest() if answers is not None else None,
-        "ended": "cut short" if full else "stopped" if recording.error is not None else "finished",
+        "ended": "cut short" if full else "not told" if not _shown.may_tell_whether_it_stopped(recording.compiler)
+        else "stopped" if recording.error is not None else "finished",
         "complete": full is None,
         "why_incomplete": f"Only the first {len(recording.sentences):,} sentences were recorded: {full.reason}." if full else None,
         "sentences": len(telling.sentences), "withheld": telling.privacy.withheld, "private": telling.privacy.any,

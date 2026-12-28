@@ -250,6 +250,22 @@ class NeighbouringFormsTests(unittest.TestCase):
 
 
 
+class HeaderMakesNoDifferenceTests(unittest.TestCase):
+    def test_dated_properties_read_the_same_without_the_header(self):
+        source = (
+            'A worker has a historical salary (money).\n'
+            'There is a worker called Alice whose salary is $0.\n'
+            'Set Alice\'s salary to $5, effective on the date "2026-01-01".\n'
+            'Say Alice\'s salary.\n'
+            'Say Alice\'s salary as of date "2025-01-01" or else $1.\n'
+        )
+        for head in ("", "Use structured English.\n"):
+            with self.subTest(head):
+                said = []
+                compile_source(head + source).run(said.append)
+                self.assertEqual(said, ["$5", "$1"])
+
+
 class ExampleBodyTests(unittest.TestCase):
     SOURCE = (
         'A desk has a count (number).\n'

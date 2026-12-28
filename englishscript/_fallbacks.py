@@ -63,7 +63,8 @@ def origin_of(env, expr, value=...):
         return None
     if expr.method_origin_slot is not None:
         return lookup_origin(env, expr.method_origin_slot)
-    if not expr.origin_parts:
+    if not env.world.has_origins and all(
+            part != "exact_read" if type(part) is str else part.asks_kind is None for part in expr.origin_parts):
         return expr.method_origin
     found = {_part_origin(env, part) for part in expr.origin_parts}
     if "model_inferred" in found:

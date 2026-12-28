@@ -168,7 +168,8 @@ an empty list of <plural type>             a list with no items
 - The plural type is `numbers`, `percentages`, `money`, `text`, `dates`, or the plural of a kind, a choice set, a value record, or a measure (such as `dragons`, `moods`, `lengths`), as well as nested containers. A list of verbs says how they are used: `verbs taking (seat)`, or `pure verbs taking (number), giving (number)` (section 18.5).
 - A list may be kept in a variable, a role, a worked-out value or a property (`A knight has a trophy shelf (list of treasures).`). A list property that is not given when a thing is made starts empty.
 - **A list written out may appear only as the whole value** of `Let`, `Set`, a `whose` part or `The answer is`, so that its commas and its `and` can't be taken for anything else. Its items must have one of the list item types above. `a list of 5` has one item.
-- **A group given where a list is expected becomes a list** of the things in it at that moment: as the whole value of `Let`, `Set`, a `whose` part or `The answer is`, and as a role of a verb or a worked-out value whose type is a list. `Let the suspects be all poor dragons.` makes a list of dragons; making another poor dragon afterwards does not change it.
+- **A group given where a list is expected becomes a list** of the things in it at that moment: as the whole value of `Let`, `Set`, a `whose` part or `The answer is`, and as a role of a verb or a worked-out value whose type is a list. `Let the suspects be all poor dragons.` makes a list of dragons; making another poor dragon afterwards does not change it. With `the`, a group needs an adjective, and `the poor dragons` means `all poor dragons`.
+- **One thing picked by size:** `the <kind> with the largest <property>`, or `smallest`, with any adjectives before the kind and `of <owner>` or `whose ...` after it: `the waiting patient with the largest score`, `the treasure of Smaug with the smallest worth`. It is nothing when no such thing exists, so check it or give an `or else`. Things whose property is nothing are passed over, and **among things that tie, the one created first is picked**. Which ones are meant goes before `with`: `with the largest score of patients` would mean the largest score itself (section 13.10).
 - Lists also come from `the words of`, `the lines of` and `the letters of` (section 5.6) and from reading a file (section 7.7).
 
 Reading a list:
@@ -949,6 +950,7 @@ the <table> for <value> [<linking word> <value>]...
 - The heading names the columns after `give`, each with its type in brackets, and then the keys after `for`, each with its type and, after the first, a linking word of section 3. A type is number, money, percent, text or a set of choices. `give` and `gives` are both accepted, as a table's name may be plural or not.
 - A row writes its keys with the same linking words, in the same order as the heading, then `gives` and the values, or `gives:` and a named field for each column, as in a table of today's form. Each key and value is written out, and fits its type; choices are written without quotes. The same keys may not be given twice.
 - A lookup writes the keys the same way, each one value or a bracketed expression. It gives the row, or nothing when no row has those keys. Text keys match exactly.
+- When every key is a set of choices and there is a row for every combination, a lookup by values of those sets always gives a row, so it needs no check. A check written anyway is allowed. When only a few combinations have no row (no more than have one), a use that needs a check and has none is refused at the table, which is named with what is missing: this is what happens when a choice is added to a set and not to the table. A table with fewer rows than that is meant to be partial, and the use is refused where it is.
 - A row is said as its keys, with the heading's linking words: `"a" with 1`.
 - Such a table has no thresholds, so `at` in it is always a key's linking word. A table in today's form keeps `has` in its rows.
 
@@ -2323,7 +2325,7 @@ the problem is [not] a | an <kind of problem>
 - **A program's own kinds.** `A missing move is a kind of problem.`, at the top level of a file, names a kind of problem of the program's own. Its name is words, with `a` or `an` before it, and it is used with the same article. `Fail because of a missing move, saying "..."` raises one, with that text as `the problem` (without `saying`, the text is the kind's name: `A missing move.`). Each such kind is a kind of `a failure`: `the problem is a failure` holds for it, and a clause for `a failure` catches it. Only a program's own kinds can be raised: the language's own kinds in the table below are raised only by the language. A kind of problem is shared between chapters like any other name (section 9.6).
 - These names are set aside for kinds of problem the language raises (section 9.4), so no program can name a kind of problem so: `no web`, `a missing page`, `a refused request` and `a failed request`. Nor can a program's own kind start with `no`, or take a name of the table below.
 - **A time limit.** `Try within 20 seconds:` is a `Try` whose block is abandoned, at the wait it has reached, once the time is up; the problem is `a timeout`. `Try while <condition>:` tests the condition when the block starts and each time its work comes back from a wait (section 12.2), and abandons the block there once the condition no longer holds; the problem is `an interruption`. The condition is not watched in between: a long `Wait`, or a person slow to answer, is not cut short. It reads the world as other strands see it. The two go together: `Try within 20 seconds while Talk's phase is waiting:`. If the time is up at the same wait at which the condition fails, the problem is `an interruption`. These two problems belong to the `Try` that raised them: a `Try` inside its block does not catch them, though its `Either way:` still runs. `within` is not reserved: it is read so only straight after `Try`.
-- **Held changes.** In a program that starts strands (section 12: `Meanwhile`, `At the same time`, `Whichever` or `Every`, or a library that keeps the program going, as a page does), a `Try` whose block may wait holds its changes: its own sentences see them, and no other strand does until the block ends well. They are then applied at once, as one step: the rules are checked, and the reactions run. If a rule would be broken, nothing is applied, and the `Try` has failed with `a broken rule`. If the block fails, or is abandoned, its held changes are dropped. A held `Add` is kept as the amount added, so another strand's change in between is not lost; a held `Set` writes its value. A `Try` inside a held block keeps its changes in the outer block's held set, and so do the strands that block starts: they see what it has changed, a race's winner adds its changes to the block's, and all of them are applied or dropped with it. Anything said or done outside stays, and so does the charge of a verb that said or did it. A `Try` whose block can't wait, or in a program with no other strands, works as described above.
+- **Held changes.** In a program that starts strands (section 12: `Meanwhile`, `At the same time`, `Whichever` or `Every`, or a library that keeps the program going, as a page does), a `Try` whose block may wait holds its changes: its own sentences see them, and no other strand does until the block ends well. A reaction set off inside the block behaves as if its sentences were written there: it runs at once, what it changes is held with the rest, what it reads is read by the `Try`, and what it says or does outside stays. A reaction that asks, waits or needs stillness is the exception: it starts only after the changes of the outermost held block are applied, sees them as applied, and never starts if a block on the way fails. Held changes are applied at once, as one step, and the rules are checked. No reaction that has already run for a thing runs for it again then; one that only the block's changes and another strand's together set off runs at that point. If a rule would be broken, nothing is applied, and the `Try` has failed with `a broken rule`. If the block fails, or is abandoned, its held changes are dropped. A held `Add` is kept as the amount added, so another strand's change in between is not lost; a held `Set` writes its value. A `Try` inside a held block keeps its changes in the outer block's held set, and so do the strands that block starts: they see what it has changed, a race's winner adds its changes to the block's, and all of them are applied or dropped with it. Anything said or done outside stays, and so does the charge of a verb that said or did it. A `Try` whose block can't wait, or in a program with no other strands, works as described above; there too, a reaction that goes on by itself never does if the block fails.
 - `Either way:` may follow the `If that fails:` block, at the same indent. Its block is carried out after the `Try` and its `If that fails:`, whether the `Try` failed or not, and however they end: normally, by a problem that goes on out of `If that fails:`, or by `Stop.`, `Skip`, `Stop repeating.` or `The answer is` leaving them. It is not carried out when the program is ending (`End the program.`, or a problem that always ends the program). A problem inside `Either way:` is an ordinary problem at that point. `either` is not reserved: it is read this way only at the start of a sentence followed by `way`.
 - **A failed `Try` leaves the world as it was.** Every change its block made is undone: to properties, to stored adjectives, to variables that existed before the `Try`, and to which things exist, including changes made by verbs it used and by reactions it set off (section 9.5). What was said, asked or written to a file stays. Putting things back does not set off reactions.
 - Inside `If that fails:`, `the problem` is text saying what went wrong. It means nothing anywhere else.
@@ -2588,6 +2590,35 @@ If near is timely and close is referred:
 - **Watching.** `Whenever` can't watch something that depends on an undecided way, because it could not tell when to react. Ask with an `If` inside an action.
 - **Proofs** know nothing about the result of a way, as with other worked-out values, so no promise rests on an undecided choice.
 - **Bound.** At most 64 combinations of open ways are compared for one condition. Past that, the case waits.
+
+#### Finding the ways from examples
+
+A few examples can be met by several calculations that disagree elsewhere. `python -m englishscript discover tariff.english` looks for them and asks about one amount they differ on. It uses no model and writes no file.
+
+```text
+To work out the fee (money) for an order (money):
+  By the end, the answer is at least $0 and the answer is at most $5.
+  The answer is $0.
+
+For example, the fee for $20 is $5.
+For example, the fee for $50 is $3.
+For example, the fee for $100 is $0.
+For example, the fee for $75 is not $4.
+For example, for every n from 0 to 99, the fee for (n * $1 + $1) is at most the fee for (n * $1).
+```
+
+```text
+  Calculations that fit disagree. For $75, should the fee be $3 (lower steps, nearest steps), $0 (upper steps) or $1.50 (straight lines)?
+```
+
+- **What it reads.** One worked-out value that takes one number or one amount of money and gives a number or money. Its promises and every example in the file are what a calculation has to meet. A sentence about many inputs, such as the last one above, is how to say what holds everywhere. The steps written under `To work out` are not used.
+- **What it tries.** Four calculations through the examples that say what the answer is: `lower steps` (the answer of the nearest example below, changing at the next one), `upper steps` (of the nearest one above), `nearest steps` (changing halfway between) and `straight lines` between neighbouring examples. All are level beyond the first and last. To try calculations of your own instead, declare the value with `It is undecided how to work out ...:` and write each as a way.
+- **What it checks.** Every whole amount from 0 to 100, or up to the largest example, or the range given by `This value works only when the order is at least $20 and the order is at most $100.` `--up-to 500` moves the top. A calculation is refused if a promise can't be proved of it, or if an example doesn't hold. Calculations with the same answer at every amount checked count as one. Answers are compared as they are said, money to the cent.
+- **Answering.** Put the sentence for the answer you want under `Example "reviewed answers":` at the end of the file, and run it again. A `For example` outside an `Example` is a case the calculations are built from; one inside only rules calculations out.
+- **Leaving it open.** The report ends with a draft. While calculations disagree, the draft declares them with `It is undecided how to work out`, so `--questions` shows what hangs on the choice once something uses the value, and `It is decided that the fee for an order (money) is worked out by straight lines.` settles it. An undecided value can't hold promises.
+- **What it never says.** That there is no other calculation. It says which of those it tried fit. `--limit N` tries fewer, and then it does not say there is only one answer.
+
+It exits with 0 when one answer is left, 4 when a person has to choose, 3 when the limit cut the search short, and 1 when nothing fits or two examples contradict each other. `--json` gives the report as data.
 
 #### Why a case waited
 
@@ -3811,7 +3842,7 @@ Nothing is handed back from a strand. A strand's results are the changes it made
 
 `Whichever finishes first:` starts each sentence in its block as a strand. The first to finish without a problem wins, and the others are abandoned at their waits. Only the winner's held changes are applied; things said, asked or written by losing strands remain. If every strand fails, the last problem is raised. Strands may change the same things, but may not read what another strand changes. A strand that finishes without waiting wins before the next begins.
 
-A waiting `Try` in a program with strands holds its changes until it succeeds, so other strands cannot see changes that might be undone. Failed or abandoned changes are dropped; rules and reactions run when successful changes are applied. See section 8.5.
+A waiting `Try` in a program with strands holds its changes until it succeeds, so other strands cannot see changes that might be undone. Failed or abandoned changes are dropped. A reaction runs as the change that sets it off is made; one that asks or waits starts when successful changes are applied. See section 8.5.
 
 ### 12.4 For each, at the same time
 
@@ -3870,7 +3901,7 @@ The value must be a non-optional scalar variable that existed before the `Every`
 
 **Built.** See section 9.5. It also takes a thing by name, and `becomes not`.
 
-With strands, a reaction is carried out at once, before another strand continues. A reaction may start waiting work with `Meanwhile`.
+With strands, a reaction is carried out at once, before another strand continues. A reaction may start waiting work with `Meanwhile`. One that asks, waits or needs stillness goes on as a strand of its own; inside a `Try` that holds its changes, it starts when they are applied (section 8.5).
 
 ### 12.7 The rules that keep it strict
 
@@ -3957,8 +3988,8 @@ This section gives a syntax to every gap that used to be listed here. Most of it
 | Leaving early | Built: section 8.4 |
 | Lists | Partly built: section 2, "Lists"; the rest in 13.7 |
 | Naming a loop's thing | Built: section 8.2 |
-| Picking from a group, and ordering | Partly built: `in [reverse] order of` in 13.9 and 18.8; picks still in 13.9 |
-| Asking about a group; averages, largest, smallest | Partly built: `there is` and `every` built; group averages/largest/smallest still in 13.10 |
+| Picking from a group, and ordering | Partly built: `in [reverse] order of` in 13.9 and 18.8, the largest and smallest picks in section 2; `first`, `last` and superlative names still in 13.9 |
+| Asking about a group; averages, largest, smallest | Partly built: `there is`, `every` and the group summaries are built (13.10) |
 | Creating and removing things while running | Built: sections 5.7 and 7.5 |
 | Remainders and mathematical functions | Built: section 5.3 |
 | Text operations, and quotes and braces inside text | Built: sections 2 and 5.6 |
@@ -3977,7 +4008,7 @@ This section gives a syntax to every gap that used to be listed here. Most of it
 
 One thing was added while building it: a check also counts after an `If` that showed the value missing and whose block always leaves, so that a guard such as `If the knight has no mount: ... Stop.` works.
 
-`the total` of a group skips things whose property is nothing; group averages, largest and smallest remain unbuilt (section 13.10).
+`the total` of a group skips things whose property is nothing; group averages, largest and smallest are built (section 13.10).
 
 ### 13.2 Yes-or-no facts and values
 
@@ -4017,7 +4048,7 @@ What remains proposed:
 
 ### 13.9 Picking from a group, and ordering
 
-**Partly built.** `<group> in order of <property>` and `<group> in reverse order of <property>` are built as list expressions (for example, `Let ordered be treasures in reverse order of worth.`), and multi-key sorting is in section 18.8. Still proposed: the single-thing picks (`the first | last <group, in the singular>`, `the <group, in the singular> with the largest | smallest <property>`), `the first | last <number> <group>`, and superlative definitions (`The richest dragon is the one with the largest hoard.`). A `For each` heading can end with `in order of` too (section 8.2).
+**Partly built.** `<group> in order of <property>` and `<group> in reverse order of <property>` are built as list expressions (for example, `Let ordered be treasures in reverse order of worth.`), and multi-key sorting is in section 18.8. The pick `the <group, in the singular> with the largest | smallest <property>` is built too (section 2, "Lists"). Still proposed: the picks `the first | last <group, in the singular>`, `the first | last <number> <group>`, and superlative definitions (`The richest dragon is the one with the largest hoard.`). A `For each` heading can end with `in order of` too (section 8.2).
 
 ```text
 the first | last <group, in the singular>
@@ -4062,7 +4093,7 @@ If the champion is not nothing:
 
 ### 13.10 Asking about a group
 
-**Partly built.** The three conditions (`there is a | an <group, in the singular>`, `there is no <group, in the singular>`, and `every <group, in the singular> is [not] <adjective>`) are built. The three group summary values (`the average <property> of <group>`, `the largest <property> of <group>`, and `the smallest <property> of <group>`) remain proposed; for now, build a list with `the list of <value> for each ...` (section 18.5) and take `the average of`, `the largest of`, or `the smallest of` that list.
+**Partly built.** The three conditions (`there is a | an <group, in the singular>`, `there is no <group, in the singular>`, and `every <group, in the singular> is [not] <adjective>`) are built. The group summary values `the average <property> of <group>`, `the largest <property> of <group>`, `the smallest <property> of <group>` and `the median <property> of <group>` are built too, and so are `the largest of <value> for each <name> in <list>` and its `smallest`, `average` and `median` forms. Each may be nothing.
 
 Three conditions (built):
 
@@ -4683,7 +4714,7 @@ The program is refused before it runs if what you named can reach the result by 
 
 The rule is about reading, so it is stricter than `Changing only` below: a branch on the nickname is refused even if both sides do the same.
 
-It is also about every thing of a kind at once, not one named thing, and every call of a verb is judged together. A program that keeps the two apart only by which thing or which call is meant can be refused although it is safe.
+A rule is about every thing of a kind, not one named thing. The compiler does keep things apart where a sentence writes and reads them by name: what `Set Alice's tier to ...` puts there is not read by `Bea's tier`. Through a role, a loop, a list or `Let`, every thing of the kind counts together, and so does every call of a verb. A program that keeps two apart only that way can be refused although it is safe.
 
 Where the compiler has no record of what a sentence reads or changes, such as the text of a file, it says that it can't tell and refuses the program.
 
@@ -4773,7 +4804,7 @@ Depending on state:
 - **Chapter aliases:** `Use the <name> chapter as <Alias>.` imports a chapter under an explicit qualifier (`Alpha's total`, `Alpha's Crate`, `Alpha's double of x`, `In Alpha, bump by 3.`, `(Alpha's box)`), allowing multiple chapters to share identical internal names without collision.
 - **Cleanup without catching:** `Try:` may be followed directly by `Either way:` (with no `If that fails:`) to run cleanup on both normal exit and failure while letting failures propagate.
 - **Inline conditional:** `<then> if <condition>, otherwise <else>` short-circuits and refuses unbracketed nesting.
-- **Collections, clamping, and typed JSON:** `the smallest/largest/average/unique items of <list>`, `<value> clamped between <low> and <high>`, `<list-or-set> in [reverse] order [of <prop>]`, `the <prop> of each <kind> in <list>`, `the json of <value>`, and `<text> from json as <value-type>`.
+- **Collections, clamping, and typed JSON:** `the smallest of`, `the largest of` and `the average of <list>`, `the unique items of <list>`, `<value> clamped between <low> and <high>`, `<list-or-set> in [reverse] order [of <prop>]`, `the <prop> of each <kind> in <list>`, `the json of <value>`, and `<text> from json as <value-type>`.
 
 ```englishscript
 Let nums be a list of 9, 2, 5, and 2.
@@ -6021,7 +6052,7 @@ Adapt ideal to reality using (a budget plan whose spend is the smaller of ideal'
 Say "Preview {ideal's spend}; allowed plan {actual's spend}; live balance {Alice's balance}".
 ```
 
-The values are `$60`, `$30`, and `$100`. Imagined values cannot be stored into real state. Nor can they decide a real wait: how long `Wait`, `Every ... until`, `Try within`, `Try while` or `after ... of stillness` waits, or whether it happens at all. Nor can they decide whether a later change happens: after a sentence that may fail because of an imagined value, such as `Let share be 1 / guess.` or a verb with `If guess is 2: Fail ...` in it, the rest of the run may not change anything real. `Adapt` the value first, or put the sentence in a `Try:` whose `If that fails:` deals with it. Counterfactual blocks refuse unmocked external effects. An adaptation records the chosen projection. It is not a proof that the real world now has that value.
+The values are `$60`, `$30`, and `$100`. Imagined values cannot be stored into real state. Nor can they decide a real wait: how long `Wait`, `Every ... until`, `Try within`, `Try while` or `after ... of stillness` waits, or whether it happens at all. Nor can they decide whether a later change happens: after a sentence that may fail because of an imagined value, such as `Let share be 1 / guess.` or a verb with `If guess is 2: Fail ...` in it, the rest of the run may not change anything real. `Adapt` the value first, or put the sentence in a `Try:` whose `If that fails:` deals with it. A division under a check that rules zero out, such as `If guess is more than 0:`, can't fail, so it stops nothing. The check no longer counts after a wait, a loop, a verb or a change that could alter what was checked. A variable that held an imagined value stays imagined after a `Set` that may not have run, such as one in an `If`, a verb or a reaction. Counterfactual blocks refuse unmocked external effects. An adaptation records the chosen projection. It is not a proof that the real world now has that value.
 
 With `where:`, the program finds the closest numbers that meet the real constraints:
 
@@ -8013,6 +8044,8 @@ Say the number of items in fixes.
 
 `Correct` needs an earlier entry and an effective date no later than its recorded date. Without `recorded on`, the entry is recorded today. Recorded dates can't move backwards or lie in the future. `the history of Alice's salary` lists every entry. The reaction runs when a value takes effect before the day it was recorded, and nothing else is worked out again by itself. Write the reaction in the same file as the changes, above them. The history grows with every change, so use it for salaries and rates, not for counters.
 
+Put a dated reading in brackets to go on with it: `(Alice's salary as of the date "2025-01-05" or else $0) + $5`. Kinds may use the same name for a historical property of their own.
+
 A rule about a historical property (`A worker's salary is never more than $60.`) is about the current value, and every dated `Set` or `Correct` that changes it is checked. Such a property can't be dated ahead of today, because nothing would check the rule when the date came.
 
 History is never rewound. `Restore the world` or a patch across a dated change is a patch conflict.
@@ -8056,7 +8089,7 @@ The first is the mean over every case. The second is the mean over only the case
 
 So that an estimate can be made again, the days, the link, the amount and the properties that choose the cases must be `permanent`. Cases are chosen by permanent properties compared with values written out, joined with `and whose`: a filter that rests on something learned later, such as an adjective or a list made from what happened, is refused. Correct a record by entering another: removing one changes what an earlier estimate would count. No sentence writes a permanent property after its thing is made, so only a record entered late (counted in `late`) can carry hindsight.
 
-An estimate is a rate seen in a group. It is not verified evidence, `--prove` doesn't treat it as known, and the difference between two groups doesn't show what a remedy causes. An estimate made from private properties is private. See [the two remedies](../examples/service_desk/late_delivery_remedies.english).
+An estimate is a rate seen in a group. It is not verified evidence, `--prove` doesn't treat it as known, and the difference between two groups doesn't show what a remedy causes. An estimate can't use a private property, to choose its cases, to find their records or to average them, because anyone may read what it counted. See [the two remedies](../examples/service_desk/late_delivery_remedies.english).
 
 #### Forget an optional field
 
@@ -8580,7 +8613,7 @@ Say Acme's cash.
 #> $60
 ```
 
-Waiting costs nothing today, but the cheap loan is gone tomorrow. An option is dropped where it fails, breaks a rule about the things or leaves a `Stay safe when` condition. `Reward by` adds an amount at every step, `Stop when` ends a path early, and `Use "borrow late" at most 1 time.` limits an option. There can be 8 options, 10 steps and 2,000 states. The plan is only as good as the steps that describe the future, and the real world stays as it was.
+Waiting costs nothing today, but the cheap loan is gone tomorrow. An option is dropped where it fails, breaks a rule about the things or leaves a `Stay safe when` condition. `Reward by` adds an amount at every step, `Stop when` ends a path early, and `Use "borrow late" at most 1 time.` limits an option. A step may use `today` and change a historical property, but it can't read a file, ask a model or draw a random number, itself or through a verb. There can be 8 options, 10 steps and 2,000 states. The plan is only as good as the steps that describe the future, and the real world stays as it was.
 
 #### Plan cash or stock over a year
 

@@ -528,3 +528,60 @@ To turn the page with a key (text):
     Resume walking.
   Otherwise:
     Resume the pending step.
+
+Section Checked against the rules.
+
+Example "Recovery costs half the money, rounded in the player's favor":
+  Enlist "Squirtle".
+  Set Combat's ally's health to 0 HP.
+  Set Combat's ally's status to poisoned.
+  Set Journey's wallet to 301 coins.
+  Return to "Route 1" at 5 by 5.
+  Set Journey's facing to "down".
+  Recover.
+  Expect Journey's wallet to be 150 coins.
+  Expect Journey's place to be "Home".
+  Expect Journey's column to be 2.
+  Expect Journey's row to be 6.
+  Expect Journey's facing to be "north".
+  Expect Combat's ally's health to be 20 HP.
+  Expect Combat's ally's status to be healthy.
+
+Example "The nurse heals and becomes the place to recover":
+  Enlist "Squirtle".
+  Enlist "Pidgey".
+  For each fighter in Team's members:
+    Set the fighter's health to 1 HP.
+  Return to "Viridian Center" at 3 by 3.
+  Meet "Nurse".
+  For each fighter in Team's members:
+    Expect the fighter's health to be the fighter's maximum health.
+  Expect Journey's wallet to be 3000 coins.
+  Return to "Route 2" at 5 by 5.
+  Recover.
+  Expect Journey's place to be "Viridian Center".
+  Expect Journey's column to be 3.
+  Expect Journey's row to be 6.
+
+Example "A name takes seven letters and gives them back":
+  Set Journey's mode to custom naming.
+  Set Journey's trainer to "ABCDEF".
+  Set Journey's selection to 25.
+  Type the nickname with "a".
+  Expect Journey's trainer to be "ABCDEFZ".
+  Type the nickname with "a".
+  Expect Journey's trainer to be "ABCDEFZ".
+  Type the nickname with "left".
+  Expect Journey's trainer to be "ABCDEFZ".
+  Type the nickname with "b".
+  Expect Journey's trainer to be "ABCDEF".
+  Set Journey's selection to 28.
+  Type the nickname with "a".
+  Expect Journey's trainer to be "ABCDE".
+  Set Journey's selection to 26.
+  Type the nickname with "a".
+  Expect Journey's trainer to be "ABCDE".
+  Set Journey's trainer to "".
+  Type the nickname with "b".
+  Expect Journey's trainer to be "".
+  Expect Journey's mode to be custom naming.

@@ -537,6 +537,7 @@ def main(argv=None):
         source = path.read_text(encoding="utf-8-sig")
         program = compile_source(source, os.path.dirname(args.file) or ".", args.file)
         seed = int(args.seed) if args.seed and re.fullmatch(r"-?\d+", args.seed) else args.seed
+        program.compiler.show_private = args.show_private
         recording = record(program, args.example, seed=seed, replay=args.model, limit=args.limit)
         session = Session(recording, show_private=args.show_private, entry=path.name)
         if args.output:

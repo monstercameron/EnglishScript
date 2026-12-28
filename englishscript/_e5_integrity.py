@@ -63,7 +63,7 @@ def _resolve_role_writes(c, callables):
                         if role not in roles:
                             continue
                         source = _arg_opinion(c, caller, arg, callables)
-                        if source is not None and key not in opinions:
+                        if source is not None and not (opinions.has(key) if opinions is c.opinion_fields else key in opinions):
                             opinions[key] = (source, line)
                             if opinions is c.opinion_fields:
                                 c.opinion_mutated_kinds.setdefault(key[0], (source, line))

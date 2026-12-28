@@ -50,6 +50,15 @@ class CounterfactualBlock:
     direct_waits: object = None
     direct_ends: object = None
     is_imagined: bool = False
+    rests_on: _marks.Marks = _marks.CLEAN
+
+
+def only_names_a_value(line):
+    """Does this sentence do nothing but give a value a name inside its block?"""
+    words = line.tokens
+    if len(words) > 4 and words[-4].is_word("over") and words[0].is_word("imagine", "compare"):
+        return True
+    return bool(words) and words[0].is_word("let") and not any(word.is_word("new") for word in words)
 
 
 def init_counterfactual_state(c):

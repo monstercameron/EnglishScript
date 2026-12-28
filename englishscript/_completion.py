@@ -23,7 +23,8 @@ TEMPLATES = (
     "To work out the gadget (number)", "To work out the gadget (number) of a {kind}", "A gadget has a size (number)",
     "Now {thing} is {adjective}", "When {thing} changes", "Use the page library", "Multiply the {variable} by 7", "Divide the {variable} by 7",
     'Ask "a" and let the gadget (number) be the reply', "Remove {thing}", 'Fail because "a"', "Try",
-    'Write 7 to the file "a"', 'Set the {variable} to "a"',
+    'Write 7 to the file "a"', 'Set the {variable} to "a"', "Expect 7 to be 7", "Expect that to fail",
+    'Expect that to fail because "a"', 'Expect what is said to be "a"', 'Expect what is said to contain "a"',
 )
 MONEY_TEMPLATES = (
     "Set the {variable} to $1", "Add $1 to the {variable}", "Subtract $1 from the {variable}",

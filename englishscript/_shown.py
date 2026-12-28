@@ -3,7 +3,12 @@
 A tool shows only what private data cannot decide: public state, what is sent, and the sentences that did those.
 Anything else is named "(private)" or left out whole, so that neither a count nor an order can tell it."""
 
+import functools
+import hashlib
+import hmac
+import inspect
 import re
+import secrets
 from dataclasses import replace
 
 from . import _private_flow as private_flow
@@ -13,12 +18,28 @@ PRIVATE = "(private)"
 
 _WORDS = re.compile(r"\b(?:private|confidential|secret|forgettable|sensitive|omitted)\b", re.I)
 _QUOTED = re.compile(r'"[^"\n]*"')
-_VALUES = re.compile(r'"([^\n]*?)"(?![\w])|-?[$£€]?\d[\d,.]*(?<![,.])')
+_VALUES = re.compile(r'"([^\n]*?)"(?![\w])|(?<!line )(?<!section )(?<![\w.,])-?[$£€]?\d[\d,.]*(?<![,.])')
 
 
 def names_private(source):
     """Whether the program's own words speak of private information."""
     return bool(_WORDS.search(_QUOTED.sub("", source or "")))
+
+
+_own_key = secrets.token_bytes(32)
+
+
+def digest(payload, private):
+    """What names one version of a source. A plain hash of a source with private values in it would let anyone
+    test guesses of them, so it is keyed with the local secret that also signs kept proofs."""
+    if not private:
+        return hashlib.sha256(payload).hexdigest()
+    from ._proof_cache import _secret
+    try:
+        key = _secret()
+    except OSError:
+        key = _own_key
+    return hmac.new(key, payload, hashlib.sha256).hexdigest()
 
 
 def holds_private(compiler):
@@ -28,27 +49,67 @@ def holds_private(compiler):
             or any(binding.protected for binding in compiler.globals.names.values()))
 
 
-def message(compiler, error):
-    """An error's words can quote a value, and which error it is can follow from one."""
-    return PRIVATE if holds_private(compiler) else error.message
-
-
 def quiet(compiler, error):
-    """The error, without any number or quoted text it took from the run of a program with private information.
-    A quoted sentence of the program, such as a rule, stays."""
-    if not holds_private(compiler):
+    """The error, without the values it took from the run of a program with private information. The names
+    the program gives its verbs, kinds and properties stay, as do its sentences and line numbers."""
+    if getattr(compiler, "show_private", False) or not holds_private(compiler):
         return error
-    units = [compiler.main, *compiler.chapters.values()]
-    written = {line.strip() for unit in units for line in (getattr(unit, "source", None) or "").splitlines()}
-
-    def said(found):
-        if found[1] is None:
-            return "..."
-        return found[0] if found[1] in written else '"..."'
-    message = _VALUES.sub(said, error.message)
+    message = words_without_values(compiler, error.message)
     if message != error.message:
         error.message, error.hint = message, None
     return error
+
+
+def words_without_values(compiler, message):
+    units = [compiler.main, *compiler.chapters.values()]
+    lines = [line.strip() for unit in units for line in (getattr(unit, "source", None) or "").splitlines()]
+    sentences = set(lines)
+    names = "\n".join(_QUOTED.sub("", line) for line in lines if not line.startswith("#")).casefold()
+
+    def said(found):
+        if found[1] is None:
+            return PRIVATE
+        quoted = found[1]
+        written = quoted in sentences or quoted.rstrip(".") + "." in sentences or (
+            not any(map(str.isdigit, quoted)) and re.search(rf"(?<![\w-]){re.escape(quoted.casefold())}(?![\w-])", names))
+        return found[0] if written else f'"{PRIVATE}"'
+    return _VALUES.sub(said, message)
+
+
+def quieted(run):
+    """A run of a program says its own problems the way a tool would."""
+    if inspect.iscoroutinefunction(run):
+        @functools.wraps(run)
+        async def running(program, *args, **options):
+            try:
+                return await run(program, *args, **options)
+            except EnglishError as error:
+                quiet(program.compiler, error)
+                raise
+    else:
+        @functools.wraps(run)
+        def running(program, *args, **options):
+            try:
+                return run(program, *args, **options)
+            except EnglishError as error:
+                quiet(program.compiler, error)
+                raise
+    return running
+
+
+def may_tell_whether_it_stopped(compiler):
+    """Whether "stopped" or "finished" may be written in something meant to be shared."""
+    return getattr(compiler, "show_private", False) or not private_flow.can_stop(compiler)
+
+
+def untold_stops(found):
+    """A test report as data, with a case that stopped told only as one that did not pass."""
+    found["problem"] = None
+    for run in found["runs"]:
+        if run["status"] == "stopped":
+            run["status"], run["problem"] = "failed", None
+    for row in found["summaries"]:
+        row["failed"], row["stopped"] = row["failed"] + row["stopped"], 0
 
 
 def public_field(compiler, kind_name, prop):
@@ -66,6 +127,13 @@ def _public(recording, key):
         binding = compiler.globals.names.get(key[1])
         return binding is not None and not compiler.is_value_protected(binding)
     return key[0] != "field" or public_field(compiler, recording.things[key[1]][1], key[2])
+
+
+def _problem(recording):
+    """What stopped the run, when private data can't have decided that it stopped."""
+    if not may_tell_whether_it_stopped(recording.compiler):
+        return EnglishError(PRIVATE)
+    return EnglishError(words_without_values(recording.compiler, recording.error.message))
 
 
 def public_run(recording):
@@ -95,4 +163,4 @@ def public_run(recording):
         changes=[replace(change, sentence=number.get(change.sentence)) for change in changes],
         blocks=[replace(block, sentence=number.get(block.sentence)) for block in recording.blocks],
         boundary=None if boundary is None else replace(boundary, sentence=number.get(boundary.sentence)),
-        error=None if recording.error is None else EnglishError(PRIVATE))
+        error=None if recording.error is None else _problem(recording))

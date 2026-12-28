@@ -3,7 +3,7 @@ Chapter Checks.
 
 Use the Main chapter.
 From Adventure, use Foundation and Story.
-From Battles, use Battle and Party.
+From Battles, use Battle, Commands and Party.
 From Inventory, use Pack.
 From World, use Conversation.
 From Presentation, use Lettering and Sound.
@@ -449,3 +449,316 @@ Example "Opening the party on the same row changes the selection once":
   Expect Journey's mode to be party.
   Expect Stock's cursor to be 0.
   Expect Score's effect count to be the sounds before + 1.
+
+Section Checked against the rules.
+
+Example "Healing restores health, status and every use":
+  Enlist "Bulbasaur".
+  Let the patient be Combat's ally.
+  Set the patient's health to 1 HP.
+  Set the patient's status to poisoned.
+  Set item 1 of the patient's moves to a learned move whose label is "Tackle" and whose pp is 0.
+  Heal the patient.
+  Expect the patient's health to be 20 HP.
+  Expect the patient's status to be healthy.
+  Let the first move be item 1 of the patient's moves.
+  Require the first move to exist.
+  Expect the first move's pp to be 35.
+
+Example "A new battle clears stages, Bide and Leech Seed from the ally":
+  Enlist "Bulbasaur".
+  Let the ally be Combat's ally.
+  Set the ally's attack stage to -1.
+  Set the ally's defense stage to -2.
+  Set the ally's speed stage to 1.
+  Set the ally's accuracy stage to -3.
+  Set the ally's bide turns to 2.
+  Set the ally's stored damage to 4 HP.
+  Now the ally is seeded.
+  Let the old battle be Combat's battle id.
+  Confront "Pidgey" at 3.
+  Expect the ally's attack stage to be 0.
+  Expect the ally's defense stage to be 0.
+  Expect the ally's speed stage to be 0.
+  Expect the ally's accuracy stage to be 0.
+  Expect the ally's bide turns to be 0.
+  Expect the ally's stored damage to be 0 HP.
+  Expect the ally not to be seeded.
+  Expect Combat's battle id to be the old battle + 1.
+
+Example "One whole turn, draw by draw":
+  Enlist "Bulbasaur".
+  Confront "Pidgey" at 3.
+  Set Combat's seed to 47.
+  Fight.
+  Expect Combat's foe's health to be 10 HP.
+  Expect Combat's ally's health to be 17 HP.
+  Expect Combat's turn to be 1.
+  Expect Combat's seed to be 70.
+  Let the used move be item 1 of Combat's ally's moves.
+  Require the used move to exist.
+  Expect the used move's pp to be 34.
+
+Example "A choice that can't be made costs no turn":
+  Enlist "Bulbasaur".
+  Confront "Pidgey" at 3.
+  Set Combat's choice to 4.
+  Fight.
+  Expect Combat's message to be "Choose a learned move.".
+  Expect Combat's turn to be 0.
+  Set Combat's choice to 1.
+  Set item 1 of Combat's ally's moves to a learned move whose label is "Tackle" and whose pp is 0.
+  Fight.
+  Expect Combat's message to be "That move has no PP left!".
+  Expect Combat's turn to be 0.
+  Expect Combat's foe's health to be 15 HP.
+
+Example "The slower side acts second":
+  Enlist "Bulbasaur".
+  Confront "Pidgey" at 3.
+  Set Combat's ally's speed to 1.
+  Set Combat's seed to 47.
+  Fight.
+  Expect Combat's message to be "Pidgey used Gust!".
+  Expect Combat's foe's health to be 10 HP.
+  Expect Combat's ally's health to be 17 HP.
+  Expect Combat's seed to be 70.
+
+Example "The four commands form a square":
+  Enlist "Squirtle".
+  Confront "Pidgey" at 3.
+  Reset Orders.
+  Navigate the battle menu with "right".
+  Expect Orders's cursor to be 2.
+  Navigate the battle menu with "down".
+  Expect Orders's cursor to be 4.
+  Navigate the battle menu with "left".
+  Expect Orders's cursor to be 3.
+  Navigate the battle menu with "up".
+  Expect Orders's cursor to be 1.
+  Navigate the battle menu with "left".
+  Expect Orders's cursor to be 2.
+  Navigate the battle menu with "start".
+  Expect Orders's cursor to be 2.
+  Expect Combat's turn to be 0.
+
+Example "Running from a wild foe ends the battle without a turn":
+  Enlist "Squirtle".
+  Confront "Pidgey" at 3.
+  Reset Orders.
+  Set Orders's cursor to 4.
+  Navigate the battle menu with "a".
+  Expect Combat's outcome to be escaped.
+  Expect Combat's active to be 0.
+  Expect Combat's message to be "Got away safely!".
+  Expect Combat's turn to be 0.
+  Expect Combat's ally's health to be 20 HP.
+
+Example "Nobody runs from a trainer":
+  Enlist "Squirtle".
+  Challenge brock.
+  Reset Orders.
+  Set Orders's cursor to 4.
+  Navigate the battle menu with "a".
+  Expect Combat's outcome to be nothing.
+  Expect Combat's active to be 1.
+  Expect Combat's message to be "No running from a trainer battle!".
+  Expect Combat's turn to be 0.
+
+Example "Choosing a move, going back, and choosing one that isn't there":
+  Enlist "Squirtle".
+  Confront "Pidgey" at 3.
+  Reset Orders.
+  Set Combat's choice to 2.
+  Navigate the battle menu with "a".
+  Expect Orders's phase to be moves.
+  Expect Combat's choice to be 1.
+  Navigate the battle menu with "b".
+  Expect Orders's phase to be commands.
+  Navigate the battle menu with "a".
+  Navigate the battle menu with "down".
+  Expect Combat's choice to be 3.
+  Navigate the battle menu with "a".
+  Expect Combat's message to be "Choose a learned move.".
+  Expect Orders's phase to be moves.
+  Expect Combat's turn to be 0.
+  Navigate the battle menu with "up".
+  Navigate the battle menu with "a".
+  Expect Combat's turn to be 1.
+  Expect Orders's phase to be commands.
+
+Example "The party and the bag open at their first row":
+  Enlist "Squirtle".
+  Confront "Pidgey" at 3.
+  Reset Orders.
+  Set Stock's cursor to 5.
+  Set Orders's cursor to 2.
+  Navigate the battle menu with "a".
+  Expect Journey's mode to be battle party.
+  Expect Stock's cursor to be 0.
+  Set Stock's cursor to 5.
+  Set Orders's cursor to 3.
+  Navigate the battle menu with "a".
+  Expect Journey's mode to be battle bag.
+  Expect Stock's cursor to be 0.
+
+Example "A ball is not thrown without a ball, a battle or a place in the party":
+  Enlist "Squirtle".
+  Confront "Pidgey" at 3.
+  Set Journey's mode to battle bag.
+  Toss with Stock.
+  Expect Stock's notice to be "NO POKE BALLS".
+  Set the count of balls in Stock's inventory to 1.
+  Set Journey's mode to bag.
+  Toss with Stock.
+  Expect Stock's notice to be "USE IN BATTLE".
+  Set Journey's mode to battle bag.
+  Repeat 5 times:
+    Enlist "Pidgey".
+  Let the old seed be Combat's seed.
+  Toss with Stock.
+  Expect Stock's notice to be "PARTY IS FULL".
+  Expect the count of balls in Stock's inventory to be 1.
+  Expect Combat's seed to be the old seed.
+  Expect Combat's turn to be 0.
+  Expect Journey's mode to be battle bag.
+
+Example "A ball that fails is spent and gives the foe its turn":
+  Enlist "Charmander".
+  Confront "Kakuna" at 4.
+  Set Journey's mode to battle bag.
+  Set the count of balls in Stock's inventory to 2.
+  Set Combat's seed to 1.
+  Toss with Stock.
+  Expect the count of balls in Stock's inventory to be 1.
+  Expect Journey's mode to be battle.
+  Expect Combat's outcome to be nothing.
+  Expect Combat's turn to be 1.
+  Expect Combat's foe's defense stage to be 1.
+  Expect Combat's ally's health to be 19 HP.
+
+Example "A ball that succeeds returns to the battle without a turn":
+  Enlist "Charmander".
+  Confront "Pidgey" at 3.
+  Set Combat's foe's health to 1 HP.
+  Set Combat's seed to 1.
+  Set Journey's mode to battle bag.
+  Set the count of balls in Stock's inventory to 1.
+  Toss with Stock.
+  Expect Combat's outcome to be caught.
+  Expect Journey's mode to be battle.
+  Expect Combat's turn to be 0.
+  Expect Combat's message to be "Caught Pidgey!".
+
+Example "The last fighter falls to a wild foe":
+  Set Journey's trainer to "ASH".
+  Enlist "Squirtle".
+  Confront "Pidgey" at 3.
+  Set Combat's ally's health to 0 HP.
+  Set Combat's outcome to fainted.
+  Resolve the battle outcome.
+  Expect Journey's message to be "ASH is out of usable POKEMON! ASH blacked out!".
+  Expect Journey's mode to be dialogue.
+  Expect Journey's wallet to be 1500 coins.
+  Expect Journey's place to be "Home".
+  Expect Combat's active to be 0.
+  Expect Combat's outcome to be nothing.
+  Expect Combat's ally's health to be 20 HP.
+  Expect the number of items in Journey's victories to be 0.
+
+Example "The rival on Route 22 speaks before the blackout":
+  Set Journey's trainer to "ASH".
+  Enlist "Squirtle".
+  Set Journey's rival starter to "Bulbasaur".
+  Challenge route rival.
+  Set Combat's active to 0.
+  Set Combat's outcome to loss.
+  Resolve the battle outcome.
+  Expect Journey's message to be "RIVAL: You have to work harder than that! ASH is out of usable POKEMON! ASH blacked out!".
+  Expect Journey's wallet to be 1500 coins.
+
+Example "An escape goes back to walking":
+  Enlist "Squirtle".
+  Confront "Pidgey" at 3.
+  Set Journey's mode to battle.
+  Set Combat's active to 0.
+  Set Combat's outcome to escaped.
+  Resolve the battle outcome.
+  Expect Journey's mode to be walk.
+  Expect Combat's outcome to be nothing.
+  Expect Journey's wallet to be 3000 coins.
+
+Example "Which slots a party can switch to":
+  Enlist "Squirtle".
+  Enlist "Pidgey".
+  Enlist "Rattata".
+  Let the last fighter be Combat's ally.
+  Switch to 4.
+  Expect Team's notice to be "NO POKEMON".
+  Switch to 0.
+  Expect Team's notice to be "NO POKEMON".
+  Switch to 7.
+  Expect Team's notice to be "NO POKEMON".
+  Switch to 1.5.
+  Expect Team's notice to be "NO POKEMON".
+  Expect Combat's ally to be the same fighter as the last fighter.
+  Switch to 1.
+  Set Combat's ally's health to 0 HP.
+  Set Combat's ally's attack stage to -2.
+  Switch to 2.
+  Expect Team's notice to be "READY".
+  Expect Combat's ally's species to be "Pidgey".
+  Switch to 1.
+  Expect Team's notice to be "FAINTED".
+  Expect Combat's ally's species to be "Pidgey".
+
+Example "A fighter that is sent out has lost its stages":
+  Enlist "Squirtle".
+  Set Combat's ally's attack stage to -2.
+  Now Combat's ally is seeded.
+  Enlist "Pidgey".
+  Switch to 1.
+  Expect Combat's ally's species to be "Squirtle".
+  Expect Combat's ally's attack stage to be 0.
+  Expect Combat's ally not to be seeded.
+
+Example "Reviving heals the whole party":
+  Enlist "Squirtle".
+  Set Combat's ally's health to 0 HP.
+  Enlist "Bulbasaur".
+  Set Combat's ally's health to 1 HP.
+  Set Combat's ally's status to burned.
+  Revive.
+  Expect Combat's ally's health to be 20 HP.
+  Expect Combat's ally's status to be healthy.
+  Switch to 1.
+  Expect Combat's ally's health to be 20 HP.
+  Expect Team's count to be 2.
+
+Example "Replacing without a reserve is a loss":
+  Enlist "Squirtle".
+  Confront "Pidgey" at 3.
+  Set Combat's ally's health to 0 HP.
+  Set Combat's outcome to fainted.
+  Replace.
+  Expect Combat's outcome to be loss.
+  Expect Combat's active to be 0.
+  Expect Combat's ally's health to be 20 HP.
+
+Example "Switching in battle gives the foe its turn, and the same fighter does not":
+  Set Controls's rendering to 0.
+  Enlist "Bulbasaur".
+  Enlist "Squirtle".
+  Confront "Pidgey" at 3.
+  Set Combat's seed to 47.
+  Set Journey's mode to battle party.
+  Set Stock's cursor to 1.
+  Set Controls's action to "a".
+  Expect Combat's turn to be 0.
+  Expect Journey's mode to be battle party.
+  Set Stock's cursor to 0.
+  Set Controls's action to "a".
+  Expect Combat's ally's species to be "Bulbasaur".
+  Expect Combat's ally's health to be 17 HP.
+  Expect Combat's turn to be 1.
+  Expect Journey's mode to be battle.

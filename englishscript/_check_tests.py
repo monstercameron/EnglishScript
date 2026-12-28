@@ -15,7 +15,7 @@ import re
 import sys
 import time
 
-from . import _cases, _examples
+from . import _cases, _examples, _shown
 from ._command_line import cannot_open
 from ._languages import remap_line_from_source_map
 from ._proof_profile import profiling
@@ -135,8 +135,12 @@ def _chapters(c, read):
 
 
 def _pin(source, chapters):
-    return _cases.pin(source) if not chapters else hashlib.sha256(
-        json.dumps([source, *sorted((Path(path).name, text) for path, text in chapters.items())]).encode()).hexdigest()
+    if not chapters:
+        return _cases.pin(source)
+    texts = [source, *chapters.values()]
+    return _shown.digest(
+        json.dumps([source, *sorted((Path(path).name, text) for path, text in chapters.items())]).encode(),
+        any(map(_shown.names_private, texts)))
 
 
 def edits(source, c, chapters=None):
@@ -377,7 +381,7 @@ class _Baseline:
     chapters: dict
 
 
-def _baseline(source, folder, name, deadline, read=None):
+def _baseline(source, folder, name, deadline, read=None, show_private=False):
     from ._memory import replay_safety_reason
     from .compiler import compile_source
     results, compiler, stopped = _prove(source, folder, name, read)
@@ -389,6 +393,9 @@ def _baseline(source, folder, name, deadline, read=None):
         raise NoBaseline(f"Line {_number(bad.line)} {told}, so there is no passing version to change: {bad.line.text.strip()}")
     program = compile_source(source, folder=folder, name=name, read=_reader(chapters), prove=False)
     unsafe = replay_safety_reason(program)
+    if unsafe is None and not show_private and _shown.holds_private(program.compiler):
+        unsafe = ("This program has private information, and which lines the examples reach can follow from it. "
+                  "Add --show-private to run them.")
     reached = set()
     if unsafe is None:
         tests = _run_tests(program, deadline)
@@ -399,10 +406,11 @@ def _baseline(source, folder, name, deadline, read=None):
     return _Baseline(results, compiler, unsafe, reached, chapters)
 
 
-def check(source, *, most=CHANGES, seed=0, only=None, seconds=SECONDS, folder=None, name=None, read=None):
+def check(source, *, most=CHANGES, seed=0, only=None, seconds=SECONDS, folder=None, name=None, read=None,
+          show_private=False):
     """What each edit did. Nothing is written, sent or asked."""
     deadline = time.monotonic() + seconds
-    baseline = _baseline(source, folder, name, deadline, read)
+    baseline = _baseline(source, folder, name, deadline, read, show_private)
     every = edits(source, baseline.compiler, baseline.chapters)
     if only is not None:
         chosen = [one for one in every if one.id == only]
@@ -465,6 +473,8 @@ def main(argv):
     parser.add_argument("--only", metavar="ID", help="try only the change with this id again")
     parser.add_argument("--seed", default=0, help="the seed that chooses the changes")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--show-private", action="store_true",
+                        help="run the examples of a program with private information; the report may then tell private values")
     args = parser.parse_args(argv)
     if args.limit < 1 or args.max_seconds < 1:
         parser.error("--limit and --max-seconds must be positive whole numbers")
@@ -475,7 +485,7 @@ def main(argv):
         return 1
     try:
         report = check(source, most=args.limit, seed=args.seed, only=args.only, seconds=args.max_seconds,
-                       folder=str(Path(args.file).parent), name=args.file)
+                       folder=str(Path(args.file).parent), name=args.file, show_private=args.show_private)
     except NoBaseline as error:
         print(error, file=sys.stderr)
         return 1

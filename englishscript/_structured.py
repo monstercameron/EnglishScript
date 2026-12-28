@@ -7,7 +7,7 @@ from collections import Counter
 from difflib import SequenceMatcher
 
 from . import (
-    _amount_forms, _derived_forms, _effect_bounds,
+    _amount_forms, _effect_bounds,
     _expect_forms, _finish_with,
     _position_forms, _queue_forms, _return_checks,
 )
@@ -38,6 +38,9 @@ def is_structured(source):
 
 
 def _needs_front_end(first, source):
+    from . import _bitemporal
+    if "the list of numbers at " in source or _bitemporal.dated(source):
+        return True
     glossary = first == "Glossary."
     imports = any(FROM.fullmatch(_strip_comment(line).rstrip()) for line in source.splitlines()
                   if line.startswith("From "))
@@ -182,7 +185,7 @@ def lower(source, declarations, history_names=None, chapter="",
     if history_names is not None:
         named = _bitemporal.ledgers(everything or declarations)
         history_names.extend(named[f'{kind} {name}']['list'] for kind, name, _, _ in historical_properties)
-    return _derived_forms.lower(source, declarations)
+    return source
 
 
 def lower_with_map(source, declarations, history_names=None, chapter="", plain_verbs=frozenset(), everything=None):
@@ -376,6 +379,7 @@ class FrontEnd:
         self.forgettable_fields = set()
         self.expiring_fields = {}
         self.public_ledgers = set()
+        self.dated = False
         self.plain_verbs = frozenset()
 
     def inherit(self, folder):
@@ -410,7 +414,10 @@ class FrontEnd:
 
     def reads(self, source, path):
         """Is this a file for this front end: structured English, or one in need of the project's glossary?"""
-        if is_structured(source):
+        from . import _bitemporal
+        if _bitemporal.dated(source):
+            self.dated = True
+        if is_structured(source) or self.dated and " historical " in source:
             return True
         project = self.compiler.project
         if not project or not project.glossary or path == project.glossary:

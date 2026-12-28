@@ -164,6 +164,7 @@ def _breaks_verb(program, result, edges):
             if not budget.next_case():
                 return False
             verdict, seen = _cases.replay(program, case, budget.sentences)
+            result.cases_run += verdict != _cases.SKIPPED
             if verdict == _cases.STILL_FAILS and (result.rule_text is None or result.rule_text in seen):
                 _say_what_happened(result, _plainly(program.compiler, {**case['inputs'], **{one['name']: one for one in case['facts']}}),
                                    seen)
@@ -219,7 +220,10 @@ def _breaks_whole(program, result, edges):
     from .prover import Verifier
     witness, budget = result.witness, _Budget()
     if any(one['kind'] == 'judge' for one in result.transcript or ()):
-        return result.rule_text is None and program.compiler._replay_verify(program.steps, result)
+        if result.rule_text is not None:
+            return False
+        result.cases_run += 1
+        return program.compiler._replay_verify(program.steps, result)
     if getattr(program.compiler, 'has_revisions', False):
         from ._revision import validate_compiled_program
         try:
@@ -236,6 +240,7 @@ def _breaks_whole(program, result, edges):
         given.add(answers)
         if not budget.next_case():
             return False
+        result.cases_run += 1
         if _run_whole(program, result, answers, budget):
             return True
     return False
@@ -293,7 +298,8 @@ def _run_whole(program, result, answers, budget):
 
 
 def leave_open(result):
-    before = "a loop or another verb comes before it, and I didn't see a case break it in the cases I ran."
+    before = 'a loop or another verb comes before it, and ' + (
+        "I didn't see a case break it in the cases I ran." if result.cases_run else "I couldn't run a case to find out.")
     _, one_round, case = result.message.partition("This doesn't hold at the end of a round.")
     if result.rule_text is not None:
         result.message = f'I can\'t tell whether this keeps "{result.rule_text.rstrip(".")}": {before}'

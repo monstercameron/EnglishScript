@@ -5,6 +5,7 @@ is often accepted as a new name, and the trouble shows later, so the slip may be
 import re
 from collections import Counter
 from functools import lru_cache
+from itertools import pairwise
 from types import CodeType
 
 from .compiler import KEYWORDS, PREPOSITIONS, Compiler, distance
@@ -94,7 +95,8 @@ def slips(problem, rows, counts):
                               f'I don\'t know the word "{word}". Did you mean "{like(word, right)}"?', category="spelling")
                          for right in near(low, others)[:3]])
         for number, at, stop, written in [*rare(rows, counts, known, low), *names]:
-            if number != problem.line and near(low, [written.lower()]) and written.lower() not in known:
+            usual = written.lower() in known and (counts[low] < 2 or counts[written.lower()] > 1)
+            if number != problem.line and near(low, [written.lower()]) and not usual:
                 slip = Slip(number, at, stop, like(written, low),
                             f'This says "{written}", but line {problem.line} says "{word}". '
                             f'Did you mean "{like(written, low)}"?', category="spelling")
@@ -121,12 +123,13 @@ def beside(problem, rows, words, counts, known):
     misspelt words of the next sentence of the same block, which may be the part that seems to be missing."""
     row, found = rows[problem.line - 1], []
     ordered = sorted(words)
+    said = Counter(f"{first[2]} {second[2]}".lower() for one in rows for first, second in pairwise(words_of(one)))
     for (_, stop, before), (start, end, word) in zip(ordered, ordered[1:]):
         low, pair = word.lower(), f"{before} {word}".lower()
         if before.lower() in KEYWORDS or low in KEYWORDS or row[stop:start] != " ":
             continue
-        if sum(pair in one.lower() for one in rows) == 1:
-            others = [other for other in counts if any(f"{before} {other}".lower() in one.lower() for one in rows)]
+        if said[pair] == 1:
+            others = [other for other in counts if said[f"{before.lower()} {other}"]]
             found.append([Slip(problem.line, start, end, like(word, right),
                                f'I don\'t know "{before} {word}". Did you mean "{before} {like(word, right)}"?',
                                category="spelling") for right in near(low, [one for one in others if one != low])[:2]])
@@ -204,6 +207,7 @@ def explain(source, problems, errors_of):
         return
     counts = Counter(word.lower() for row in rows for _, _, word in words_of(row))
     trials = MOST_TRIALS if len(rows) <= LONG_PROGRAM and len(errors) <= MOST_PROBLEMS else MOST_TRIALS // 2
+    told = set()
     for problem in errors[:MOST_PROBLEMS]:
         if problem.file is not None or not 0 < problem.line <= len(rows) or problem.category in ("layout", "punctuation"):
             continue
@@ -212,7 +216,12 @@ def explain(source, problems, errors_of):
             trials -= len(group)
             good = [slip for slip in group if mends(slip, problem, rows, errors, errors_of)]
             if len(good) == 1:
-                tell(problem, good[0], rows)
+                slip = (good[0].line, good[0].start, good[0].new)
+                if slip in told:
+                    problems.remove(problem)
+                else:
+                    tell(problem, good[0], rows)
+                told.add(slip)
             if good:
                 break
 

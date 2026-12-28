@@ -91,6 +91,32 @@ Scenario: Each example starts afresh:
         run='test', section='18.7',
         limits='An example checks the cases it names. It says nothing about other amounts; a promise does.'),
     example(
+        'expected', 'Expect words or a failure', 'Check what an example says, and that a sentence is refused.',
+        'Use structured English.\n' + DESK + '''
+To pay an amount (USD) from an account:
+  If the amount is more than the account's balance, fail because "too little money".
+  Subtract the amount from the account's balance.
+  Say "Paid {the amount}.".
+
+Example "Paying more than there is":
+  Pay $41 from Atlas.
+  Expect that to fail because "too little money".
+  Pay $40 from Atlas.
+  Expect what is said to be "Paid $40.".
+''',
+        '''Scenario: Paying more than there is:
+  Examples:
+  line 13: holds: Expect that to fail because "too little money".
+  line 15: holds: Expect what is said to be "Paid $40.".
+
+2 examples: 2 held, 0 did not.
+''',
+        'test what is printed', 'check the output', 'expect an error', 'test that something is refused',
+        'assert a failure', 'expected message',
+        run='test', section='7.4', rules=('expected_failure', 'expected_words'),
+        limits='"That" is the one sentence just above. A sentence that breaks a rule of the language is refused before '
+               'any example runs.', alternatives=('example',)),
+    example(
         'promise', 'Promise', 'Prove that an answer keeps a limit for every input, before the program runs.',
         BUDGET_VERB + '''
 Budget $20 and let the limit be the result.

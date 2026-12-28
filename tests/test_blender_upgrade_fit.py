@@ -248,5 +248,40 @@ To show:
         self.refused("Use the calc chapter.\n" + REPLACE, 'makes a new thing called "Crate"')
 
 
+CHOSEN = '''A color is one of red or green.
+An account has a balance (money), a note (text), a rate (percent), a level (number), a hue (color) and a day (date, if any).
+There is an account called Main whose balance is -$5, whose note is "n", whose rate is 5%, whose level is 3 and whose hue is red.
+A revision called flags for account:
+  Add a flag (yes or no) starting as yes.
+A revision called tiers for account:
+  Add a tier (text) starting as "vip" when its {}, otherwise "standard".
+Say "started".
+Install flags.
+Install tiers.
+Say Main's tier.
+'''
+
+
+class StartingConditionTests(UpgradeCase):
+    def test_a_value_of_the_propertys_own_type_is_compared(self):
+        for condition, tier in (
+                ("rate is at least 5%", "vip"), ("rate is more than 5%", "standard"), ("rate is 5%", "vip"),
+                ("balance is -$5", "vip"), ("balance is less than -$5", "standard"), ("balance is at most $1,000", "vip"),
+                ("level is at least 3", "vip"), ("level is -3", "standard"), ('note is "n"', "vip"), ('note is not "n"', "standard"),
+                ('hue is "red"', "vip"), ("flag is yes", "vip"), ("flag is no", "standard")):
+            with self.subTest(condition):
+                self.assertEqual(self.run_program(CHOSEN.format(condition)), ["started", tier])
+
+    def test_a_value_of_another_type_is_refused_before_the_program_starts(self):
+        for condition, said in (
+                ('balance is at least "x"', "the balance is money"), ("balance is yes", "the balance is money"),
+                ("balance is 5", "the balance is money"), ("note is at least 5", "the note is text"), ("rate is 5", "the rate is a percent"),
+                ("level is 3%", "the level is a"), ('hue is "blue"', "the hue is a color"), ('flag is "yes"', "the flag is a yes-or-no"),
+                ('day is "x"', "the day is a date"), ('note is at least "m"', "can't be more or less"),
+                ("flag is at least yes", "can't be more or less"), ("level is ,", "I can't read the condition")):
+            with self.subTest(condition):
+                self.assertEqual(self.refused(CHOSEN.format(condition), said), [])
+
+
 if __name__ == "__main__":
     unittest.main()

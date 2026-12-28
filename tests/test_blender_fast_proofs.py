@@ -13,6 +13,7 @@ from unittest import mock
 from englishscript import EnglishError, _proof_cache, _proof_key, prove_source, prover
 from englishscript._proof_cache import Memory, Store, explained, kept_proofs, remembered_proofs
 from englishscript._recheck import Session, watch
+from englishscript.compiler import View
 from englishscript.solver import SimplexSolver
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -273,6 +274,17 @@ class ReuseTests(ProofCase):
         self.assertEqual({name: found for name, found in seen.items() if found}, {},
                          "list what the proof code now reads in WORLD, ASKED or FOLLOWED of _proof_key.py")
         self.assertGreater(len(seen), 5)
+
+    def test_which_of_two_meanings_of_a_name_is_in_view_is_part_of_the_key(self):
+        keys = _proof_key.ProofKeys(prove_source("Say 1.")[2], ())
+        found = set()
+        for seen in ("one", "other"):
+            view = View(lambda key, value: value == seen)
+            view.all["box"] = ["one", "other"]
+            reading = _proof_key.Reading(keys)
+            reading.read(view)
+            found.add(reading.digest.hexdigest())
+        self.assertEqual(len(found), 2)
 
     def test_a_part_that_reads_more_than_the_key_holds_is_not_kept(self):
         real = prover.Verifier.verify_procedure

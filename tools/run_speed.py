@@ -268,7 +268,7 @@ async def desk(program, folder, said):
 
 def one(root, name, runs, profile):
     sys.path.insert(0, str(root))
-    from englishscript import compile_file, compile_source
+    from englishscript import compile_source
     from englishscript import _project_lock, project
     for module in (_project_lock, project):
         if hasattr(module, "check_lock"):
@@ -278,7 +278,8 @@ def one(root, name, runs, profile):
     if name in SMALL or text != (ROOT / FILES[name][0]).read_text(encoding="utf-8"):
         program = compile_source(text)
     else:
-        program = compile_file(ROOT / FILES[name][0])
+        path = ROOT / FILES[name][0]
+        program = compile_source(text, folder=str(path.parent), name=str(path), prove=False)
     compiled = time.process_time() - start
     took, said = [], []
     for _ in range(runs):
@@ -289,6 +290,8 @@ def one(root, name, runs, profile):
             profiler.enable()
         if name == "the support desk":
             asyncio.run(desk(program, folder, said))
+        elif name == "the red campaign's checks":
+            said += [f"{title}: {[bool(one.held) for one in outcomes]}" for (_, title), outcomes in program.test_examples().items()]
         else:
             program.run(out=lambda line="": said.append(str(line)), ask=lambda question: left.pop(0) if left else None,
                         simulated=True, seed=1)

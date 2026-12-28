@@ -84,8 +84,13 @@ class NewcomerMessages(unittest.TestCase):
         self.refused('A result is one of win or loss.\nTo record a result:\n  Say "x".\n',
                      '"Result" is a set of choices', '"a chosen result (result)"')
 
-    def test_otherwise_if_has_no_comma(self):
-        self.refused('If 1 is 2:\n  Say "a".\nOtherwise, if 1 is 1:\n  Say "b".\n', '"Otherwise if" has no comma.')
+    def test_otherwise_if_reads_with_or_without_the_comma(self):
+        for branch in ("Otherwise if", "Otherwise, if"):
+            said = []
+            compile_source('A mood is one of glad or cross.\nTo judge a mood (mood):\n  If the mood is glad:\n'
+                           f'    Say "a".\n  {branch} the mood is cross:\n    Say "b".\n'
+                           'Let moods be a list of glad, cross.\nFor each found in moods:\n  Judge found.\n').run(out=said.append)
+            self.assertEqual(said, ["a", "b"], branch)
 
     def test_a_list_item_may_fill_a_choice(self):
         said = []

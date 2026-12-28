@@ -131,6 +131,22 @@ class TheCauseIsTold(unittest.TestCase):
         self.told("To work out the size (number) of a thing (number):\n  The answer is the thing.\nSay size of 2.\n", 3,
                   'with "the" in front', "Say the size of 2.")
 
+    def test_the_use_is_mended_when_the_declaration_is_right_and_the_other_way_round(self):
+        table = ('An effect is one of burn, sleep or flinch.\n'
+                 'The battle moves are power and effect (effect), in that order:\n  "Ember" has 40 and burn.\n'
+                 'Let the move be the battle move for "Ember".\nIf the move is not nothing:\n  Say the move\'s power.\n')
+        self.told(table, 4, 'Did you mean "battle moves"?', 'Let the move be the battle moves for "Ember".')
+        page = 'A page has a title (text).\nThere is a page called Side Link whose title is "a".\n'
+        source = page + "Say Side Links's title.\n" * 2
+        self.told(source, 2, 'Did you mean "Links"?', 'There is a page called Side Links whose title is "a".')
+        self.assertEqual(len([problem for problem in lint(source) if problem.kind == "error"]), 1)
+
+    def test_a_longer_verb_is_named_only_when_a_word_follows(self):
+        taught = "To pick up:\n  Say 1.\n"
+        self.told(taught + "Pick.\n", 3, 'I don\'t know the verb "Pick"')
+        self.told(taught + "Pick 3.\n", 3, 'I don\'t know the verb "Pick"')
+        self.told(taught + "Pick upp.\n", 3, 'The verb is "Pick up".', "Pick up.")
+
     def test_a_missing_period_does_not_swallow_the_next_sentence_of_structured_english(self):
         source = "Use structured English.\n\nLet x be 1\nLet y be 2.\nSay x + y.\n"
         self.told(source, 3, "no period", "Let x be 1.")

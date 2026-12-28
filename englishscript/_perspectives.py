@@ -403,14 +403,15 @@ def believes(c, s):
 
 def ensure_account_kind(c, s):
     from .compiler import Kind
-    key = "\0perspectives:account"
+    """The kind of the accounts this file asks for. Each file has its own, as with any word that isn't shared."""
+    key = "\0perspectives:account" + ("" if c.unit is c.main else f":{c.unit.name}")
     if key in c.kinds:
         return key
     collision = c.nouns.clash("account", c.unit)
     if collision is not None:
         s.fail('"account" is already a domain kind; attributed account records use that name.', teach="taken")
     kind = Kind(key, "accounts", None, word="account", is_record=True)
-    kind.unit = c.main
+    kind.unit = c.unit
     kind.fields.update({"speaker": "\0thing", "property": "text", "member kind": "text",
                         "claimed value": "text", "recorded at": "number"})
     kind.private_fields = set()

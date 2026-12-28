@@ -637,8 +637,10 @@ def _plan_stateful(c, s, header):
                 c.recorders = [scratch]
                 c.present = saved_present
                 cs = _sub_sentence(child, prefix_len)
-                cond = c.condition(cs)
+                with c.flow.value() as read:
+                    cond = c.condition(cs)
                 c.end(cs)
+                cb.rests_on |= read.marks
                 _reject_external_effects(scratch, child)
                 if getattr(cond, "protected", False) and saw_protected is None:
                     saw_protected = getattr(cond, "protected_from", None) or "a horizon condition"
@@ -665,6 +667,7 @@ def _plan_stateful(c, s, header):
                 expr = c.expr(es)
                 c.need(es, expr)
                 c.end(es)
+                cb.rests_on |= expr.marks
                 _reject_external_effects(scratch, child)
                 if not c.fits(expr.type, score_base):
                     raise EnglishError(
@@ -708,6 +711,8 @@ def _plan_stateful(c, s, header):
                     'Use Option, Each step, Stay safe when, Stop when, Score by, Reward by, action-use, or Search at most clauses.',
                     child, teach="sentence_form",
                 )
+        cb.rests_on |= c.flow.here_left()
+    c.flow.rests_only_on(cb.rests_on)
 
     _reject_external_effects(cb.effects, line)
     if asks_a_model(cb):

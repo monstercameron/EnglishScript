@@ -174,6 +174,8 @@ def program_parser():
     parser.add_argument("--write-referrals", metavar="FILE",
                         help="after a run, write as JSON each case an undecided question sent to \"Until decided\"")
     parser.add_argument("--seed", metavar="VALUE", help="seed for the random library (whole number or text)")
+    parser.add_argument("--show-private", action="store_true",
+                        help="let a problem of a run quote the values of a program with private information")
     parser.add_argument("--model", metavar="SPEC",
                         help="who answers 'Ask the model' and 'Judge' (see englishscript/models.py); "
                              "with --synthesize, proposes a body for proof checking; with --prover lean or auto, "
@@ -647,7 +649,7 @@ def _carry_out(parser, argv):
                 seed = _integer_seed(args.seed, parser) if args.seed is not None else 0
                 report = challenge_program(source, folder=folder, name=args.file, actor=args.actor,
                                            runs=args.runs, max_depth=args.max_depth, seed=seed,
-                                           red_team_model=red_team_model)
+                                           red_team_model=red_team_model, show_private=args.show_private)
                 payload = {
                     "immune_goals": report.immune_goals,
                     "exploits": report.exploits,
@@ -981,6 +983,8 @@ def _carry_out(parser, argv):
             print(canonical_chapter_pin(source))
             return 0
         program = compile_source(source, folder, args.file)
+        if args.show_private:
+            program.compiler.show_private = True
         if args.decision:
             from ._decision_view import render_decision
             try:
@@ -1470,12 +1474,14 @@ def _print_challenge_report(report):
 
 def test_program(program, filename, seed=None, *, as_json=False, only=()):
     """--test: report every example; 1 if one did not hold or the program stopped."""
-    from . import _examples
+    from . import _examples, _shown
     report = program.test_report(seed=seed, only=only)
     unmatched = bool(only) and not report.runs and not report.refused
     if as_json:
         found = _examples.as_data(report, filename)
         found["passed"] = found["passed"] and not unmatched
+        if not _shown.may_tell_whether_it_stopped(program.compiler):
+            _shown.untold_stops(found)
         print(json.dumps(found, ensure_ascii=False, indent=2))
         return 1 if report.failed or unmatched else 0
     if report.base_problem is not None:

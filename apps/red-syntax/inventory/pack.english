@@ -411,3 +411,90 @@ To draw the menu:
       Inscribe "MONEY {Journey's wallet}" at 12 by 80.
       Inscribe Stock's notice at 12 by 100.
       Inscribe "A BUY  B EXIT" at 12 by 122.
+
+Section Checked against the rules.
+
+Example "Why a potion is refused":
+  Enlist "Squirtle".
+  Let the patient be Combat's ally.
+  Set Journey's mode to bag.
+  Set the patient's health to 10 HP.
+  Treat the patient with Stock.
+  Expect Stock's notice to be "NO POTIONS".
+  Set the count of potions in Stock's inventory to 1.
+  Set the patient's health to 0 HP.
+  Treat the patient with Stock.
+  Expect Stock's notice to be "CANNOT USE".
+  Set the patient's health to 20 HP.
+  Treat the patient with Stock.
+  Expect Stock's notice to be "HP IS FULL".
+  Expect the count of potions in Stock's inventory to be 1.
+
+Example "A potion in the field takes no turn":
+  Enlist "Squirtle".
+  Let the patient be Combat's ally.
+  Set Journey's mode to bag.
+  Set the count of potions in Stock's inventory to 2.
+  Set the patient's health to 5 HP.
+  Treat the patient with Stock.
+  Expect the patient's health to be 20 HP.
+  Expect Stock's notice to be "HP RESTORED".
+  Expect the count of potions in Stock's inventory to be 1.
+  Expect Journey's mode to be bag.
+  Expect Combat's turn to be 0.
+
+Example "A potion in battle gives the foe its turn":
+  Enlist "Bulbasaur".
+  Confront "Pidgey" at 3.
+  Let the patient be Combat's ally.
+  Set Journey's mode to battle bag.
+  Set the count of potions in Stock's inventory to 1.
+  Set the patient's health to 5 HP.
+  Set Combat's seed to 47.
+  Treat the patient with Stock.
+  Expect the patient's health to be 17 HP.
+  Expect the count of potions in Stock's inventory to be 0.
+  Expect Journey's mode to be battle.
+  Expect Combat's turn to be 1.
+
+Example "Why an antidote is refused":
+  Enlist "Squirtle".
+  Let the patient be Combat's ally.
+  Set Journey's mode to bag.
+  Set the patient's status to poisoned.
+  Cure the patient with Stock.
+  Expect Stock's notice to be "NO ANTIDOTES".
+  Expect the patient's status to be poisoned.
+  Set the count of antidotes in Stock's inventory to 1.
+  Set the patient's status to burned.
+  Cure the patient with Stock.
+  Expect Stock's notice to be "NO POISON TO CURE".
+  Expect the patient's status to be burned.
+  Expect the count of antidotes in Stock's inventory to be 1.
+
+Example "An antidote in the field takes no turn":
+  Enlist "Squirtle".
+  Let the patient be Combat's ally.
+  Set Journey's mode to bag.
+  Set the count of antidotes in Stock's inventory to 1.
+  Set the patient's status to poisoned.
+  Cure the patient with Stock.
+  Expect the patient's status to be healthy.
+  Expect Stock's notice to be "POISON CURED".
+  Expect the count of antidotes in Stock's inventory to be 0.
+  Expect Journey's mode to be bag.
+  Expect Combat's turn to be 0.
+
+Example "An antidote in battle gives the foe its turn":
+  Enlist "Bulbasaur".
+  Confront "Pidgey" at 3.
+  Let the patient be Combat's ally.
+  Set Journey's mode to battle bag.
+  Set the count of antidotes in Stock's inventory to 1.
+  Set the patient's status to poisoned.
+  Set Combat's seed to 47.
+  Cure the patient with Stock.
+  Expect the patient's status to be healthy.
+  Expect the patient's health to be 17 HP.
+  Expect Journey's mode to be battle.
+  Expect Combat's turn to be 1.
