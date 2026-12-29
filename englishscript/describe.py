@@ -2578,7 +2578,8 @@ def _render_describe_markdown(info):
             out.append(f"- ({item['file']}, line {item['line']}) {item['sentence']}")
 
     if info.get("words"):
-        out.extend(["", "## Words", "", "Every word the program defines, where it is defined, and what each verb changes.",
+        out.extend(["", "## Words", "", "Every word the program defines, where it is defined, and what each verb "
+                    "and each reaction changes.",
                     "", *word_lines(info["words"])])
 
     return "\n".join(out).rstrip() + "\n"

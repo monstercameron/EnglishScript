@@ -182,6 +182,23 @@ class RenamingAcrossChapters(Folder):
         self.assertIn('main.english uses this chapter and already has a "plunder"', said)
         self.assertEqual(Path(self.treasury).read_text(encoding="utf-8"), TREASURY)
 
+    def test_an_unrelated_folder_beside_this_one_is_left_alone(self):
+        for name in ("bank", "other"):
+            (self.folder / name).mkdir()
+            self.write(f"{name}/treasury.english", TREASURY)
+        self.write("other/main.english", "Use the treasury chapter.\nRaid Smaug by 3.\n")
+        self.write("above.english", "Use the treasury chapter.\nRaid Smaug by 3.\n")
+        self.assertEqual(list(rename._near(self.folder / "bank" / "treasury.english", None)), [])
+
+    def test_a_program_above_the_book_is_renamed_with_its_chapter(self):
+        (self.folder / "vault").mkdir()
+        chapter = self.write("vault/treasury.english", TREASURY)
+        program = self.write("heist.english", "Use the treasury chapter of the vault book.\nRaid Smaug by 3.\n"
+                                              "Say Smaug's hoard.\n")
+        status, said = self.renaming(chapter, "raid", "plunder", "--write")
+        self.assertEqual(status, 0, said)
+        self.assertEqual(self.command(program), (0, "17\n"))
+
 
 class ScaleOfTheHeist(Folder):
 

@@ -207,6 +207,8 @@ python -m englishscript app.english --build-web dist/
 python -m englishscript app.english --build-web dist/ --ai-proxy https://api.example/ai
 ```
 
+Such a page keeps the program's rules as a run does. When a press breaks one, everything that press changed is put back, the page shows the rule's message, and the next press works as usual. The page can't check a rule about the past (`may never increase`, `Once ...`), `No two ... may have the same ...` or a list of distinct items. If a press could break such a rule, the build is refused and names it. `--build-hybrid` and `--build-app` check every rule.
+
 **Single-HTML WebAssembly app (Pyodide):**
 
 ```bash

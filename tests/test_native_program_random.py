@@ -164,7 +164,7 @@ def _gen_text(rng: random.Random) -> str:
     for expr in (
         f"the first {n1} letters of t1",
         f"the last {n1} letters of t1",
-        f"letters {n1} to {n2} of t1",
+        f"letters ({n1}) to {n2} of t1",
         "the first (1 / 2) letters of t1",
         "the first (1000000000000 * 1000000000000) letters of t1",
     ):

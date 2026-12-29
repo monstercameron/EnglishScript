@@ -247,7 +247,7 @@ To work out the clean preview (text) of a raw (text):
   Let clean be the raw trimmed.
   If the length of clean is at most 64:
     The answer is clean.
-  Let head be letters 1 to 61 of clean.
+  Let head be the first 61 letters of clean.
   The answer is "{head}...".
 
 To work out the clock label (text) of a minutes (number):
@@ -280,7 +280,7 @@ To work out the bad preview (text) of a raw (text):
   Let clean be the raw trimmed.
   If the length of clean is at most 64:
     The answer is clean.
-  Let head be letters 1 to 62 of clean.
+  Let head be the first 62 letters of clean.
   The answer is "{head}...".
 """
         res1, _, _ = prove_source(bad_preview)

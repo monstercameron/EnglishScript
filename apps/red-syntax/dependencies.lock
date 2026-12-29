@@ -6,7 +6,7 @@
       "kind": "native",
       "sources": {
         "_web_style.py": "a9327d68624998cd36ec83c8cbe4889d64666a6f927b025d873b64ee87493685",
-        "page.py": "6afac31caa3a94b73c3f1735818b98eac3949e51db1f8a70c87c6ccbc71fd052",
+        "page.py": "ff0acb69affaa24d38bc66a1a0b355e685e8cef7d29b33af082cebf0f3f22569",
         "sandbox.py": "8245456d9164896316a4f36faaf3317591266276c0a220efc4f88c7063fc9855"
       }
     }

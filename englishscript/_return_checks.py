@@ -1,7 +1,16 @@
 import re
+from itertools import takewhile
 
 
 _EXPECT = re.compile(r"^Expect ((?:\"[^\"]*\"|[^\"])+?) to (.+)\.$", re.IGNORECASE)
+_EXIT_AFTER_COMMA = re.compile(r'^( *)((?:"(?:\\.|[^"\\])*"|[^"])+?), (?:(stop)\.|(?:answer|the answer is) (.+)\.)$', re.IGNORECASE)
+_ANSWER = re.compile(r"^The answer is (.+)\.$", re.IGNORECASE)
+_RESULT = re.compile(r"\bthe result\b", re.IGNORECASE)
+_GIVING = re.compile(r", giving \((.+)\):$")
+
+
+def _exits(text):
+    return text == "Stop." or text.startswith("The answer is ") or _EXIT_AFTER_COMMA.match(text) is not None
 
 
 def lower(source: str, declarations: str | None = None) -> str:
@@ -23,8 +32,21 @@ def lower(source: str, declarations: str | None = None) -> str:
             output.append(" " * (nested_indent + 2) + 'Fail because "An On return expectation was not met.".')
 
     def finish_procedure():
-        if expectations and procedure is not None:
+        if expectations and procedure is not None and not answering:
             emit_checks(procedure[1] + 2)
+
+    def answer_checked(line, value):
+        indent = len(line) - len(line.lstrip(" "))
+        asked = any(_RESULT.search(text) for guard, condition in expectations for text in (*guard, condition))
+        if asked and value != "the result":
+            if own_result:
+                raise ValueError('"On return:" says "the result" for what the verb answers, and this verb also has '
+                                 'its own "result". Give that one another name.')
+            typed = f" ({answering})" if answering else ""
+            output.append(" " * indent + f"Let the result{typed} be {value}.")
+            line = " " * indent + "The answer is the result."
+        emit_checks(indent)
+        output.append(line)
 
     def parse_expectation(line, indent, guard):
         nonlocal serial
@@ -102,6 +124,11 @@ def lower(source: str, declarations: str | None = None) -> str:
             expectations = []
             snapshots = {}
             active_return_indent = None
+            header = _GIVING.search(stripped)
+            answering = header.group(1) if header else None
+            body = takewhile(lambda row: not row.strip() or row[0] == " ", lines[i + 1:])
+            own_result = any(row.strip().startswith("Let the result ") for row in body)
+            left = False
             i += 1
             continue
         if procedure is not None and stripped and indent == 0:
@@ -111,6 +138,9 @@ def lower(source: str, declarations: str | None = None) -> str:
             snapshots = {}
             active_return_indent = None
         if procedure is not None and stripped == "On return:":
+            if left:
+                raise ValueError('Write "On return:" above the first sentence that leaves the verb, so that it is '
+                                 'checked there too.')
             active_return_indent = indent
             guards = []
             i += 1
@@ -143,8 +173,21 @@ def lower(source: str, declarations: str | None = None) -> str:
                     raise ValueError(f"Unsupported On return statement: {text}")
                 i += 1
             continue
-        if procedure is not None and expectations and stripped == "Stop.":
-            emit_checks(indent)
+        if procedure is not None:
+            left = left or _exits(stripped)
+            if expectations:
+                short = _EXIT_AFTER_COMMA.match(line)
+                if short:
+                    space, head, stop, value = short.groups()
+                    lines[i:i + 1] = [f"{space}{head}:", f"{space}  Stop." if stop else f"{space}  The answer is {value}."]
+                    continue
+                if stripped == "Stop.":
+                    emit_checks(indent)
+                answer = _ANSWER.match(stripped)
+                if answer:
+                    answer_checked(line, answer.group(1))
+                    i += 1
+                    continue
         output.append(line)
         i += 1
     finish_procedure()

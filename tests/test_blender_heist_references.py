@@ -218,6 +218,13 @@ class OneThingMeant(Heist):
                   "7", "1")
         self.said("To praise a goblin:\n  Let the count be 3.\n  Say it.\nPraise Nib.", "Nib")
 
+    def test_it_in_a_role_that_only_the_thing_fits(self):
+        verbs = ("To frighten a goblin:\n  Now the goblin is scared.\nTo note a word (text):\n  Say the word.\n"
+                 "To greet a goblin with a word (text):\n  Say the word.\n")
+        self.said(verbs + 'To praise a goblin for a deed (text):\n  Frighten it.\n  Greet it with "x".\nPraise Nib for "y".', "x")
+        for sentence in ("Note it.", "Greet the goblin with it.", 'Note "{it}".'):
+            self.refused(verbs + f"To praise a goblin for a deed (text):\n  {sentence}", "(1) the goblin", "(2) the deed")
+
     def test_a_name_that_two_have(self):
         two = 'Let the second be a new goblin called "nib" whose loot is 2 and whose nap is 1 and whose tribe is "x".\n'
         self.said(two + 'Try:\n  Say the goblin called "Nib".\nIf that fails:\n  Say the problem.',
@@ -249,6 +256,11 @@ class PartsOfAGroup(Heist):
         self.refused(self.TEAM + "Let n be 2.\nLet pair be items 1 to n + 1 of team.", "Write: the first (n + 1) of team")
         self.said(self.TEAM + "Say the number of items in (items 2 to 3 of team).", "2")
 
+    def test_letters_from_the_first(self):
+        self.refused('Say letters 1 to 3 of "abcd".', 'Write: the first 3 letters of "abcd"')
+        self.refused('Let w be "abc".\nSay letters 1 to 1 of w.', 'Write: (letter 1 of w or else "")')
+        self.said('Say letters 2 to 3 of "abcd".\nSay (letter 1 of "abcd" or else "").', "bc", "a")
+
     def test_except(self):
         for sentence, answers in (
                 ("Say the number of goblins except Nib.", ["2"]),
@@ -268,6 +280,32 @@ class PartsOfAGroup(Heist):
         self.said("Say the number of goblins where each other is not Nib and the other is not Pock.", "1")
         self.refused("Say the number of goblins except Smaug.", "Smaug is a dragon")
         self.refused("Say the number of goblins whose loot is 7 except Pock.", "comes straight after the kind")
+
+    def test_except_after_a_list_or_a_set(self):
+        scores = "Let scores be a list of 0, 3, 0, 5 and 3.\n"
+        for sentence, answers in (
+                ("For each pal in team except Nib, say the pal.", ["Pock", "Grub"]),
+                ("For each goblin in the team except Nib that are sleeping, say it.", ["Grub"]),
+                ("Say the total loot of team except Pock.", ["7"]),
+                ("For each goblin:\n  Say the number of items in (team except the goblin).", ["2", "2", "2"]),
+                ("Say the total of the loot of each goblin in (team except Pock).", ["7"])):
+            self.said(self.TEAM + sentence, *answers)
+        for sentence, answer in (('Say ((scores except 0) joined with "-").', "3-5-3"), ("Say the first of scores except 0.", "3"),
+                                 ('Say ((the first 2 of scores except 0) joined with "-").', "3-5"),
+                                 ("Say the total of (scores except 3) + 1.", "6")):
+            self.said(scores + sentence, answer)
+        self.said("Let bag be a set of 1, 2 and 3.\nLet rest be bag except 2.\nSay the number of items in rest.", "2")
+
+    def test_except_after_a_list_is_refused_where_it_is_unclear(self):
+        scores = "Let scores be a list of 0, 3, 0, 5 and 3.\n"
+        self.refused(scores + "Say the total of scores except 3 + 1.", 'where "except" ends')
+        self.refused(self.TEAM + "Say the total of the loot of each goblin in team except Pock.", 'what "except" goes with')
+        self.refused(scores + "Let rest be scores except 0 and 3.", "leaves out one value")
+        self.refused(scores + 'Let rest be scores except "a".', '"a" is text')
+        self.refused("Say the number of goblins except 2.", "2 is a plain number")
+        self.refused(self.TEAM + "Let rest be team whose loot is 7 except Pock.", "before any filter")
+        self.refused(scores + "Let rest be scores where each score is not 0.", "scores except 0")
+        self.said(scores + "Let rest be scores where each score is not 0 and the score is not 3.\nSay the number of items in rest.", "1")
 
     def test_where_it_is_not_shows_except(self):
         for old in ("goblins where it is not Nib", "goblins where each pal is not Nib", "goblins where the goblin is not Nib"):

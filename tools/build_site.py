@@ -179,7 +179,7 @@ PHRASES = [
      'To bump a count (number), giving (number):\n  The answer is the count + 1.\nBump 4 and let next count be the result.\nSay next count.',
      "Handle the result with \"and let ... be the result\", \"and set ... to the result\", or \"and ignore the result\"."),
     ("Slice text and inspect characters",
-     'Let greeting be letters 1 to 5 of "Hello, world".\nLet code be the character code of "A".\nIf "9" is a digit and " " is a space:\n  Say "{greeting} ({code})."',
+     'Let greeting be the first 5 letters of "Hello, world".\nLet code be the character code of "A".\nIf "9" is a digit and " " is a space:\n  Say "{greeting} ({code})."',
      "Also: split by, trimmed, the position of ... in ..., the character for, numerator, denominator, and greatest common divisor."),
     ("Constrain a value type (1.0)",
      'A discount is a percent between 0% and 100%.\nA quantity is a whole number that is at least 0.\nLet deal cut (discount) be 15%.\nSay "{deal cut} off."',

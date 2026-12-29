@@ -594,7 +594,8 @@ def _tree(result, reverse):
         for edge in sorted(step.get(node, ()), key=lambda e: (e["type"], e["from" if reverse else "to"])):
             other = edge["from" if reverse else "to"]
             at = edge["at"]
-            where = f"  (line {at['line']}{'' if at['file'] is None else f', {at['file']}'})" if at else ""
+            file = f", {at['file']}" if at and at["file"] is not None else ""
+            where = f"  (line {at['line']}{file})" if at else ""
             doubt = "" if edge["certain"] else f", if {edge['reason']}"
             again = ", shown above" if other in shown else ""
             out.append(f"{'  ' * deep}{words[edge['type']]} {names[other]}{where}{doubt}{again}")

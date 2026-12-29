@@ -236,7 +236,7 @@ A customer may run private cap.
             self.assertIn("order", told)
             for options, message in (
                     (("--describe", "--ask", "What may a customer do?", "--actor", "customer"), "does not go with --actor"),
-                    (("--check", "--ask", "What may a customer do?"), "--ask doesn't go with --check"),
+                    (("--check", "--ask", "What may a customer do?"), "goes with --describe"),
                     (("--certificate", "--eval-results", str(path) + ".json"), "can't be read"),
                     (("--certificate", "--eval-results", str(path)), "can't be read")):
                 with self.subTest(options=options):

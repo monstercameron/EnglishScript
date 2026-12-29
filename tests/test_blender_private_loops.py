@@ -24,7 +24,8 @@ class PrivateLoops(unittest.TestCase):
                       "To work out the depth (number):\n  The answer is 1 + the depth.\n"
                       "To act:\n  Set Rex's mood to the depth.\n"):
             with self.subTest(verbs=verbs):
-                self.refused(verbs, '"Act" can use itself again, so it may never come back.')
+                self.refused(verbs, "it can use itself again, so it may never come back.")
+                compile_source(HEAD + verbs + TAIL.replace('Write "done" to the file "o".', 'Say "done".'))
 
     def test_a_verb_whose_change_sets_itself_off_is_refused(self):
         self.refused("Whenever a pet's mood changes:\n  Add 1 to the pet's mood.\nTo act:\n  Set Rex's mood to 1.\n",

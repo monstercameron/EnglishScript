@@ -106,7 +106,7 @@
  },
  {
   "want": "Slice text and inspect characters",
-  "sentences": "Let greeting be letters 1 to 5 of \"Hello, world\".\nLet code be the character code of \"A\".\nIf \"9\" is a digit and \" \" is a space:\n  Say \"{greeting} ({code}).\"",
+  "sentences": "Let greeting be the first 5 letters of \"Hello, world\".\nLet code be the character code of \"A\".\nIf \"9\" is a digit and \" \" is a space:\n  Say \"{greeting} ({code}).\"",
   "note": "Also: split by, trimmed, the position of ... in ..., the character for, numerator, denominator, and greatest common divisor."
  },
  {

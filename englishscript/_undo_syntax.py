@@ -5,7 +5,7 @@ from fractions import Fraction
 import inspect
 
 from . import _policy_syntax, _retention, _snapshot_syntax, _step_changes
-from .lexer import EnglishError
+from .lexer import EnglishError, swap
 from ._allowance import charged_since, refund
 from .runtime import Env, Thing
 
@@ -1197,8 +1197,10 @@ def compile_undo(c, s):
     if _line_starts(line, ".", "undo", "the", "step", "called"):
         named = line.tokens[4:]
         name = f'"{named[0].value}"' if named and named[0].kind == "STRING" else " ".join(t.text for t in named if t.kind == "WORD")
-        raise EnglishError(f'"Undo the step called" is now written shorter: Undo {name or '"pay"'}.', line,
-                           teach="undo_step", hint='Name the step straight after "Undo".')
+        shorter = name or '"pay"'
+        raise EnglishError(f'"Undo the step called" is now written shorter: Undo {shorter}.', line,
+                           teach="undo_step", hint='Name the step straight after "Undo".',
+                           fix=swap(line, line.tokens[1].col, line.tokens[3].end + 1, "") if name else None)
     reaction = getattr(c, "current_reaction_effects", None)
     if reaction is not None and not reaction.answers_outside:
         raise EnglishError('A step cannot be undone inside this "Whenever".', line, teach="capability",
@@ -1214,9 +1216,12 @@ def compile_undo(c, s):
     except EnglishError:
         if line.tokens[1].kind == "STRING":
             raise
+        words = " ".join(t.text for t in line.tokens[1:] if t.kind == "WORD" and not t.is_word("step", "called"))
+        meant = f'"{words or "pay"}"'
         raise EnglishError('"Undo" puts back a step that was given a name, not the last thing done.', line,
-                           teach="undo_step", hint='Name what may be taken back with "Do as a step called "pay":" '
-                                                   'and its sentences under it, then write "Undo "pay".".') from None
+                           teach="undo_step", hint=f'Name what may be taken back: Do as a step called {meant}: with '
+                                                   f'its sentences indented under it.\nThen write: Undo {meant}.'
+                           ) from None
     if not c.fits(name_expr.type, "text"):
         s.fail(f'A step name must be text, not {c.describe(name_expr.type)}.', teach="types")
     _policy_syntax.check_pc_mutation(c, s, False, "what the step did", span=name_expr.span)

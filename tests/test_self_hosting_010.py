@@ -235,7 +235,7 @@ Let raw be "  Alpha,Beta,Gamma  ".
 Let clean be raw trimmed.
 Let parts be clean split by ",".
 Say (parts joined with "|").
-Say (letters 1 to 5 of clean).
+Say (the first 5 letters of clean).
 Say (letters 4 to 2 of clean).
 Say (the position of "Beta" in clean or else 0).
 Say (the position of "Beta" in parts or else 0).

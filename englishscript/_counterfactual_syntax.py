@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from . import _marks
+from . import _other_words
 from . import _policy_syntax as policy_syntax
 from . import _private_flow as private_flow
 from ._reasons import fullest
@@ -635,6 +636,8 @@ def stmt_suppose(c, s):
             s.expect_word("be", teach="sentence_form")
             s.expect_word("the", teach="sentence_form")
             s.expect_word("result", teach="sentence_form")
+        elif s.toks[0].is_word("suppose") and s.peek().kind == "WORD":
+            _other_words.imagined_first(s)
     c.needs_block(s, True)
     c.end(s)
 

@@ -162,12 +162,16 @@ def origin_sym(expr):
     return SMethodOrigin(parts=parts, optional=is_opt(expr.type)) if parts else untraced_sym()
 
 
-def _compile_line(compiler, text, original=None):
-    """Compile `text` in the place of the `original` sentence, with the block under it."""
-    line = read_source(text, unit=compiler.unit)[0] if original is None else _in_place(compiler, text, original)
-    if line.terminator == ":":
-        return line, compiler.if_chain([line], 0)[1]
-    return line, compiler.statement(line)
+def _compile_line(compiler, text, original):
+    """Compile `text` in the place of the `original` sentence, with the block under it. A message shows the original."""
+    line = _in_place(compiler, text, original)
+    try:
+        step = compiler.if_chain([line], 0)[1] if line.terminator == ":" else compiler.statement(line)
+    except EnglishError as error:
+        if error.line is line:
+            error.line, error.col, error.width = original, original.indent, max(1, len(original.text.strip()))
+        raise
+    return line, step
 
 
 def _in_place(compiler, text, original):
@@ -312,11 +316,11 @@ def interpret(compiler, sentence):
         f'the {ask_name} ({target_text}, if any) be the reply.'
     )
     old_line = compiler.line
-    ask_line, ask_step = _compile_line(compiler, ask_text)
+    ask_line, ask_step = _compile_line(compiler, ask_text, sentence.line)
     compiler.line = old_line
     if action.lower() == "set":
         try:
-            set_line, set_step = _compile_line(compiler, f"Set {name} to {temporary}.")
+            set_line, set_step = _compile_line(compiler, f"Set {name} to {temporary}.", sentence.line)
         except EnglishError as error:
             if temporary not in error.message.lower():
                 raise
@@ -365,11 +369,11 @@ def confirm(compiler, sentence):
     confirmation_name = f"confirmation{compiler.uid()}"
     prompt = f'Ask "Do you confirm this value: {{{name}}}? Answer yes or no." and let the {confirmation_name} (yes or no) be the reply.'
     old_line = compiler.line
-    _, step = _compile_line(compiler, prompt)
+    _, step = _compile_line(compiler, prompt, sentence.line)
     compiler.line = old_line
     clear_step = None
     if is_opt(binding.type) and not binding.fixed:
-        _, clear_step = _compile_line(compiler, f"Set {name} to nothing.")
+        _, clear_step = _compile_line(compiler, f"Set {name} to nothing.", sentence.line)
         compiler.line = old_line
     if not binding.fixed:
         compiler.affects("set", ("var", binding), binding)

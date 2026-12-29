@@ -329,6 +329,8 @@ class Time:
             trimmed = line.text.strip() if line is not None else ""
             self.put(f"es_time_wait_until({fn_name}, {env_ptr}, {self.line_id(line)}, {_quoted(trimmed)});")
             return True
+        if form == "named work":
+            _refuse('work with a name, such as "Meanwhile, as "the lullaby":",', line)
         if form == "meanwhile":
             body = detail["body"]
             env_type, fn_name, free_name, captured = self._emit_strand_body(body, line, by_value=True)
@@ -537,7 +539,6 @@ class Time:
         while_text = detail.get("while_text") or ""
         may_wait_flag = bool(detail.get("may_wait"))
         max_tries = self.fresh("tries")
-        delay_var = self.now.local() if step.retry_wait_sym is not None else None
         if step.retry_count_sym is not None:
             rc_val = self.now.local()
             self.put(f"es_set(&{rc_val}, {self.value(step.retry_count_sym, line)});")
@@ -550,13 +551,10 @@ class Time:
             self.put(f"int64_t {max_tries} = {rc_val}.u.num;")
         else:
             self.put(f"int64_t {max_tries} = 1;")
-        if delay_var is not None:
-            self.put(f"es_set(&{delay_var}, {self.value(step.retry_wait_sym, line)});")
-            with self.indented(f"if (es_compare({delay_var}, es_int(0)) < 0) {{"):
-                self.put('es_fail(es_words("The wait between attempts cannot be negative."), es_nothing(), ES_T_ROUNDING, true);')
 
         tidx = self.fresh("tidx")
         with self.indented(f"for (int64_t {tidx} = 0; {tidx} < {max_tries}; {tidx}++) {{"):
+            self.number_the_attempt(step, tidx)
             lim_var = self.fresh("lim")
             hold_var = self.fresh("hold")
             use_hold = self.time_shared() and may_wait_flag
@@ -620,14 +618,14 @@ class Time:
             indent = "    " * self.now.depth
             self.now.lines[begins:begins] = [f"{indent}es_set(&{kept}, {place});" for place, kept in before]
             with self.indented(f"if ({commit_fail}) {{"):
-                self._emit_retry_or_handle(step, tidx, max_tries, delay_var, line)
+                self._emit_retry_or_handle(step, tidx, max_tries, line)
             self.put(f"(void){lim_var}; (void){hold_var};")
 
     def _put_back(self, before):
         for place, kept in before:
             self.put(f"es_set(&{place}, {kept});")
 
-    def _emit_retry_or_handle(self, step, tidx, max_tries, delay_var, line):
+    def _emit_retry_or_handle(self, step, tidx, max_tries, line):
         msg_var = self.now.local()
         hint_var = self.now.local()
         prob_var = self.fresh("prob")
@@ -635,14 +633,14 @@ class Time:
         self.put(f"es_set(&{hint_var}, es_now.hint);")
         self.put(f"es_problem {prob_var} = es_now;")
         self.put(f"(void){prob_var};")
-        if step.handlers:
-            match_parts = [self.caught(names, prob_var) for names in step.caught_names]
-            any_match = " || ".join(f"({p})" for p in match_parts)
-        else:
-            any_match = "true"
-        with self.indented(f"if ({tidx} + 1 < {max_tries} && ({any_match})) {{"):
-            if delay_var is not None:
-                self.put(f"es_time_wait_delay({delay_var});")
+        with self.indented(f"if ({tidx} + 1 < {max_tries} && {self.worth_another_attempt(step, prob_var)}) {{"):
+            if step.retry_wait_sym is not None:
+                delay = self.now.local()
+                self.put(f"es_set(&{delay}, {self.value(step.retry_wait_sym, line)});")
+                with self.indented(f"if (es_compare({delay}, es_int(0)) < 0) {{"):
+                    self.put('es_fail(es_words("The wait between attempts cannot be negative."), es_nothing(), ES_T_ROUNDING, '
+                             "true);")
+                self.put(f"es_time_wait_delay({delay});")
             self.put("continue;")
         for (_, body), names in zip(step.handlers, step.caught_names):
             with self.indented(f"if ({self.caught(names, prob_var)}) {{", "} else {"):

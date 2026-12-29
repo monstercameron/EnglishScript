@@ -256,7 +256,7 @@ To tag a source (text), giving (list of tokens):
   Let parts be (the source trimmed) split by " ".
   Let out be an empty list of tokens.
   For each word at pos in parts:
-    Let k be "number" if (letters 1 to 1 of word) is a digit, otherwise "word".
+    Let k be "number" if (letter 1 of word or else "") is a digit, otherwise "word".
     Add (a token whose kind is k and whose lexeme is word and whose position is pos) to out.
   The answer is out.
 

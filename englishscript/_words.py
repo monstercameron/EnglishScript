@@ -14,6 +14,7 @@ def program_words(compiler, source, main_file):
     for _, proc in compiler.procs.every():
         for shape in proc.shapes:
             shapes[id(shape.line)] = shape
+    reactions = {id(effects.line): effects for _, effects in compiler.reaction_effects}
     units = {unit.file: unit for unit in compiler.chapters.values() if unit is not compiler.main}
     found = []
     for what, written, of, line, col, width, more in compiler.defined:
@@ -29,8 +30,14 @@ def program_words(compiler, source, main_file):
         if what == "verb" and shape is not None:
             entry["usage"] = shape.usage()
             effects = getattr(shape, "effects", None)
-            if effects:
-                entry["changes"] = _stored_names(compiler, owners, (key for key, _, _ in effects.changes))
+        else:
+            effects = reactions.get(id(line)) if what == "reaction" else None
+        if effects:
+            entry["changes"] = _stored_names(compiler, owners, (key for key, _, _ in effects.changes))
+            heard = []
+            compiler.with_reactions(effects, heard)
+            entry["sets_off"] = list(dict.fromkeys(
+                each.line.text.strip().rstrip(":").strip() for each in heard if not each.line.library))
         if entry not in found:
             found.append(entry)
     return found + _relationships(compiler, main_file)
@@ -79,5 +86,7 @@ def word_lines(words):
         said += f" ({entry['file']}, line {entry['line']}{closed})"
         if "changes" in entry:
             said += f". Changes: {', '.join(entry['changes'])}." if entry["changes"] else ". Changes nothing that is kept."
+        if entry.get("sets_off"):
+            said += f" Can set off: {', '.join(f'`{each}`' for each in entry['sets_off'])}."
         lines.append(said)
     return lines

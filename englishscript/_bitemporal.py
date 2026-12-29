@@ -260,6 +260,7 @@ def plainly(text, records):
                       lambda read, name=record['name']:
                       f"the {'corrections' if read[2] else 'history'} of {read[1]}'s {name}", text)
     text = re.sub(rf", the {_GENERATED}(?=[,.])|the {_GENERATED}, ", '', text)
+    text = re.sub(rf'"Adapt {_GENERATED} to reality', '"Adapt guess to reality', text)
     text = re.sub(rf"(?:the )?known correction (?:many )*[a-z]+'s value", 'the value already recorded', text)
     return text
 

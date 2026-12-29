@@ -182,11 +182,11 @@ def refusal(parser, args):
     """Why these options can't be used together, or None."""
     used = given(parser, args)
     if "--ask" in used and "--describe" not in used:
+        if not args.ask.strip().casefold().startswith("why "):
+            return '--ask goes with --describe, or asks about a run with a question that starts "Why"'
         others = sorted(used - {"--ask", "--json", "--seed", "--show-private", "--model"})
         if others:
             return f"--ask doesn't go with {', '.join(others)}"
-        if not args.ask.strip().casefold().startswith("why "):
-            return '--ask goes with --describe, or asks about a run with a question that starts "Why"'
         if not args.file:
             return "--ask needs a program file"
         return None

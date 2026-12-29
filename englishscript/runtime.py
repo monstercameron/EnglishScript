@@ -21,7 +21,7 @@ from .lexer import EnglishError, sentence_on
 from ._allowance import charged_since, forget_charges, put_back_charges, refund
 from ._intervals import Interval as _Interval
 from ._real import RealValue
-from . import _exact, _held_edits, _held_state, _sandbox, _running_place, _tries
+from . import _exact, _held_edits, _held_state, _named_work, _sandbox, _running_place, _tries
 from ._step_changes import _now, _same as _untouched, keeps_ledger
 
 
@@ -2027,6 +2027,7 @@ class HeldChanges:
             if name is None:
                 if earlier.first in set_off:
                     self.world.strands.abandon(earlier)
+                    _named_work.never_started(self.world, earlier)
                 continue
             if name in steps and _step_leaves_effects(steps[name]):
                 continue
@@ -2261,6 +2262,7 @@ class Strands:
         """Give up the work set off since there had been `count` strands."""
         for strand in [each for each in self.strands if each.first is not None and each.first >= count]:
             self.abandon(strand)
+            _named_work.never_started(self.world, strand)
 
     def on_owner_failure(self, owner_id, handler):
         self.failure_handlers[owner_id] = handler

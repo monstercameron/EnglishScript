@@ -37,7 +37,7 @@ You need Clang or Zig. `pip install ziglang` is enough. The program can be a `.e
 
 ## What it refuses
 
-Programs written in Spanish, questions to a model, judges, the page and tensors libraries, reading and writing files, the web, randomness without a seed, supervised workers, live upgrades, two-way linked values, undoing named steps, undecided questions, effect providers, allowances, permissions, assumptions, lifecycles, history rules, threshold reactions and values that expire. The message names the first one it finds:
+Programs written in Spanish, questions to a model, judges, the page and tensors libraries, reading and writing files, the web, randomness without a seed, supervised workers, work with a name (`Meanwhile, as "the lullaby":`), live upgrades, two-way linked values, undoing named steps, undecided questions, effect providers, allowances, permissions, assumptions, lifecycles, history rules, threshold reactions and values that expire. The message names the first one it finds:
 
 ```
 Native build error: The native build doesn't support asking a model on line 3 yet.

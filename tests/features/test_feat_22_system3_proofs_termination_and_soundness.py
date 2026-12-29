@@ -473,7 +473,7 @@ class TestFeat22System3ProofsTerminationAndSoundness(unittest.TestCase):
             "    Let clean be the raw trimmed.\n"
             "    If the length of clean is at most 12:\n"
             "        The answer is clean.\n"
-            "    Let prefix be letters 1 to 9 of clean.\n"
+            "    Let prefix be the first 9 letters of clean.\n"
             '    The answer is "{prefix}...".\n'
             "Let m be an empty map from text to number.\n"
             'Set the entry for "x" in m to 4.\n'

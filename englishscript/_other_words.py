@@ -1,5 +1,7 @@
 """What to write instead of other words for doing things together, waiting and trying."""
 
+import re
+
 from .lexer import swap
 
 OPENERS = {
@@ -38,6 +40,92 @@ def opener(s):
     return None
 
 
+def reaction_hint(line, start):
+    """The "Whenever" sentence for a block that opens with "Once ..." or "When ...", whose rest begins at `start`."""
+    rest = line.text[start:].strip().rstrip(":").rstrip()
+    if " becomes " not in rest and " has been " not in rest and " changes" not in rest:
+        rest = rest.replace(" is ", " becomes ", 1)
+    return f'Write "Whenever {rest}:". To react only the first time, write "Whenever {rest}, only the first time:".'
+
+
+def lasting_opener(s):
+    """The same for "After Smaug has been awake for 5 seconds:"."""
+    if s.line.terminator == ":" and s.at_word("after") and any(
+            a.is_word("has") and b.is_word("been") for a, b in zip(s.toks, s.toks[1:])):
+        rest = s.line.text[s.toks[0].end:].strip().rstrip(":")
+        return f'No sentence begins with "{s.toks[0].text}".', f'Write "Whenever {rest}:".', "reaction_form", None
+    return None
+
+
+def keep_form(c, s):
+    """(message, hint, rule, fix) for "Keep Smaug awake.", which doesn't say when, or None."""
+    named = c.match_words(s, c.names, 1) if s.at_word("keep") and s.line.terminator == "." else None
+    if not named:
+        return None
+    last = 1 + named[1]
+    adjective, end = s.peek(last), s.peek(last + 1)
+    if end.kind != "END" or adjective.low not in c.kinds[c.names[named[0]][1]].adjectives:
+        return None
+    whose = s.line.text[s.peek(1).col:s.peek(last - 1).end]
+    return ('"Keep" says when something is so, and it holds for the whole program.',
+            f'At the left edge, write "Keep {whose} {adjective.text} when ...". To change it once, here, write '
+            f'"Now {whose} is {adjective.text}."', "keep_form", None)
+
+
+def keep_in_a_block(line):
+    """What to write for a "Keep ... as ..." that stands inside a block."""
+    hint = '"Keep" holds for the whole program, so it stands at the left edge, outside every block.'
+    said = line.text.strip().rstrip(".")
+    target, link, value = said.partition(" as ")
+    if link:
+        hint += f' To change it once, here, write "Set {target.partition(" ")[2]} to {value}."'
+    return hint
+
+
+def adjective_order(c, s, tok, kind):
+    """(message, hint) for an adjective that this file defines further down, or in a circle, or None."""
+    lines = getattr(c, "analogy_unit_lines", {}).get(c.unit, ())
+    a_kind = c.describe(kind)
+    form = re.compile(rf"{re.escape(a_kind)} (?:is (\w+) when (.*)|can be (\w+))", re.I)
+    defined = {}
+    for line in lines:
+        found = form.match(line.text.strip()) if not line.indent else None
+        if found:
+            word, rest = (found[1] or found[3]).lower(), found[2] or ""
+            defined.setdefault(word, (line.number, set(re.findall(r"\w+", rest.lower()))))
+    here = next((word for word, (number, _) in defined.items() if number == s.line.number), None)
+    word = tok.low
+    if word not in defined or defined[word][0] < s.line.number:
+        return None
+    if word == here:
+        return (f'"{tok.text}" can\'t be worked out from itself.',
+                f'Say what makes {a_kind} {word} without the word "{word}".')
+    seen, waiting = set(), [word]
+    while waiting:
+        at = waiting.pop()
+        if at not in seen:
+            seen.add(at)
+            waiting += defined[at][1] & defined.keys()
+    if here in seen:
+        return (f'"{here.capitalize()}" is worked out from "{word}" here, and "{word}", on line {defined[word][0]}, '
+                f'leads back to "{here}", so neither can be worked out first.',
+                f'Say what makes {a_kind} {word} without the word "{here}", or the other way round.')
+    return (f'"{tok.text}" is defined further down, on line {defined[word][0]}.',
+            "Move that sentence above this one.")
+
+
+def imagined_first(s):
+    """Refuse "Suppose Smaug is awake:", which puts what is imagined on the opening line."""
+    said = s.line.text[s.peek().col:].strip().rstrip(":").rstrip()
+    subject, link, state = said.partition(" is ")
+    if link:
+        imagined = f"Set {subject} to {state}." if "'s " in subject else f"Now {said}."
+    else:
+        imagined = "..."
+    s.fail('"Suppose:" opens a block, and what is imagined goes under it.', s.peek(),
+           hint=f'Write it as the first sentence of the block:\n    Suppose:\n      {imagined}', teach="counterfactual")
+
+
 def race_form(s, written):
     """The same for a block whose first sentence to succeed wins."""
     block = s.line.terminator == ":"
@@ -72,8 +160,8 @@ def wait_for_work(s):
     if len(words) > 1 and words[0].is_word("all", "everything", "everyone", "both", "they") and words[-1].is_word(*DONE):
         s.fail(f'"{s.line.text[words[0].col:words[-1].end]}" isn\'t a condition.', words[0],
                hint='The sentence after "At the same time:" starts only when everything in that block has finished, so it '
-                    'needs no wait. For work started with "Meanwhile:", let its last sentence set a variable, and wait '
-                    "until that is yes.", teach="strands")
+                    'needs no wait. For work that goes on by itself, give it a name, as in "Meanwhile, as "the lullaby":", '
+                    'and write "Wait for "the lullaby" to finish.".', teach="strands")
 
 
 def try_form(s):

@@ -60,6 +60,7 @@ from __future__ import annotations
 from .imports import import_parts
 
 import importlib
+import os
 import re
 import sys
 from collections import Counter
@@ -1180,16 +1181,21 @@ MEMBERS = {"property", "adjective", "choice", "choices"}
 
 def _near(own, read):
     """The other .english files that could use the chapter at `own`, with their text."""
-    folder, above = own.parent, own.parent.parent
+    folder = Path(os.path.abspath(own.parent))
     stem = r"\s+".join(map(re.escape, own.stem.split("_")))
-    mentions = re.compile(rf"(?i)\buse\b[^\n]*\b{stem}\b")
-    for path in sorted({*folder.glob("*.english"), *above.glob("*.english"), *above.glob("*/*.english")}):
+    beside = re.compile(rf"(?i)\buse\b[^\n]*\b{stem}\b")
+    book = r"\s+".join(map(re.escape, folder.name.split("_")))
+    outside = re.compile(rf"(?i)\buse\b[^\n]*\b{stem}\b[^\n]*\bof\s+the\s+{book}\s+book\b")
+    paths = {*folder.glob("*.english")}
+    if re.fullmatch(r"[a-z]+(_[a-z]+)*", folder.name):
+        paths |= {*folder.parent.glob("*.english"), *folder.parent.glob("*/*.english")}
+    for path in sorted(paths):
         if _same_file(path, own):
             continue
         source = read(path) if read is not None else None
         if source is None:
             source = _read_file(path)
-        if source is not None and mentions.search(source):
+        if source is not None and (beside if path.parent == folder else outside).search(source):
             yield path, source
 
 

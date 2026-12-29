@@ -208,6 +208,7 @@ class PathState:
     trail = None
     forgot = False
     called = None
+    left_by = {}
     stopped = False
     unsure = None
     products = {}
@@ -314,14 +315,14 @@ class PathState:
         )
         copied.trail, copied.forgot, copied.stopped = self.trail, self.forgot, self.stopped
         copied.unsure = self.unsure
-        copied.called = self.called
+        copied.called, copied.left_by = self.called, self.left_by
         copied.products, copied.bounded = self.products, self.bounded
         return copied
 
     def _copy_from(self, other):
         self.trail, self.forgot, self.stopped = other.trail, other.forgot, other.stopped
         self.unsure = other.unsure
-        self.called = other.called
+        self.called, self.left_by = other.called, other.left_by
         self.metas = other.metas
         self.lin = other.lin
         self.eqs = other.eqs
@@ -5832,14 +5833,47 @@ class Verifier:
                     cond, named = part, f'"{said[at]}"'
                     break
         header = f"{opening}{named} may not hold."
-        read = self._values_read(state, model, cond)
+        keys = []
+        read = self._values_read(state, model, cond, keys)
         if not read:
             return self._describe_failure(state, model, cond, header, filter_inputs=True)
-        return f"{header} This fails when {_join_english(read)}."
+        said = f"{header} This fails when {_join_english(read)}."
+        for key in keys:
+            verb, value = state.left_by.get(key, (None, None))
+            if verb is not None and state.fields.get(key) == value:
+                self.left_unsaid = verb, key, state.thing_kinds.get(key[0])
+                name = f'"{verb.verb[0].upper()}{verb.verb[1:]}"'
+                return (f"{said} {name} changes {self._thing_label(state, key[0])}'s {key[1]}, and what it leaves there "
+                        'is known here only from its "By the end, ..." promises.')
+        return said
 
-    def _values_read(self, state, model, cond):
+    def _what_to_promise(self, verb, key, kind):
+        """The hint for a condition that rests on what a verb used before leaves behind."""
+        role = next((param.name for param in verb.params
+                     if kind is not None and param.type in self.compiler.kinds and self._is_subkind(kind, param.type)), None)
+        whose = f"the {role}'s {key[1]}" if role else f"the {key[1]}"
+        return (f'Say what it leaves, at the head of "To {verb.verb} ...:", such as "By the end, {whose} is ...", '
+                'or check the condition here with an "If" sentence.')
+
+    def _thing_that_breaks(self, quantified, state):
+        """The thing or item for which a condition about every one, or about none, is false in this case."""
+        if quantified.domain == "coll":
+            return state.quantifier_witnesses.get(quantified.var_slot)
+        if quantified.quant not in ("every", "no") or quantified.body_cond is None:
+            return None
+        for tid, kind in state.thing_kinds.items():
+            if self._is_subkind(kind, quantified.kind_name) and all(
+                    state.adjs.get((tid, adj)) == ("lit", True) for adj in quantified.adjs):
+                bound = state.copy()
+                bound.env[quantified.var_slot] = ("thing", tid)
+                if not self._split_cond(quantified.body_cond, quantified.quant == "every", bound):
+                    return ("thing", tid)
+        return None
+
+    def _values_read(self, state, model, cond, keys=None):
         """What the things a condition reads hold, in the case that breaks it."""
         found = {}
+        keys = [] if keys is None else keys
 
         def branch(node, at):
             pairs = self._eval_expr_branches(node, at.copy(), None)
@@ -5879,8 +5913,16 @@ class Verifier:
                 owner_state, owner = branch(node.target, at)
                 value_state, value = branch(node, owner_state)
                 if owner[0] == "thing":
+                    keys.append((owner[1], node.prop))
                     note(f"{self._thing_label(owner_state, owner[1])}'s {node.prop}",
                          said(value_state, value, node.type_))
+                return
+            if isinstance(node, SQuant):
+                breaking = self._thing_that_breaks(node, at)
+                if breaking is not None:
+                    bound = at.copy()
+                    bound.env[node.var_slot] = breaking
+                    walk(node.body_cond, bound)
                 return
             if isinstance(node, SVar):
                 value = at.env.get(node.slot)
@@ -6451,6 +6493,7 @@ class Verifier:
                 return
             for c_sym, c_line in clauses:
                 cond_text = c_line.text.strip().split("when ", 1)[-1].rstrip(".")
+                self.left_unsaid = None
                 res = self._check_cond_holds(
                     c_sym, [sub], call_line,
                     lambda st, m, ce, ans, ec, ev, cs=c_sym, ct=cond_text: self._describe_unmet(
@@ -6459,6 +6502,8 @@ class Verifier:
                     hint=hint,
                     teach="promise_precondition",
                 )
+                if res.status == "fails" and self.left_unsaid is not None:
+                    res.hint = self._what_to_promise(*self.left_unsaid)
                 if res.status != "holds":
                     said = (res.status, res.line, res.message)
                     if all((each.status, each.line, each.message) != said for each in self.results):
@@ -7823,7 +7868,7 @@ class Verifier:
             if step.retry_count_sym is not None:
                 self._check_count(step.retry_count_sym, states, step.line, 1, "retry", fail_bucket)
             if step.retry_wait_sym is not None:
-                for st in states:
+                for st in self._in_an_attempt(step, states):
                     try:
                         wval = self._eval_one_val(step.retry_wait_sym, st)
                     except _CantTell:
@@ -7878,7 +7923,8 @@ class Verifier:
                 self.caught_kinds_stack.append(specific_caught)
             outer, self.expected_line = self.expected_line, step.line if stry_info.get("expects_failure") else None
             try:
-                ok_out = self._exec_steps(step.body, states, local_returns, local_loops, fail_bucket=body_fails)
+                ok_out = self._exec_steps(step.body, self._in_an_attempt(step, states), local_returns, local_loops,
+                                          fail_bucket=body_fails)
             finally:
                 self.expected_line = outer
                 if has_catch_all:
@@ -9414,6 +9460,26 @@ class Verifier:
                     rule_text=rule.text, teach="promise_rule", is_top_level=self.in_top_level,
                 ))
 
+    def _in_an_attempt(self, step, states):
+        """The states in which any attempt may start: "the attempt" is a whole number from 1 to the count."""
+        slot = detail_of(step).get("attempt_slot")
+        if slot is None:
+            return states
+        started = []
+        for state in states:
+            state = state.copy()
+            number = LinTerm.var(state.fresh_var("rat", "number", "the attempt", source="var", whole=True))
+            state.add_lin(number, ">=", Fraction(1))
+            try:
+                most = self._to_lin(self._eval_one_val(step.retry_count_sym, state))
+            except _CantTell:
+                most = None
+            if most is not None:
+                state.add_lin(number - most, "<=", Fraction(0))
+            state.env[slot] = ("rat", number)
+            started.append(state)
+        return started
+
     def _check_count(self, count, states, line, least, what, fail_bucket):
         """Record a failure when `count` might be less than `least` or not a whole number."""
         for st in states:
@@ -10123,6 +10189,8 @@ class Verifier:
                             fail_bucket.append(fbranch)
                     else:
                         fail_bucket.append(fst)
+                nst.left_by = nst.left_by | {key: (proc, value) for key, value in nst.fields.items()
+                                             if cst.fields.get(key) != value}
                 ret_val = None
                 if getattr(proc, "return_type", None) is not None:
                     try:

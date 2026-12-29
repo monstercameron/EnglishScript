@@ -13,7 +13,7 @@ from typing import Iterable
 from . import _hybrid, app_builder, compile_source, prover
 from . import _omission
 from . import _shown
-from .compiler import article
+from .compiler import article, base, is_opt
 from .lexer import EnglishError, Line
 from .libraries import _web_style as web_style
 from .libraries import page as page_lib
@@ -48,6 +48,7 @@ _ASK_PERSON_RE = re.compile(r"^\s*Ask\b", re.IGNORECASE)
 _ASK_WEB_RE = re.compile(r"^\s*Ask\s+the\s+web\b", re.IGNORECASE)
 _SEND_WEB_RE = re.compile(r"^\s*Send\b.+\bto\b", re.IGNORECASE)
 _WHENEVER_RE = re.compile(r"^\s*Whenever\b", re.IGNORECASE)
+_FIRST_TIME_RE = re.compile(r"\s*,\s*only\s+the\s+first\s+time(?:\s+for\s+each\s+.+)?$", re.IGNORECASE)
 _FIND_RE = re.compile(r"^\s*Find\b.+\bwhere\s*:", re.IGNORECASE)
 _PGRE_RE = re.compile(
     r"^\s*(?:Verify\b.+\bas\s+a\s+rewrite\s+of\b|Install\b.+\bfor\b|"
@@ -1340,6 +1341,14 @@ def _own_problem(compiler, step):
     return None if problem is None else _problem_name(compiler, problem[1])
 
 
+def _emit_reason(step, env_map, self_var, compiler, line) -> str:
+    """What a "Fail because" says."""
+    said = step.message if step.message is not None else prover.detail_of(step).get("said")
+    if said is None:
+        return '""'
+    return f"w.fmt({_emit_sym_val(said, env_map, self_var, compiler=compiler, line=line)}, 'text')"
+
+
 def _encode_js_value(value) -> object:
     if value is None:
         return {"__es": "none"}
@@ -1375,6 +1384,24 @@ def _encode_js_value(value) -> object:
             "fields": [[str(k), _encode_js_value(v)] for k, v in value.fields],
         }
     return str(value)
+
+
+def _page_kinds(compiler) -> dict:
+    """What a page has to know of each kind: the kinds it is a kind of, what draws it, and what may not lose its thing."""
+    facts = {}
+    for name, kind in compiler.kinds.items():
+        above = [str(each) for each in compiler.ancestors(name) if each != name]
+        fixed = sorted(kind.permanent_fields | kind.append_only)
+        needed = sorted(prop for prop, type_ in kind.fields.items()
+                        if base(type_) in compiler.kinds and (not is_opt(type_) or prop in fixed))
+        fact = {"is": above, "needs": needed, "fixed": fixed}
+        fact["drawn"] = next((each for each in (name, *above) if each in page_lib.KINDS), None)
+        if fact["drawn"] == name:
+            fact["drawn"] = None
+        found = {key: value for key, value in fact.items() if value}
+        if found:
+            facts[str(name)] = found
+    return facts
 
 
 def _capture_initial_world_data(world, compiler) -> dict:
@@ -1442,6 +1469,8 @@ def _capture_initial_world_data(world, compiler) -> dict:
         if look.get("containers")
     ]
     return {
+        "kinds": _page_kinds(compiler),
+        "made": {str(kind): int(count) for kind, count in world.made.items() if count},
         "title": str(world.globals.vars.get("\0page:title") or ""),
         "theme": str(world.globals.vars.get("\0page:theme") or "system"),
         "route": str(world.globals.vars.get("\0page:route") or "/"),
@@ -1470,6 +1499,10 @@ def _js_lit(value) -> str:
     return json.dumps(str(value), ensure_ascii=False).replace("<", "\\u003c")
 
 
+def _is_a_named_thing(node, compiler) -> bool:
+    return compiler is not None and isinstance(node.value, str) and base(str(node.type_)) in compiler.kinds
+
+
 def _emit_sym_val(node, env_map: dict[str, str], self_var: str = "self", *, compiler=None, line=None) -> str:
     if node is None:
         _fail_unsupported_web(
@@ -1483,6 +1516,8 @@ def _emit_sym_val(node, env_map: dict[str, str], self_var: str = "self", *, comp
             line,
         )
     if isinstance(node, prover.SConst):
+        if _is_a_named_thing(node, compiler):
+            return _emit_target_ref(node, env_map, self_var, compiler=compiler, line=line)
         return _js_lit(node.value)
     if isinstance(node, prover.SVar):
         slot = str(node.slot or node.name)
@@ -1585,7 +1620,7 @@ def _emit_sym_val(node, env_map: dict[str, str], self_var: str = "self", *, comp
         return f"Rat.from({t}).isWhole()"
     if isinstance(node, prover.SIsKind):
         t = _emit_target_ref(node.target, env_map, self_var, compiler=compiler, line=line)
-        return f"({t} != void 0 && {t}.kind === {json.dumps(str(node.kind))})"
+        return f"({t} != void 0 && w.isA({t}, {json.dumps(str(node.kind))}))"
     if isinstance(node, prover.SCond):
         c = _emit_sym_val(node.cond, env_map, self_var, compiler=compiler, line=line)
         t = _emit_sym_val(node.then_expr, env_map, self_var, compiler=compiler, line=line)
@@ -1600,7 +1635,8 @@ def _emit_sym_val(node, env_map: dict[str, str], self_var: str = "self", *, comp
     if isinstance(node, prover.SStrConcat):
         chunks = []
         for part, ptype in node.parts:
-            if isinstance(part, prover.SConst) and isinstance(part.value, str):
+            if (isinstance(part, prover.SConst) and isinstance(part.value, str)
+                    and not _is_a_named_thing(part, compiler)):
                 chunks.append(json.dumps(part.value, ensure_ascii=False))
             else:
                 v = _emit_sym_val(part, env_map, self_var, compiler=compiler, line=line)
@@ -1753,9 +1789,9 @@ def _emit_opaque_line(step, env_map: dict[str, str], self_var: str, indent: str)
         return [f"{indent}if (typeof window !== 'undefined') window.scrollTo(0, 0);"]
     m = re.match(r'^Go\s+to\s+"([^"]*)"$', text, re.IGNORECASE)
     if m:
-        return [f"{indent}w.navigate({json.dumps(m.group(1))});"]
+        return [f"{indent}await w.navigate({json.dumps(m.group(1))});"]
     if low == "go back":
-        return [f"{indent}w.goBack();"]
+        return [f"{indent}await w.goBack();"]
     m = re.match(r"^Open\s+(.+)$", text, re.IGNORECASE)
     if m:
         return [f"{indent}w.setMark(w.resolveTarget({json.dumps(m.group(1).strip().lower())}, {self_var}), 'opened', true);"]
@@ -2075,6 +2111,21 @@ def _known_vars_for_compiler(compiler, extra_vars: set[str] | None = None) -> se
     return found
 
 
+def _word_of(compiler, kind) -> str:
+    known = compiler.kinds.get(kind) if compiler is not None else None
+    return str(known.word if known is not None else kind)
+
+
+def _emit_new_name(step, env_map, self_var, compiler, line) -> str:
+    """The name of a new thing, or nothing if the page has to count it: "dragon 3"."""
+    if step.display:
+        return json.dumps(str(step.display), ensure_ascii=False)
+    called = prover.detail_of(step).get("named")
+    if not called:
+        return "void 0"
+    return f"w.fmt({_emit_sym_val(called[0], env_map, self_var, compiler=compiler, line=line)}, 'text')"
+
+
 def _emit_sym_steps(
     steps,
     env_map: dict[str, str],
@@ -2096,7 +2147,14 @@ def _emit_sym_steps(
         if step is None or isinstance(step, (prover.SNoop, prover.SPromise)):
             continue
         sline = getattr(step, "line", None)
-        if isinstance(step, prover.SSeq):
+        if isinstance(step, prover.SPaired):
+            out.append(f"{indent}await w.runPaired(async () => {{")
+            out.extend(_emit_sym_steps(
+                step.steps, env_map, self_var=self_var, indent=indent + "  ", ai_proxy=ai_proxy,
+                compiler=compiler, loop_stack=(), local_vars=seen_locals, loop_seq=seq,
+            ))
+            out.append(f"{indent}}});")
+        elif isinstance(step, prover.SSeq):
             out.extend(_emit_sym_steps(
                 step.steps, env_map, self_var=self_var, indent=indent, ai_proxy=ai_proxy,
                 compiler=compiler, loop_stack=loop_stack, local_vars=seen_locals, loop_seq=seq,
@@ -2154,9 +2212,9 @@ def _emit_sym_steps(
                 for fk, fv in step.fields
             )
             marks_js = json.dumps([str(a) for a in step.adjs])
-            name_js = json.dumps(str(step.display or step.kind))
+            name_js = _emit_new_name(step, env_map, self_var, compiler, sline)
             key_js = json.dumps(str(step.thing_key or ""))
-            create_expr = f"w.createThing({json.dumps(str(step.kind))}, {name_js}, {key_js}, {{{field_entries}}}, {marks_js})"
+            create_expr = f"w.createThing({json.dumps(str(step.kind))}, {name_js}, {key_js}, {{{field_entries}}}, {marks_js}, {json.dumps(_word_of(compiler, step.kind))})"
             if step.slot:
                 local_id = _js_ident("loc_" + str(step.slot))
                 env_map[str(step.slot)] = local_id
@@ -2256,7 +2314,8 @@ def _emit_sym_steps(
         elif isinstance(step, prover.SFail):
             again = step.kind == "again"
             out.append(f"{indent}throw _err;" if again else
-                       f'{indent}throw new EsFailure("failure", "", {json.dumps(_own_problem(compiler, step))});')
+                       f'{indent}throw new EsFailure("failure", {_emit_reason(step, env_map, self_var, compiler, sline)}, '
+                       f'{json.dumps(_own_problem(compiler, step))});')
         elif isinstance(step, prover.SAtomic):
             out.append(f"{indent}await w.runAtomic(async () => {{")
             out.extend(_emit_sym_steps(
@@ -2272,15 +2331,20 @@ def _emit_sym_steps(
                 )
             retry_sym = getattr(step, "retry_count_sym", None)
             retry_js = _emit_sym_val(retry_sym, env_map, self_var, compiler=compiler, line=sline) if retry_sym is not None else "1"
-            out.append(f"{indent}await w.runTry(async () => {{")
+            seq[0] += 1
+            attempt_slot = prover.detail_of(step).get("attempt_slot")
+            attempt_names = {} if attempt_slot is None else {attempt_slot: f"attempt{seq[0]}"}
+            out.append(f"{indent}await w.runTry(async ({', '.join(attempt_names.values())}) => {{")
             out.extend(_emit_sym_steps(
-                step.body, dict(env_map), self_var=self_var, indent=indent + "  ", ai_proxy=ai_proxy,
+                step.body, {**env_map, **attempt_names}, self_var=self_var, indent=indent + "  ", ai_proxy=ai_proxy,
                 compiler=compiler, loop_stack=(), local_vars=seen_locals, loop_seq=seq,
             ))
             out.append(f"{indent}}}, async (_err) => {{")
             caught_names = getattr(step, "caught_names", ()) or ()
             has_catch_all = False
             has_specific = False
+            again = []
+            final = prover.detail_of(step).get("final") or ()
             for h_idx, h_entry in enumerate(step.handlers or ()):
                 h_steps = h_entry[1] if isinstance(h_entry, tuple) and len(h_entry) > 1 else ()
                 if h_idx < len(caught_names):
@@ -2295,6 +2359,7 @@ def _emit_sym_steps(
                     has_specific = True
                     cond = f"_err.isOneOf({json.dumps([_problem_name(compiler, each) for each in h_kinds])})"
                     kw = "if" if h_idx == 0 else "else if"
+                    again.append((cond, h_idx < len(final) and final[h_idx]))
                     out.append(f"{indent}  {kw} ({cond}) {{")
                     out.extend(_emit_sym_steps(
                         h_steps, dict(env_map), self_var=self_var, indent=indent + "    ", ai_proxy=ai_proxy,
@@ -2303,6 +2368,7 @@ def _emit_sym_steps(
                     out.append(f"{indent}  }}")
                 else:
                     has_catch_all = True
+                    again.append(("true", h_idx < len(final) and final[h_idx]))
                     if h_idx > 0:
                         out.append(f"{indent}  else {{")
                         out.extend(_emit_sym_steps(
@@ -2315,8 +2381,12 @@ def _emit_sym_steps(
                             h_steps, dict(env_map), self_var=self_var, indent=indent + "  ", ai_proxy=ai_proxy,
                             compiler=compiler, loop_stack=(), local_vars=seen_locals, loop_seq=seq,
                         ))
-            if has_specific and not has_catch_all:
+            if not has_catch_all and not has_specific:
+                out.append(f"{indent}  throw _err;")
+            elif not has_catch_all:
                 out.append(f"{indent}  else {{ throw _err; }}")
+            worth_another = "(_err) => " + "".join(
+                f"{cond} ? {'false' if ends else 'true'} : " for cond, ends in again) + ("false" if again else "true")
             always_arg = "void 0"
             if step.always_steps:
                 out.append(f"{indent}}}, async () => {{")
@@ -2324,9 +2394,9 @@ def _emit_sym_steps(
                     step.always_steps, dict(env_map), self_var=self_var, indent=indent + "  ", ai_proxy=ai_proxy,
                     compiler=compiler, loop_stack=(), local_vars=seen_locals, loop_seq=seq,
                 ))
-                out.append(f"{indent}}}, {retry_js});")
+                out.append(f"{indent}}}, {retry_js}, {worth_another});")
             else:
-                out.append(f"{indent}}}, {always_arg}, {retry_js});")
+                out.append(f"{indent}}}, {always_arg}, {retry_js}, {worth_another});")
         elif isinstance(step, prover.SCall):
             lib_units = set(getattr(compiler, "library_units", {}).values()) if compiler is not None else set()
             if compiler is not None and (getattr(step.proc, "unit", None) in lib_units or not getattr(step.proc, "sym_body", None)):
@@ -2351,7 +2421,10 @@ def _emit_sym_steps(
             tref = _emit_target_ref(step.target, env_map, self_var, compiler=compiler, line=sline)
             a1 = _emit_sym_val(step.arg1, env_map, self_var, compiler=compiler, line=sline) if step.arg1 is not None else "void 0"
             a2 = _emit_sym_val(step.arg2, env_map, self_var, compiler=compiler, line=sline) if step.arg2 is not None else "void 0"
-            out.append(f"{indent}w.collUpdate({json.dumps(str(step.op))}, {tref}, {a1}, {a2});")
+            owner = "void 0"
+            if isinstance(step.target, prover.SField):
+                owner = _emit_target_ref(step.target.target, env_map, self_var, compiler=compiler, line=sline)
+            out.append(f"{indent}w.collUpdate({json.dumps(str(step.op))}, {tref}, {a1}, {a2}, {owner});")
         elif isinstance(step, prover.SJudge):
             proxy_lit = json.dumps(ai_proxy or "/api/ai")
             q_expr = _emit_sym_val(step.question_expr, env_map, self_var, compiler=compiler, line=sline) if step.question_expr is not None else json.dumps(str(step.question_text or ""))
@@ -2420,7 +2493,7 @@ def _emit_sym_steps(
 
 
 def _parse_reaction_header(line_text: str) -> tuple[str | None, str | None, str, bool]:
-    clean = line_text.strip().rstrip(":").strip()
+    clean = _FIRST_TIME_RE.sub("", line_text.strip().rstrip(":").strip())
     m = re.match(
         r"^Whenever\s+(?:(a|an)\s+)?(.+?)\s+(becomes|is)\s+(?:(not)\s+)?([A-Za-z][A-Za-z0-9_-]*)$",
         clean,
@@ -2461,9 +2534,6 @@ def _refuse_what_a_page_would_drop(compiler):
             _fail_unsupported_web(
                 f"A page built with --build-web runs a \"Whenever\" only when a person presses, changes or enters "
                 f"something, so this one would never run. Write what it does in the answer to that. {other}", line)
-        if getattr(effects, "only_first", False):
-            _fail_unsupported_web(
-                f'A page built with --build-web can\'t remember "only the first time" yet. {other}', line)
         if kind not in kinds and thing not in named:
             _fail_unsupported_web(
                 f"A page built with --build-web can't run this \"Whenever\" yet: it has to name one thing or one kind, "
@@ -2478,9 +2548,117 @@ def _refuse_what_a_page_would_drop(compiler):
                 f"something. {other}", line)
 
 
+def _changed_by_a_page(compiler):
+    """The properties, adjectives and kinds of things that the answers of a page may change."""
+    bodies = [body for _, body, _ in compiler.reactions_sym]
+    own = [*compiler.procs.values(), *compiler.workouts.values()]
+    libraries = set(compiler.library_units.values())
+    bodies += [each.sym_body for each in own if each.unit not in libraries and getattr(each, "sym_body", None)]
+    changed, made, removed, seen = set(), set(), set(), {}
+    for body in bodies:
+        for node in _walk_sym(body, seen):
+            if isinstance(node, (prover.SAssign, prover.SAugAssign)) and node.target_kind == "field":
+                changed.add(str(node.prop))
+            elif isinstance(node, prover.SCollUpdate) and isinstance(node.target, prover.SField):
+                changed.add(str(node.target.prop))
+            elif isinstance(node, prover.SSetAdj):
+                changed.add(str(node.adj))
+            elif isinstance(node, prover.SCreate):
+                made.update(str(kind) for kind in compiler.ancestors(node.kind))
+            elif isinstance(node, prover.SRemove):
+                removed.add(base(str(getattr(node.target, "type_", None) or "")))
+    changed.update(str(effects.changes[0][0][2]) for effects, _, _ in compiler.kept_sym if effects.changes)
+    if removed:
+        changed.update(str(prop) for kind in compiler.kinds.values() for prop, type_ in kind.fields.items()
+                       if is_opt(type_) and base(type_) in compiler.kinds)
+    return changed, made, removed
+
+
+def _read_by(rule):
+    """The properties and adjectives that a rule is about."""
+    names = {str(name) for name in (rule.prop, *(getattr(rule, "props", None) or ())) if name}
+    for node in _walk_sym((getattr(rule, "sym", None), getattr(rule, "unless_nothing", None)), {}):
+        if isinstance(node, prover.SField):
+            names.add(str(node.prop))
+        elif isinstance(node, prover.SAdj):
+            names.add(str(node.adj))
+    return names
+
+
+def _emit_rule(rule, kind, world, compiler) -> str | None:
+    """The rule as the page checks it, or nothing if a page can't."""
+    test = getattr(rule, "sym", None)
+    optional = getattr(rule, "unless_nothing", None)
+    if hasattr(rule, "remember") or (test is None and optional is None):
+        return None
+    slots = {str(node.slot) for node in _walk_sym(test or optional, {}) if isinstance(node, prover.SVar)}
+    if any(slot != kind and (slot.startswith("\0") or slot not in world.globals.vars) for slot in slots):
+        return None
+    try:
+        written = _emit_sym_val(test or optional, {str(kind): "self"}, "self", compiler=compiler, line=rule.line)
+    except EnglishError:
+        return None
+    if "await " in written:
+        return None
+    if test is None:
+        written = f"w.getField(self, {json.dumps(str(rule.prop))}) == void 0 || {written}"
+    return (f"  w.addRule({json.dumps(str(kind))}, {json.dumps(rule.text, ensure_ascii=False)}, "
+            f"(w, self) => {written});")
+
+
+def _rules_of_a_page(world, compiler) -> list[str]:
+    """Every rule that something on the page could break. What a page can't check is refused, never dropped."""
+    changed, made, _ = _changed_by_a_page(compiler)
+    lines = []
+
+    def in_reach(kind, props):
+        return kind in made or not changed.isdisjoint(props) or (
+            "wording" in props and world.base_kind(kind, page_lib.KINDS) in ("field", "editor"))
+
+    libraries = set(compiler.library_units.values())
+
+    for kind, rules in world.rules.items():
+        for rule in rules:
+            reached = in_reach(kind, _read_by(rule) or changed)
+            if not reached and compiler.kinds[kind].unit in libraries:
+                continue
+            written = _emit_rule(rule, kind, world, compiler)
+            if written is not None:
+                lines.append(written)
+            elif reached:
+                _refuse_a_rule(rule.text, getattr(rule, "line", None))
+    lines_of = {rule.text: rule.line for rule in compiler.unique_rules}
+    for kind, prop, text, _ in world.unique_rules:
+        if in_reach(kind, {str(prop)}):
+            _refuse_a_rule(text, lines_of.get(text))
+    return lines
+
+
+def _refuse_a_rule(text, line):
+    _fail_unsupported_web(
+        f"A page built with --build-web can't check this rule yet, so a press could break it: \"{text.rstrip('.')}\". "
+        "Use --build-hybrid or --build-app instead.", line)
+
+
+def _refuse_parts_on_a_page(compiler):
+    """A page can't build or take away the parts that belong to a thing."""
+    whole = {str(name) for name, kind in compiler.kinds.items() if kind.components}
+    if not whole:
+        return
+    _, made, removed = _changed_by_a_page(compiler)
+    gone = {name for name in whole if removed.intersection((*compiler.ancestors(name), ""))}
+    if made & whole or gone:
+        word = _word_of(compiler, sorted(made & whole or gone)[0])
+        _fail_unsupported_web(
+            f"A page built with --build-web can't make or remove {article(word)} yet, because it has parts of its own. "
+            "Use --build-hybrid or --build-app instead.")
+
+
 def _compile_web_app_js(program, world, *, ai_proxy: str | None = None, place_peers: dict[str, str] | None = None) -> str:
     compiler = program.compiler
     _refuse_what_a_page_would_drop(compiler)
+    _refuse_parts_on_a_page(compiler)
+    rule_defs = _rules_of_a_page(world, compiler)
     initial_data = _capture_initial_world_data(world, compiler)
     initial_json = json.dumps(initial_data, ensure_ascii=False).replace("<", "\\u003c")
     proxy_js = json.dumps(ai_proxy) if ai_proxy else "void 0"
@@ -2612,8 +2790,10 @@ def _compile_web_app_js(program, world, *, ai_proxy: str | None = None, place_pe
                             body_line = title_call.group(1) + "(" + " + ".join(parts) + ")" + title_call.group(3)
                 interpolated_lines.append(body_line)
             body_lines = interpolated_lines
+        first = next((each.first for each in world.reactions if each.first is not None and each.line is rline), None)
+        first = "" if first is None else f" first: {[serial for rule, serial in world.past if rule == first.rule]},"
         reaction_defs.append(
-            f"  w.addReaction({{ kind: {kind_lit}, thingKey: {thing_lit}, adjective: {adj_lit}, becomes: {becomes_lit}, routeSpec: {route_spec}, async run(w, self) {{\n"
+            f"  w.addReaction({{ kind: {kind_lit}, thingKey: {thing_lit}, adjective: {adj_lit}, becomes: {becomes_lit},{first} routeSpec: {route_spec}, async run(w, self) {{\n"
             + "\n".join(body_lines)
             + "\n  }});"
         )
@@ -2623,6 +2803,7 @@ def _compile_web_app_js(program, world, *, ai_proxy: str | None = None, place_pe
     if proc_defs:
         extra_parts.append("\n\n".join(proc_defs))
     wire_lines = ["export function registerProgram(w) {"]
+    wire_lines.extend(rule_defs)
     wire_lines.extend(keeper_defs)
     wire_lines.extend(reaction_defs)
     wire_lines.append("}")
@@ -2721,7 +2902,7 @@ export class Rat {
   constructor(n, d = 1n) {
     let num = typeof n === "bigint" ? n : BigInt(n);
     let den = typeof d === "bigint" ? d : BigInt(d);
-    if (den === 0n) throw new EsFailure("division by zero", "Cannot divide by zero.");
+    if (den === 0n) throw new EsFailure("division by zero", "I can't divide by zero.");
     if (den < 0n) {
       num = -num;
       den = -den;
@@ -2783,13 +2964,13 @@ export class Rat {
 
   div(o) {
     const b = Rat.from(o);
-    if (b.n === 0n) throw new EsFailure("division by zero", "Cannot divide by zero.");
+    if (b.n === 0n) throw new EsFailure("division by zero", "I can't divide by zero.");
     return new Rat(this.n * b.d, this.d * b.n);
   }
 
   mod(o) {
     const b = Rat.from(o);
-    if (b.n === 0n) throw new EsFailure("division by zero", "Cannot divide by zero.");
+    if (b.n === 0n) throw new EsFailure("division by zero", "I can't divide by zero.");
     const q = this.div(b).round("down");
     return this.sub(b.mul(q));
   }
@@ -2920,6 +3101,8 @@ export class UndoLog {
       } else if (entry[0] === "mark") {
         if (entry[3]) entry[1].marks.add(entry[2]);
         else entry[1].marks.delete(entry[2]);
+      } else if (entry[0] === "made") {
+        world.made.set(entry[1], entry[2]);
       } else if (entry[0] === "create") {
         entry[1].removed = true;
         world.things.delete(entry[1].serial);
@@ -3076,6 +3259,12 @@ export class World {
     this.listKeepers = [];
     this.reactions = [];
     this.undo = new UndoLog();
+    this.kinds = data.kinds || {};
+    this.made = new Map(Object.entries(data.made || {}));
+    this.rules = [];
+    this.paired = null;
+    this.problems = [];
+    this.alertEl = void 0;
     this.strands = new Strands();
     this.dirty = new Set();
     this.dirtyAll = true;
@@ -3096,6 +3285,7 @@ export class World {
     this.placePeers = Object.assign({}, PLACE_PEERS, (typeof globalThis !== "undefined" && globalThis.__PLACE_PEERS__) || {});
     this._events = [];
     this._inEvent = false;
+    this._acting = 0;
     this._tryStack = [];
     this._trySeq = 0;
     this._runId = "";
@@ -3154,10 +3344,66 @@ export class World {
     return this.named.get(low);
   }
 
+  kindsOf(thing) {
+    return [thing.ownKind, ...((_own(this.kinds, thing.ownKind) || {}).is || [])];
+  }
+
+  isA(thing, kind) {
+    return thing.kind === kind || this.kindsOf(thing).includes(kind);
+  }
+
+  alive(thing) {
+    if (thing && thing.removed) throw new EsFailure("removed thing", thing.name + " has been removed, so it can't be used any more.");
+    return thing;
+  }
+
+  addRule(kind, text, holds) {
+    this.rules.push({ kind, text, holds });
+  }
+
+  brokenRule(thing) {
+    if (this.rules.length === 0) return void 0;
+    for (const kind of this.kindsOf(thing)) {
+      for (const rule of this.rules) {
+        if (rule.kind === kind && !rule.holds(this, thing)) return rule.text;
+      }
+    }
+    return void 0;
+  }
+
+  keepRules(thing, putBack) {
+    if (this.paired) {
+      this.paired.add(thing);
+      return;
+    }
+    const broken = this.brokenRule(thing);
+    if (broken === void 0) return;
+    putBack();
+    throw new EsFailure("broken rule", 'That would break a rule: "' + broken + '"');
+  }
+
+  async runPaired(fn) {
+    const outer = this.paired;
+    const pair = new Set();
+    this.paired = pair;
+    this.undo.begin();
+    try {
+      await fn();
+      this.paired = null;
+      for (const thing of pair) this.keepRules(thing, () => {});
+      this.undo.commit();
+    } catch (err) {
+      this.undo.rollback(this);
+      throw err;
+    } finally {
+      this.paired = outer;
+    }
+  }
+
   thingsOfKind(kind) {
     const out = [];
     for (const t of this.things.values()) {
-      if (!t.removed && (t.kind === kind || t.ownKind === kind)) out.push(t);
+      if (!t.removed && this.isA(t, kind)) out.push(t);
     }
     out.sort((a, b) => a.serial - b.serial);
     return out;
@@ -3165,30 +3411,34 @@ export class World {
 
   getField(thing, prop) {
     if (typeof thing === _STR_KIND) thing = this.resolveTarget(thing);
-    if (!thing || thing.removed || !thing.fields) return void 0;
+    if (!this.alive(thing) || !thing.fields) return void 0;
     return thing.fields[prop];
   }
 
   setField(thing, prop, value) {
     if (typeof thing === _STR_KIND) thing = this.resolveTarget(thing);
-    if (!thing || thing.removed || !thing.fields) return false;
+    if (!this.alive(thing) || !thing.fields) return false;
     const had = Object.prototype.hasOwnProperty.call(thing.fields, prop);
     const old = thing.fields[prop];
     if (had && this.eq(old, value)) return false;
     this.undo.record(["field", thing, prop, had, old]);
     thing.fields[prop] = value;
+    this.keepRules(thing, () => {
+      if (had) thing.fields[prop] = old;
+      else delete thing.fields[prop];
+    });
     this.dirty.add("thing:" + thing.serial + ":" + prop);
     return true;
   }
 
   hasMark(thing, adj) {
     if (typeof thing === _STR_KIND) thing = this.resolveTarget(thing);
-    return !!(thing && !thing.removed && thing.marks && thing.marks.has(adj));
+    return !!(this.alive(thing) && thing.marks && thing.marks.has(adj));
   }
 
   setMark(thing, adj, active) {
     if (typeof thing === _STR_KIND) thing = this.resolveTarget(thing);
-    if (!thing || thing.removed || !thing.marks) return false;
+    if (!this.alive(thing) || !thing.marks) return false;
     const had = thing.marks.has(adj);
     const want = !!active;
     if (had === want) return false;
@@ -3199,13 +3449,17 @@ export class World {
     return true;
   }
 
-  createThing(kind, name, key, fields = {}, marks = []) {
+  createThing(kind, name, key, fields = {}, marks = [], word = kind) {
     const serial = this.nextSerial++;
+    const count = (this.made.get(kind) || 0) + 1;
+    this.undo.record(["made", kind, count - 1]);
+    this.made.set(kind, count);
+    if (name === void 0) name = word + " " + count;
     const t = {
       serial,
-      kind,
+      kind: (_own(this.kinds, kind) || {}).drawn || kind,
       ownKind: kind,
-      name: name || kind,
+      name,
       key: (key || name || "").toLowerCase(),
       fields: { ...fields },
       marks: new Set(marks),
@@ -3214,6 +3468,8 @@ export class World {
       arrange: [],
       removed: false,
     };
+    const broken = this.brokenRule(t);
+    if (broken !== void 0) throw new EsFailure("broken rule", name + ' would break a rule: "' + broken + '"');
     this.things.set(serial, t);
     const hadNamed = t.key ? this.named.has(t.key) : false;
     const oldNamed = t.key ? this.named.get(t.key) : void 0;
@@ -3224,17 +3480,67 @@ export class World {
   }
 
   removeThing(thing) {
-    if (!thing || thing.removed) return;
+    if (!this.alive(thing)) return;
+    this.letGoOf(thing);
     this.undo.record(["remove", thing, thing.removed]);
     thing.removed = true;
     this.dirtyAll = true;
+  }
+
+  letGoOf(thing) {
+    const blockers = [], cleared = [], held = [];
+    for (const other of this.things.values()) {
+      if (other === thing || other.removed) continue;
+      const facts = _own(this.kinds, other.ownKind) || {};
+      for (const [prop, value] of Object.entries(other.fields)) {
+        if (value === thing) ((facts.needs || []).includes(prop) ? blockers : cleared).push([other, prop]);
+        else if (this.without(value, thing) !== value) ((facts.fixed || []).includes(prop) ? blockers : held).push([other, prop]);
+      }
+    }
+    if (blockers.length > 0) {
+      const names = blockers.map(([other, prop]) => other.name + "'s " + prop);
+      const which = names.length === 1 ? names[0] : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+      throw new EsFailure("refused removal", "I can't remove " + thing.name + " while " + which + " still " + (names.length === 1 ? "points" : "point") + " at it.");
+    }
+    for (const [other, prop] of held.concat(cleared)) {
+      const old = other.fields[prop];
+      this.undo.record(["field", other, prop, true, old]);
+      other.fields[prop] = old === thing ? void 0 : this.without(old, thing);
+    }
+    for (const [other] of cleared) {
+      const broken = this.brokenRule(other);
+      if (broken === void 0) continue;
+      for (const [back, prop] of cleared) back.fields[prop] = thing;
+      throw new EsFailure("broken rule", "Removing " + thing.name + ' would break a rule: "' + broken + '"');
+    }
+  }
+
+  without(value, thing) {
+    if (Array.isArray(value)) return value.includes(thing) ? value.filter(x => x !== thing) : value;
+    if (value instanceof Map) {
+      const kept = Array.from(value).filter(([k, v]) => k !== thing && v !== thing);
+      return kept.length === value.size ? value : new Map(kept);
+    }
+    if (value && value.__es === "set" && value.items.includes(thing)) return { __es: "set", items: value.items.filter(x => x !== thing) };
+    return value;
   }
 
   eq(a, b) {
     if (a === b) return true;
     if (a == void 0 || b == void 0) return a == void 0 && b == void 0;
     if (a instanceof Rat || b instanceof Rat) return Rat.from(a).cmp(Rat.from(b)) === 0;
-    return false;
+    if (typeof a !== "object" || typeof b !== "object" || a.serial != void 0 || b.serial != void 0) return false;
+    if (Array.isArray(a) || Array.isArray(b)) {
+      return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => this.eq(x, b[i]));
+    }
+    if (a instanceof Map || b instanceof Map) {
+      return a instanceof Map && b instanceof Map && a.size === b.size && Array.from(a).every(([k, v]) => b.has(k) && this.eq(v, b.get(k)));
+    }
+    if (a.__es !== b.__es) return false;
+    if (a.__es === "set") return a.items.length === b.items.length && a.items.every(x => b.items.some(y => this.eq(x, y)));
+    if (!Array.isArray(a.fields) || !Array.isArray(b.fields) || a.kind !== b.kind || a.tag !== b.tag) return false;
+    const other = new Map(b.fields);
+    return a.fields.length === b.fields.length && a.fields.every(([k, v]) => other.has(k) && this.eq(v, other.get(k)));
   }
 
   cmp(a, b) {
@@ -3379,7 +3685,20 @@ export class World {
     return target;
   }
 
-  collUpdate(op, target, a1, a2) {
+  collUpdate(op, target, a1, a2, owner) {
+    if (!owner) return this.changeInside(op, target, a1, a2);
+    this.undo.begin();
+    try {
+      this.changeInside(op, target, a1, a2);
+      this.keepRules(this.alive(typeof owner === _STR_KIND ? this.resolveTarget(owner) : owner), () => {});
+      this.undo.commit();
+    } catch (err) {
+      this.undo.rollback(this);
+      throw err;
+    }
+  }
+
+  changeInside(op, target, a1, a2) {
     if (Array.isArray(target)) {
       this.undo.record(["list", target, target.slice()]);
       if (op === "add") target.push(a1);
@@ -3439,7 +3758,7 @@ export class World {
   goBack() {
     if (this.history.length > 1) {
       this.history.pop();
-      void this.navigate(this.history[this.history.length - 1]);
+      return this.navigate(this.history[this.history.length - 1]);
     }
   }
 
@@ -3471,7 +3790,7 @@ export class World {
     }
   }
 
-  async runTry(fn, onFail, onAlways, maxTries = 1) {
+  async runTry(fn, onFail, onAlways, maxTries = 1, worthAnother = () => true) {
     const attempts = Math.max(1, Number(Rat.from(maxTries).scaled(0)));
     const around = this._tryStack[this._tryStack.length - 1];
     if (around) around.parts += 1;
@@ -3485,13 +3804,13 @@ export class World {
         tried.again.clear();
         this.undo.begin();
         try {
-          await fn();
+          await fn(new Rat(BigInt(idx + 1), 1n));
           this.undo.commit();
           return;
         } catch (err) {
           this.undo.rollback(this);
           if (!(err instanceof EsFailure)) throw err;
-          if (idx + 1 < attempts) continue;
+          if (idx + 1 < attempts && worthAnother(err)) continue;
           if (onFail) {
             tried.name += ".failed";
             tried.parts = 0;
@@ -3625,20 +3944,73 @@ export class World {
     this._events.push(fn);
     if (this._inEvent) return;
     this._inEvent = true;
-    while (this._events.length > 0) {
-      try {
-        await this._events.shift()();
-      } catch (err) {
-        void Promise.reject(err);
-      }
-    }
+    while (this._events.length > 0) await this._turn(this._events.shift());
     this._inEvent = false;
   }
 
+  async _turn(fn) {
+    const { route, title, theme } = this;
+    const history = this.history.slice();
+    this.undo.begin();
+    try {
+      await fn();
+      this.undo.commit();
+      this.showProblem();
+    } catch (err) {
+      while (this.undo.frames.length > 0) this.undo.rollback(this);
+      this.dirty.clear();
+      this.dirtyAll = false;
+      this.paired = null;
+      this._acting = 0;
+      this._tryStack = [];
+      Object.assign(this, { route, history });
+      if (this.title !== title) this.setTitle(title);
+      if (this.theme !== theme) this.setTheme(theme);
+      if (typeof window !== "undefined" && window.location && normalizeRoute(window.location.hash) !== route) window.location.hash = "#" + route;
+      this.couldNot(err);
+    }
+  }
+
+  couldNot(err) {
+    const known = err instanceof EsFailure;
+    if (!known && typeof console !== "undefined") console.error(err);
+    const message = known ? err.message : "Something went wrong on this page.";
+    this.problems.push(message);
+    this.say("That could not be done: " + message);
+    this.render();
+    this.showProblem(message);
+  }
+
+  showProblem(message) {
+    if (this.alertEl) this.alertEl.remove();
+    this.alertEl = void 0;
+    if (message === void 0 || this.mountEl == void 0) return;
+    this.alertEl = document.createElement("p");
+    this.alertEl.className = "es-problem";
+    this.alertEl.setAttribute("role", "alert");
+    this.alertEl.textContent = message;
+    this.mountEl.insertBefore(this.alertEl, this.mountEl.firstChild);
+  }
+
   async act(thing, adj, mutateFn) {
+    this._acting += 1;
+    try {
+      await this._answer(thing, adj, mutateFn);
+      if (this._acting === 1) this.settle();
+    } finally {
+      this._acting -= 1;
+    }
+    if (this._acting > 0) return;
+    for (const t of this.things.values()) {
+      for (const m of _MOMENTARY[t.kind] || []) t.marks.delete(m);
+    }
+    this.render();
+  }
+
+  async _answer(thing, adj, mutateFn) {
     if (mutateFn) mutateFn();
     for (const r of this.reactions) {
-      const matchesThing = r.thingKey != void 0 ? (thing.key === r.thingKey) : (r.kind === thing.kind || r.kind === thing.ownKind);
+      const matchesThing = r.thingKey != void 0 ? (thing.key === r.thingKey) : this.isA(thing, r.kind);
       if (matchesThing && r.adjective === adj) {
         if (r.routeSpec) {
           const path = thing.fields.path == void 0 ? this.route : thing.fields.path;
@@ -3648,18 +4020,11 @@ export class World {
         }
         const active = thing.marks.has(adj);
         if (active === r.becomes) {
+          if (r.first && (r.first.includes(thing.serial) || !this.setVar("\0first:" + this.reactions.indexOf(r) + ":" + thing.serial, true))) continue;
           await r.run(this, thing);
         }
       }
     }
-    for (const t of this.things.values()) {
-      const list = _MOMENTARY[t.kind];
-      if (list) {
-        for (const m of list) t.marks.delete(m);
-      }
-    }
-    this.settle();
-    this.render();
   }
 
   _routeValues(spec, path) {

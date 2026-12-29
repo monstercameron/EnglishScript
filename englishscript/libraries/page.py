@@ -678,6 +678,7 @@ class Backend:
         self.go_to = None
         self.proxies = []
         self.listeners = []
+        self.told = None
         if self.remote_page is not None:
             self.document = remote_page
             self.root = self.document.root
@@ -721,7 +722,23 @@ class Backend:
         root.textContent = ""  # a page run again starts from nothing
         self.root = root
 
+    def tell(self, message):
+        """Say in front of the page why the last thing somebody did failed, or take that away again."""
+        if self.told is not None:
+            if self.browser:
+                self.told.remove()
+            self.told = None
+        if message is None or self.scoped or self.remote_page is not None:
+            return
+        self.told = self.document.createElement("p")
+        self.told.className = "es-problem"
+        self.told.setAttribute("role", "alert")
+        self.told.textContent = message
+        if self.browser:
+            self.root.parentNode.insertBefore(self.told, self.root)
+
     def teardown(self):
+        self.tell(None)
         for target, name, handler in self.listeners:
             try:
                 if self.browser:
@@ -1213,6 +1230,7 @@ def _state(world):
 
         def on_async_error(error, message):
             state["problems"].append(message)
+            state["backend"].tell(message)
             world.out(f"That could not be done: {message}")
 
         world.on_async_error = on_async_error
@@ -2876,6 +2894,7 @@ def sync(world):
 def _could_not(world, state, error):
     message = getattr(error, "message", None) or str(error)
     state["problems"].append(message)
+    state["backend"].tell(message)
     world.out(f"That could not be done: {message}")
 
 
@@ -2886,6 +2905,7 @@ def _act(world, change):
         with _sandbox.turn(world):
             try:
                 world.event(change)
+                state["backend"].tell(None)
             except EnglishError as error:
                 _could_not(world, state, error)
             finally:

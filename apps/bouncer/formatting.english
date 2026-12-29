@@ -5,7 +5,7 @@ To work out the clean preview (text) of a raw (text):
   Let clean be the raw trimmed.
   If the length of clean is at most 64:
     The answer is clean.
-  Let head be letters 1 to 61 of clean.
+  Let head be the first 61 letters of clean.
   The answer is "{head}...".
 
 To work out the clock label (text) of a minutes (number):
@@ -36,7 +36,7 @@ To work out the token summary (text) of a raw (text):
   For each piece at idx in parts:
     If the length of piece is more than 0:
       Add 1 to words count.
-      Let first char be letters 1 to 1 of piece.
+      Let first char be letter 1 of piece or else "".
       If first char is a digit:
         Add 1 to digits count.
       Otherwise if first char is a capital letter:

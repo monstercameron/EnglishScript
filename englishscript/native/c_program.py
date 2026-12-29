@@ -241,8 +241,11 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
             for adjective in kind.adjectives.values():
                 if adjective.stored:
                     self.marks.setdefault(adjective.mark, len(self.marks))
+        for _, effects in compiler.reaction_effects:
+            if effects.only_first:
+                self.marks.setdefault(("first", id(effects.line)), len(self.marks))
         if len(self.marks) > MARK_LIMIT:
-            refuse(f"more than {MARK_LIMIT} stored adjectives")
+            refuse(f'more than {MARK_LIMIT} stored adjectives and reactions with "only the first time"')
         if max((len(kind.fields) for kind in self.kinds), default=0) > 120:
             refuse("a kind with more than 120 properties")
         self.ruled_fields = set()
@@ -1410,6 +1413,14 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
             self.now.depth -= 1
             for _ in step.handlers:
                 self.put("}")
+
+    def worth_another_attempt(self, step, problem="es_now"):
+        if not step.handlers:
+            return "true"
+        again = "false"
+        for names, ends in reversed(tuple(zip(step.caught_names, detail_of(step)["final"]))):
+            again = f"(({self.caught(names, problem)}) ? {'false' if ends else 'true'} : {again})"
+        return again
 
     def caught(self, names, problem="es_now"):
         if names is None:

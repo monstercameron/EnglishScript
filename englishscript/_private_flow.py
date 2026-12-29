@@ -77,6 +77,7 @@ def init_private_flow(c):
     c.verifiers = {}
     c.failure_excluded = False
     c.may_fail_on_private = False
+    c.guarded_uses = []
     c.example_may_fail = False
     c.random_state = SimpleNamespace(reason=None, global_deps=NOTHING, call_deps=NOTHING)
 
@@ -173,6 +174,10 @@ def note_used(c, used):
     """A definition that can fail on private data passes that on to whatever uses it."""
     note_step(c, "use", used)
     private, source, _ = policy.current_pc_protected(c)
+    owner = c.workout or c.verb
+    if owner is not None and c.current_reaction_effects is None and c.example_block is None:
+        c.guarded_uses.append((owner, used, (source or "a private value") if private else None,
+                               policy.current_pc_deps(c), _body(c)[-1]))
     if private:
         note_step(c, "chosen", (source or "a private value", used))
     for owner in _definitions(c):
@@ -525,37 +530,16 @@ def charges(c, proc, seen):
         charges(c, callee, seen) for caller, callee, *_ in c.call_edges if caller is proc)
 
 
-def runs_itself(c, verb):
-    """Whether this verb, or a verb or a definition that it uses, can come to use itself."""
-    def used(owner):
-        inner = getattr(owner, "effects", None)
-        steps = c.bodies.get(id(owner), (owner, ()))[1]
-        return [each for what, _, _, each in steps if what == "use"] + [p for p, _ in getattr(inner, "called_procs", ())]
-
-    open_, closed, path = {id(verb)}, set(), [(verb, iter(used(verb)))]
-    while path:
-        owner, rest = path[-1]
-        for each in rest:
-            if id(each) in open_:
-                return True
-            if id(each) not in closed:
-                open_.add(id(each))
-                path.append((each, iter(used(each))))
-                break
-        else:
-            path.pop()
-            open_.discard(id(owner))
-            closed.add(id(owner))
-    return False
-
-
-def shows_it_ran(c, verb):
+def shows_it_ran(c, verb, stops_sees_depth=False):
     """What could tell someone that this verb was called, as the end of a sentence about it, or None. Saying things
-    and changing private properties can't, as in a sentence written under the check itself."""
+    and changing private properties can't, as in a sentence written under the check itself. With `stops_sees_depth`,
+    verbs that only call one another again are left to `stops`, which refuses what would then go unsent."""
     changes, ran = reached(c, (), [verb], True)
+    left_to_stops = stops_sees_depth and all(hasattr(each, "actual_effects") for each in ran)
     for item in ran:
         inner = getattr(item, "effects", None) or item
-        if any(each is item for each in reached(c, inner.changes, [p for p, _ in inner.called_procs], True)[1]):
+        if not left_to_stops and any(
+                each is item for each in reached(c, inner.changes, [p for p, _ in inner.called_procs], True)[1]):
             return "can set itself off again, so it may never come back"
         proc = item if hasattr(item, "actual_effects") else None
         if proc is None:
@@ -569,7 +553,8 @@ def shows_it_ran(c, verb):
         if getattr(proc, "undo_compensator", None) is not None or c.authority_rules.get(proc.verb):
             return "is recorded for undoing or needs permission"
         steps = {what for what, *_ in c.bodies.get(id(proc), (proc, ()))[1]}
-        if proc.pre_line or proc.post_line or proc.fail_line or "pause" in steps or ways_out(c, proc):
+        if (proc.pre_line or proc.post_line or proc.fail_line or "pause" in steps
+                or ways_out(c, proc, deep=not stops_sees_depth)):
             return "can fail, end the program or wait"
         if getattr(proc, "generator_yields", 0) or steps & {"send", "strand", "worker"}:
             return "sends something or starts work of its own"
@@ -636,9 +621,9 @@ def alongside(c, strands=()):
     c.work_alongside.append((_body(c)[start:], strands))
 
 
-def ways_out(c, used, ends=False, seen=None):
-    """How running this can keep what follows from being reached, for any reason at all: "end", "stall", "fail" or None.
-    With `ends`, a failure is caught."""
+def ways_out(c, used, ends=False, seen=None, deep=True):
+    """How running this can keep what follows from being reached, for any reason at all: "end", "stall", "fail", "deep"
+    or None. With `ends`, a failure is caught. Without `deep`, using itself too deeply does not count."""
     seen = set() if seen is None else seen
     if (id(used), ends) in seen:
         return None
@@ -646,9 +631,11 @@ def ways_out(c, used, ends=False, seen=None):
     for what, _, caught, item in c.bodies.get(id(used), (used, ()))[1]:
         if what in ("end", "stall"):
             return what
-        if what in ("may fail", "fail", "wait") and not (ends or caught):
+        if what == "deep" and deep:
+            return "deep"
+        if what in ("may fail","fail", "wait") and not (ends or caught):
             return "fail"
-        if what == "use" and (found := ways_out(c, item, ends or caught, seen)):
+        if what == "use" and (found := ways_out(c, item, ends or caught, seen, deep)):
             return found
     return None
 
@@ -683,7 +670,7 @@ def _decides_to_leave(c, step, ends=False):
     """How private data can keep what follows from being reached here though nothing fails on it, as (what decides it,
     the line, how), or None."""
     what, line, caught, item = step
-    if what in ("end", "stall"):
+    if what in ("end", "stall", "deep"):
         return item and (item, line, what)
     if what == "chosen":
         source, used = item
@@ -695,7 +682,7 @@ def _decides_to_leave(c, step, ends=False):
 def stops(c, tainted):
     """The sends that a failure on private data, caught by nothing, would keep from happening, or an end or a wait."""
     rules = tuple(private_rules(c, tainted))
-    if not rules and not c.own_runs and not any(what in ("fail", "wait") and not caught or what in ("end", "stall", "chosen")
+    if not rules and not c.own_runs and not any(what in ("fail", "wait") and not caught or what in ("end", "stall", "chosen", "deep")
                              for _, steps in c.bodies.values() for what, _, caught, _ in steps):
         return
     failing, sending, reactions, settled = {}, {}, {}, []
@@ -716,7 +703,7 @@ def stops(c, tainted):
         if what == "change" and settled:
             source, how, block = settled[0]
             return source, line, how, block
-        if what in ("end", "stall", "chosen"):
+        if what in ("end", "stall", "chosen", "deep"):
             return _decides_to_leave(c, step, ends)
         ends = ends or caught
         if what == "fail" and not ends:
@@ -825,6 +812,10 @@ def _waits(c, used, seen=None):
 def _stopped(failed, sink, beside=False):
     source, line, how, *block = failed
     first = "may come first" if beside else "comes first"
+    if how == "deep":
+        return (f'This sends to {sink}, but "{line.text.strip()}" on line {line.number} {first}, and private data '
+                f"({source}) decides whether or how deeply it calls itself: it can use itself again, so it may never "
+                "come back. So whether this is sent would reveal it. Send this first, or let public data decide it.")
     if how in ("end", "stall"):
         does = "make it end the program" if how == "end" else "keep it waiting for ever"
         if block:

@@ -39,7 +39,7 @@ STAYS = (
 )
 # The strand machinery's own, swapped as strands take turns.
 MACHINERY = (
-    "strands", "hold", "busy", "handler_stacks", "_next_handler_identity", "actor_stack", "model_tainted",
+    "strands", "named_works", "hold", "busy", "handler_stacks", "_next_handler_identity", "actor_stack", "model_tainted",
     "reacting", "chain", "searches", "settling", "depth", "_building_component", "reaction_strands",
     "supervisors", "on_step", "on_async_error", "hosted",
 )

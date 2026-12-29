@@ -318,7 +318,6 @@ void es_add_reaction(int kind, int watch_id, esv *target_slot, es_watch_fn test,
         reactions = grow_mem(reactions, rx_capacity * sizeof *reactions);
     }
     reactions[es_rx_count++] = (es_reaction){kind, watch_id, target_slot, test, run, text, becomes, local};
-    es_changed = true;
 }
 
 void es_add_keeper(es_keeper_fn run, int keep_line) {

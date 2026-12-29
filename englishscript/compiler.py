@@ -57,6 +57,7 @@ from . import _estimates
 from . import _exact
 from . import _sandbox
 from . import _shown
+from . import _decided_calls
 from . import _marks
 from ._reasons import ByType, fullest, says_more
 from ._where_readings import (refuse_a_doubtful_join, refuse_a_doubtful_pronoun, refuse_a_plain_value_beside,
@@ -106,6 +107,8 @@ from . import _horizon as horizon_syntax
 from . import _cash_horizon as cash_horizon_syntax
 from . import _undo_syntax as undo_syntax
 from . import _locations as locations_syntax
+from . import _attempts
+from . import _named_work
 from . import _tries
 from . import _scales as scales_syntax
 from . import _comparison as comparison_syntax
@@ -2873,6 +2876,8 @@ class Compiler:
         self.replay_barriers = {}
         self.supervised_workers = set()
         self.worker_mentions = []
+        self.named_works, self.work_lines, self.work_starts, self.work_mentions = {}, {}, [], []
+        self.awaited_works, self.work_stops, self.this_work = [], {}, None
         self.strands_started = False  # does it start strands: Meanwhile, At the same time, Whichever or Every?
         self.failure_reasons = []
         self.said_sites = []
@@ -2991,6 +2996,7 @@ class Compiler:
         self.contract_privacy_checks = []
         self.contract_verifications = []
         self.verb_value_checks = []
+        self.role_begun = None  # (its first word, its type): the role of a verb being read
         self.verb_expected_type = None
         self.bracket_depth = 0
         self.in_cond = 0
@@ -5822,6 +5828,9 @@ class Compiler:
                    fix=s.replace(tok, VALUE_WORDS[tok.low].split('"')[1]))
         judged_adjectives_syntax.refuse_implicit(self, s, tok, kind)
         self.misspelt(s, tok, list(self.kinds[kind].adjectives) + list(also), "unknown_adjective")
+        order = _other_words.adjective_order(self, s, tok, kind)
+        if order is not None:
+            s.fail(order[0], tok, hint=order[1], teach="unknown_adjective")
         hint = self.adjectives_hint(kind, tok.text)
         if tok.kind == "WORD" and tok.low not in KEYWORDS and not self.defined_word(tok.low):
             hint = f'Define it first: "{self.describe(kind).capitalize()} is {tok.text} when ...".\n' + hint
@@ -7720,9 +7729,10 @@ class Compiler:
     def variable(self, s, match):
         name, count = match
         start = s.peek().col
+        b = self.scope.find(name)
+        _attempts.refuse_two_meanings(self, s, b)
         for _ in range(count):
             s.next()
-        b = self.scope.find(name)
         if self.rule_for is not None and b.slot != self.rule_for and not b.fixed:
             self.rule_refuses(s, (start, s.prev_end(start)), f'the variable "{name}"',
                               hint=f'Make it with "always" ("Let {name} always be ..."), or write the value itself.')
@@ -8165,6 +8175,8 @@ class Compiler:
                        teach="place")
             expr = self.variable_value(s, self.scope.find(PROBLEM))
             return self.described(expr, "the problem")
+        if s.at_word("attempt") and not self.scope.find("attempt") and not self.defined_word("attempt"):
+            _attempts.only_in_a_retry(s)
         nm = self.match_noun(s, singular_only=True)
         if nm is not None and s.peek(nm[1]).is_word("called"):
             return self.find_by_name(s)
@@ -9850,6 +9862,7 @@ class Compiler:
             s.fail_span(f'"{word} ... to ... of" needs two numbers.', (lo.span[0], hi.span[1]), teach="count")
         if word == "letters":
             self.need_text(s, seq, "slice")
+            _group_parts.refuse_letters_from_one(self, s, s.toks[mark[0]], lo, hi, seq)
             lf, hf, sf = lo.fn, hi.fn, seq.fn
             def text_slice(env, lf=lf, hf=hf, sf=sf):
                 a, b, val = lf(env), hf(env), sf(env)
@@ -10897,7 +10910,7 @@ class Compiler:
                         )
                         if self.in_thing_whose:
                             return coll
-                        return self.where_on_group(s, coll, start, ("whose", *trailing), value_start, one=not plural,
+                        return self.where_on_group(s, coll, start, ("whose", "except", *trailing), value_start, one=not plural,
                                                    named=named)
                     s.fail_span(
                         'This needs a group of things here, such as "all dragons" or "Smaug\'s treasures".',
@@ -13530,7 +13543,7 @@ class Compiler:
             s.next()
             s.next()
         toks = []
-        while s.peek().kind == "WORD" and not s.at_word("and", "or"):
+        while s.peek().kind == "WORD" and not s.at_word("and", "or") and not s.at_words("without", "trying"):
             toks.append(s.next())
         words = " ".join(t.low for t in toks)
         span = (article_tok.col, s.prev_end(article_tok.col))
@@ -14970,6 +14983,7 @@ class Compiler:
         self.flow.check(self.lint)
         self.timing.check_imagined_sends()
         self.timing.check_strands_left_running()
+        _named_work.check(self)
         linting = self.lint is not None
         self.check_capability_promises(linting=linting)
         self.check_contract_effects(linting=linting)
@@ -15889,7 +15903,7 @@ class Compiler:
         seconds = cond = None
         within_expr = while_expr = None
         said = None
-        retry_count = retry_wait = None
+        retry_count = retry_wait = numbered = None
         if s.at_words("up", "to"):
             s.next()
             s.next()
@@ -15905,15 +15919,21 @@ class Compiler:
                     s.fail_span(f'"Try up to" needs a whole number of at least 1, not {fmt(cval, "number")}.',
                                 retry_count.span, teach="count")
             self.times(s, retry_count, 'For example: "Try up to 3 times:" or "Try up to 3 times, waiting 1 second between attempts:".', "try")
+            numbered = _attempts.scope_of(self, line)
             if s.eat_punct(","):
                 s.expect_word("waiting", hint='Write ", waiting <time> between attempts:".', teach="try")
-                retry_wait = self.expr(s)
+                outside, self.scope = self.scope, numbered
+                try:
+                    retry_wait = self.expr(s)
+                finally:
+                    self.scope = outside
                 self.need(s, retry_wait)
                 if self.base_prim(retry_wait.type) != "time":
                     s.fail_span(f'"waiting" needs a length of time, not {self.describe(retry_wait.type)}.',
                                 retry_wait.span, teach="fit")
                 if retry_wait.literal and retry_wait.fn(None) < 0:
                     s.fail_span("The wait between attempts cannot be negative.", retry_wait.span, teach="rounding")
+                _attempts.refuse_a_delay_below_zero(self, s, retry_wait, numbered)
                 s.expect_word("between", teach="try")
                 s.expect_word("attempts", teach="try")
                 self.real_wait(line, retry_wait)
@@ -15966,6 +15986,14 @@ class Compiler:
             attempt.direct = frozenset(map(id, line.children))
         self.attempts.append(attempt)
         self.pc_dep_stack.append(attempt.deps)
+        counted = self.pc_dep_stack[-1:]
+        if retry_count is not None:
+            counted.append((retry_count.global_deps or frozenset(), retry_count.role_deps or frozenset(),
+                            retry_count.call_deps or frozenset()))
+            self.pc_dep_stack.append(counted[-1])
+            if self.is_value_protected(retry_count):
+                attempt.read_private = (retry_count.protected_from or retry_count.text, private_flow.on_line(line))
+                self.may_fail_on_private = True
         self.open_tries.append(attempt.tried)
         reasons = []
         self.failure_reasons.append(reasons)
@@ -15981,7 +16009,7 @@ class Compiler:
                 trying.catching = catches_all
                 try:
                     with self.dependencies.of_strands(self, line, timed=limited):
-                        tried = self.block(line.children)
+                        tried = self.block(line.children, numbered and Scope(numbered))
                 finally:
                     trying.catching = False
             self.timing.closes(attempt, limited)
@@ -15992,7 +16020,7 @@ class Compiler:
             self.failure_reasons.pop()
             if self.failure_reasons and not self.catches_all(lines, i):
                 self.failure_reasons[-1].extend(reasons)
-            self.pc_dep_stack.pop()
+            del self.pc_dep_stack[-len(counted):]
             if covers_outage:
                 self.try_outage_depth -= 1
             self.trying -= 1
@@ -16026,7 +16054,7 @@ class Compiler:
                 teach="try",
             )
         known = self.present
-        clauses, caught, caught_names, k = [], {}, [], i + 1
+        clauses, caught, caught_names, final, k = [], {}, [], [], i + 1
         handler_global_writes = set()
         est_mark = len(self.establish_checks)
         fset_mark = len(self.field_set_opinion_checks)
@@ -16052,6 +16080,7 @@ class Compiler:
                     caught_names.append(None)
                 else:
                     caught_names.append(tuple(key[1] for key in caught if key not in prev_caught))
+                final.append(_attempts.ends_them(s, retry_count is not None))
                 self.needs_block(s, True)
                 self.end(s)
                 self.present = before
@@ -16092,6 +16121,7 @@ class Compiler:
                 clauses.append((tests, fallback))
                 known = known & self.present
                 k += 1
+            _attempts.refuse_no_second_one(final, line)
             _outcomes.undone_when_it_fails(self, changed, try_called, decided, line)
         finally:
             self.handled_outcomes.pop()
@@ -16131,32 +16161,37 @@ class Compiler:
         if retry_count is not None or retry_wait is not None:
             self.record_oracle_dep(retry_count, retry_wait)
 
-        def check_retry_args(env):
+        slot = numbered and numbered.names[_attempts.NAME].slot
+
+        def attempts_allowed(env):
             if rc_fn is None:
-                return 1, None
+                return 1
             cval = rc_fn(env)
             if cval.denominator != 1 or cval < 1:
                 raise EnglishError(
                     f'"Try up to" needs a whole number of at least 1, not {fmt(cval, "number")}.',
                     stage="run", recoverable=True, teach="count",
                 )
-            dval = None
-            if rw_fn is not None:
-                dval = rw_fn(env)
-                if dval < 0:
-                    raise EnglishError(
-                        "The wait between attempts cannot be negative.",
-                        stage="run", recoverable=True, teach="rounding",
-                    )
-            return int(cval), dval
+            return int(cval)
+
+        async def wait_for_the_next(env):
+            delay = rw_fn(env) if rw_fn is not None else 0
+            if delay < 0:
+                raise EnglishError(
+                    "The wait between attempts cannot be negative.",
+                    stage="run", recoverable=True, teach="rounding",
+                )
+            if delay > 0:
+                await Pause(("time", env.world.strands.now() + delay))
 
         def matches_clause(error):
             if not clauses:
                 return getattr(error, "problem", None) != undecided.KIND
-            return any(undecided.catches(tests, error) for tests, _ in clauses)
+            return any(not ends for (tests, _), ends in itertools.islice(
+                ((clause, ends) for clause, ends in zip(clauses, final) if undecided.catches(clause[0], error)), 1))
 
         def attempt(env):
-            max_tries, _ = check_retry_args(env)
+            max_tries = attempts_allowed(env)
             tries = _tries.enter(env.world)
             try:
                 for idx in range(max_tries):
@@ -16166,7 +16201,7 @@ class Compiler:
                     if "random" in self.libraries:
                         _tries.draw_anew(env.world, tries)
                     try:
-                        run(tried, env)
+                        run(tried, env if slot is None else _attempts.numbered(env, slot, idx + 1))
                         env.world.heard("label_ended", marked)
                         return
                     except EnglishError as error:
@@ -16197,12 +16232,13 @@ class Compiler:
             world = env.world
             strands = world.strands
             strand = strands.current
-            max_tries, delay = check_retry_args(env)
+            max_tries = attempts_allowed(env)
             tries = _tries.enter(world)
             try:
                 for idx in range(max_tries):
                     _tries.begin_attempt(env.world, tries)
                     marked = None if rc_fn is None else world.heard("attempt_began", idx + 1)
+                    inside = Env(env) if slot is None else _attempts.numbered(env, slot, idx + 1)
                     limit = None
                     if seconds is not None or cond is not None:
                         length = await awaited(seconds, env) if seconds is not None else None
@@ -16220,7 +16256,7 @@ class Compiler:
                     try:
                         if limit is not None and limit.test is not None and not limit.test():
                             raise limit.problem(True)
-                        await carry_out(tried, Env(env))
+                        await carry_out(tried, inside)
                     except EnglishError as error:
                         world.heard("attempt_failed", marked, error)
                         if holding:
@@ -16235,8 +16271,7 @@ class Compiler:
                                 raise
                             error.owner = None
                         if idx + 1 < max_tries and matches_clause(error):
-                            if delay is not None and delay > 0:
-                                await Pause(("time", strands.now() + delay))
+                            await wait_for_the_next(inside)
                             continue
                         for tests, fallback in clauses:
                             if undecided.catches(tests, error):
@@ -16271,8 +16306,7 @@ class Compiler:
                         except EnglishError as error:
                             world.heard("attempt_failed", marked, error)
                             if idx + 1 < max_tries and matches_clause(error):
-                                if delay is not None and delay > 0:
-                                    await Pause(("time", strands.now() + delay))
+                                await wait_for_the_next(inside)
                                 continue
                             for tests, fallback in clauses:
                                 if undecided.catches(tests, error):
@@ -16400,7 +16434,7 @@ class Compiler:
             while_sym=while_expr.sym if while_expr is not None else None,
             while_text=said if while_expr is not None else None,
             expects_failure=(id(line.unit), line.number) in self.expected_lines,
-            may_wait=may_wait(tried))
+            may_wait=may_wait(tried), attempt_slot=slot, final=tuple(final))
         return k + (0 if either is None else 1), step
 
     def atomic_block(self, s):
@@ -16895,6 +16929,8 @@ class Compiler:
                 if definition == self.create_thing:
                     kind = s.peek(3 if s.at_words("there", "is") else 0).text
                     hint += f' To make one inside a block, write "Let ... be a new {kind} ...".'
+                elif definition == self.define_keep:
+                    hint = _other_words.keep_in_a_block(line)
                 s.fail("This definition belongs at the top level, not inside a block.", hint=hint, teach="top_level")
             if word == "to" and self.done_by_library(line):
                 return self.define_outside(s)
@@ -17159,7 +17195,7 @@ class Compiler:
         opens = s.line.terminator == ":"
         if word == "wait" and not opens:
             return self.wait
-        if word == "meanwhile" and opens and s.peek(1).kind == "END":
+        if word == "meanwhile" and opens and (s.peek(1).kind == "END" or _named_work.started_here(s)):
             return self.meanwhile
         if s.at_words(*TOGETHER) and opens and s.peek(4).kind == "END":
             return self.together
@@ -17249,7 +17285,7 @@ class Compiler:
                        fix=s.replace(*off[0]) if near else None)
         if word in ("when", "once") and word not in self.procs and s.toks[-1].kind == "END" and line.terminator == ":":
             s.fail(f'A reaction begins with "Whenever", not "{first.text}".', first, teach="reaction_form",
-                   fix=s.replace(first, "whenever"))
+                   hint=_other_words.reaction_hint(line, first.end), fix=s.replace(first, "whenever"))
         close = close_words(first.text, verbs)
         least = min((distance(first.text, verb) for verb in close), default=0)
         close = [verb for verb in close if distance(first.text, verb) == least]
@@ -17543,8 +17579,11 @@ class Compiler:
         if (s.line.terminator == ":" or comma is not None) and (
                 first.low in ("when", "once") or first.low == "every" and s.peek(1).is_word("time")):
             meant = first.text + (" time" if first.low == "every" else "")
-            return (f'A reaction begins with "Whenever", not "{meant}".', None, "reaction_form", None)
-        other = _other_words.opener(s)
+            hint = None
+            if comma is None:
+                hint = _other_words.reaction_hint(s.line, s.peek(1).end if first.low == "every" else first.end)
+            return (f'A reaction begins with "Whenever", not "{meant}".', hint, "reaction_form", None)
+        other = _other_words.opener(s) or _other_words.lasting_opener(s) or _other_words.keep_form(self, s)
         if other is not None:
             return other
         if s.line.terminator == ":" and (first.low in ("after", "within")
@@ -20690,6 +20729,7 @@ class Compiler:
                         t, teach="ambiguous_name",
                     )
         saved_scope, started = self.scope, s.i
+        where_at = s.toks.index(wtok)
         self.scope = child
         self.where_outer += 1
         try:
@@ -20699,6 +20739,7 @@ class Compiler:
             self.where_outer -= 1
         if not used_each and elem_t in self.kinds and self.scope.find(self.kinds[elem_t].word) is not None:
             refuse_the_outer_thing(self, s, started, self.kinds[elem_t].word, named)
+        _group_parts.refuse_where_not(self, s, source_expr, elem_t, where_at)
         return self.keep_where(s, source_expr, cond, slot)
 
     def filter_whose(self, s, source_expr, kind, slot, sum_from=None):
@@ -20745,7 +20786,9 @@ class Compiler:
     def filters(self, s, value, sum_from=None, named=None, one=False, where=True):
         while True:
             kind = self.kind_listed_in(value)
-            if kind and self.that_is_ahead(s, kind):
+            if s.at_word("except") and value.type and (is_list(value.type) or is_set(value.type)):
+                value = self.stamp(s, _group_parts.except_from(self, s, value), value.span[0])
+            elif kind and self.that_is_ahead(s, kind):
                 value = self.filter_that(s, value, kind, one)
             elif (where and s.at_word("where")) or (s.at_word("whose") and kind):
                 value = self.filter_where(s, value, sum_from, named)
@@ -20811,11 +20854,8 @@ class Compiler:
     def where_on_group(self, s, coll, col, words=("where",), sum_from=None, one=False, named=None):
         if not s.at_word(*words) and not self.that_is_ahead(s, coll.kind):
             return coll
-        started = s.i
         kept = self.filters(s, self.stamp(s, self.listed(coll), col), sum_from, named=named, one=one,
                             where="where" in words)
-        if s.toks[started].is_word("where"):
-            _group_parts.refuse_where_not(self, s, self.kinds[coll.kind], started)
         kf = kept.fn
         return Coll(
             coll.kind,
@@ -21229,7 +21269,7 @@ class Compiler:
                 source = imagined_source or vexpr
                 s.fail_span(
                     "An imagined value cannot be used by an effectful verb in the real world. Adapt it to reality first.",
-                    source.span, teach="evidence", hint=_marks.TO_REALITY,
+                    source.span, teach="evidence", hint=_marks.to_reality(source),
                 )
         if not no_ext:
             for a in args:
@@ -22862,6 +22902,7 @@ class Compiler:
         at = next((k for k, found in enumerate(s.toks) if found is tok), None) if len(words) > 1 else None
         if at is not None and [word.low for word in s.toks[at:at + len(words)]] == words:
             tok = replace(tok, span_end=s.toks[at + len(words) - 1].end)
+        _attempts.refuse_a_new_one(self, s, name, tok)
         if local:
             taken = self.scope.find(name) or name in self.names or self.value_named(name)
             if taken:
@@ -24105,6 +24146,15 @@ class Compiler:
         if s.peek().kind == "POS":
             s.next()
             pm = self.match_member(s, K.name)
+            worked = pm[0] if pm is not None and pm[0] in K.props else None
+            if pm is None:
+                worked = (self.match_words(s, self.workouts) or (None,))[0]
+            if worked is not None:
+                a_kind = article(K.word)
+                s.fail(f'{cap(a_kind)}\'s {worked} is worked out, and a reaction watches only what is stored or an '
+                       'adjective.', s.peek(),
+                       hint=f'Define an adjective from it: "{cap(a_kind)} is ... when its {worked} is ...", and write '
+                            '"Whenever ... becomes ...:" with that adjective.', teach="reaction_form")
             if pm is None or pm[0] not in K.fields:
                 self.no_member(s, K.name)
             fname, fcount = pm
@@ -24491,7 +24541,6 @@ class Compiler:
                     wrapped_run, text, adj.stored or adj.local, line, atok.low, handler_snapshot=snap, effects=effects,
                     lasts=None if lasts is None else reaction_uid, first=first,
                 ))
-            env.world.changed = True
             if lasts is not None:
                 _lasting.follow(env.world)
         trigger_info = tuple(
@@ -26413,6 +26462,7 @@ class Compiler:
                 teach="changeable",
             )
         if kind == "fixed":
+            _attempts.refuse_a_change(s, expr)
             s.fail_span(f'{cap(expr.text)} was made with "always", so it can\'t be changed.', expr.span,
                         teach="changeable")
         if kind == "maybe":
@@ -26901,7 +26951,7 @@ class Compiler:
                 and not any(getattr(cb, "is_imagined", False) for cb in self.counterfactual_stack)):
             s.fail_span(
                 f"An imagined {self.describe(new.type).removeprefix('a ').removeprefix('an ')} cannot be stored in real state or used to grant real authority. Adapt it to reality first.",
-                value.span, teach="evidence", hint=_marks.TO_REALITY,
+                value.span, teach="evidence", hint=_marks.to_reality(value if new.imagined else None),
             )
         if not allow_verified_establish and is_verified_type(want):
             s.fail_span(
@@ -27833,6 +27883,9 @@ class Compiler:
                 env.world.keep_before_waiting(line)
                 if not await awaited(cond, env):
                     await Pause(("until", lambda: cond(env), line))
+        elif s.at_word("for") and s.peek(1).kind == "STRING":
+            waiting = _named_work.wait_for(self, s)
+            wait_detail = {"time_form": "named work"}
         else:
             if s.at_word("for"):
                 s.fail('The time comes straight after "Wait", as in "Wait 1 second.".', s.peek(), teach="sentence_form")
@@ -27861,6 +27914,7 @@ class Compiler:
     def meanwhile(self, s):
         """Meanwhile:   Its block is a strand of its own; the sentence after it goes on at once."""
         s.next()
+        named, name = _named_work.header(self, s) if s.peek().is_punct(",") else (None, None)
         self.end(s)
         self.has_detached_work = True
         self.strand_form(s, "Meanwhile")
@@ -27882,11 +27936,15 @@ class Compiler:
             self.verb = Proc("meanwhile", [], s.line)
             self.verb.summary = self.strand_summaries.setdefault(id(s.line), self.verb.summary)
         working = self.verb
+        outside, self.this_work = self.this_work, name
+        if named is not None:
+            self.work_lines.setdefault(name, []).append(s.line)
         try:
             with self.timing.apart(), going_on, private_flow.alongside(self):
                 body = self.block(s.line.children, scope)
         finally:
             self.loops, self.verb, self.strand_scope, self.present, self.blocks_left = saved
+            self.this_work = outside
         if working is not self.verb:
             private_flow.note_step(self, "strand", working)
         self.forget_after_verb()
@@ -27907,10 +27965,16 @@ class Compiler:
                 chain = chain.parent
             if world.strands is None:
                 cannot_wait(env)
-            world.strands.set_off(strand(frame))
+            if named is None:
+                world.strands.set_off(strand(frame))
+            else:
+                work = _named_work.begin(world, named.fn(env), line)
+                work.strand = world.strands.set_off(_named_work.carried_out(work, strand, frame))
+        line = s.line
         body_syms = tuple(getattr(st, "sym", None) for st in body)
-        step.sym = detailed(SOpaque('"Meanwhile"', s.line, body_syms, None if None in body_syms
-                                    else SDetached(body_syms, s.line)), time_form="meanwhile", body=body_syms)
+        step.sym = detailed(SOpaque('"Meanwhile"', s.line, body_syms, None if named is not None or None in body_syms
+                                    else SDetached(body_syms, s.line)),
+                            time_form="meanwhile" if named is None else "named work", body=body_syms)
         return step
 
     def no_let_in_strands(self, lines, what):
@@ -28184,6 +28248,8 @@ class Compiler:
                 setattr(self, key, tuple(old | new for old, new in zip(getattr(self, key), left[key])))
 
     def stop(self, s):
+        if s.peek(1).kind == "STRING":
+            return _named_work.stop(self, s)
         s.next()
         if s.eat_word("repeating"):
             self.end(s)
@@ -30924,6 +30990,7 @@ class Compiler:
             filtered = len(self.filter_roles)
             saved_exp = self.verb_expected_type
             self.verb_expected_type = param.type
+            self.role_begun = s.peek(), param.type
             try:
                 value = ((self.group_as_list(s) if is_list(param.type) else None)
                          or self.record_copy_expr(s) or self.record_expr(s, param.type) or self.expr(s))
@@ -31088,7 +31155,8 @@ class Compiler:
             if is_real_target:
                 s.fail_span(
                     "An imagined value cannot be stored in real state. Adapt it to reality first.",
-                    ret_target.span, teach="evidence", hint=_marks.TO_REALITY,
+                    ret_target.span, teach="evidence",
+                    hint=_marks.to_reality(next((a for a in args.values() if a.imagined), None)),
                 )
         self.note(
             f'"{proc.verb}" → ' + ", ".join(f"{name} = {value.text}" for name, value in args.items())
@@ -33046,6 +33114,7 @@ class Compiler:
             if relations_syntax.settle_privacy(self, global_tainted, _callable_taint):
                 changed = True
         self.privacy_global_tainted = global_tainted
+        _named_work.check_private(self)
         errors = []
         for index, (kind, line, span, target_name, gdeps, cdeps) in enumerate(self.privacy_global_sinks):
             src = None
@@ -33195,8 +33264,7 @@ class Compiler:
         for proc, pc_src, pc_ln, call_line, vtok in self.pc_protected_calls:
             has_ext = bool(getattr(proc, "actual_effects", None))
             has_pub_mut = self._proc_mutates_world(proc)
-            why = ("can use itself again, so it may never come back" if private_flow.runs_itself(self, proc)
-                   else private_flow.shows_it_ran(self, proc) if has_ext or has_pub_mut else None)
+            why = private_flow.shows_it_ran(self, proc, stops_sees_depth=True) if has_ext or has_pub_mut else None
             if why and why.startswith("can fail"):
                 why += ". Written out under the check, each of its sentences is judged on its own"
             if why:
@@ -33205,6 +33273,7 @@ class Compiler:
                     f'Calling "{proc.verb}" runs only when the private check ({pc_src}){where_s} holds, which would reveal private information. "{proc.verb.capitalize()}" {why}.',
                     call_line, vtok.col, max(1, len(vtok.text)), teach="privacy",
                 ))
+        errors.extend(_decided_calls.settle(self, tainted_by))
         for line, message in (*private_flow.refusals(self, global_tainted), *self.timing.refusals(global_tainted, _callable_taint),
                               *private_flow.stops(self, global_tainted)):
             errors.append(EnglishError(message, line, line.indent, max(1, len(line.text.strip())), teach="privacy"))

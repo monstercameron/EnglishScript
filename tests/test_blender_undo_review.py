@@ -92,6 +92,12 @@ class Undone(unittest.TestCase):
                 with self.assertRaises(EnglishError) as raised:
                     compile_source(CAST + 'Do as a step called "theft":\n  Pinch 10 for Nib.\n' + written)
                 self.assertIn(f'is now written shorter: {shown}', raised.exception.message)
+                self.assertEqual(raised.exception.fix["text"], shown)
+
+    def test_138_a_step_that_was_never_named_keeps_the_words_written(self):
+        with self.assertRaises(EnglishError) as raised:
+            compile_source(CAST + "Undo the Last theft.\n")
+        self.assertIn('Then write: Undo "the Last theft".', raised.exception.hint)
 
     def test_129_the_refusal_names_what_changed_both_values_and_the_line(self):
         said = told('Do as a step called "theft":\n  Pinch 10 for Nib.\nSubtract 5 from Nib\'s loot.\n'

@@ -55,6 +55,24 @@ class WordsOfAProgram(unittest.TestCase):
                 self.assertIn(line, said)
         self.assertNotIn("explanation", said)
 
+    def test_reactions_say_what_they_change_and_set_off(self):
+        source = ("A dragon is a kind of thing.\nA dragon can be awake.\nA dragon can be fed.\nLet the scares be 0.\n"
+                  "To poke a dragon:\n  Now the dragon is awake.\n"
+                  "Whenever a dragon becomes awake:\n  Now the dragon is fed.\n"
+                  "Whenever a dragon becomes fed:\n  Add 1 to the scares.\n"
+                  "Whenever a dragon becomes not awake:\n  Say \"hush\".\n")
+        said = describe_program(source, name="den.english", fmt="markdown")
+        for line in ("Changes: the dragon's awake. Can set off: `Whenever a dragon becomes awake`, "
+                     "`Whenever a dragon becomes fed`.\n",
+                     "- `Whenever a dragon becomes fed`: a reaction (den.english, line 9). Changes: the scares.\n",
+                     "- `Whenever a dragon becomes not awake`: a reaction (den.english, line 11). "
+                     "Changes nothing that is kept."):
+            with self.subTest(line):
+                self.assertIn(line, said)
+        words = {word["name"]: word for word in json.loads(
+            describe_program(source, name="den.english", fmt="json"))["words"]}
+        self.assertEqual(words["Whenever a dragon becomes awake"]["sets_off"], ["Whenever a dragon becomes fed"])
+
     def test_the_words_are_data_too(self):
         words = {(word["what"], word["name"]): word for word in json.loads(self.described("json"))["words"]}
         self.assertEqual(words["verb", "raid"]["changes"], ["the dragon's hoard", "the tally"])

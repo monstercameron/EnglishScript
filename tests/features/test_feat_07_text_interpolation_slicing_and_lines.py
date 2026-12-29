@@ -164,11 +164,11 @@ Say letter (-1) of w or else "none".
 Say letter 8 of w or else "none".
 Say letter 2.5 of w or else "none".
 Say letter 1 of "" or else "none".
-Say letters 1 to 3 of w.
+Say the first 3 letters of w.
 Say letters 4 to 7 of w.
 Say letters 5 to 2 of w.
-Say letters 1 to 1 of w.
-Say letters 1 to 50 of w.
+Say letter 1 of w or else "".
+Say the first 50 letters of w.
 Say letters 10 to 20 of w.
 """
         self.assertEqual(

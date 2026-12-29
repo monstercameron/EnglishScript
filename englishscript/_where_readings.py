@@ -185,7 +185,7 @@ def refuse_a_plain_value_beside(c, s, tok, meant):
     if not tok.is_word("it", "they", "them") or c.filtering:
         return
     beside = [b for b in c.scope.visible().values() if b.plain]
-    if not beside or _only_of_a_thing(c, s, meant):
+    if not beside or _only_of_a_thing(c, s, meant) or _only_fits(c, tok, meant, beside):
         return
     names = [meant.name] + [b.name for b in beside]
     readings = "\n".join(f"  ({k}) the {name}" for k, name in enumerate(names, 1))
@@ -200,3 +200,11 @@ def _only_of_a_thing(c, s, meant):
     said = s.peek(2 if s.peek(1).is_word("not") else 1)
     kind = c.kinds.get(meant.type)
     return kind is not None and said.kind == "WORD" and said.low in kind.adjectives
+
+
+def _only_fits(c, tok, meant, beside):
+    """Is this the role of a verb that takes the thing in view and none of the plain values?"""
+    if c.role_begun is None or c.role_begun[0] is not tok:
+        return False
+    want = c.role_begun[1]
+    return c.fits(meant.type, want) and not any(c.fits(b.type, want) for b in beside)

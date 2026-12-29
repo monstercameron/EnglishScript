@@ -154,7 +154,7 @@ class Reactions:
             return False
 
         for detail in reactions:
-            if not adds(detail["body"], frozenset()):
+            if not detail.get("first") and not adds(detail["body"], frozenset()):
                 continue
             for kind_name, _, adj, _, _ in detail["triggers"]:
                 mark = adj.mark or ""
@@ -172,10 +172,11 @@ class Reactions:
                     if inside and outside and not (changes and all(write[1] for write in inside + outside)):
                         where = line.number if line is not None else 0
                         sentence = '"Whichever succeeds first:"' if race else 'a waiting "Try"'
+                        ending = "race" if race else '"Try"'
                         error = UnsupportedSemanticsError(
                             f"The native build doesn't support {sentence} that can set off a \"Whenever\" which "
                             f"another part of the program may set off meanwhile on line {where} yet. Make that "
-                            f"change after the {'race' if race else '\"Try\"'}, on a line of its own, or run the "
+                            f"change after the {ending}, on a line of its own, or run the "
                             "program without building it.")
                         error.line = line
                         raise error
@@ -298,8 +299,6 @@ class Reactions:
     def emit_reaction(self, detail, line):
         if detail.get("async_mode"):
             _refuse("delayed or cancellable reactions", line)
-        if detail.get("first"):
-            _refuse('"only the first time"', line)
         if detail.get("route"):
             _refuse("web page reactions", line)
         body_line = detail["line"]
@@ -311,6 +310,10 @@ class Reactions:
         try:
             if shared is None:
                 self.put("(void)self;")
+            if detail.get("first"):
+                mark = self.marks["first", id(body_line)]
+                self.put(f"if (es_marked(self, {mark})) goto done;")
+                self.put(f"es_mark(self, {mark}, true);")
             self.statements(detail["body"], body_line)
             self.functions += self.function_text(
                 head, self.now, "trigger_line", False, "done: __attribute__((unused));\n    es_leave(&f);"

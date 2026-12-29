@@ -1243,10 +1243,10 @@ def _compile_on_block(c, s):
     entry_state = {}
     cur_scope = c.scope
     while cur_scope is not None and cur_scope is not c.globals:
-        for slot, b in cur_scope.names.items():
-            outer_slots.add(slot)
-            if slot not in entry_state:
-                entry_state[slot] = (
+        for b in cur_scope.names.values():
+            outer_slots.add(b.slot)
+            if b.slot not in entry_state:
+                entry_state[b.slot] = (
                     getattr(b, "protected", False),
                     getattr(b, "protected_from", None),
                     _get_binding_locks(c, b),

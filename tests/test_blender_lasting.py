@@ -302,24 +302,23 @@ class Refused(Cases):
 
 
 class Built(Cases):
-    def test_a_native_program_refuses_both(self):
-        for source, name in ((SNORE, "delayed"), (ONCE, "only the first time")):
-            with self.subTest(name=name), TemporaryDirectory() as folder:
-                with self.assertRaises(UnsupportedSemanticsError) as caught:
-                    build_c_program(compile_source(CAVE + source), Path(folder) / "program")
-                self.assertIn(name, str(caught.exception))
+    def test_a_native_program_refuses_a_time(self):
+        with TemporaryDirectory() as folder, self.assertRaises(UnsupportedSemanticsError) as caught:
+            build_c_program(compile_source(CAVE + SNORE), Path(folder) / "program")
+        self.assertIn("delayed", str(caught.exception))
 
-    def test_a_page_without_python_refuses_it(self):
+    def test_a_page_without_python_refuses_a_time(self):
         page = """Use the page library.
 There is a note called Out whose wording is "0".
-There is a button called Go whose label is "Go".
-Whenever Go is pressed%s:
+A dragon has a hoard (number).
+A dragon can be asleep.
+There is a dragon called Smaug whose hoard is 5.
+Whenever Smaug has been asleep for 5 seconds:
   Set Out's wording to "1".
 """
-        build_web_app(page % "")
         with self.assertRaises(EnglishError) as caught:
-            build_web_app(page % ", only the first time")
-        self.assertIn("only the first time", caught.exception.message)
+            build_web_app(page)
+        self.assertIn("not supported in --build-web", caught.exception.message)
 
     def test_a_trace_says_why(self):
         heard = []

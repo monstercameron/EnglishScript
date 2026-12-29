@@ -94,6 +94,14 @@ def _property(key):
 NOT_AN_OPINION = "Set {} from something other than a model's or a judge's answer."
 TO_REALITY = ('For example: "Adapt guess to reality and let the amount be the result where:", and under it what the '
               'result must meet, such as "the amount is at most 100." Then use the amount here.')
+
+
+def to_reality(value):
+    """The same with the name of `value`, if it has one."""
+    named = value is not None and (value.target or (None,))[0] == "var"
+    return TO_REALITY.replace("guess", value.text, 1) if named else TO_REALITY
+
+
 CLEAN = Marks()
 IMAGINED = Marks(imagined=True, outside=True)
 IN_IMAGINATION = Marks(imagined=True)
