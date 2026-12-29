@@ -11,6 +11,11 @@ The faults and gaps below were open on December 28, 2026.
 
 ### Waiting, races and built programs
 
+- `the attempt` can get around `No model's opinion alone may establish ...`: when an opinion makes the first try fail, a sentence under `If the attempt is 2:` can still establish the label.
+- A `While` that goes on forever for a private reason can keep a later message from being sent, which shows the reason.
+- A counterexample for `Consider these possibilities:` can be one that can't happen.
+- Numbers in some of the compiler's own messages are hidden in a program with private data, though nothing private decided them.
+- A native build refuses `Stop.` or `Skip` inside a race, and some `Try within` blocks.
 - A native build refuses a waiting `Try` or race whose reaction another strand could set off a second time. The interpreter runs it. The C runtime would need the interpreter's fix.
 - `--compare-revisions` refuses a verb that changes something a `Whenever` or `Keep` follows.
 - A program with an `Install` refuses `may never depend on` and `Changing only`.
@@ -23,6 +28,7 @@ The faults and gaps below were open on December 28, 2026.
 
 - `--build-web` doesn't build random choices, verbs passed to verbs, quantified checks or work with a name. It refuses them and points to `--build-hybrid` or `--build-app`.
 - `--build-web` refuses `Whenever everything has settled:`, a `Whenever` that only the program's own changes set off, and a `Whenever` or `Keep` about the parts in `Inside each ...:`.
+- `--build-web` refuses what is worked out: an adjective told by a `when`, a worked-out property, a thing's name, and a field's `value` and `valid`. It also refuses counts, totals and filters over a group, and `the problem` in a handler. None of 17 larger page programs that were tried builds with it yet.
 - `--build-web` refuses a rule it can't check yet (rules about the past, `No two`, lists whose items must differ) when a press could break it, and making or removing a thing that has parts.
 - Several `--build-web` refusals say only "I can't follow this value yet." with the line, not which words.
 - On a built page, removing the first item of an empty list fails without naming the list as a run does.
@@ -33,7 +39,7 @@ The faults and gaps below were open on December 28, 2026.
 - `--continue-at` offers nothing for `Try, pinch `, for an empty indented line in `Do as a step`, or for `If that `.
 - `--continue-at` on `Wait 2 ` suggests `day.`, and on `If Smaug is ` suggests `If Smaug is an thing:`.
 - `--continue-at` gives some odd first suggestions, and many positions take 15 seconds or more and still say the list may be short.
-- `--trace` indents each branch of `Whichever finishes first:` under the one before, as if it were called by it.
+- `--trace` indents each branch of `Whichever succeeds first:` under the one before, as if it were called by it.
 - `Program.test()` leaves out `Example "...":` blocks without saying so, while `--test` runs them.
 - `--challenge` stops on a program that waits at the top level, such as the goblin heist, and gives the wrong reason.
 - A `may never depend on` refusal quotes the rule about private values when nothing in the program is private.
