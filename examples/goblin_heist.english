@@ -1,0 +1,73 @@
+# Three goblins, one sleeping dragon, and a plan.
+
+A dragon has a hoard (number) and a temper (number).
+A dragon is awake when its temper is at least 3.
+A dragon's hoard is never less than 0.
+
+A goblin has a loot (number) and a nap (number).
+
+There is a dragon called Smaug whose hoard is 20 and whose temper is 0.
+There is a goblin called Nib whose loot is 0 and whose nap is 3.
+There is a goblin called Pock whose loot is 0 and whose nap is 1.
+There is a goblin called Grub whose loot is 0 and whose nap is 2.
+
+Let the scares be 0.
+Whenever Smaug becomes awake, add 1 to the scares.
+
+To pinch some coins (number) for a goblin:
+  Subtract the coins from Smaug's hoard.
+  Add the coins to the goblin's loot.
+  Add 1 to Smaug's temper.
+
+# First, only in their heads.
+
+Suppose:
+  Pinch 20 for Nib.
+  Say "Nib imagines {Nib's loot} coins.".
+Say "Nib really has {Nib's loot}.".
+
+# The greedy plan breaks the rule, so nothing of it stays.
+
+Try, pinch 21 for Grub.
+If that fails, say "Too greedy: {the problem}".
+
+# Whoever gets up first takes the ruby. The others never touched it.
+
+Let the ruby be "under a claw".
+
+To sneak up as a goblin:
+  Wait for the goblin's nap * 1 second.
+  Set the ruby to "in {the goblin's name}'s pocket".
+
+Whichever succeeds first:
+  Sneak up as Nib.
+  Sneak up as Pock.
+  Sneak up as Grub.
+Say "The ruby is {the ruby}.".
+
+# Pock is clumsy and wakes the dragon. A bat starts a lullaby, and Grub keeps trying the chest.
+# Each attempt starts clean, so what the failed ones took is back in the hoard.
+
+Repeat 3 times, pinch 1 for Pock.
+Meanwhile:
+  Wait for 2 seconds.
+  Say "A bat hums a lullaby.".
+  Set Smaug's temper to 0.
+Try up to 5 times, waiting 1 second between attempts:
+  Say "Grub reaches into the chest.".
+  Add 6 to Grub's loot.
+  Subtract 6 from Smaug's hoard.
+  If Smaug is awake, fail because "Smaug is watching".
+If that fails, say "Grub gives up: {the problem}.".
+Say "Grub has {Grub's loot}.".
+
+# Grub grabs nine more, thinks better of it, and the other two take one each for luck.
+
+Do as a step called "the grab":
+  Pinch 9 for Grub.
+Say "Grub has {Grub's loot} and a bad feeling.".
+Undo "the grab".
+For each goblin among Nib and Pock, pinch 1 for the goblin.
+
+For each goblin, say "{the goblin}: {the goblin's loot}".
+Say "The three carry {the total loot of goblins}. Smaug counts {Smaug's hoard} and rolls over. Scares: {the scares}.".

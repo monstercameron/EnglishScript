@@ -1,0 +1,21 @@
+EnglishScript 1.30.
+A room has a heat (number), a level (number) and a size (number).
+A room can be shut.
+There is a room called Hall whose heat is 1 and whose level is 2 and whose size is 3.
+Let gold be 5.
+Let silver be 6.
+Let copper be 7.
+A room's heat is never more than 20.
+A room's level is never less than its size.
+To stir a room (room) by an amount (number):
+  This verb changes only gold, silver, copper, the room's heat, the room's level and the room's size.
+  Add the amount to gold.
+  Subtract the amount from silver.
+  Add the amount to copper.
+  Add the amount to the room's heat.
+  Subtract the amount from the room's level.
+  Add the amount to the room's size.
+To settle a room (room):
+  Stir the room by 2.
+  Stir the room by gold.
+Settle Hall.

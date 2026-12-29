@@ -464,11 +464,13 @@ class TestThingsCreationPossessivesAndIdentity(unittest.TestCase):
             '  Say "{g1}:{g1\'s hp},{g2}:{g2\'s hp}".\n'
             'There is a new goblin called "Twin" whose hp is 10.\n'
             'There is a new goblin called "Twin" whose hp is 20.\n'
-            'Let first_twin be the goblin called "Twin".\n'
-            "If first_twin is not nothing:\n"
-            '  Say "{first_twin\'s hp}".\n'
+            "Try:\n"
+            '  Let first_twin be the goblin called "Twin".\n'
+            '  Say "found one".\n'
+            "If that fails:\n"
+            "  Say the problem.\n"
         )
-        self.assertEqual(run_output(src), ["goblin 1:5,goblin 2:7", "10"])
+        self.assertEqual(run_output(src), ["goblin 1:5,goblin 2:7", 'More than one goblin is called "Twin".'])
 
 
 if __name__ == "__main__":

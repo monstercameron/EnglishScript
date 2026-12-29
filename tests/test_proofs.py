@@ -228,7 +228,7 @@ While n is less than 5:
   Add 1 to n.
   In every case, n is at least 1.
 ''')
-        self.assertTrue(any(p.kind == "warning" and p.category == "promises" for p in problems))
+        self.assertTrue(any(p.kind == "error" and p.category == "promises" for p in problems))
         self.assertIn("promise I can't tell about", tally(problems))
 
     def test_phase5_cli_prove_and_write_case(self):

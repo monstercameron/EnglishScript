@@ -1,0 +1,96 @@
+# Two evenings at the night market. The chapters in the night market book hold the rules;
+# this file only tells what happened.
+
+Use the square, purse, weather, ribbon and lost chapters of the night market book.
+
+# Friday.
+
+Say "Friday.".
+Read the weathercock.
+For each stall:
+  Collect the fee from the stall.
+Say "The purse holds {Market Purse's sum}.".
+
+Gust through riverside.
+Run the errands.
+
+Count the tokens for 12 and let the early handful be the result.
+Say "Twelve dollars buys {the early handful} tokens.".
+Install late prices.
+Count the tokens for 12 and let the late handful be the result.
+Say "After nine, twelve dollars buys {the late handful} tokens: {the whole strips for the late handful} strips and some loose.".
+
+Cast 8 for Paper Boat.
+Cast 5 for Bright Moth.
+Cast 6 for Copper Pot.
+Pin the ribbon.
+
+There is a find called Umbrella whose label is "green umbrella", whose contents is "a love letter" and whose neighbour is Copper Pot.
+There is a find called Satchel whose label is "brown satchel", whose contents is "a week's wages" and whose neighbour is Paper Boat.
+
+Do as a step called "the wrong umbrella":
+  Hand over Umbrella.
+Say "Its owner turns up. Ask at {whoever vouches for Umbrella}.".
+Undo "the wrong umbrella".
+Clear away Satchel.
+
+# Saturday.
+
+Say "Saturday.".
+Hear the ferryman out.
+Say "The purse holds {Market Purse's sum}.".
+
+Suppose:
+  Gust through riverside.
+  Say "Another gust would leave {the number of lit stalls} stalls lit.".
+
+Imagine staying by the river over 1 day:
+  Spend $0 today.
+  Within 1 day, a crowd contributes $60.
+  Within 1 day, a blown stall costs $25.
+  Consider these outcomes:
+    50% have a crowd without a blown stall.
+    30% have a crowd with two blown stalls.
+    20% have two blown stalls without a crowd.
+  Call the forecast the river plan.
+Imagine moving under the arcade over 1 day:
+  Spend $6 today.
+  Within 1 day, a crowd contributes $60.
+  Consider these outcomes:
+    70% have a crowd.
+    30% have nothing.
+  Call the forecast the arcade plan.
+Compare the river plan and the arcade plan over 1 day:
+  Spend at most $10 today.
+  Prefer the greatest expected contribution.
+  When tied, prefer the lower cost today.
+  Call the recommendation the advice.
+Adapt the advice to reality using (the choice of the advice or else "ask the warden") and let the settled plan be the result.
+Say "For tonight: the {the settled plan}.".
+If the settled plan is "arcade plan":
+  For each stall whose place is riverside:
+    Set the stall's place to arcade.
+Gust through riverside.
+Say "{the number of lit stalls} stalls are lit.".
+
+For each chore:
+  Perform the chore's job with the chore's stall.
+
+# The last word is not the program's to say: it asks, and a person answers.
+
+When the program starts:
+  Consult the warden about Satchel.
+
+Example "What the two evenings leave behind":
+  The person replies:
+    "no".
+  Expect Market Purse's sum to be $24.
+  Expect Bright Moth to be crowned.
+  Expect Satchel to be held.
+  Expect Umbrella not to be returned.
+  Expect the number of dark stalls to be 0.
+  Count the tokens for 5 and let the handful be the result.
+  Expect the handful to be 15.
+  Consult the warden about Satchel.
+  Expect Satchel not to be held.
+  Expect Satchel not to be returned.

@@ -112,7 +112,7 @@ To raise an item (product):
   Set item's price to item's price plus $1.00.
 Raise Beta.
 For each product:
-  If the product's price is at least $10.00 and the product's stock is greater than 0:
+  If the product's price is at least $10.00 and the product's stock is more than 0:
     Say the product's price.
   Otherwise:
     Say $0.00.
@@ -346,7 +346,7 @@ class ControlledMultilingualGrammarTests(unittest.TestCase):
         english = """Let x (number) be 5.
 If x is not 3 and x is less than 10:
   Set x to x plus 1.
-If x is greater than 5 or x is at most 2:
+If x is more than 5 or x is at most 2:
   Say x.
 """
         spanish = """Sea x (número) igual a 5.

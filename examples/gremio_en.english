@@ -39,3 +39,14 @@ For each key in the keys of scores:
 Now Ana is not brave.
 For example, Ana's purse is $25.00.
 For example, the number of entries in scores is 1.
+
+# The edges.
+Example "Un valor de 5 no basta para ser veterano y 6 sí":
+  Set Bo's courage to 5.
+  For example, Bo is not seasoned.
+  Set Bo's courage to 6.
+  For example, Bo is seasoned.
+
+Example "Un bolso puede quedar vacío":
+  Set Bo's purse to $0.00.
+  Expect Bo's purse to be $0.00.

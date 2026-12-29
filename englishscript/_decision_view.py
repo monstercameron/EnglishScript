@@ -9,6 +9,7 @@ import hmac
 import json
 from pathlib import Path
 
+from ._examples import scenarios as _scenarios
 from .runtime import fmt
 
 
@@ -247,7 +248,7 @@ def _sym_nodes(value, seen=None):
     if value is None or id(value) in seen or isinstance(value, (str, int, float, bool, bytes)):
         return
     seen.add(id(value))
-    if hasattr(value, "number") and hasattr(value, "text"):
+    if hasattr(value, "number") and hasattr(value, "text") or type(value).__name__ == "Scope":
         return
     if type(value).__name__.startswith("S"):
         yield value
@@ -310,8 +311,8 @@ def _private_locals(compiler, proc):
             bindings[slot].append(node.expr if type(node).__name__ == "SAssign" else None)
     used = {node.slot for node in nodes if type(node).__name__ == "SVar"} - set(compiler.globals.names)
     private = used - {param.name for param in proc.params}
-    if not any(_expr_contains_private(compiler, node) or getattr(getattr(node, "proc", None), "returns_protected", False)
-               for node in nodes):
+    if not any(getattr(getattr(node, "proc", None), "returns_protected", False) for node in nodes) and not any(
+            _expr_contains_private(compiler, getattr(step, "sym", None)) for step in proc.body or ()):
         return frozenset()
     while True:
         public = {slot for slot in private if bindings.get(slot) and all(
@@ -745,7 +746,7 @@ def _repeated_limits(compiler, proc):
             look(adjective.sym, adjective.line, visible, lambda _: _expr_contains_private(compiler, adjective.sym))
         for rule in kind.rules:
             look(rule.sym, rule.line, True, lambda _: rule.has_private_dep)
-    for other in {id(other): other for other in compiler.procs.values()}.values():
+    for other in compiler._all_procs():
         if other is proc or any(other is shape for shape in getattr(proc, "shapes", ())):
             continue
         withheld = _private_source_line_ids(compiler, other, (), ())
@@ -800,7 +801,8 @@ def _current_source_digest(compiler):
             return None
         label = getattr(unit, "file", None) or getattr(unit, "name", None) or "<entry>"
         sources.append((str(label), source))
-    return _digest(sorted(sources))
+    from . import _shown
+    return _shown.digest(_canonical_json(sorted(sources)).encode("utf-8"), _shown.holds_private(compiler))
 
 
 def _evidence_digest(proc, proof_evidence, declared_examples, scenario_evidence):
@@ -947,10 +949,7 @@ def _public_scenario_expression(compiler, symbol, slots):
 
 
 def _scenario_candidates(compiler, proc):
-    structured = getattr(compiler, "structured", None)
-    scenarios = getattr(structured, "scenarios", None)
-    if not isinstance(scenarios, dict):
-        return ()
+    scenarios = _scenarios(compiler)
     found = []
     safe_cache = {}
     for key, steps in scenarios.items():

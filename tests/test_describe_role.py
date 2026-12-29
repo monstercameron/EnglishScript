@@ -16,10 +16,10 @@ class DescribeRoleCLITests(unittest.TestCase):
         self.source.write_text("""A customer has a label (text) and a private pin (number).
 A customer view of a customer shows:
   Its label.
-To greet a customer:
-  Say the customer's label.
-A customer may greet when the customer's label is "Ada".
-Nobody may greet when the customer's pin is 314159.
+To greet a chosen customer (customer):
+  Say the chosen customer's label.
+A customer may greet when the chosen customer's label is "Ada".
+Nobody may greet when the chosen customer's pin is 314159.
 To export:
   Say "exported".
 Only a manager may export.
@@ -39,7 +39,7 @@ A manager is a kind of customer.
         self.assertEqual(payload["actor"], "customer")
         verbs = {entry["verb"]: entry for entry in payload["verbs"]}
         self.assertEqual(set(verbs), {"greet"})
-        self.assertEqual(verbs["greet"]["authority"][0]["condition"], "the customer\'s label is \"Ada\"")
+        self.assertEqual(verbs["greet"]["authority"][0]["condition"], "the chosen customer\'s label is \"Ada\"")
         private_rules = [r for r in verbs["greet"]["authority"] if r["private_condition"]]
         self.assertEqual(len(private_rules), 1)
         self.assertEqual(private_rules[0]["condition"], "withheld")
@@ -50,7 +50,7 @@ A manager is a kind of customer.
         code = self.run_cli("--describe", "--role", "customer")
         self.assertEqual(code, 0, self.err.getvalue())
         output = self.out.getvalue()
-        self.assertIn('A customer may greet when the customer\'s label is "Ada".', output)
+        self.assertIn('A customer may greet when the chosen customer\'s label is "Ada".', output)
         self.assertIn("a conditional rule depends on private information; its details are withheld", output)
         self.assertNotIn("pin", output)
         self.assertNotIn("314159", output)

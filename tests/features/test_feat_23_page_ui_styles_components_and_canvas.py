@@ -479,7 +479,7 @@ class TestFeat23PageUiStylesComponentsAndCanvas(unittest.TestCase):
             'There is a note called Out whose wording is "idle".\n'
             "Let count be 0.\n"
             "Whenever Query is changed, after 35 milliseconds of stillness, stopping any earlier run:\n"
-            "    Wait 15 milliseconds.\n"
+            "    Wait for 15 milliseconds.\n"
             "    Add 1 to count.\n"
             '    Set Out\'s wording to "{Query\'s wording}#{count}".\n'
         )

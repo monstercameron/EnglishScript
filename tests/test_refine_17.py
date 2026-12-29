@@ -243,11 +243,11 @@ Say the body.
         race_warnings = lint('''
 Use the web library.
 
-Whichever finishes first:
+Whichever succeeds first:
   Send "a" to "https://api.example/one".
   Send "b" to "https://api.example/two".
 ''')
-        self.assertTrue(any("Whichever finishes first" in p.message for p in race_warnings))
+        self.assertTrue(any("Whichever succeeds first" in p.message for p in race_warnings))
 
     def test_cli_web_and_web_key(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), LocalServerHandler)

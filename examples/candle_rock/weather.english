@@ -1,0 +1,34 @@
+# The weather, evening by evening, and what the logbook makes of it.
+
+A sky is one of red or gray.
+A morning is one of calm or gale.
+
+An evening has a permanent sky (sky) and a permanent day (date) and a permanent entry day (date).
+A storm has a permanent source (evening) and a permanent day (date) and a permanent entry day (date).
+
+A turn is a whole number between 1 and 4.
+
+# Four evenings, which come round again. The morning is the one that follows.
+
+The almanac gives a sky (sky), a fog (number), a swell (number) and a morning (morning) for a turn (turn):
+  1 gives red, 2, 1 and gale.
+  2 gives gray, 9, 1 and calm.
+  3 gives red, 0, 0 and calm.
+  4 gives red, 4, 2 and gale.
+
+To work out the turn (turn) of a count (number):
+  This value works only when the count is at least 1.
+  The answer is (the remainder of (the count - 1) divided by 4) + 1.
+
+To work out the calendar day (date) of a count (number):
+  The answer is the count days after the date "2026-06-18".
+
+# What an evening's own morning was like. Nobody wrote down the one before the first.
+
+To work out the waking (morning) of a count (number):
+  This value works only when the count is at least 1.
+  If the count is at least 2:
+    Let the night before be the almanac for the turn of (the count - 1).
+    The answer is the night before's morning.
+  Otherwise:
+    The answer is calm.

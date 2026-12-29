@@ -36,8 +36,10 @@ void (*es_hook_change)(esv thing, int field, esv value);
 void (*es_hook_try)(es_attempt *attempt);
 void (*es_hook_tried)(es_attempt *attempt);
 void (*es_hook_failed)(es_attempt *attempt);
+void (*es_hook_hold)(es_attempt *attempt, int step);
 bool (*es_hook_say)(esv text, bool to_error);
 void (*es_hook_settle)(void);
+void (*es_hook_keep)(void);
 void (*es_hook_end)(int status);
 
 static es_object **pool;
@@ -357,6 +359,13 @@ static esv show_places(esv value, int places, bool trimmed, const char *symbol) 
 
 static esv show_number(esv value) { return es_is_whole(value) ? show_whole(value) : show_places(value, 4, true, ""); }
 
+const char *es_held_shape(esv owner, esv field, unsigned char set) {
+    for (const es_held_field *at = es_held_fields; at->owner; at++)
+        if ((!at->set || at->set == set) && es_equal(owner, es_words(at->owner)) && es_equal(field, es_words(at->field)))
+            return at->shape;
+    return "u";
+}
+
 static esv show_record(esv value) {
     int kind = (int)value.u.object->kind;
     size_t count = value.u.object->count;
@@ -366,10 +375,14 @@ static esv show_record(esv value) {
     parts[at++] = es_words(" (");
     for (size_t i = 0; i < count; i++) {
         if (i) parts[at++] = es_words(", ");
+        const char *shape = "u";
         for (int field = 0; field < es_field_count; field++)
-            if (es_kind_fields[kind][field] == (signed char)i) parts[at++] = es_words(es_field_names[field]);
+            if (es_kind_fields[kind][field] == (signed char)i) {
+                parts[at++] = es_words(es_field_names[field]);
+                shape = es_held_shape(parts[0], parts[at - 1], 255);
+            }
         parts[at++] = es_words(" is ");
-        parts[at++] = es_show(items_of(value)[i], 'u');
+        parts[at++] = es_show_held(items_of(value)[i], shape);
     }
     parts[at++] = es_words(")");
     esv out = es_join(parts, at);
@@ -388,30 +401,43 @@ static esv show_exact_big(esv value) {
     return out;
 }
 
-static esv show_set(esv value) {
+static esv plain_ratio(esv value) {
+    char text[64];
+    if (value.tag != ES_NUMBER) return show_exact_big(value);
+    if (value.den == 1) snprintf(text, sizeof text, "%lld", (long long)value.u.num);
+    else snprintf(text, sizeof text, "%lld/%u", (long long)value.u.num, value.den);
+    return es_words(text);
+}
+
+static esv show_measure(esv value) {
+    return es_is_whole(es_multiply(value, es_int(10000))) ? show_number(value) : plain_ratio(value);
+}
+
+static esv show_items(esv value, const char *shape, const char *open, const char *close) {
     size_t count = value.u.object->count;
-    if (!count) return es_text("", 0);
-    esv *parts = memory((count * 2 - 1) * sizeof(esv));
+    esv *parts = memory((count * 2 + 2) * sizeof(esv));
     int at = 0;
+    parts[at++] = es_words(open);
     for (size_t i = 0; i < count; i++) {
         if (i) parts[at++] = es_words(", ");
-        parts[at++] = es_show(items_of(value)[i], 'u');
+        parts[at++] = es_show_held(items_of(value)[i], shape);
     }
+    parts[at++] = es_words(close);
     esv out = es_join(parts, at);
     free(parts);
     return out;
 }
 
-static esv show_map(esv value) {
+static esv show_map(esv value, const char *key, const char *held) {
     size_t count = value.u.object->count;
     esv *parts = memory((count * 2 + 2) * sizeof(esv));
     int at = 0;
     parts[at++] = es_words("{");
     for (size_t i = 0; i < count; i += 2) {
         if (i) parts[at++] = es_words(", ");
-        parts[at++] = es_show(items_of(value)[i], 'u');
+        parts[at++] = es_show_held(items_of(value)[i], key);
         parts[at++] = es_words(": ");
-        parts[at++] = es_show(items_of(value)[i + 1], 'u');
+        parts[at++] = es_show_held(items_of(value)[i + 1], held);
     }
     parts[at++] = es_words("}");
     esv out = es_join(parts, at);
@@ -419,16 +445,33 @@ static esv show_map(esv value) {
     return out;
 }
 
+static const char *after_shape(const char *shape) {
+    if (*shape == 'L' || *shape == 'S') return after_shape(shape + 1);
+    if (*shape == 'P') return after_shape(after_shape(shape + 1));
+    return shape + (*shape == 'C' ? 2 : 1);
+}
+
+esv es_show_held(esv value, const char *shape) {
+    if (value.tag == ES_LIST) return show_items(value, *shape == 'L' ? shape + 1 : "u", "(", ")");
+    if (value.tag == ES_SET) return show_items(value, *shape == 'S' ? shape + 1 : "u", "", "");
+    if (value.tag == ES_MAP)
+        return *shape == 'P' ? show_map(value, shape + 1, after_shape(shape + 1)) : show_map(value, "u", "u");
+    if (value.tag == ES_CHOICE) return es_choice_show(value, *shape == 'C' ? (unsigned char)shape[1] : 0);
+    return es_show(value, *shape);
+}
+
 esv es_show(esv value, char type) {
+    if (type > 0 && type < 32) return es_show_held(value, es_shapes[type - 1]);
     switch (value.tag) {
     case ES_NOTHING: return es_words("nothing");
     case ES_BOOL: return es_words(es_true(value) ? "yes" : "no");
     case ES_TEXT: return value;
     case ES_THING: return es_thing_of(value)->name;
-    case ES_SET: return show_set(value);
-    case ES_MAP: return show_map(value);
+    case ES_SET:
+    case ES_MAP:
+    case ES_LIST: return es_show_held(value, "u");
     case ES_RECORD: return show_record(value);
-    case ES_CHOICE: return es_choice_show(value);
+    case ES_CHOICE: return es_choice_show(value, 0);
     case ES_NUMBER:
     case ES_BIG:
         if (type == 'm') return show_places(value, 2, false, "$");
@@ -436,7 +479,7 @@ esv es_show(esv value, char type) {
             esv parts[] = {show_number(es_multiply(value, es_int(100))), es_words("%")};
             return es_join(parts, 2);
         }
-        if (type == 'M' && value.tag == ES_BIG) return show_exact_big(value);
+        if (type == 'M') return show_measure(value);
         if (type != 'n' && type != 'u') return es_units_show(value, type);
         return show_number(value);
     default: abort();
@@ -647,14 +690,6 @@ static bool place_in(esv list, esv place, size_t *at) {
     if (place.tag != ES_NUMBER || place.den != 1 || place.u.num < 1 || (uint64_t)place.u.num > list.u.object->count) return false;
     *at = (size_t)place.u.num - 1;
     return true;
-}
-
-static esv plain_ratio(esv value) {
-    char text[64];
-    if (value.tag != ES_NUMBER) return show_exact_big(value);
-    if (value.den == 1) snprintf(text, sizeof text, "%lld", (long long)value.u.num);
-    else snprintf(text, sizeof text, "%lld/%u", (long long)value.u.num, value.den);
-    return es_words(text);
 }
 
 static esv counted(size_t count) {
@@ -1118,6 +1153,7 @@ void es_try(es_attempt *attempt, bool keeps) {
     es_top_attempt = attempt;
     if (!keeps) undoing++;
     if (es_hook_try) es_hook_try(attempt);
+    if (es_hook_hold) es_hook_hold(attempt, ES_TRY_BEGUN);
 }
 
 static void forget_undo(size_t mark) {
@@ -1132,6 +1168,7 @@ void es_tried(es_attempt *attempt) {
     es_top_attempt = attempt->before;
     if (!attempt->keeps && !--undoing) forget_undo(0);
     if (es_hook_tried) es_hook_tried(attempt);
+    if (es_hook_hold) es_hook_hold(attempt, ES_TRY_DONE);
 }
 
 void es_failed(es_attempt *attempt) {
@@ -1149,10 +1186,125 @@ void es_failed(es_attempt *attempt) {
         undoing = others;
     }
     if (es_hook_failed) es_hook_failed(attempt);
+    if (es_hook_hold) es_hook_hold(attempt, ES_TRY_FAILED);
     es_tidy(attempt->pool);
 }
 
+static const char *own_sentences, *own_names, *said_lines;
+
+void es_said_lines(const char *numbers) { said_lines = numbers; }
+
+void es_keep_private(const char *sentences, const char *names) {
+    own_sentences = sentences;
+    own_names = names;
+}
+
+static bool word_byte(unsigned char byte) {
+    return byte >= 0x80 || byte == '_' || (byte >= '0' && byte <= '9') || ((byte | 0x20) >= 'a' && (byte | 0x20) <= 'z');
+}
+
+static bool named_by_program(const char *quoted, size_t length) {
+    if (!length) return true;
+    for (const char *at = own_names; *at; at++) {
+        size_t same = 0;
+        while (same < length && at[same]) {
+            char letter = quoted[same];
+            if (letter >= 'A' && letter <= 'Z') letter += 'a' - 'A';
+            if (at[same] != letter) break;
+            same++;
+        }
+        if (same < length) continue;
+        unsigned char before = at > own_names ? (unsigned char)at[-1] : 0, after = (unsigned char)at[length];
+        if (!word_byte(before) && before != '-' && !word_byte(after) && after != '-') return true;
+    }
+    return false;
+}
+
+static bool sentence_of_program(const char *quoted, size_t length, const char *ending) {
+    size_t end = strlen(ending);
+    char *sought = malloc(length + end + 2);
+    if (!sought) return false;
+    sought[0] = '\n';
+    memcpy(sought + 1, quoted, length);
+    memcpy(sought + 1 + length, ending, end + 1);
+    bool found = strstr(own_sentences, sought) != NULL;
+    free(sought);
+    return found;
+}
+
+static bool said_by_program(const char *quoted, size_t length) {
+    if (sentence_of_program(quoted, length, "\n")) return true;
+    size_t bare = length;
+    while (bare && quoted[bare - 1] == '.') bare--;
+    if (sentence_of_program(quoted, bare, ".\n")) return true;
+    for (size_t at = 0; at < length; at++)
+        if (quoted[at] >= '0' && quoted[at] <= '9') return false;
+    return named_by_program(quoted, length);
+}
+
+static size_t quoted_length(const char *from) {
+    if (*from != '"') return 0;
+    for (size_t at = 1; from[at] && from[at] != '\n'; at++)
+        if (from[at] == '"' && !word_byte((unsigned char)from[at + 1])) return at + 1;
+    return 0;
+}
+
+static size_t number_length(const char *message, size_t start) {
+    const char *from = message + start;
+    unsigned char before = start ? (unsigned char)from[-1] : 0;
+    if (word_byte(before) || before == '.' || before == ',') return 0;
+    if ((start >= 5 && !strncmp(from - 5, "line ", 5)) || (start >= 8 && !strncmp(from - 8, "section ", 8))) return 0;
+    size_t at = from[0] == '-';
+    if (from[at] == '$') at++;
+    else if (!strncmp(from + at, "\xc2\xa3", 2)) at += 2;
+    else if (!strncmp(from + at, "\xe2\x82\xac", 3)) at += 3;
+    if (from[at] < '0' || from[at] > '9') return 0;
+    while ((from[at] >= '0' && from[at] <= '9') || from[at] == ',' || from[at] == '.') at++;
+    while (from[at - 1] == ',' || from[at - 1] == '.') at--;
+    return at;
+}
+
+static void hide_values(void) {
+    if (!own_names || es_now.written || es_now.message.tag != ES_TEXT) return;
+    if (es_now.teach == ES_T_MISSING_ITEM && es_now.line >= 0 && said_lines) {
+        char number[24];
+        snprintf(number, sizeof number, " %d ", es_lines[es_now.line].number);
+        if (strstr(said_lines, number)) {
+            es_now.written = true;
+            return;
+        }
+    }
+    const char *message = bytes_of(es_now.message);
+    size_t length = strlen(message), used = 0;
+    char *said = malloc(length * 11 + 1);
+    if (!said) {
+        fputs("\nThe program needs more memory than there is.\n", stderr);
+        exit(1);
+    }
+    for (size_t at = 0; at < length;) {
+        size_t quoted = quoted_length(message + at), number = quoted ? 0 : number_length(message, at);
+        const char *with = NULL;
+        size_t taken = quoted ? quoted : number ? number : 1;
+        if (quoted && !said_by_program(message + at + 1, quoted - 2)) with = "\"(private)\"";
+        if (number) with = "(private)";
+        size_t added = with ? strlen(with) : taken;
+        memcpy(said + used, with ? with : message + at, added);
+        used += added;
+        at += taken;
+    }
+    said[used] = 0;
+    if (strcmp(said, message)) {
+        esv old_message = es_now.message, old_hint = es_now.hint;
+        es_now.message = es_hold(es_text(said, used));
+        es_now.hint = es_hold(es_nothing());
+        es_let_go(old_message);
+        es_let_go(old_hint);
+    }
+    free(said);
+}
+
 static void print_problem(void) {
+    hide_values();
     fflush(stdout);
     if (es_now.line >= 0) {
         fprintf(stderr, "\n%s\n\n  %s\n", es_lines[es_now.line].head, bytes_of(es_now.message));
@@ -1178,7 +1330,10 @@ _Noreturn void es_raise_now(void) {
         if (frame->call_line >= 0 && frame->call_line != es_now.line && es_now.traces < 5)
             es_now.trace[es_now.traces++] = frame->call_line;
     for (; es_top_frame != until; es_top_frame = es_top_frame->before) release_locals(es_top_frame);
-    if (es_top_attempt) longjmp(es_top_attempt->place, 1);
+    if (es_top_attempt) {
+        if (es_now.teach != ES_T_FAIL) hide_values();
+        longjmp(es_top_attempt->place, 1);
+    }
     print_problem();
     exit(1);
 }
@@ -1204,8 +1359,15 @@ _Noreturn void es_fail_as(esv message, const char *kind, int own) {
     es_raise(&problem, message, es_nothing());
 }
 
+_Noreturn void es_fail_written(esv message, const char *kind, int own) {
+    es_problem problem = {.line = es_line, .teach = ES_T_FAIL, .own = own,
+                          .problem = kind ? kind : es_teachings[ES_T_FAIL].kind, .recoverable = true, .written = true};
+    es_raise(&problem, message, es_nothing());
+}
+
 _Noreturn void es_fail_again(esv message, esv hint, const es_problem *before) {
-    es_problem problem = {.line = es_line, .teach = before->teach, .own = before->own, .problem = before->problem, .recoverable = true};
+    es_problem problem = {.line = es_line, .teach = before->teach, .own = before->own, .problem = before->problem, .recoverable = true,
+                          .written = before->written};
     es_raise(&problem, message, hint);
 }
 

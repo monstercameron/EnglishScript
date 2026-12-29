@@ -5,7 +5,7 @@ from englishscript import prove_source
 class KnowledgeWaitHelperTests(unittest.TestCase):
     def test_waiting_helper_does_not_preserve_positive_ttl_proof(self):
         source = '''To pass time:
-  Wait 2 days.
+  Wait for 2 days.
 Let debt be known no from "report" for 1 day.
 Pass time.
 In every case, debt is current.

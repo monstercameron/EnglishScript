@@ -146,8 +146,11 @@ def _pixels(world, picture):
 
 def verb_save(world, picture, file):
     target, pixels = _pixels(world, picture)
+    place = world.project.resolve_write(file) if world.project else file
+    if not world.may_write("write files"):
+        return
     try:
-        with open(file, "wb") as handle:
+        with open(place, "wb") as handle:
             handle.write(_vk.png(target.width, target.height, pixels))
     except (OSError, ValueError) as error:
         reason = getattr(error, "strerror", None) or str(error)

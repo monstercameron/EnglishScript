@@ -152,7 +152,7 @@ Inside Vault:
       There is a new jewel whose worth is $50.
 Say Tray's parent's title.
 Say Ruby's box's title.
-Say the total worth of all jewels.
+Say the total worth of jewels.
 '''
         self.assertEqual(run(source), ["Vault", "Tray", "$200"])
 

@@ -59,7 +59,7 @@ An adventure starts with:
   A blue house entered of 0 and a daisy walking of 0.
   A message of "", a selection of 0 and an animation of 0.
 
-An adventure's wallet is always at least 0 coins.
+An adventure's wallet is never less than 0 coins.
 
 The milestones give a previous stage (milestone, if any) and a goal (text) for each stage (milestone):
   before departure gives nothing and "".

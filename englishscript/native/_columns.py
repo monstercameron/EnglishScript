@@ -535,6 +535,8 @@ class _ColumnLowerer:
                 kind = kind[len("list of "):]
             if kind not in self.schemas:
                 self._refuse(f'Unsupported group kind "{kind}".', line)
+            if detail_of(node).get("chosen"):
+                self._refuse('"For each" over only some of a kind, inside a value, cannot be lowered to columns.', line)
             return _GroupSpec(kind=kind, pos_adjs=(), neg_adjs=(), preds=())
         if isinstance(node, SFilter):
             inner = self._group_from_sym(node.source, line)

@@ -174,5 +174,198 @@ class IntentCliTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, 2)
 
 
+FREIGHT = '''To work out the freight (money) for a weight (number):
+  This value works only when the weight is at least 0.
+  This value never fails.
+  By the end, the answer is at least $0.
+  Implement this to satisfy its purpose.
+
+The purpose of the freight is to quote a delivery charge.
+'''
+LEDGER = '''An account has a balance (money).
+
+To record a charge (money) on an account:
+  This verb changes only the account's balance.
+  This verb never fails.
+  Implement this to satisfy its purpose.
+
+The purpose of record is to add a charge to an account.
+'''
+DEPOT = '''Use the freight chapter.
+Use the ledger chapter.
+
+To work out the bill (money) for a weight (number):
+  This value works only when the weight is at least 0.
+  This value never fails.
+  By the end, the answer is at least $5.
+  The answer is $5 + the freight for the weight.
+
+To work out the double (number) of a count (number):
+  By the end, the answer is the count times 2.
+  The answer is count + count.
+
+To charge an account for a weight (number):
+  This verb works only when the weight is at least 0.
+  This verb changes only the account's balance.
+  Record the bill for the weight on the account.
+
+There is an account called Acme whose balance is $0.
+Charge Acme for 3.
+'''
+
+
+class UnwrittenStepsAcrossChaptersTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        for name, text in (("freight", FREIGHT), ("ledger", LEDGER), ("depot", DEPOT)):
+            self.write(name, text)
+        self.write("project", "Project depot.\nVersion 0.1.0.\nThe main program is depot.\n")
+
+    def write(self, name, text):
+        (self.root / f"{name}.english").write_text(text, encoding="utf-8")
+
+    def check(self, source=DEPOT):
+        from englishscript import _placeholders
+        return _placeholders.check(source, str(self.root), "depot.english")
+
+    def command(self, *args):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = __main__.main(list(args))
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def bases(self, report):
+        return {(check["line"], check["sentence"]): (check["basis"], check["status"]) for check in report["checks"]}
+
+    def test_both_unwritten_places_are_reported_with_types_and_users(self):
+        code, output, error = self.command("check", str(self.root), "--partial", "--json")
+        self.assertEqual(code, 3, error)
+        report = json.loads(output)
+        self.assertEqual((report["verdict"], report["complete"]), ("partial", False))
+        freight, record = sorted(report["placeholders"], key=lambda each: each["symbol"])
+        self.assertEqual((freight["symbol"], freight["file"], freight["line"], freight["returns"]),
+                         ("freight.freight", "freight.english", 1, "money"))
+        self.assertEqual(freight["roles"], [{"name": "weight", "type": "a plain number", "linking_word": "for"}])
+        self.assertIn("By the end, the answer is at least $0.", freight["promises"])
+        self.assertIn("the bill", freight["used_by"])
+        self.assertIn("charge", freight["used_by"])
+        self.assertTrue(all(", line " in each for each in freight["used_by"] if "line " in each), freight["used_by"])
+        self.assertEqual((record["symbol"], record["file"], record["line"], record["returns"]),
+                         ("ledger.record", "ledger.english", 3, None))
+        self.assertEqual(record["changes"], "This verb changes only the account's balance.")
+        self.assertIn("charge", record["used_by"])
+        found = self.bases(report)
+        self.assertEqual(found[(7, "By the end, the answer is at least $5.")], ("conditional", "holds"))
+        self.assertEqual(found[(11, "By the end, the answer is the count times 2.")], ("independent", "holds"))
+
+    def test_the_text_says_it_is_only_partial(self):
+        code, output, error = self.command(str(self.root / "depot.english"), "--check", "--partial")
+        self.assertEqual(code, 3, error)
+        self.assertIn("Partial check only.", output)
+        self.assertIn("not a release certificate", output)
+        self.assertIn("freight.english, line 1: the freight (the freight chapter), which gives money", output)
+
+    def test_text_for_a_numeric_role_is_an_ordinary_type_error(self):
+        report = self.check(DEPOT + 'Say the freight for "heavy".\n')
+        self.assertEqual(report["verdict"], "refused")
+        self.assertIn("text", report["error"])
+        self.assertNotIn("no steps yet", report["error"])
+
+    def test_writing_one_body_discharges_only_what_rested_on_it(self):
+        self.write("freight", FREIGHT.replace("Implement this to satisfy its purpose.", "The answer is $2."))
+        report = self.check()
+        self.assertEqual(report["verdict"], "partial")
+        self.assertEqual([each["symbol"] for each in report["placeholders"]], ["ledger.record"])
+        found = self.bases(report)
+        self.assertEqual(found[(7, "By the end, the answer is at least $5.")], ("independent", "holds"))
+        self.write("ledger", LEDGER.replace("Implement this to satisfy its purpose.",
+                                            "Add the charge to the account's balance."))
+        report = self.check()
+        self.assertEqual((report["verdict"], report["complete"], report["placeholders"]), ("complete", True, []))
+        code, output, error = self.command(str(self.root / "depot.english"), "--prove")
+        self.assertEqual(code, 0, output + error)
+
+    def test_a_body_that_breaks_the_agreed_interface_is_refused(self):
+        from englishscript import verify_candidate
+        checked = verify_candidate(FREIGHT, "  The answer is $2.\n", "freight")
+        self.assertTrue(checked.proofs_hold, checked.reasons)
+        for body in ('  The answer is "two".\n', '  Say "hi".\n  The answer is $2.\n', "  The answer is -$2.\n",
+                     "  This value works only when the weight is at least 1.\n  The answer is $2.\n",
+                     "  Implement this to satisfy its purpose.\n"):
+            with self.subTest(body=body):
+                self.assertFalse(verify_candidate(FREIGHT, body, "freight").proofs_hold)
+
+    def test_unwritten_steps_that_rely_on_each_other_prove_nothing_on_their_own(self):
+        both = '''To work out the near (number) of a count (number):
+  This value never fails.
+  By the end, the answer is at least 0.
+  Implement this to satisfy its purpose.
+To work out the far (number) of a count (number):
+  This value never fails.
+  By the end, the answer is at least the near of the count.
+  Implement this to satisfy its purpose.
+To work out the sum (number) of a count (number):
+  By the end, the answer is at least 0.
+  The answer is (the far of the count) + (the near of the count).
+The purpose of the near is to count.
+The purpose of the far is to count.
+'''
+        report = self.check(both)
+        self.assertEqual(report["verdict"], "partial", report.get("error"))
+        self.assertEqual({check["basis"] for check in report["checks"]}, {"conditional"})
+
+    def test_a_promise_the_unwritten_verb_could_break_is_not_settled(self):
+        source = DEPOT + '''
+To settle an account:
+  By the end, the account's balance is at least $0.
+  Record $5 on the account.
+'''
+        report = self.check(source)
+        self.assertEqual(report["verdict"], "failed")
+        basis, status = self.bases(report)[(23, "By the end, the account's balance is at least $0.")]
+        self.assertEqual(basis, "blocked")
+        self.assertNotEqual(status, "holds")
+
+    def test_a_promise_about_effects_is_not_let_through_an_unwritten_verb(self):
+        source = '''To greet a guest (text):
+  Implement this to satisfy its purpose.
+The purpose of greet is to welcome a guest.
+
+To welcome a guest (text):
+  Greet the guest.
+
+To receive a guest (text):
+  This verb produces no external effects.
+  Welcome the guest.
+
+Say "ready".
+'''
+        report = self.check(source)
+        self.assertEqual(report["verdict"], "failed", report.get("error"))
+        found = next(check for check in report["checks"]
+                     if check["sentence"] == "This verb produces no external effects.")
+        self.assertEqual((found["line"], found["status"], found["basis"], found["relies_on"]),
+                         (9, "unknown", "blocked", ["greet"]))
+        self.assertIn("Can't tell yet", found["message"])
+        settled = self.check(source.replace("  Implement this", "  This verb produces no external effects.\n  Implement this"))
+        self.assertEqual(settled["verdict"], "partial", settled.get("error"))
+
+    def test_nothing_runs_or_is_certified_while_steps_are_unwritten(self):
+        from englishscript import EnglishError, run_source
+        from englishscript.describe import build_certificate
+        with self.assertRaisesRegex(EnglishError, "has no steps yet"):
+            run_source(DEPOT, folder=str(self.root))
+        for option in ("--test", "--check", "--prove"):
+            with self.subTest(option=option):
+                self.assertEqual(self.command(str(self.root / "depot.english"), option)[0], 1)
+        certificate = build_certificate(DEPOT, folder=str(self.root))
+        self.assertEqual({entry["claim"] for entry in certificate.unconditional},
+                         {"By the end, the answer is the count times 2."})
+        self.assertIn("By the end, the answer is at least $5.",
+                      {entry["claim"] for entry in certificate.conditional})
+
+
 if __name__ == "__main__":
     unittest.main()

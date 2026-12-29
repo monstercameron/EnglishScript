@@ -102,7 +102,7 @@ To issue:
 A person may issue when the current value of debt is no.
 Acting as Alice:
   Issue.
-Wait 1 day.
+Wait for 1 day.
 Try:
   Acting as Alice:
     Issue.

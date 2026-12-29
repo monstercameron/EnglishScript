@@ -1,8 +1,9 @@
+import re
 import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
-from englishscript import _group_loops
+from englishscript._layer_forms import Expansion
 from englishscript.compiler import Compiler, prove_source
 
 
@@ -29,21 +30,19 @@ def has_holding_group_claim(results):
 
 class GroupProofAdversarialTests(unittest.TestCase):
     def test_changed_group_key_lowering_does_not_reuse_stale_witness(self):
-        original_lower = _group_loops.lower
+        original_parse = Expansion.parse
 
-        def alter_key(source, declarations="", group_witnesses=None, namespace=""):
-            lowered = original_lower(source, declarations, group_witnesses, namespace)
-            spec = group_witnesses[0]
-            key_name = spec.generated_names[4]
-            record_name = spec.generated_names[3]
-            original_assignment = f"Let {key_name} be the {record_name}'s {spec.field}."
-            changed_assignment = f'Let {key_name} be "North".'
-            self.assertIn(original_assignment, lowered)
-            return lowered.replace(original_assignment, changed_assignment, 1)
+        def alter_key(expansion, texts, trigger):
+            changed = [re.sub(r"(Let esgroup\d+key be )the esgroup\d+record's \w+\.", r'\1"North".', text)
+                       for text in texts]
+            altered.extend(text for text in changed if text not in texts)
+            return original_parse(expansion, changed, trigger)
 
-        with patch.object(_group_loops, "lower", side_effect=alter_key):
+        altered = []
+        with patch.object(Expansion, "parse", alter_key):
             results, _, _ = prove_source(grouped_source())
 
+        self.assertTrue(altered)
         self.assertFalse(has_holding_group_claim(results))
 
     def test_foreign_unit_metadata_collision_does_not_authorize_group_proof(self):

@@ -66,7 +66,7 @@ Both front ends share one typed tree, so any valid program in this subset transl
 - **Kind with properties**: `A knight has a courage (number) and a purse (money).` / `Un caballero tiene un valor (número) y un bolso (dinero).`
 - **Immutable record**: `A box is a record with a label (text) and a price (money).` / `Una caja es un registro con una etiqueta (texto) y un precio (dinero).`
 - **Stored adjective**: `A knight can be brave.` / `Un caballero puede ser valiente.`
-- **Worked-out adjective**: `A knight is seasoned when its courage is greater than 5.` / `Un caballero es veterano cuando su valor es mayor que 5.`
+- **Worked-out adjective**: `A knight is seasoned when its courage is more than 5.` / `Un caballero es veterano cuando su valor es mayor que 5.`
 - **Changing a stored adjective**: `Now Ana is brave.` / `Ahora Ana es valiente.`, `Now Ana is not brave.` / `Ahora Ana no es valiente.`
 - **Testing an adjective**: `Ana is brave`, `Ana is not brave` / `Ana es valiente`, `Ana no es valiente`
 - **Counting and looping with adjectives**:
@@ -74,7 +74,7 @@ Both front ends share one typed tree, so any valid program in this subset transl
   - ES: `la cantidad de caballeros valientes`, `Para cada caballero valiente:`
 - **Named thing**: `There is a knight called Ana whose courage is 8 and whose purse is $20.00.` / `Hay un caballero llamado Ana cuyo valor es 8 y cuyo bolso es $20.00.`
 - **Rules**:
-  - EN: `A product's price is never less than $0.00.` / `A product's stock is always at least 0.`
+  - EN: `A product's price is never less than $0.00.` / `A product's stock is never less than 0.`
   - ES: `El precio de un producto nunca es menor que $0.00.` / `El inventario de un producto siempre es al menos 0.`
 
 Spanish enforces grammatical gender and number agreement (`un`/`una`/`unos`/`unas`, `el`/`la`/`los`/`las`, `cuyo`/`cuya`/`cuyos`/`cuyas`, `llamado`/`llamada`, singular/plural verbs and comparators) and requires the contractions `del` (`de el`) and `al` (`a el`). Division accepts both `entre` and `dividido por` in Spanish (`divided by` in English).
@@ -102,7 +102,7 @@ Spanish enforces grammatical gender and number agreement (`un`/`una`/`unos`/`una
 
 - **Conditionals**: `If <cond>:` / `Otherwise:` — `Si <cond>:` / `Si no:`
 - **Loops** (with optional `Each time round, <cond>.` / `En cada ronda, <cond>.`):
-  - `Repeat <n> times:` / `Repita <n> veces:`
+  - `Repeat <n> times:` / `Repita <n> veces:` (`Repeat 1 time:` / `Repita 1 vez:`)
   - `While <cond>:` / `Mientras <cond>:`
   - `For each [<adj>] <kind>:` / `Para cada <tipo> [<adj>]:`
   - `For each <item> in <collection>:` / `Para cada <elemento> en <colección>:`
@@ -130,6 +130,10 @@ Spanish enforces grammatical gender and number agreement (`un`/`una`/`unos`/`una
 - **Output**: `Say <expression>.` / `Diga <expresión>.` (a closing quote may end the sentence on its own line; fill-ins use `{...}` and literal braces use `{{` / `}}`).
 - **Compile-time proof**: `In every case, <cond>.` / `En todos los casos, <cond>.`
 - **Runnable example**: `For example, <cond>.` / `Por ejemplo, <cond>.`
+- **Named example**, which runs only with `--test`: `Example "<name>":` / `Ejemplo "<nombre>":`
+  - A value: `Expect X [not] to be Y.` / `Espere que X [no] sea Y.` (`sean` after a plural)
+  - What was said: `Expect what is said [not] to be <text>.`, `Expect what is said [not] to contain <text>.` / `Espere que lo dicho [no] sea <texto>.`, `Espere que lo dicho [no] contenga <texto>.`
+  - A failure of the sentence above it: `Expect that to fail [because <text>].` / `Espere que eso falle [porque <texto>].`
 
 ## Spanish diagnostics and source mapping
 

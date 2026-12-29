@@ -423,7 +423,7 @@ class TestP4DeclarativeConstraintSolving(unittest.TestCase):
             "EnglishScript 1.10.",
             "Find an n (whole number between 1 and 5) and a r (number between 0 and 10) where:",
             "  n is at least 1.",
-            "  r is greater than n.",
+            "  r is more than n.",
             "  r is less than 2.",
             "If none exists:",
             '  Fail because "infeasible".',
@@ -433,7 +433,7 @@ class TestP4DeclarativeConstraintSolving(unittest.TestCase):
 
         src_wide = "\n".join([
             "EnglishScript 1.10.",
-            "A wide is a whole number that is greater than 0.5 and less than 500.5.",
+            "A wide is a whole number that is more than 0.5 and less than 500.5.",
             "Find a w (wide) where:",
             "  w is 1.",
             "If none exists:",
@@ -504,7 +504,7 @@ class TestP4DeclarativeConstraintSolving(unittest.TestCase):
 
         src_strict_ref = "\n".join([
             "EnglishScript 1.10.",
-            "A rate is a number that is greater than 0 and less than 1.",
+            "A rate is a number that is more than 0 and less than 1.",
             "Find a r (rate) where:",
             "  r is at least 0.1.",
             "Maximize r.",
@@ -574,7 +574,7 @@ class TestP4DeclarativeConstraintSolving(unittest.TestCase):
         src_mix_box = "\n".join([
             "EnglishScript 1.10.",
             "Find an n (whole number between 1 and 5) and a r (number between 0 and 10) where:",
-            "  r is greater than 2.",
+            "  r is more than 2.",
             "  r is less than n.",
             "If none exists:",
             '  Fail because "infeasible".',

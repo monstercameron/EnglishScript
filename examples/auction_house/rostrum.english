@@ -1,0 +1,45 @@
+# The hammer. Only here are the bids for a lot compared, and only the winning paddle and the price are read out.
+
+This chapter shares only knock down and read out the takings.
+Use the lots, bids and bidders chapters.
+
+To knock down a title (text):
+  Let the news be "".
+  On the telephone:
+    Try:
+      On the auction house:
+        For each lot whose name is the title:
+          Let the offers be all serious sealed bids whose lot is the lot in reverse order of amount.
+          Let the top price be $0.
+          Let the winning paddle be 0.
+          If the offers is not empty:
+            Let the winner be the first of the offers.
+            Set the top price to the winner's amount.
+            Set the winning paddle to the winner's paddle.
+          Release the top price as public because "the hammer has fallen".
+          Release the winning paddle as public because "the hammer has fallen".
+          If the top price is $0:
+            Now the lot is withdrawn.
+            Set the news to "goes back to its owner".
+          Otherwise:
+            Set the lot's price to the top price.
+            Set the lot's buyer to the winning paddle.
+            For each bidder whose paddle is the winning paddle:
+              There is a new parcel whose lot is the lot and whose label is nothing.
+              For each parcel whose lot is the lot:
+                Set the parcel's label to the bidder's address.
+            Now the lot is sold.
+            Set the news to "sold to paddle {the winning paddle} for {the top price}".
+    If that fails because of a network outage:
+      Set the news to "nobody can hear the auctioneer".
+  Say "{The title}: {the news}.".
+
+To read out the takings:
+  Let the takings be $0.
+  On the telephone:
+    Try:
+      On the auction house:
+        Set the takings to House Till's sum.
+    If that fails because of a network outage:
+      Say "The till is out of reach.".
+  Say "Taken this evening: {the takings}.".

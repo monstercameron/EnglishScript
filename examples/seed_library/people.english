@@ -1,0 +1,10 @@
+This chapter shares only visitor, librarian, Wren, Moss and Fern.
+Use the seeds chapter.
+
+A visitor is a kind of thing.
+A visitor has some packets (list of packets).
+A librarian is a kind of visitor.
+
+There is a librarian called Wren.
+There is a visitor called Moss.
+There is a visitor called Fern.

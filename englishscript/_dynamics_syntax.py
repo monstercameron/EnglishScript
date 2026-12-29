@@ -12,6 +12,7 @@ import math
 import re
 
 from . import _dimensions
+from ._locations import never_leave_place
 from ._real import RealValue, as_real
 from ._real_proof import SRealCall, approximate_amount
 from .lexer import EnglishError
@@ -205,6 +206,9 @@ def parse_threshold_trigger(compiler, s, kind, thing_key, fname, is_part, usage)
     prop_test.threshold_spec = spec
     private = fname in kind.private_fields or bound_expr.protected
     source = f"{kind.word}'s private {fname}" if fname in kind.private_fields else bound_expr.protected_from
+    held = never_leave_place(compiler, kind.name)
+    if held is not None and not private:
+        private, source = True, f"{kind.word}'s {fname} (may never leave the {held})"
     adj = Adj(
         f"{fname}:{op}",
         prop_test,
@@ -359,11 +363,13 @@ def _define_continuous(compiler, s):
         saved_scope = compiler.scope
         effects = Effects(subject_scope)
         compiler.scope = subject_scope
+        saved_reaction, compiler.current_reaction_effects = compiler.current_reaction_effects, effects
         try:
             with compiler.recording(effects):
                 rhs = compiler.expr(cs)
         finally:
-            compiler.scope = saved_scope
+            compiler.scope, compiler.current_reaction_effects = saved_scope, saved_reaction
+        compiler.__dict__.setdefault("dynamics_rates", {}).setdefault(kind.name, []).append(effects)
         compiler.end(cs)
         compiler.need(cs, rhs)
         if (effects.direct_effects or effects.direct_waits is not None
@@ -470,6 +476,7 @@ def _rational_literal(value):
 
 def _lower_rate_sym(compiler, sym, kind, state_idents, field_param_map, var_param_map,
                     const_param_list, param_counter, s, span):
+    from .compiler import article
     from .prover import SBin, SConst, SField, SNeg, SVar
 
     if isinstance(sym, SConst):
@@ -809,12 +816,19 @@ def _compile_simulate(compiler, s):
     compiler.end(s)
 
     _simulations(compiler).append((kind.name, model, s.line))
+    for rate in compiler.__dict__.get("dynamics_rates", {}).get(model.kind_name, ()):
+        compiler.note_use(rate)
     writer_kinds = tuple(compiler.kinds[name] for name in compiler.ancestors(kind.name) if name in compiler.kinds)
     for fname in model.state_fields:
-        if compiler.structured:
-            compiler.structured.writer_guard.authorize(
-                writer_kinds, fname, compiler.unit, compiler.verb, f"{article(kind.word)}'s {fname}",
-                (start.col, start.end), s.fail_span)
+        compiler.writer_guard.authorize(
+            writer_kinds, fname, compiler.unit, compiler.verb, f"{article(kind.word)}'s {fname}",
+            (start.col, start.end), s.fail_span)
+        if fname not in kind.private_fields:
+            described = f"{article(kind.word)}'s {fname}"
+            for length in (dur_expr, step_expr):
+                compiler.check_store_privacy(s, length, False, kind.fields[fname], described, span=length.span)
+            if not is_collection:
+                compiler.check_picked_change(s, target_expr, described, target_expr.span)
         compiler.affects("set", ("field", kind.name, fname, None))
     compiler.record_atomic_mutation(kind=kind.name)
 
@@ -1133,6 +1147,8 @@ def _simulate_system(world, env, model, initial_targets, collection_kind, total_
          ident_info, _, crossing_map, crossing_pairs) = _build_combined_system(
             world, env, model, active_things, line
         )
+        if world.hold is not None:
+            world.hold.derived.update(ident_info.values())
         rem = t_end - t_cur
         chunk = min(rem, STEPS_AHEAD * step_float)
         while True:

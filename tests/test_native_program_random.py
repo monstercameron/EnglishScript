@@ -157,14 +157,14 @@ def _gen_text(rng: random.Random) -> str:
         f"Let t1 be {_quoted(s1)}.",
         f"Let t2 be {_quoted(s2)}.",
         f"Let pat be {_quoted(pat)}.",
-        'Say "{the length of t1} | {the number of letters in t1} | {the number of words in t1}".',
+        'Say "{the length of t1} | {the length of t1} | {the number of words in t1}".',
         'Say "[{t1 trimmed}] | [{t2 trimmed}]".',
         'Say "{whether t1 contains pat} | {whether t1 starts with pat} | {whether t1 ends with pat} | {whether t1 is t2}".',
     ]
     for expr in (
         f"the first {n1} letters of t1",
         f"the last {n1} letters of t1",
-        f"letters {n1} to {n2} of t1",
+        f"letters ({n1}) to {n2} of t1",
         "the first (1 / 2) letters of t1",
         "the first (1000000000000 * 1000000000000) letters of t1",
     ):

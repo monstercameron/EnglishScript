@@ -7,16 +7,16 @@ Supervise workers with up to 1 restart in 10 seconds, waiting 1 second between a
   Worker "feed":
     Say "feed".
     Set the count to the count + 1.
-    Wait 1 second.
+    Wait for 1 second.
     Set the count to 100.
-    Wait -1 seconds.
+    Wait for -1 seconds.
   Worker "pager" depending on "feed":
     Repeat 4 times:
       Say "page".
-      Wait 2 seconds.
+      Wait for 2 seconds.
   If the restarts run out:
 """
-FAILED = "That could not be done: I can't wait -1 seconds."
+FAILED = "That could not be done: I can't wait for -1 seconds."
 
 
 def run(source):
@@ -35,19 +35,19 @@ class SupervisionRecoveryTests(unittest.TestCase):
 Supervise worker "feed" with up to 1 restart in 10 seconds, waiting 1 second between attempts:
   Let step (number) be 1.
   Set the count to the count + the step.
-  Wait 1 second.
+  Wait for 1 second.
   Set the count to the count + 10.
-  Wait 1 second.
+  Wait for 1 second.
   Set the count to 1000.
-  Wait -1 seconds.
-Wait 20 seconds.
+  Wait for -1 seconds.
+Wait for 20 seconds.
 Say count.
 """), [FAILED, "22"])
 
     def test_a_dependent_is_paused_when_the_restarts_run_out_and_resumed_later(self):
         output = run(GROUP + """    Pause worker "pager".
     Say "paused".
-Wait 20 seconds.
+Wait for 20 seconds.
 Say "resuming".
 Resume worker "pager".
 """)
@@ -69,10 +69,10 @@ Whenever a hospital becomes critical:
 Supervise worker "pager" with up to 1 restart in 10 seconds, waiting 1 second between attempts:
   Repeat 4 times:
     Say "page".
-    Wait 2 seconds.
-Wait 3 seconds.
+    Wait for 2 seconds.
+Wait for 3 seconds.
 Now Mercy is critical.
-Wait 20 seconds.
+Wait for 20 seconds.
 Say "quiet".
 """)
         self.assertEqual(output, ["page", "page", "quiet"])
@@ -81,12 +81,12 @@ Say "quiet".
         output = run("""Supervise workers with up to 2 restarts in 1 minute, waiting 2 seconds between attempts, restarting every worker together:
   Worker "feed":
     Say "feed".
-    Wait 3 seconds.
-    Wait -1 seconds.
+    Wait for 3 seconds.
+    Wait for -1 seconds.
   Worker "pager" depending on "feed":
     Say "page".
-    Wait 30 seconds.
-Wait 1 second.
+    Wait for 30 seconds.
+Wait for 1 second.
 Pause worker "pager".
 """)
         self.assertEqual(output, ["feed", "page", "feed", "feed", FAILED])
@@ -95,12 +95,12 @@ Pause worker "pager".
         output = run("""Supervise workers with up to 1 restart in 1 minute, waiting 4 seconds between attempts, restarting every worker together:
   Worker "feed":
     Say "feed".
-    Wait 1 second.
-    Wait -1 seconds.
+    Wait for 1 second.
+    Wait for -1 seconds.
   Worker "pager":
     Say "page".
-    Wait 30 seconds.
-Wait 2 seconds.
+    Wait for 30 seconds.
+Wait for 2 seconds.
 Pause worker "pager".
 """)
         self.assertEqual(output, ["feed", "page", "feed", FAILED])

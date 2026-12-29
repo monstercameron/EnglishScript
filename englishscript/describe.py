@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from fractions import Fraction
 import copy
 import hashlib
@@ -25,9 +26,13 @@ from .compiler import (
     item_type,
     map_types,
     prove_source,
+    set_item_type,
 )
 from ._contracts import actor_may_call, authority_rule_metadata, authority_rules_for
+from . import _choices, _placeholders, _undecided
 from . import _dynamics_syntax
+from ._explain_syntax import EXPLANATION_KIND
+from ._words import program_words, word_lines
 from ._role_views import confidential_shown
 from ._semantic_types import certificate_entries
 from ._teaching import (
@@ -48,9 +53,10 @@ from ._questions import (
 )
 from ._intent import goal_questions, review_notes
 from ._memory import (compare_pinned_examples, incident_changes, original_behavior, replay, replay_incident,
-                      replay_safety_reason, separate_rule_metadata)
+                      read_with_reasons, reasons_in, replay_safety_reason, separate_rule_metadata)
 from .imports import import_parts
-from .lexer import EnglishError, chapter_of, read_source
+from .lexer import EnglishError, chapter_of, first_of_two, read_source
+from ._walk import walk as walk_nodes, walk_statements
 from ._semantic_proof import SSemanticFilter
 from .prover import (
     LinTerm,
@@ -102,7 +108,12 @@ from .prover import (
     rename_sym_roles,
 )
 from .runtime import (
+    ESMap,
+    ESSet,
     Env,
+    NumberTooLong,
+    RecordValue,
+    TaggedValue,
     Thing,
     World,
     _seed_to_u64,
@@ -124,6 +135,8 @@ class GuaranteeCertificate:
     panels: list[dict]
     concepts: list[dict] = field(default_factory=list)
     guided_finds: list[dict] = field(default_factory=list)
+    choices: list[dict] = field(default_factory=list)
+    open_questions: list[dict] = field(default_factory=list)
 
 
 def _parse_guided_call_cap(line):
@@ -213,7 +226,7 @@ def _guided_find_records(compiler, parsed_lines, display_file):
                 ch_text = compiler.chapter_text(Path(ch_key))
             except OSError:
                 continue
-        _collect_guided_finds_in_lines(read_source(ch_text, unit=unit), display_file, records, seen)
+        _collect_guided_finds_in_lines(read_with_reasons(ch_text, unit)[0], display_file, records, seen)
     return records
 
 
@@ -491,17 +504,37 @@ def _discover_chapter_sources(lines, base_folder, main_folder, visited, collecte
                                 if main_folder is not None
                                 else path.name
                             )
-                            ch_lines = read_source(text)
-                            collected.append((rel, ch_lines))
+                            ch_lines, _ = read_with_reasons(text)
+                            collected.append((rel, text))
                             _discover_chapter_sources(ch_lines, path.parent, main_folder, visited, collected)
         if line.children:
             _discover_chapter_sources(line.children, base_folder, main_folder, visited, collected)
 
 
+def _pin_project(source, folder, name, compiler):
+    """What a pin says of project.english and the resources beside it, when the program is read with them."""
+    from ._project_inputs import project_beside
+    from ._sections import project_files
+
+    files = project_files(compiler if compiler is not None else SimpleNamespace(
+        project=project_beside(source, folder, name))) or {}
+    return [f"PROJECT:{file}:" + ("absent" if data is None else hashlib.sha256(data).hexdigest())
+            for file, data in sorted(files.items())]
+
+
+def _pin_text(text, chunks):
+    from ._sections import spellings
+
+    lines, said = read_with_reasons(text)
+    _serialize_lines(lines, chunks)
+    chunks += [f"SPELLED:{word}" for line in lines for word in spellings(line)]
+    chunks += reasons_in(lines, said)
+    return lines
+
+
 def compute_ast_sha256(source, *, folder=None, name=None, program=None) -> str:
-    main_lines = read_source(source)
     chunks = ["FILE:<main>"]
-    _serialize_lines(main_lines, chunks)
+    main_lines = _pin_text(source, chunks)
     compiler = getattr(program, "compiler", program) if program is not None else None
     if compiler is not None and hasattr(compiler, "chapters"):
         seen_paths = set()
@@ -532,9 +565,8 @@ def compute_ast_sha256(source, *, folder=None, name=None, program=None) -> str:
                     ch_text = compiler.chapter_text(Path(key))
                 except OSError:
                     continue
-            ch_lines = read_source(ch_text)
             chunks.append(f"FILE:{label}")
-            _serialize_lines(ch_lines, chunks)
+            _pin_text(ch_text, chunks)
     else:
         base_folder = Path(folder) if folder is not None else None
         visited = set()
@@ -542,11 +574,13 @@ def compute_ast_sha256(source, *, folder=None, name=None, program=None) -> str:
             visited.add(os.path.normcase(os.path.abspath(base_folder / Path(name).name)))
         collected = []
         _discover_chapter_sources(main_lines, base_folder, base_folder, visited, collected)
-        for label, ch_lines in collected:
+        for label, ch_text in collected:
             chunks.append(f"FILE:{label}")
-            _serialize_lines(ch_lines, chunks)
+            _pin_text(ch_text, chunks)
+    chunks += _pin_project(source, folder, name, compiler if hasattr(compiler, "chapters") else None)
+    from . import _shown
     payload = "\n".join(chunks).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
+    return _shown.digest(payload, any(map(_shown.names_private, chunks)))
 
 
 def _line_file(line, default_file):
@@ -606,82 +640,6 @@ def _normalize_declassification(entry, default_file):
         "name": getattr(entry, "name", ""),
         "reason": getattr(entry, "reason", ""),
     }
-
-
-def _collect_steps_recursive(steps, visit):
-    if not steps:
-        return
-    for step in steps:
-        if step is None:
-            continue
-        visit(step)
-        if isinstance(step, SSeq):
-            _collect_steps_recursive(step.steps, visit)
-        elif isinstance(step, SAtomic):
-            _collect_steps_recursive(step.body, visit)
-        elif isinstance(step, SIf):
-            for _, body in step.branches:
-                _collect_steps_recursive(body, visit)
-            _collect_steps_recursive(step.else_steps, visit)
-        elif isinstance(step, STry):
-            _collect_steps_recursive(step.body, visit)
-            for _, hbody in step.handlers:
-                _collect_steps_recursive(hbody, visit)
-            _collect_steps_recursive(step.always_steps, visit)
-        elif isinstance(step, SLoop):
-            _collect_steps_recursive(step.body, visit)
-        elif hasattr(step, "branches") and hasattr(step, "none_body"):
-            for bs in step.branches:
-                _collect_steps_recursive(bs, visit)
-            _collect_steps_recursive(step.none_body, visit)
-        elif isinstance(step, SFind):
-            _collect_steps_recursive(step.none_body, visit)
-        elif hasattr(step, "body") and hasattr(step, "return_slot"):
-            _collect_steps_recursive(step.body, visit)
-
-
-def _walk_expr(expr, visit):
-    if expr is None:
-        return
-    visit(expr)
-    if isinstance(expr, (SBin, SCmp, STextTest, SMinMax, SOrElse)):
-        _walk_expr(expr.left, visit)
-        _walk_expr(expr.right, visit)
-    elif isinstance(expr, SBetween):
-        _walk_expr(expr.val, visit)
-        _walk_expr(expr.lo, visit)
-        _walk_expr(expr.hi, visit)
-    elif isinstance(expr, (SNot, SAbs, SNeg, SMustSucceed)):
-        _walk_expr(expr.inner, visit)
-    elif isinstance(expr, SBool):
-        for p in expr.parts:
-            _walk_expr(p, visit)
-    elif isinstance(expr, (SField, SIsNone)):
-        _walk_expr(expr.target, visit)
-    elif isinstance(expr, SCond):
-        _walk_expr(expr.cond, visit)
-        _walk_expr(expr.then_expr, visit)
-        _walk_expr(expr.else_expr, visit)
-    elif isinstance(expr, SWorkout):
-        for arg in expr.args:
-            _walk_expr(arg, visit)
-    elif isinstance(expr, SMapGet):
-        _walk_expr(expr.mapping, visit)
-        _walk_expr(expr.key, visit)
-    elif isinstance(expr, SFilter):
-        _walk_expr(expr.source, visit)
-        _walk_expr(expr.cond, visit)
-    elif isinstance(expr, SEachValue):
-        _walk_expr(expr.source, visit)
-        _walk_expr(expr.cond, visit)
-        _walk_expr(expr.body, visit)
-    elif isinstance(expr, SQuant):
-        _walk_expr(expr.coll_sym, visit)
-        _walk_expr(expr.body_cond, visit)
-        _walk_expr(expr.eq_expr, visit)
-    elif isinstance(expr, SUnknown):
-        for n in expr.nested:
-            _walk_expr(n, visit)
 
 
 def _compile_full_steps(source, folder=None, name=None):
@@ -770,10 +728,11 @@ def build_certificate(
                 "detail": "Empirical only. Agreement rules may be proved; model accuracy is not proved by this certificate.",
             })
 
+    resting_on, rules_rest_on = _placeholders.resting(compiler)
     for res in results:
         if res.status != "holds":
             continue
-        assumptions = sorted(str(a) for a in getattr(res, "assumptions", ()) or ())
+        assumptions = sorted(str(a) for a in getattr(res, "assumptions", ()) or ()) + resting_on(res.line)
         res_decls = sorted(str(d) for d in getattr(res, "declassifications", ()) or ())
         adaptations = sorted(str(a) for a in getattr(res, "adaptations", ()) or ())
         m9_assumptions = sorted(str(m) for m in getattr(res, "m9_assumptions", ()) or ())
@@ -804,6 +763,7 @@ def build_certificate(
                 "declassifications": res_decls,
                 "adaptations": adaptations,
                 "m9_assumptions": m9_assumptions,
+                **(res.paired or {}),
             })
         else:
             unconditional.append({
@@ -813,6 +773,7 @@ def build_certificate(
                 "line": l_num,
                 "claim": claim,
                 "detail": res.message,
+                **(res.paired or {}),
             })
 
     proved_set = set(proved_rules or ())
@@ -823,7 +784,7 @@ def build_certificate(
         for rule in [*K.rules, *K.history_rules]:
             if rule.text in proved_set and rule.text not in recorded_rule_texts:
                 recorded_rule_texts.add(rule.text)
-                rule_assumptions = sorted(str(a) for a in getattr(rule, "assumptions", ()) or ())
+                rule_assumptions = sorted(str(a) for a in getattr(rule, "assumptions", ()) or ()) + rules_rest_on
                 rule_decls = sorted(str(d) for d in getattr(rule, "declassifications", ()) or ())
                 rule_adapt = sorted(str(a) for a in getattr(rule, "adaptations", ()) or ())
                 rule_m9 = sorted(str(m) for m in getattr(rule, "m9_assumptions", ()) or ())
@@ -958,13 +919,13 @@ def build_certificate(
                 })
 
     seen_procs = set()
-    _collect_steps_recursive(getattr(compiler, "main_steps_sym", ()), record_step)
+    walk_statements(getattr(compiler, "main_steps_sym", ()), record_step)
 
     for _, proc in compiler.procs.every():
         for shape in proc.shapes:
             if id(shape) not in seen_procs and shape.unit is not None and not getattr(shape.line, "library", None):
                 seen_procs.add(id(shape))
-                _collect_steps_recursive(shape.sym_body, record_step)
+                walk_statements(shape.sym_body, record_step)
     for _, w in compiler.workouts.every():
         if w.unit is not None and not getattr(w.line, "library", None):
             if w.asks:
@@ -980,13 +941,13 @@ def build_certificate(
                         "claim": f"the {w.name}",
                         "detail": "Worked-out value asks a model and is empirical.",
                     })
-            _collect_steps_recursive(w.sym_body, record_step)
+            walk_statements(w.sym_body, record_step)
     for _, sym_body, _ in getattr(compiler, "reactions_sym", ()):
-        _collect_steps_recursive(sym_body, record_step)
+        walk_statements(sym_body, record_step)
     for sym_body, _ in getattr(compiler, "settled_sym", ()):
-        _collect_steps_recursive(sym_body, record_step)
+        walk_statements(sym_body, record_step)
 
-    parsed_lines = read_source(source, unit=compiler.main)
+    parsed_lines, _ = read_with_reasons(source, compiler.main)
     _scan_lines_for_empirical(parsed_lines, display_file, empirical, seen_emp, compiler.procs)
     for _, note, line in review_notes(compiler):
         empirical.append({
@@ -1159,6 +1120,8 @@ def build_certificate(
         panels=panels,
         concepts=cert_concepts,
         guided_finds=cert_guided_finds,
+        choices=_choices.made(compiler),
+        open_questions=_undecided.still_open(compiler),
     )
 
 
@@ -1175,6 +1138,10 @@ def render_certificate(cert: GuaranteeCertificate, *, fmt: str = "markdown") -> 
             "concepts": cert.concepts,
             "guided_finds": cert.guided_finds,
         }
+        if cert.choices:
+            payload["choices"] = cert.choices
+        if cert.open_questions:
+            payload["open_questions"] = cert.open_questions
         return json.dumps(payload, indent=2, ensure_ascii=False)
     if fmt != "markdown":
         raise EnglishError("Choose one of: markdown, json.", teach="sentence_form")
@@ -1194,6 +1161,9 @@ def render_certificate(cert: GuaranteeCertificate, *, fmt: str = "markdown") -> 
         for item in cert.unconditional:
             loc = f"line {item['line']}" if item.get("line") is not None else "program"
             out.append(f"- [{item.get('kind', 'promise')}] ({loc}) {item.get('claim', '')}")
+            if item.get("varied"):
+                out.append(f"  - Changed: {', '.join(item['varied'])}. Compared: {', '.join(item['observed'])}.")
+                out.append(f"  - Over {item['domain']}; {item['method']}. Not compared: {item['not_compared']}.")
 
     conditional_guarantees = [item for item in cert.conditional if item.get("status") != "recorded"]
     recorded_adaptations = [item for item in cert.conditional if item.get("status") == "recorded"]
@@ -1260,6 +1230,16 @@ def render_certificate(cert: GuaranteeCertificate, *, fmt: str = "markdown") -> 
         for item in cert.empirical:
             loc = f"line {item['line']}" if item.get("line") is not None else "program"
             out.append(f"- [{item.get('category', 'empirical')}] ({loc}) {item.get('claim', '')} — {item.get('detail', '')}")
+
+    if cert.choices:
+        out.extend(["", "## Choices Made On Purpose", "", "These are decisions, not guarantees.", ""])
+        for item in cert.choices:
+            out.append(f"- ({item['file']}, line {item['line']}) {item['sentence']}")
+
+    if cert.open_questions:
+        out.extend(["", "## Open Questions", ""])
+        for item in cert.open_questions:
+            out.append(f"- ({item['file']}, line {item['line']}) It is undecided whether {item['question']}.")
 
     out.extend(["", "## Declassification Ledger", ""])
     if not cert.declassifications:
@@ -1341,7 +1321,7 @@ def _type_to_json_schema(compiler, type_, *, for_public_response=True, seen_kind
             "type": "array",
             "uniqueItems": True,
             "items": _type_to_json_schema(
-                compiler, item_type(type_), for_public_response=for_public_response, seen_kinds=seen_kinds, actor_key=actor_key
+                compiler, set_item_type(type_), for_public_response=for_public_response, seen_kinds=seen_kinds, actor_key=actor_key
             ),
         }
     if is_map(type_):
@@ -1369,6 +1349,8 @@ def _type_to_json_schema(compiler, type_, *, for_public_response=True, seen_kind
     if type_ == "money" or type_ in compiler.currencies:
         code = "USD" if type_ == "money" else type_
         return {"type": "number", "x-currency": code}
+    if compiler.is_measure_type(type_):
+        return {"type": "number", "x-unit": compiler.base_unit(type_)}
     if is_verb_type(type_):
         return {"type": "string", "description": compiler.type_text(type_)}
     if type_ in compiler.refinements:
@@ -1407,6 +1389,9 @@ def _type_to_json_schema(compiler, type_, *, for_public_response=True, seen_kind
         choices = list(cs.displays or cs.choices)
         if not cs.payloads:
             return {"type": "string", "enum": choices}
+        if type_ in seen_kinds:
+            return {"type": "object", "title": cs.word}
+        seen_kinds = seen_kinds | {type_}
         variants = []
         for choice_low, display in zip(cs.choices, choices):
             pfields = cs.payloads.get(choice_low, {})
@@ -1507,7 +1492,7 @@ def _format_changes_only(changes_only):
     out = []
     for entry in changes_only:
         if isinstance(entry, tuple):
-            out.append(" ".join(str(x) for x in entry if x is not None))
+            out.append(" ".join(str(getattr(x, "name", x)) for x in entry if x is not None))
         else:
             out.append(str(entry))
     return out
@@ -1523,9 +1508,9 @@ def _private_name_tokens(compiler):
         for pname, prop in K.props.every():
             if getattr(prop, "protected", False):
                 names.add(pname.lower())
-    for bname, binding in compiler.globals.names.items():
+    for binding in compiler.globals.names.values():
         if getattr(binding, "protected", False):
-            names.add(bname.lower())
+            names.add(binding.name.lower())
     return names
 
 
@@ -2109,7 +2094,8 @@ def _describe_model(source, folder=None, name=None, actor=None, eval_summary=Non
 
     kinds_info = []
     for k_key, K in compiler.kinds.items():
-        if k_key == "\0thing" or getattr(K.line, "library", None):
+        if (k_key in ("\0thing", EXPLANATION_KIND) or k_key.startswith(("\0forecast:", "\0recommendation:"))
+                or getattr(K.line, "library", None)):
             continue
         view = _role_view_for(compiler, actor_key, k_key) if actor_key is not None else None
         allowed_fields = set(getattr(view, "shows", ())) if view is not None and getattr(view, "shows", None) is not None else None
@@ -2348,7 +2334,7 @@ def _describe_model(source, folder=None, name=None, actor=None, eval_summary=Non
             "guarantee_tier": tier,
         })
 
-    main_lines = read_source(source, unit=compiler.main)
+    main_lines, _ = read_with_reasons(source, compiler.main)
     all_spending_scopes.extend(_collect_spending_scopes(
         main_lines,
         compiler,
@@ -2373,7 +2359,7 @@ def _describe_model(source, folder=None, name=None, actor=None, eval_summary=Non
             except OSError:
                 continue
         all_spending_scopes.extend(_collect_spending_scopes(
-            read_source(ch_text, unit=unit),
+            read_with_reasons(ch_text, unit)[0],
             compiler,
             owner_kind="program",
             owner=getattr(unit, "file", None) or getattr(unit, "name", None),
@@ -2448,6 +2434,12 @@ def _describe_model(source, folder=None, name=None, actor=None, eval_summary=Non
             "declassifications": len(cert.declassifications),
         },
     }
+    open_places = [{"place": choice.place, "file": choice.unit.file, "line": choice.line.number,
+                    "sentence": choice.sentence} for choice in _choices.chosen(compiler) if choice.shape == "reach"]
+    if open_places:
+        info["open_places"] = open_places
+    if actor_key is None:
+        info["words"] = program_words(compiler, source, display_file)
     return info, compiler, cert, actor_key, verb_entries_by_id, all_shapes
 
 
@@ -2579,6 +2571,16 @@ def _render_describe_markdown(info):
     if info.get("guided_finds"):
         out.extend(["", "## Guided Searches", ""])
         out.extend(_render_guided_find_markdown_lines(info["guided_finds"]))
+
+    if info.get("open_places"):
+        out.extend(["", "## Places That Don't Ask Who Is There", ""])
+        for item in info["open_places"]:
+            out.append(f"- ({item['file']}, line {item['line']}) {item['sentence']}")
+
+    if info.get("words"):
+        out.extend(["", "## Words", "", "Every word the program defines, where it is defined, and what each verb "
+                    "and each reaction changes.",
+                    "", *word_lines(info["words"])])
 
     return "\n".join(out).rstrip() + "\n"
 
@@ -2961,10 +2963,17 @@ def _remap_sym_val(val, shared_count, offset):
 SHARED_SOURCES = {"field", "var", "adj"}
 
 
-def _outside_values(state):
+def _outside_names(state):
+    return {meta.label.removeprefix("the ") for meta in state.metas if meta.source == "var"}
+
+
+def _outside_values(state, read):
     """What a value read outside its roles: properties by thing, and the program's own variables by name."""
-    variables = {("variable", meta.label): state.env.get(name) for meta in state.metas if meta.source == "var"
-                 for name in (meta.label.removeprefix("the "),)}
+    slots = {}
+    for slot, value in state.env.items():
+        if isinstance(slot, str) and slot.split("\0")[0] in read:
+            slots.setdefault(slot.split("\0")[0], []).append(value)
+    variables = {("variable", name): values[0] for name, values in slots.items() if len(values) == 1}
     marks = {("adjective", *key): value for key, value in state.adjs.items()}
     return {**state.fields, **marks, **{key: value for key, value in variables.items() if value is not None}}
 
@@ -2972,12 +2981,18 @@ def _outside_values(state):
 def _share_outside_values(merged, old_st, new_st, base_count):
     """Both versions are asked about one world, so what both of them read there is the same."""
     offset = len(old_st.metas) - base_count
-    old, new = _outside_values(old_st), _outside_values(new_st)
+    read = _outside_names(old_st) | _outside_names(new_st)
+    old, new = _outside_values(old_st, read), _outside_values(new_st, read)
     for key in old.keys() & new.keys():
         ours, theirs = old[key], _remap_sym_val(new[key], base_count, offset)
         if ours == theirs:
             continue
         tags = {ours[0] if isinstance(ours, tuple) else None, theirs[0] if isinstance(theirs, tuple) else None}
+        if tags == {"lit", "sym"} and ("lit", None) in (ours, theirs):
+            found = theirs if ours == ("lit", None) else ours
+            if any(meta.vid == found[1] and not is_opt(meta.type_) for meta in merged.metas):
+                merged.add_neq(found, found)
+                continue
         if tags == {"rat"}:
             merged.add_lin(ours[1] - theirs[1], "==", Fraction(0))
         elif tags <= {"lit", "sym"}:
@@ -2986,7 +3001,7 @@ def _share_outside_values(merged, old_st, new_st, base_count):
             raise _CantTell("two versions read a value that can't be compared here")
 
 
-def _merge_path_states(base_count, old_st, old_ans, new_st, new_ans):
+def _merge_path_states(base_count, old_st, old_ans, new_st, new_ans, share=True):
     merged = old_st.copy()
     offset = len(old_st.metas) - base_count
     for meta in new_st.metas[base_count:]:
@@ -3026,7 +3041,8 @@ def _merge_path_states(base_count, old_st, old_ans, new_st, new_ans):
         merged.whole_vids.add(_remap_vid(wv, base_count, offset))
     for nwt in new_st.not_whole_terms:
         merged.not_whole_terms.append(_remap_term(nwt, base_count, offset))
-    _share_outside_values(merged, old_st, new_st, base_count)
+    if share:
+        _share_outside_values(merged, old_st, new_st, base_count)
     remapped_new_ans = _remap_sym_val(new_ans, base_count, offset)
     return merged, old_ans, remapped_new_ans
 
@@ -3072,11 +3088,45 @@ def _has_loop_or_opaque(steps):
         if isinstance(step, (SLoop, SOpaque, SUnknown, SJudge, SAsk)):
             found[0] = True
 
-    _collect_steps_recursive(steps, visit)
+    walk_statements(steps, visit)
     return found[0]
 
 
+def _accepts_more(old_v, new_v, old_w, new_w):
+    """An input the new version answers and the old one refuses, or None when there is none."""
+    clauses = getattr(old_w, "pre_clauses", ()) or (((old_w.pre_sym, old_w.pre_line),) if old_w.pre_sym is not None else ())
+    if not clauses:
+        return None
+    for state in new_v._init_role_states(new_w.params, new_w.pre_sym, new_w.pre_line,
+                                         pre_clauses=getattr(new_w, "pre_clauses", ())):
+        if not state.can_hold():
+            continue
+        renamed = _alias_role_values(state, new_w.params, old_w.params)
+        for condition, _ in clauses:
+            if condition is None or isinstance(condition, SUnknown):
+                raise _CantTell("a condition on the inputs can't be followed")
+            for refused in old_v._split_cond(condition, False, renamed.copy()):
+                found, model = refused.check_sat()
+                if found:
+                    values = {p.name: _eval_sym_val_in_model(refused.env.get(p.name), model) for p in old_w.params}
+                    return {p.name: _format_val(values[p.name], p.type) for p in old_w.params
+                            if values[p.name] is not None}
+    return None
+
+
 def _symbolic_compare_workouts(old_compiler, new_compiler, old_w, new_w):
+    """Follow both versions' steps. A difference counts only where each version is seen to agree with itself."""
+    found = _follow_both(old_compiler, new_compiler, old_w, new_w)
+    if found is None or found["status"] != "changed":
+        return found
+    for compiler, workout in ((old_compiler, old_w), (new_compiler, new_w)):
+        itself = _follow_both(compiler, compiler, workout, workout)
+        if itself is None or itself["status"] == "changed":
+            return None
+    return found
+
+
+def _follow_both(old_compiler, new_compiler, old_w, new_w):
     if old_w.asks or new_w.asks:
         return None
     if not old_w.sym_body or not new_w.sym_body:
@@ -3092,7 +3142,7 @@ def _symbolic_compare_workouts(old_compiler, new_compiler, old_w, new_w):
             old_w.pre_line,
             pre_clauses=getattr(old_w, "pre_clauses", ()),
         )
-        base_states = [st for st in base_states if st.check_sat()[0]]
+        base_states = [st for st in base_states if st.can_hold()]
         if not base_states:
             return {
                 "name": old_w.name,
@@ -3119,7 +3169,7 @@ def _symbolic_compare_workouts(old_compiler, new_compiler, old_w, new_w):
                 try:
                     accepted_sts = []
                     for new_st in new_sts:
-                        excluded = [st for st in new_v._split_cond(c_sym, False, new_st.copy()) if st.check_sat()[0]]
+                        excluded = [st for st in new_v._split_cond(c_sym, False, new_st.copy()) if st.can_hold()]
                         if excluded:
                             probe = excluded[0]
                             _, model = probe.check_sat()
@@ -3160,7 +3210,7 @@ def _symbolic_compare_workouts(old_compiler, new_compiler, old_w, new_w):
                     if new_st.approx_used or (isinstance(new_ans, tuple) and new_ans and new_ans[0] == "unknown"):
                         return None
                     merged, oa, na = _merge_path_states(base_count, old_st, old_ans, new_st, new_ans)
-                    sat_pair, _ = merged.check_sat()
+                    sat_pair = merged.can_hold()
                     if not sat_pair:
                         continue
                     if not (isinstance(oa, tuple) and isinstance(na, tuple)):
@@ -3203,6 +3253,22 @@ def _symbolic_compare_workouts(old_compiler, new_compiler, old_w, new_w):
                 "witness": {key: cases[0][key] for key in ("inputs", "old_value", "new_value")},
                 "cases": cases,
                 "direction": directions.pop() if len(directions) == 1 else "mixed",
+            }
+        wider = _accepts_more(old_v, new_v, old_w, new_w)
+        if wider is not None:
+            return {
+                "name": old_w.name,
+                "kind": "workout",
+                "status": "changed",
+                "change": "precondition",
+                "method": "symbolic",
+                "empirical": False,
+                "witness": {
+                    "inputs": wider,
+                    "old_value": "rejected by the previous precondition",
+                    "new_value": "accepted by the new precondition",
+                },
+                "note": "The new version accepts an input that the previous version refused.",
             }
         return {
             "name": old_w.name,
@@ -3254,10 +3320,25 @@ def _sample_value(compiler, type_, rng, depth=0):
     if type_ == "text":
         pool = ("", "a", "alpha", "beta", "guest", "vip", "test", "urgent")
         return rng.choice(pool)
+    if type_ == "date":
+        return date(2026, 1, 1) + timedelta(days=rng.randint(-400, 400))
     if type_ in compiler.choice_sets:
         cs = compiler.choice_sets[type_]
-        choices = list(cs.displays or cs.choices)
-        return rng.choice(choices) if choices else ""
+        variants = list(zip(cs.choices, cs.displays or cs.choices))
+        if depth >= 2 and variants:
+            def nested(variant):
+                return sum(base(t) in compiler.choice_sets or base(t) in compiler.kinds
+                           for t in cs.payloads.get(variant[0], {}).values())
+            fewest = min(map(nested, variants))
+            variants = [v for v in variants if nested(v) == fewest]
+        if not variants:
+            return ""
+        low, display = rng.choice(variants)
+        payload = cs.payloads.get(low)
+        if not payload:
+            return display
+        return TaggedValue(display, tuple((name, _sample_value(compiler, ftype, rng, depth + 1))
+                                          for name, ftype in payload.items()))
     if type_ in compiler.refinements:
         ref = compiler.refinements[type_]
         if ref.finite_values:
@@ -3273,33 +3354,62 @@ def _sample_value(compiler, type_, rng, depth=0):
                 return Fraction(rng.randint(ilo, max(ilo, ihi)))
             return lo + (hi - lo) * Fraction(rng.randint(0, 100), 100)
         return _sample_value(compiler, ref.base_type, rng, depth + 1)
-    if is_list(type_) and depth < 2:
-        n = rng.randint(0, 4)
-        it = item_type(type_)
-        return [_sample_value(compiler, it, rng, depth + 1) for _ in range(n)]
-    if type_ in compiler.kinds and depth < 2:
+    if is_list(type_) or is_set(type_):
+        n = rng.randint(0, 4) if depth < 2 else 0
+        inner = item_type(type_) if is_list(type_) else set_item_type(type_)
+        items = [_sample_value(compiler, inner, rng, depth + 1) for _ in range(n)]
+        return tuple(items) if is_list(type_) else ESSet(items)
+    if is_map(type_):
+        n = rng.randint(0, 4) if depth < 2 else 0
+        return ESMap([[_sample_value(compiler, of, rng, depth + 1) for of in map_types(type_)] for _ in range(n)])
+    if type_ in compiler.kinds and depth < 6:
         K = compiler.kinds[type_]
         fields = {}
         for fname, ftype in K.fields.items():
             fields[fname] = _sample_value(compiler, ftype, rng, depth + 1)
+        if K.is_record:
+            return RecordValue(type_, tuple(fields.items()))
         return Thing(type_, f"sample_{rng.randint(1, 999)}", fields, serial=rng.randint(1, 100000))
     return Fraction(rng.randint(0, 50))
+
+
+SAMPLE_STEPS = 10_000
+SAMPLE_STOPS = 100
+SAMPLE_BITS = 10_000
+
+
+class _Stopped(str):
+    """A sampled case given up on. Nothing is known of its answer, so it is never compared."""
 
 
 def _eval_workout_concrete(world, workout, arg_map):
     frame = Env(world.globals)
     for k, v in arg_map.items():
         frame.vars[k] = v
+    strand = world.strands.current if world.strands is not None else None
+    meter = world if strand is None else strand
+    before, meter.revision_fuel = meter.revision_fuel, SAMPLE_STEPS
+    bits, world.number_bits = world.number_bits, SAMPLE_BITS
     try:
         for predicate, _text in getattr(workout, "pre_fns", ()):
             if not predicate(frame):
                 return False, "outside precondition"
         for step in workout.body:
+            world.consume_revision_step()
             step(frame)
     except _Answer as ans:
         return True, ans.value
     except EnglishError as err:
+        if meter.revision_fuel < 0:
+            return False, _Stopped(f"stopped after {SAMPLE_STEPS:,} steps")
         return False, err.message
+    except RecursionError:
+        return False, _Stopped("stopped: its calls nest too deeply")
+    except NumberTooLong:
+        return False, _Stopped(f"stopped when a number passed {SAMPLE_BITS:,} bits")
+    finally:
+        meter.revision_fuel = before
+        world.number_bits = bits
     return False, "finished without an answer"
 
 
@@ -3307,10 +3417,12 @@ def _empirical_compare_workouts(old_compiler, new_compiler, old_w, new_w, sample
     rng = _SplitMixRng(seed)
     old_world = World(out=lambda _t: None, ask=lambda _q: None, testing=True)
     new_world = World(out=lambda _t: None, ask=lambda _q: None, testing=True)
-    old_world.currencies = dict(old_compiler.currencies)
-    new_world.currencies = dict(new_compiler.currencies)
-    valid_runs = 0
+    old_world.currencies = old_compiler.currencies.copy()
+    new_world.currencies = new_compiler.currencies.copy()
+    valid_runs = other_messages = 0
     attempted_runs = max(1, samples)
+    stopped, first_stop = 0, None
+    attempt_index = 0
     for attempt_index in range(1, attempted_runs + 1):
         args = {}
         for p in old_w.params:
@@ -3321,9 +3433,21 @@ def _empirical_compare_workouts(old_compiler, new_compiler, old_w, new_w, sample
         }
         with no_digit_limit(), using_currencies(old_world.currencies):
             ok_old, val_old = _eval_workout_concrete(old_world, old_w, args)
-        with no_digit_limit(), using_currencies(new_world.currencies):
-            ok_new, val_new = _eval_workout_concrete(new_world, new_w, new_args)
+        if isinstance(val_old, _Stopped):
+            ok_new, val_new = False, val_old
+        else:
+            with no_digit_limit(), using_currencies(new_world.currencies):
+                ok_new, val_new = _eval_workout_concrete(new_world, new_w, new_args)
+        if isinstance(val_old, _Stopped) or isinstance(val_new, _Stopped):
+            if first_stop is None:
+                given = " and ".join(f"{p.name} is {_format_val(args[p.name], p.type)}" for p in old_w.params)
+                first_stop = f"{val_old if isinstance(val_old, _Stopped) else val_new}" + (f" when {given}" if given else "")
+            stopped += 1
+            if stopped >= SAMPLE_STOPS:
+                break
+            continue
         if not ok_old and not ok_new:
+            other_messages += val_old != val_new
             continue
         valid_runs += 1
         if ok_old != ok_new or val_old != val_new:
@@ -3349,11 +3473,15 @@ def _empirical_compare_workouts(old_compiler, new_compiler, old_w, new_w, sample
         "status": "no_difference_found" if valid_runs else "inconclusive",
         "method": "empirical",
         "empirical": True,
-        "samples_run": attempted_runs,
+        "samples_run": attempt_index,
         "comparable_runs": valid_runs,
-        "note": (f"Tested across {attempted_runs} cases, not universally proved."
+        "stopped_runs": stopped,
+        "note": (f"Tested across {valid_runs if stopped else attempt_index} cases, not universally proved."
                  if valid_runs else
-                 f"No sampled case produced a result in either version across {attempted_runs} tests; no comparison was possible."),
+                 f"No sampled case produced a result in either version across {attempt_index} tests; no comparison was possible.")
+                + (f" {stopped} {'case was' if stopped == 1 else 'cases were'} not compared ({first_stop})." if stopped else "")
+                + (f" Sampling ended early, after {stopped} of those." if stopped >= SAMPLE_STOPS else "")
+                + (f" In {other_messages} of them both versions stopped, with different messages." if other_messages else ""),
     }
 
 
@@ -3425,102 +3553,93 @@ def _description_changes(old_compiler, new_compiler):
     return changes
 
 
-def semantic_diff(old_source, new_source, *, old_folder=None, new_folder=None, samples=500, seed=0) -> dict:
-    old_results, old_proved_rules, old_compiler = prove_source(old_source, folder=old_folder)
-    new_results, new_proved_rules, new_compiler = prove_source(new_source, folder=new_folder)
+def _compare_definitions(old_compiler, new_compiler, old, new, samples, seed):
+    if old.kind == "verb":
+        return _compare_answers(old_compiler, new_compiler, old.item, new.item, samples, seed) or {
+            "name": old.name,
+            "kind": "verb",
+            "status": "skipped",
+            "method": "not_compared",
+            "empirical": False,
+            "note": "Procedure behavior is not checked by this diff; matching signatures do not establish equivalence.",
+        }
+    symbolic = _symbolic_compare_workouts(old_compiler, new_compiler, old.item, new.item)
+    if symbolic is not None:
+        return symbolic
+    if not old.item.asks and not new.item.asks:
+        return _empirical_compare_workouts(old_compiler, new_compiler, old.item, new.item, samples, seed)
+    return {
+        "name": old.name,
+        "kind": "workout",
+        "status": "skipped",
+        "method": "empirical",
+        "empirical": True,
+        "note": "Model-backed worked-out value cannot be compared deterministically.",
+    }
+
+
+def semantic_diff(old_source, new_source, *, old_folder=None, new_folder=None, old_name=None, new_name=None,
+                  samples=500, seed=0) -> dict:
+    from ._sections import (
+        changes_inside, divide, file_changes, match, names_shown, read_alike, restated, sentence_changes,
+        shapes_moved,
+    )
+
+    with first_of_two():
+        old_results, old_proved_rules, old_compiler = prove_source(old_source, folder=old_folder, name=old_name)
+    new_results, new_proved_rules, new_compiler = prove_source(new_source, folder=new_folder, name=new_name)
     old_sha = compute_ast_sha256(old_source, folder=old_folder, program=old_compiler)
     new_sha = compute_ast_sha256(new_source, folder=new_folder, program=new_compiler)
 
-    old_workouts = {
-        w.name: w
-        for _, w in old_compiler.workouts.every()
-        if w.unit is not None and not getattr(w.line, "library", None)
-    }
-    new_workouts = {
-        w.name: w
-        for _, w in new_compiler.workouts.every()
-        if w.unit is not None and not getattr(w.line, "library", None)
-    }
-
-    old_procs = {}
-    for _, p in old_compiler.procs.every():
-        for shape in p.shapes:
-            if shape.unit is not None and not getattr(shape.line, "library", None):
-                old_procs[shape.verb] = shape
-    new_procs = {}
-    for _, p in new_compiler.procs.every():
-        for shape in p.shapes:
-            if shape.unit is not None and not getattr(shape.line, "library", None):
-                new_procs[shape.verb] = shape
-
-    added_values = sorted(set(new_workouts) - set(old_workouts))
-    removed_values = sorted(set(old_workouts) - set(new_workouts))
-    added_verbs = sorted(set(new_procs) - set(old_procs))
-    removed_verbs = sorted(set(old_procs) - set(new_procs))
-    signature_changes = []
-    compared = []
-
-    for wname in sorted(set(old_workouts) & set(new_workouts)):
-        ow = old_workouts[wname]
-        nw = new_workouts[wname]
-        if _params_signature(ow.params) != _params_signature(nw.params) or ow.type != nw.type:
+    old_taught, old_sentences, old_implied = divide(old_compiler)
+    new_taught, new_sentences, new_implied = divide(new_compiler)
+    old_all, new_all = [*old_taught.values(), *old_implied], [*new_taught.values(), *new_implied]
+    pairs, gone, come = match(old_all, new_all)
+    shown = names_shown(old_all, new_all)
+    added_values, removed_values, added_verbs, removed_verbs = (
+        sorted(shown[id(one)] for one in side if one.kind == kind)
+        for kind in ("value", "verb") for side in (come, gone))
+    signature_changes, compared, moved, alike = [], [], [], []
+    for old, new in pairs:
+        name, kind, change = shown[id(old)], "workout" if old.kind == "value" else "verb", None
+        if old.unit != new.unit:
+            moved.append({"name": name, "old_file": old.unit or None, "new_file": new.unit or None})
+        if _params_signature(old.item.params) != _params_signature(new.item.params):
+            change = "roles or answer kind" if old.kind == "value" else "roles"
+        elif (old.item.type != new.item.type if old.kind == "value" else old.item.return_type != new.item.return_type):
+            change = "roles or answer kind"
+        if change:
             signature_changes.append({
-                "name": wname,
-                "kind": "workout",
-                "message": f'In the previous version, "{wname}" takes different roles or answer kind than in the new version, so they cannot be compared automatically.',
+                "name": old.name,
+                "kind": kind,
+                "message": f'In the previous version, "{name}" takes different {change} than in the new version, so they cannot be compared automatically.',
             })
             continue
-        sym_res = _symbolic_compare_workouts(old_compiler, new_compiler, ow, nw)
-        if sym_res is not None:
-            compared.append(sym_res)
-        elif not ow.asks and not nw.asks:
-            compared.append(_empirical_compare_workouts(old_compiler, new_compiler, ow, nw, samples, seed))
-        else:
-            compared.append({
-                "name": wname,
-                "kind": "workout",
-                "status": "skipped",
-                "method": "empirical",
-                "empirical": True,
-                "note": "Model-backed worked-out value cannot be compared deterministically.",
-            })
-
-    for vname in sorted(set(old_procs) & set(new_procs)):
-        op = old_procs[vname]
-        np = new_procs[vname]
-        if _params_signature(op.params) != _params_signature(np.params) or op.return_type != np.return_type:
-            signature_changes.append({
-                "name": vname,
-                "kind": "verb",
-                "message": f'In the previous version, "{vname}" takes different roles than in the new version, so they cannot be compared automatically.',
-            })
-        else:
-            compared.append(_compare_answers(old_compiler, new_compiler, op, np, samples, seed) or {
-                "name": vname,
-                "kind": "verb",
-                "status": "skipped",
-                "method": "not_compared",
-                "empirical": False,
-                "note": "Procedure behavior is not checked by this diff; matching signatures do not establish equivalence.",
-            })
+        alike.append((old, new))
+        compared.append({**_compare_definitions(old_compiler, new_compiler, old, new, samples, seed),
+                         "shown": name, "file": old.unit or None,
+                         "same_sentences": old.text == new.text and read_alike(old, new)})
 
     old_holding = {_promise_key(r) for r in old_results if r.status == "holds"} | set(old_proved_rules or ())
     new_holding = {_promise_key(r) for r in new_results if r.status == "holds"} | set(new_proved_rules or ())
     new_failed_map = {_promise_key(r): r.status for r in new_results if r.status != "holds"}
 
     preserved_promises = sorted(old_holding & new_holding)
-    dropped = {}
-    for name in old_workouts.keys() & new_workouts.keys():
-        if _params_signature(old_workouts[name].params) == _params_signature(new_workouts[name].params):
-            dropped.update(_dropped_promises(new_compiler, old_workouts[name], new_workouts[name], "verify_workout"))
-    for name in old_procs.keys() & new_procs.keys():
-        if _params_signature(old_procs[name].params) == _params_signature(new_procs[name].params):
-            dropped.update(_dropped_promises(new_compiler, old_procs[name], new_procs[name], "verify_procedure"))
+    dropped, dropped_by_pair = {}, []
+    for old, new in alike:
+        found = _dropped_promises(new_compiler, old.item, new.item,
+                                  "verify_workout" if old.kind == "value" else "verify_procedure")
+        dropped_by_pair.append((old, new, found))
+        for claim, result in found.items():
+            if claim not in dropped or result["status"] != "holds":
+                dropped[claim] = result
     broken_promises, unstated_promises = [], []
+    said_again = set().union(*(restated(old, new) for old, new in alike))
     for claim in sorted(old_holding - new_holding):
         again = dropped.get(claim)
         if again is not None and again["status"] == "holds":
-            unstated_promises.append(claim)
+            if claim not in said_again:
+                unstated_promises.append(claim)
             continue
         broken_promises.append({
             "claim": claim,
@@ -3528,8 +3647,23 @@ def semantic_diff(old_source, new_source, *, old_folder=None, new_folder=None, s
             **({"message": again["message"]} if again else {}),
         })
     new_promises = sorted(new_holding - old_holding)
+    told = {*unstated_promises, *(item["claim"] for item in broken_promises)}
+    changes = sentence_changes(old_compiler, old_sentences, new_compiler, new_sentences)
+    changes += shapes_moved(old_taught.values(), new_taught.values())
+    for old, new, found in dropped_by_pair:
+        for entry in changes_inside(old, new, shown[id(old)]):
+            claim = entry["old"] if entry["new"] is None else None
+            if claim in found and claim not in told:
+                if found[claim]["status"] == "holds":
+                    unstated_promises.append(claim)
+                else:
+                    broken_promises.append({"claim": claim, "new_status": found[claim]["status"],
+                                            "message": found[claim]["message"], "of": shown[id(old)]})
+            elif claim is None or claim not in told:
+                changes.append(entry)
+    changes += file_changes(old_compiler, new_compiler)
 
-    return {
+    report = {
         "old_ast_sha256": old_sha,
         "new_ast_sha256": new_sha,
         "identical_ast": old_sha == new_sha,
@@ -3544,9 +3678,30 @@ def semantic_diff(old_source, new_source, *, old_folder=None, new_folder=None, s
         "broken_promises": broken_promises,
         "unstated_promises": unstated_promises,
         "new_promises": new_promises,
+        "sentence_changes": changes,
+        "moved": moved,
         "seed": seed,
         "samples": samples,
     }
+    return {**report, **_conclude(report)}
+
+
+def _conclude(report):
+    """Equivalent is said only when the programs are identical, or everything was proved to come to the same."""
+    from ._regression import comparison_changed
+
+    changed = comparison_changed(report)
+    identical = report["identical_ast"] and not (changed or report["sentence_changes"] or report["moved"])
+    not_compared = [] if identical else [
+        {"name": item["shown"], "reason": item["note"]} for item in report["compared"]
+        if item["status"] not in ("equivalent", "changed")]
+    if changed:
+        verdict = "changed"
+    elif not_compared or report["sentence_changes"] or report["moved"]:
+        verdict = "not_settled"
+    else:
+        verdict = "equivalent"
+    return {"verdict": verdict, "identical": identical, "not_compared": not_compared}
 
 
 def _cond_mentions_slot(cond, slot):
@@ -3556,7 +3711,7 @@ def _cond_mentions_slot(cond, slot):
         if isinstance(node, SVar) and node.slot == slot:
             found[0] = True
 
-    _walk_expr(cond, visit)
+    walk_nodes(cond, visit)
     return found[0]
 
 
@@ -3568,7 +3723,7 @@ def _cond_has_threshold_cmp(cond, slot):
             if _cond_mentions_slot(node.left, slot) or _cond_mentions_slot(node.right, slot):
                 found[0] = True
 
-    _walk_expr(cond, visit)
+    walk_nodes(cond, visit)
     return found[0]
 
 
@@ -3579,7 +3734,7 @@ def _cond_has_between(cond, slot):
         if isinstance(node, SBetween) and _cond_mentions_slot(node.val, slot):
             found[0] = True
 
-    _walk_expr(cond, visit)
+    walk_nodes(cond, visit)
     return found[0]
 
 
@@ -3594,7 +3749,7 @@ def _step_mutates_state(step):
                 return
             mutated[0] = True
 
-    _collect_steps_recursive((step,), visit)
+    walk_statements((step,), visit)
     return mutated[0]
 
 
@@ -3610,7 +3765,7 @@ def _steps_have_ai_call(steps):
             if any(k in (s.proc.actual_effects or {}) for k in ("model", "judge")):
                 found[0] = True
 
-    _collect_steps_recursive(steps, visit)
+    walk_statements(steps, visit)
     return found[0]
 
 
@@ -3862,7 +4017,7 @@ def _check_expr_gaps(expr, line, compiler, display_file, proved_set, questions, 
                     "advisory": False,
                 })
 
-    _walk_expr(expr, visit)
+    walk_nodes(expr, visit)
 
     lookups = []
     fallback_branches = []
@@ -3877,10 +4032,10 @@ def _check_expr_gaps(expr, line, compiler, display_file, proved_set, questions, 
         elif isinstance(node, SIsNone):
             fallback_branches.append(node.target)
 
-    _walk_expr(expr, collect_lookups)
+    walk_nodes(expr, collect_lookups)
     handled = set()
     for branch in fallback_branches:
-        _walk_expr(branch, lambda node: handled.add(id(node)) if isinstance(node, SMapGet) else None)
+        walk_nodes(branch, lambda node: handled.add(id(node)) if isinstance(node, SMapGet) else None)
     for lookup in lookups:
         if id(lookup) in handled:
             continue
@@ -3953,11 +4108,11 @@ def _check_lifecycle_and_authority_and_privacy_gaps(top_steps, compiler, display
                 mutated_choice_fields.setdefault((K.name, step.prop, ftype), (K, step.prop, compiler.choice_sets[ftype], step.line))
 
     for seq in all_steps:
-        _collect_steps_recursive(seq, collect_mutations)
+        walk_statements(seq, collect_mutations)
 
     find_nodes = []
     for seq in all_steps:
-        _collect_steps_recursive(seq, lambda step: find_nodes.append(step) if isinstance(step, SFind) else None)
+        walk_statements(seq, lambda step: find_nodes.append(step) if isinstance(step, SFind) else None)
     for question in missing_find_policy_questions(find_nodes, display_file):
         key = (question["check"], question["file"], question["line"])
         if key not in seen:
@@ -4041,7 +4196,7 @@ def _check_lifecycle_and_authority_and_privacy_gaps(top_steps, compiler, display
                     if first_ai[0] is None and (isinstance(step, SJudge) or (isinstance(step, SAsk) and step.source == "model")):
                         first_ai[0] = step.line
 
-                _collect_steps_recursive(top_syms, find_ai)
+                walk_statements(top_syms, find_ai)
                 fline = first_ai[0]
                 key = ("confidential_near_ai_without_depends", _line_file(fline, display_file), _line_number(fline))
                 if fline is not None and key not in seen:
@@ -4105,6 +4260,9 @@ def analyze_questions(source, *, folder=None, name=None, critic_model=None) -> l
     questions.extend(web_mutation_questions(compiler, parsed_lines, display_file))
     questions.extend(time_limit_questions(compiler, parsed_lines, display_file))
     add_source_evidence(questions, parsed_lines, display_file)
+    if getattr(compiler, "undecided", None) is not None:
+        from ._question_cases import open_question_reports
+        questions.extend(open_question_reports(source, folder, name, compiler))
 
     if critic_model is not None:
         if not callable(critic_model):
@@ -4490,24 +4648,22 @@ def simulate_removal(source, line, *, folder=None, name=None) -> dict:
         summary = f"Removing lines {start_line}..{end_line} keeps compilation, proved promises, and example checks intact."
     else:
         parts = []
-        if flipped_promises:
-            parts.append(f"{len(flipped_promises)} promise(s) stopped holding")
-        if flipped_rules:
-            parts.append(f"{len(flipped_rules)} rule(s) stopped being proved")
-        if broken_tests:
-            parts.append(f"{len(broken_tests)} example check(s) failed")
-        if loosened:
-            parts.append(f"{len(loosened)} limit(s) were lifted")
-        if changed_values:
-            parts.append(f"{len(changed_values)} worked-out value(s) changed")
-        if different:
-            parts.append(f"{len(different)} recorded incident(s) went differently")
+        for found, one, several in (
+                (flipped_promises, "promise stops holding", "promises stop holding"),
+                (flipped_rules, "rule is no longer proved", "rules are no longer proved"),
+                (broken_tests, "example check fails", "example checks fail"),
+                (loosened, "limit is lifted", "limits are lifted"),
+                (changed_values, "worked-out value changes", "worked-out values change"),
+                (different, "recorded incident goes differently", "recorded incidents go differently")):
+            if found:
+                parts.append(f"{len(found)} {one if len(found) == 1 else several}")
         if examples_status == "unchecked" and parts:
             parts.append("example checks were not run because the compiled operations are outside the inert replay subset")
         elif examples_status == "failed" and not broken_tests:
             parts.append("example checks could not complete")
         if parts:
-            summary = f"Removing lines {start_line}..{end_line} caused " + ", ".join(parts) + "."
+            gone = f"line {start_line}" if start_line == end_line else f"lines {start_line} to {end_line}"
+            summary = f"Without {gone}: " + "; ".join(parts) + "."
         elif examples_status == "unchecked":
             summary = (
                 f"Removing lines {start_line}..{end_line} keeps compilation and proved promises intact; "

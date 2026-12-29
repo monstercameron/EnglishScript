@@ -822,7 +822,7 @@ Evaluating this honestly against EnglishScript's actual compiler and prover expo
 ### Paradigm 9: Erlang — Supervision Trees & Fault-Tolerant Recovery Policies
 
 #### What It Solves in EnglishScript Today
-Inspect `runtime.py:782–1165` (`Strand`, `Strands`, `World.report_async_error`). EnglishScript's cooperative async runtime (`Strands`) already supports `Meanwhile:`, `At the same time:`, `Whichever finishes first:`, `Every <time> until <cond>:`, `Try within <time>:`, and 1.0's `Try up to N times, waiting T:` (`V1_DESIGN.md` §19).
+Inspect `runtime.py:782–1165` (`Strand`, `Strands`, `World.report_async_error`). EnglishScript's cooperative async runtime (`Strands`) already supports `Meanwhile:`, `At the same time:`, `Whichever succeeds first:`, `Every <time> until <cond>:`, `Try within <time>:`, and 1.0's `Try up to N times, waiting T:` (`V1_DESIGN.md` §19).
 
 Yet long-running services, background agents, UI apps, and multi-worker pipelines hit **four major reliability gaps** in `Strands` today:
 1. **Binary crash behavior (`runtime.py:982–986`):** When a `Meanwhile:` strand raises an unhandled problem:
@@ -840,7 +840,7 @@ A hospital supervisor supervises:
   worker lab feed running poll lab results.
   worker pager bridge running deliver pages, depending on lab feed.
   If lab feed fails up to 3 times within 1 minute:
-    Wait 2 seconds.
+    Wait for 2 seconds.
     Restart lab feed.
   If lab feed fails more than 3 times within 1 minute:
     Pause pager bridge.
@@ -870,7 +870,7 @@ And a clean declarative shorthand for Erlang's classic three strategies:
    **Brutal honesty:** Erlang's "let it crash" works because Erlang processes share **no mutable memory**—restarting a process wipes corrupted state completely. In EnglishScript, workers mutate shared `World.things`! If `lab feed` wrote corrupted data into `World` *two turns ago* and crashes *now*, restarting `lab feed` alone will NOT clean up the poisoned `World` state!
    - **Fix:** Give each supervised worker **private component state** (using EnglishScript's existing `Inside each` / component scoping, `SYNTAX.md` §16.4!) that is **reset to starting values on restart**, and statically restrict workers from mutating shared global state except inside `Together as one change:` atomic commits!
 2. **Zombie `Meanwhile:` sub-strands:** If a worker spawns an unowned `Meanwhile:` strand and then the supervisor restarts the worker, the old `Meanwhile:` strand leaks. **Fix:** Inherit `owner_id` from the parent `Strand` into every child `Meanwhile:` / `At the same time:` / `Every` strand so `abandon_owned({worker_id})` kills the entire subtree deterministically (just like Erlang's process links!).
-3. **Side-effect storms during restarts:** Restarting a worker that calls `Ask the model` or `Send ... to <url>` 10 times a second can burn API quota. **Fix:** Require an explicit backoff (`Wait <duration>.`) or rate cap (`at most N times within <duration>`) in every `Restart` policy (linter/compiler check!).
+3. **Side-effect storms during restarts:** Restarting a worker that calls `Ask the model` or `Send ... to <url>` 10 times a second can burn API quota. **Fix:** Require an explicit backoff (`Wait for <duration>.`) or rate cap (`at most N times within <duration>`) in every `Restart` policy (linter/compiler check!).
 
 #### Smallest High-Value Slice (20% Effort → 80% Value)
 **Single-level `Supervisor` block over `Strands`** with: named workers, acyclic `depending on`, sliding-window failure counts on `strands.now()`, `Restart`/`Pause`/`Resume`, transitive `owner_id` cancellation of child strands, and private per-worker resettable state. Skip distributed multi-node Erlang clustering entirely (out of scope for Pyodide/single-process EnglishScript).
@@ -1127,7 +1127,7 @@ Each secondary idea is evaluated concretely against EnglishScript's existing pri
 
 ### S10. Oz — Dataflow Variables (`Let the result be the answer when it arrives.`)
 - **Verdict:** **Avoid** *(redundant with `Strands` + `Wait until`, worse ergonomics)*
-- **Existing Overlap:** `Strands` (`runtime.py:811`), `Wait until <cond>.`, `At the same time:`, `Whichever finishes first:`.
+- **Existing Overlap:** `Strands` (`runtime.py:811`), `Wait until <cond>.`, `At the same time:`, `Whichever succeeds first:`.
 - **Why Avoid:** An unbound dataflow variable that implicitly suspends *any* sentence reading it turns every ordinary arithmetic or `Say` expression into an invisible suspension point—violating EnglishScript's explicit cooperative-yield rule (`SYNTAX.md` §12.7 rule 1: *"Work changes hands only at a wait"*!) and making `At the same time:` deadlock analysis far harder. EnglishScript's explicit `Wait until` + `At the same time:` already expresses concurrent coordination cleanly and deterministically.
 
 ### S11. Prolog — Imperative Backtracking (`Find another solution.`)
@@ -1293,7 +1293,7 @@ To force cancel a shift with a pass (consuming override token) for a reason (tex
 A ward guardian supervises:
   worker dispatch loop running monitor open shifts.
   If dispatch loop fails up to 3 times within 5 minutes:
-    Wait 10 seconds.
+    Wait for 10 seconds.
     Restart dispatch loop.
   If dispatch loop fails more than 3 times within 5 minutes:
     Pause dispatch loop.
@@ -1594,7 +1594,7 @@ And a clean default-assumption query:
 
 #### Failure Modes, Grammar Clashes & Soundness Traps
 1. **Conflating `if any` with `known <T>`:** Having BOTH `(number, if any)` and `(known number)` could confuse beginners if their roles blur. **Fix:** Document one crystal-clear rule: `if any` means *"this property may legitimately not exist"* (e.g., `Tom has no mount`), whereas `known <T>` means *"this fact exists in the world, and our knowledge of it may be known, unknown, expired, or disputed."*
-2. **Stale read between `If x is current:` and using `x` across a `Wait`:** If a strand checks `If report is current:`, then runs `Wait 40 days.`, `report` expired during the `Wait`! **Fix:** Reuse `SYNTAX.md` §2's exact invalidation rule: any `Wait` invalidates `is current` narrowing!
+2. **Stale read between `If x is current:` and using `x` across a `Wait`:** If a strand checks `If report is current:`, then runs `Wait for 40 days.`, `report` expired during the `Wait`! **Fix:** Reuse `SYNTAX.md` §2's exact invalidation rule: any `Wait` invalidates `is current` narrowing!
 3. **Grammar safety:** `As far as we know, <condition>` only appears in condition position; `known <type>` appears strictly inside type brackets `(...)`.
 
 #### Smallest High-Value Slice (20% Effort → 80% Value)
@@ -3158,7 +3158,7 @@ Building Target 2 cleanly requires solving **five subtle semantic fidelity chall
 3. **`Try:` & `Together as one change:` Rollback in JS:**
    - Maintain a lightweight undo log (recording `(thing, prop, oldVal)` on writes inside active `Try:` / `Together as one change:` blocks) instead of full-world deep cloning—rolling back in $O(\text{writes})$!
 4. **Cooperative `Strands` → Native JS `async` + `AbortController`:**
-   - Single-threaded cooperative `Strands` maps naturally onto JS's single-threaded event loop: `Wait <time>` → cancellable `setTimeout`, `Ask the web` → `fetch()` wired to `AbortController`, `, stopping any earlier run` → `prevController.abort()`, and `At the same time:` → `Promise.all` (already statically race-free by `check_conflicts()`!).
+   - Single-threaded cooperative `Strands` maps naturally onto JS's single-threaded event loop: `Wait for <time>` → cancellable `setTimeout`, `Ask the web` → `fetch()` wired to `AbortController`, `, stopping any earlier run` → `prevController.abort()`, and `At the same time:` → `Promise.all` (already statically race-free by `check_conflicts()`!).
 5. **System 1 (`Judge`) & System 2 (`Ask the model`) in Browser Apps:**
    - Browser clients must NEVER embed raw `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `TYPESAFE_API_KEY`! Target 2 compiles `Judge` and `Ask the model` to typed `fetch()` calls against a **configurable backend proxy endpoint** (or Koka scoped handler `Using the proxy "/api/ai" as the judge and model:`), keeping credentials server-side while preserving exact `ModelRequest` validation and `Transcript` replay!
 
@@ -3498,7 +3498,7 @@ To approve a purchase request (purchase) by a manager (employee):
 
 #### Compiler, Runtime & System 3 Mechanics
 - **Durable Event-Sourced Execution on `Strands` (`runtime.py:811`) + `Transcript` (`models.py:287`):**
-  EnglishScript ALREADY has cooperative yield points (`Pause`) and deterministic replay (`Transcript`)! A durable host runtime persists `(workflow_id, ast_sha256, event_log)` to SQLite/Postgres at each `Wait for <human>` / `Ask` / `Wait <time>` boundary; on process restart (3 days later!), it replays the deterministic log up to the suspended `Pause` and delivers the authenticated human response!
+  EnglishScript ALREADY has cooperative yield points (`Pause`) and deterministic replay (`Transcript`)! A durable host runtime persists `(workflow_id, ast_sha256, event_log)` to SQLite/Postgres at each `Wait for <human>` / `Ask` / `Wait for <time>` boundary; on process restart (3 days later!), it replays the deterministic log up to the suspended `Pause` and delivers the authenticated human response!
 - **Channel-Agnostic Projection:** The same typed `Request approval` protocol renders automatically as a web form (`page.py`), CLI prompt (`Person`), or signed email/Slack action link—always enforcing **Pillar II `E9` Authenticated Authority** (only a verified response from `the manager` resumes the wait!).
 - **The In-Flight Code-Upgrade Hazard (CRITICAL TRAP!):** If you deploy a new version of `approve a purchase` while 40 workflows are sleeping in a 3-day wait, replaying v1's event log against v2's modified control flow corrupts state! **Fix:** Pin every live workflow instance to its **Pillar I `S7` AST content hash** (running old instances to completion on their pinned bytecode or migrating explicitly via `F7`)!
 
@@ -6833,7 +6833,7 @@ Building directly on the `libesrt` + LLVM/C11 native compilation strategy establ
 
 #### 1. EnglishScript's Secret Weapon: Compile-Time Race Freedom Without Borrow-Checker Ceremony
 
-Today, EnglishScript's concurrency constructs—`At the same time:`, `For each ... at the same time:`, `Whichever finishes first:`, and `Meanwhile:`—execute cooperatively on a single thread inside `Strands` (`runtime.py:1193`). Yet `compiler.py` **already implements a static effect and conflict analyzer** that proves disjointness across concurrent strands before the program ever runs:
+Today, EnglishScript's concurrency constructs—`At the same time:`, `For each ... at the same time:`, `Whichever succeeds first:`, and `Meanwhile:`—execute cooperatively on a single thread inside `Strands` (`runtime.py:1193`). Yet `compiler.py` **already implements a static effect and conflict analyzer** that proves disjointness across concurrent strands before the program ever runs:
 
 - **Structured Place-Based Effect Tracking (`compiler.py:1690–1752`):** `Effects` records every read and write keyed by `("var", binding)`, `("field", kind, property, owner)`, `("mark", kind, adjective, owner)`, `("things", kind)`, and `("library", name)`.
 - **Per-Element Ownership Disjointness (`"own"` tag, `compiler.py:18105, 20159, 1750`):** In `For each <thing> ... at the same time:`, the loop variable's slot is tagged `"own"`. When `check_conflicts()` validates the loop against itself (`[effects, effects]`, `how="together"`, `compiler.py:20166`), `same_owner("own", "own", own_differs=True)` evaluates to `False`—proving statically that mutations to the iteration's own properties and adjectives cannot collide with any other iteration.
@@ -6876,10 +6876,10 @@ A defining promise of EnglishScript (`runtime.py:82, 126, 266, 807`) is **reprod
    - At the join barrier, a fast `O(num_chunks)` prefix sum assigns exact serial numbers `base_serial + prefix[chunk_id] + local_idx` and appends them to the kind's SoA table in logical index order—guaranteeing identical `Thing.serial` values (`runtime.py:126`) and deterministic `Whenever` ordering.
 3. **Deterministic Output & Trace Transcripts:**
    - `Say` / `Show` and `--trace` inside parallel waves write into per-chunk buffers tagged by logical index `i`, flushed in strict ascending `i` order at the barrier.
-4. **Atomic `Try:`, `Together as one change:`, and `Whichever finishes first:` Semantics:**
+4. **Atomic `Try:`, `Together as one change:`, and `Whichever succeeds first:` Semantics:**
    - Inside a parallel wave, each worker writes speculative changes or undo deltas to its thread-local buffer (zero contention on `HeldChanges`).
    - If any iteration raises a recoverable error (`Try:`), the barrier selects the failure from the **lowest logical index `i`** (matching sequential error order) and discards all speculative deltas cleanly.
-   - For `Whichever finishes first:`, CPU-bound branches run in parallel on private copy-on-write overlays; under `--deterministic` / test mode, winner selection can tie-break by virtual step count or declaration order; in real-time mode, the first branch to reach the atomic commit CAS wins and cancels sibling workers via a shared `atomic_bool` cancellation token checked at loop back-edges.
+   - For `Whichever succeeds first:`, CPU-bound branches run in parallel on private copy-on-write overlays; under `--deterministic` / test mode, winner selection can tie-break by virtual step count or declaration order; in real-time mode, the first branch to reach the atomic commit CAS wins and cancels sibling workers via a shared `atomic_bool` cancellation token checked at loop back-edges.
 5. **Post-Barrier `Whenever` / `Keep` / `Whenever everything has settled` Settling:**
    - Reactions and `Keep` formulas never fire mid-wave while columns are being updated in parallel. Instead, workers mark dirty row bitsets; once the fork-join barrier completes, `libesrt` runs `Keep` propagation and dispatches `Whenever` reactions in canonical `(thing.serial, reaction_order)` order (`runtime.py:807`), preserving exact single-threaded semantics.
 6. **Parallel Reductions (`the total of`, `the largest of`, `the smallest of`, `the count of`, additive `Add`):**
@@ -6951,7 +6951,7 @@ typedef struct {
 4. **Subkind Inheritance Without Virtual Dispatch:** For `A dragon is a kind of creature.`, store each concrete subkind in its own dense archetype table sharing an identical column-pointer prefix for inherited parent fields. Iterating `all dragons` scans 1 table; iterating `all creatures` loops over the tiny static list of concrete subkind tables (`creature`, `dragon`, ...)—zero per-element vtable branches and full SIMD vectorization on every subkind!
 5. **`O(1)` Snapshots for `World._snapshot()`, `Try:`, `Suppose:`, and `HeldChanges`:** Today `World._snapshot()` (`runtime.py:540–612`) copies every `Thing.fields` dict and `Thing.marks` set in the entire world—`O(|World|)` work even if a `Try:` block only touches 2 rows. With SoA tables, `libesrt` uses **two complementary mechanisms**:
    - **Small/Local `Try:` Blocks → Compact Undo Log:** Record `(table_id, col_id, row, old_u64)` on write (~16 bytes/mutation). Rollback replays the log in reverse in nanoseconds; commit simply resets the log pointer (`O(1)`).
-   - **Large Speculative Branches (`Suppose:`, `G8` Multiple Realities, `Whichever finishes first:`) → Chunked Copy-on-Write (CoW) Columns:** Split each column into fixed 1,024-row chunks (8 KB per `i64`/`f64` chunk) referenced by a tiny top-level pointer array with epoch/refcount tags. Snapshotting copies only the pointer directory (`O(|World|/1024)`), and writes copy only touched 8 KB chunks on first write!
+   - **Large Speculative Branches (`Suppose:`, `G8` Multiple Realities, `Whichever succeeds first:`) → Chunked Copy-on-Write (CoW) Columns:** Split each column into fixed 1,024-row chunks (8 KB per `i64`/`f64` chunk) referenced by a tiny top-level pointer array with epoch/refcount tags. Snapshotting copies only the pointer directory (`O(|World|/1024)`), and writes copy only touched 8 KB chunks on first write!
 
 #### 3. Allocation, Small-String Optimization (SSO) & Interning
 

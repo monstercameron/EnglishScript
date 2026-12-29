@@ -1,71 +1,95 @@
 import unittest
 
-from englishscript import compile_source
-from englishscript._expect_forms import lower
+from englishscript import EnglishError, compile_source
+
+
+def run(source):
+    output = []
+    compile_source(source).run(output.append)
+    return output
 
 
 class ExpectFormsTests(unittest.TestCase):
-    def test_expect_checks_compile_as_examples(self):
+    def test_expect_checks_run_as_examples(self):
         source = '''A customer has a balance (number) and a label (text).
 There is a customer called Ada whose balance is 3 and whose label is "Ada".
 To inspect a customer:
   Expect the customer's balance to be 3.
   Expect the customer's label not to be "missing.".
+  Say "seen".
+Inspect Ada.
 '''
-        lowered = lower(source)
-        self.assertIn('For example, the customer\'s balance is 3.', lowered)
-        self.assertIn('For example, the customer\'s label is not "missing.".', lowered)
-        compile_source(lowered)
+        self.assertEqual(run(source), ["seen"])
 
-    def test_require_compiles_and_narrows_optional_parameter(self):
+    def test_a_failed_expectation_shows_the_line_as_written(self):
+        with self.assertRaisesRegex(EnglishError, "doesn't hold") as caught:
+            run("Let n be 2.\nExpect n to be 1.\n")
+        self.assertEqual(caught.exception.line.text, "Expect n to be 1.")
+        self.assertEqual(caught.exception.hint, "In fact, n is 2.")
+
+    def test_require_narrows_an_optional_parameter(self):
         source = '''A person has a label (text).
 To greet a person (person, if any):
   Require the person not to be nothing.
-  Expect the person's label to be "Ada".
+  Say the person's label.
+There is a person called Ada whose label is "Ada".
+Greet Ada.
 '''
-        lowered = lower(source)
-        self.assertIn('If the person is nothing:', lowered)
-        self.assertIn('Fail because "Requirement failed: the person is not nothing.".', lowered)
-        compile_source(lowered)
+        self.assertEqual(run(source), ["Ada"])
 
-    def test_require_negates_named_state_predicate(self):
+    def test_require_negates_a_named_state(self):
         source = '''A session has a status (text).
 A session is open when its status is "open".
 To inspect a session (session):
   Require the session not to be open.
+  Say "closed".
+Let thing be a new session whose status is "shut".
+Let other be a new session whose status is "open".
+Inspect thing.
+Inspect other.
 '''
-        lowered = lower(source)
-        self.assertIn('If the session is open:', lowered)
-        compile_source(lowered)
+        output = []
+        with self.assertRaisesRegex(EnglishError, "Requirement failed: the session is not open."):
+            compile_source(source).run(output.append)
+        self.assertEqual(output, ["closed"])
 
     def test_require_inverts_a_lower_bound(self):
         source = '''To accept an amount (number):
   Require the amount to be at least 0.
+  Say the amount.
+Accept 0.
+Accept -1.
 '''
-        lowered = lower(source)
-        self.assertIn('If the amount is less than 0:', lowered)
-        compile_source(lowered)
+        output = []
+        with self.assertRaisesRegex(EnglishError, "Requirement failed: the amount is at least 0."):
+            compile_source(source).run(output.append)
+        self.assertEqual(output, ["0"])
 
-    def test_verb_checks_translate_possession_and_identity(self):
-        source = '''Expect Office to have received mail.
-Expect Office's lead to be the same manager as Office's deputy.
-Expect the count to be more than 0.
+    def test_checks_read_possession_and_identity(self):
+        source = '''A person has a label (text).
+An office has a lead (person) and a deputy (person).
+There is a person called Ann whose label is "A".
+There is an office called Main whose lead is Ann and whose deputy is Ann.
+Expect Main's lead to be the same person as Main's deputy.
+Say "ok".
 '''
-        lowered = lower(source)
-        self.assertIn('For example, Office has received mail.', lowered)
-        self.assertIn('For example, Office\'s lead is the same manager as Office\'s deputy.', lowered)
-        self.assertIn('For example, the count is more than 0.', lowered)
+        self.assertEqual(run(source), ["ok"])
 
-    def test_only_one_expression_checks_ambiguity_then_returns_optional_first(self):
+    def test_only_one_checks_ambiguity_then_returns_the_first(self):
         source = '''A person (plural persons) has a label (text).
 To work out the chosen one (person, if any) for a pool (list of persons):
   The answer is the only one of the pool, if any.
+There is a person called Ann whose label is "A".
+There is a person called Bo whose label is "B".
+Let one be a list of Ann.
+Let two be a list of Ann and Bo.
+Say the label of (the chosen one for one) or else "none".
+Say the label of (the chosen one for two) or else "none".
 '''
-        lowered = lower(source)
-        self.assertIn('If the number of items in pool is more than 1:', lowered)
-        self.assertIn('Fail because "Expected at most one result, but pool has more than one.".', lowered)
-        self.assertIn('The answer is item 1 of pool.', lowered)
-        compile_source(lowered)
+        output = []
+        with self.assertRaisesRegex(EnglishError, "Expected at most one result, but pool has more than one."):
+            compile_source(source).run(output.append)
+        self.assertEqual(output, ["A"])
 
 
 if __name__ == "__main__":

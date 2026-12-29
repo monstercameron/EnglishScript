@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 
+from . import _marks
 from .lexer import EnglishError
 from .prover import SCmp, SConst, SField, SNoop, SVar
 from .runtime import ANSWERS
@@ -31,6 +32,14 @@ class Relation:
     lasting: bool = False
     protected: bool = False
     protected_from: object = None
+    summary: object = field(default_factory=_marks.Summary)
+    global_deps: frozenset = frozenset()
+    call_deps: frozenset = frozenset()
+    field_deps: frozenset = frozenset()
+
+    @property
+    def key(self):
+        return f"\0relation:{id(self)}"
 
     @property
     def text(self):
@@ -223,10 +232,10 @@ def define(c, s):
         if c.type_contains_protected(role.type):
             binding.protected = True
             binding.protected_from = c._protected_reason_for_type(role.type)
-    ways = []
+    ways, log = [], len(c.timing.log)
     saved, c.scope = c.scope, scope
     try:
-        with c.fresh():
+        with c.fresh(), c.flow.aside() as read:
             if s.line.terminator == ":":
                 c.end(s)
                 if not s.line.children:
@@ -255,6 +264,9 @@ def define(c, s):
             and any(way(inner) for way in ways)
 
     relation.test = test
+    relation.summary.marks = read.marks
+    c.dependencies.defined(relation.summary, relation.text, read, s.line)
+    relation.summary.said = (c.timing.log[log:], f'whether "{relation.text}" holds, on line {s.line.number}')
     relation.own_lasting = _reads_only_stored_facts(c, s.line)
     _settle_order(c, s)
 
@@ -339,6 +351,9 @@ def _part(c, s, relation):
                     (first.col, s.toks[s.i - 1].end), teach="relation")
     if condition.protected and not relation.protected:
         relation.protected, relation.protected_from = True, condition.protected_from
+    relation.global_deps |= condition.global_deps
+    relation.call_deps |= condition.call_deps
+    relation.field_deps |= condition.field_deps
     direct = next((use for use in used if use.condition is condition and not use.negative), None)
     relation.uses.extend((use.relation, use is not direct) for use in used)
     if direct is not None:
@@ -456,9 +471,28 @@ def condition(c, s, left):
         out.protected, out.protected_from = True, relation.protected_from
     for name in ("role_deps", "global_deps", "source_deps", "call_deps", "field_deps"):
         setattr(out, name, getattr(left, name) | getattr(right, name))
+    out.global_deps |= {relation.key}
+    out.sym = c.dependencies.made_of("truth", "whether a relation holds is searched for at run time", left, right)
+    c.note_use(relation)
     c.affects(None, ("field", relation.left, "*", None))
     c.relation_uses.append(Use(relation, (left, right), negative, out))
     return out
+
+
+def settle_privacy(c, tainted, callable_taint):
+    """Mark the relations that private data decides, whichever order they were described in."""
+    changed = False
+    for relation in (each for group in c.relations.values() for each in group):
+        if relation.key in tainted:
+            continue
+        why = (relation.protected_from or "a private value") if relation.protected else None
+        why = why or next((tainted[name] for name in c.program_order(relation.global_deps) if name in tainted), None)
+        why = why or next((said for call in c.program_order(relation.call_deps)
+                           if (said := callable_taint(call)) is not None), None)
+        if why is not None:
+            tainted[relation.key] = why
+            changed = True
+    return changed
 
 
 def letter_ahead(c, s):

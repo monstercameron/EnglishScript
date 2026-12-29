@@ -19,11 +19,13 @@ def canonical_chapter_pin(source, compiler_version=None):
     if compiler_version is None:
         from . import __version__
         compiler_version = __version__
+    from ._memory import read_with_reasons, reasons_in
     from .describe import _serialize_lines
-    from .lexer import read_source
 
     chunks = [_DOMAIN, "compiler:" + str(compiler_version)]
-    _serialize_lines(read_source(source), chunks)
+    lines, said = read_with_reasons(source)
+    _serialize_lines(lines, chunks)
+    chunks += reasons_in(lines, said)
     payload = "\n".join(chunks).encode("utf-8")
     return "sha256:" + hashlib.sha256(payload).hexdigest()
 

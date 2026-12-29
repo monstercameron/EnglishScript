@@ -1,0 +1,80 @@
+Use the page library.
+
+A quantity is a whole number between 1 and 20.
+
+A good has a price (money) and a stock (number).
+A good's stock is never less than 0.
+
+A line has a good (good) and a count (number).
+
+Let the till be $0.
+Let the basket be an empty list of lines.
+
+There is a good called Loaf whose price is $4.50 and whose stock is 5.
+There is a good called Bun whose price is $1.20 and whose stock is 12.
+There is a good called Tart whose price is $3 and whose stock is 0.
+
+The cost of a line is its good's price times its count.
+
+To work out the basket total (money):
+  The answer is the total of the cost of the line for each line in the basket.
+
+A good is unstocked when its stock is 0.
+
+There is a heading called Title whose wording is "Bakery".
+There is a field called Amount whose label is "How many?", expecting a quantity.
+There is a button called Buy Loaf whose label is "Add a loaf".
+There is a button called Buy Bun whose label is "Add a bun".
+There is a button called Buy Tart whose label is "Add a tart".
+There is a panel called Shelf.
+There is a paragraph called Total.
+There is a paragraph called Notice.
+There is a button called Pay whose label is "Pay".
+
+Keep Buy Tart disabled when Tart is unstocked.
+Keep Total's wording as "Basket: {the basket total}".
+Keep Pay disabled when the number of items in the basket is 0.
+
+To order a good:
+  Let wanted be Amount's value or else 1.
+  If wanted is more than the good's stock:
+    Fail because "There are only {the good's stock} of {the good's name}."
+  Subtract wanted from the good's stock.
+  Let entry be a new line whose good is the good and whose count is wanted.
+  Add entry to the basket.
+
+To offer a good:
+  Try:
+    Order the good.
+    Set Notice's wording to "Added {the good's name}."
+  If that fails:
+    Set Notice's wording to "{the problem}"
+
+Whenever Buy Loaf becomes pressed:
+  Offer Loaf.
+Whenever Buy Bun becomes pressed:
+  Offer Bun.
+Whenever Buy Tart becomes pressed:
+  Offer Tart.
+
+Whenever Pay becomes pressed:
+  Add the basket total to the till.
+  For each line in the basket:
+    Remove the line from the basket.
+  Set Notice's wording to "Paid. The till holds {the till}."
+
+Example "two loaves":
+  Order Loaf.
+  Expect Loaf's stock to be 4.
+
+Example "pressing the button twice, then paying":
+  Set Amount's wording to "3".
+  Now Buy Loaf is pressed.
+  Now Buy Loaf is pressed.
+  Expect Notice's wording to be "There are only 2 of Loaf.".
+  Now Pay is pressed.
+  Expect the till to be $13.50.
+  Expect the number of items in the basket to be 0.
+
+Example "nothing to sell":
+  Expect Buy Tart to be disabled.

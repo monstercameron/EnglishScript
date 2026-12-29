@@ -1,0 +1,16 @@
+# The tools in the shed, and who has them. Where a member lives is nobody's business but the shed's.
+
+This chapter shares only tool, member, out, Ladder, Drill and Barrow.
+
+A member has some fees (money) and a private street (text).
+A member starts with some fees of $0.
+A member lives on the shed.
+
+A tool has a worth (money) and a borrower (member, if any).
+A tool can be out.
+A tool lives on the shed.
+A tool's worth is never less than $0.
+
+There is a tool called Ladder whose worth is $80.
+There is a tool called Drill whose worth is $45.
+There is a tool called Barrow whose worth is $30.

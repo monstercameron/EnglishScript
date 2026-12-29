@@ -1,0 +1,20 @@
+# The weather: a stuck weathercock, and what a late correction puts right.
+
+Use the square and purse chapters.
+
+A weathercock has a historical wind (number).
+A weathercock is wild when its wind is at least 25.
+There is a weathercock called Old Tom whose wind is 0.
+
+Whenever a weathercock's wind is retroactively changed:
+  Say "{The weathercock} was wrong about {the effective date}: the wind was {the weathercock's wind}.".
+  If the weathercock is wild:
+    For each stall whose place is riverside:
+      Give back half the fee to the stall.
+      Say "{The stall} gets half its fee back.".
+
+To read the weathercock:
+  Set Old Tom's wind to 12, effective on the date "2026-06-19", recorded on the date "2026-06-19".
+
+To hear the ferryman out:
+  Correct Old Tom's wind to 31, effective on the date "2026-06-19", recorded on the date "2026-06-20", by "the ferryman".

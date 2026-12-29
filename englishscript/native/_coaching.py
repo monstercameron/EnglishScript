@@ -275,7 +275,7 @@ def _loop_check_diagnostics(compiler, loop, proc_results):
         elif isinstance(divisor, SField) and isinstance(divisor.target, SVar):
             kind = compiler.kinds.get(divisor.target.type_.rstrip("?")) if isinstance(divisor.target.type_, str) else None
             if kind is not None:
-                suggestions.append(f'Write "A {kind.word}\'s {divisor.prop} is always at least 1." and, in the loop, '
+                suggestions.append(f'Write "A {kind.word}\'s {divisor.prop} is never less than 1." and, in the loop, '
                                    f'"Each time round, the {kind.word}\'s {divisor.prop} is at least 1.", if that is always true.')
 
     if index_reads:

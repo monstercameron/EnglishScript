@@ -1,0 +1,22 @@
+This chapter shares only record, register and Loan Book.
+Use the seeds chapter.
+
+# The loan book is kept on the library's server. The tablet on the counter writes in it, when it can reach it.
+
+A register has a lent (mass), a largest loan (mass) and some loans (list of packets).
+A register lives on the library server.
+A register's lent may never decrease.
+There is a register called Loan Book whose lent is 0 grams and whose largest loan is 0 grams.
+
+To record a packet (packet):
+  Let the outcome (text) be "written in the loan book".
+  On the counter tablet:
+    Try:
+      On the library server:
+        Add the packet's weight to Loan Book's lent.
+        Add the packet to Loan Book's loans.
+        If the packet's weight is more than Loan Book's largest loan:
+          Set Loan Book's largest loan to the packet's weight.
+    If that fails because of a network outage:
+      Set the outcome to "kept on a paper slip".
+  Say "{the label of the packet}: {the outcome}.".

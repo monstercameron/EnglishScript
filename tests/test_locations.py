@@ -517,7 +517,7 @@ To reserve:
   Say "crossing finished: {left}".
 
 To background work:
-  Wait 1 second.
+  Wait for 1 second.
   Say "other strand ran".
 
 At the same time:

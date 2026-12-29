@@ -1,0 +1,21 @@
+# A private illness decides a change that a model can see.
+Use the rates chapter.
+
+A patient has a private illness (text).
+There is a patient called Ann whose illness is "flu".
+There is a patient called Bob whose illness is "cold".
+
+Let visits be 12.
+Let area be 12 * 14.
+Say "The area is {area}.".
+
+To greet a person (text):
+  Say the person.
+
+For each patient:
+  If the patient's illness is "flu":
+    Add 1 to visits.
+
+Greet "Ann".
+Ask the model "How busy is {visits}?" and let answer (text) be the reply.
+Say the answer.

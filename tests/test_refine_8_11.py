@@ -341,7 +341,7 @@ Say the shown label of "[secret]".
                              "These choices are missing")
         self.assertIn("fainted and fainted; fainted and caught; caught and win", error.message)
         self.refuses("To work out the word (text) for a level (number):\n  Choose the answer by the level:\n"
-                     '    For less than 16, use "young".\n    For at least 16, use "old".',
+                     '    For less than 16, use "young".\n    For more than 16, use "old".',
                      'needs a final "Otherwise, use ..." row')
 
     def test_choose_the_answer_takes_when_before_use(self):

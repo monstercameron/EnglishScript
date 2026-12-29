@@ -487,13 +487,14 @@ def _reject_external_effects(eff, line):
             )
     if getattr(eff, "direct_asks_user", None) is not None:
         raise EnglishError('Inside "Look ahead:", a program cannot ask the user.', line, teach="counterfactual")
-    if getattr(eff, "direct_reads_external", None) is not None:
-        raise EnglishError('Inside "Look ahead:", a program cannot read external sources.', line, teach="counterfactual")
+    if eff.direct_reads_beyond_calendar is not None:
+        raise EnglishError('Inside "Look ahead:", nothing is read from outside the program.', line, teach="counterfactual",
+                           hint='Read it before "Look ahead:", and use what was read inside.')
 
 
 def _tried_steps(each_steps, option_bodies, horizon, line, initial_checks=(), step_checks=()):
     """What the prover checks of a look ahead: each option before Each step, and nothing is kept."""
-    from .prover import SConst, SLoop, SNoop, SSuppose
+    from .prover import SConst, SLoop, SNoop, SSuppose, detailed
 
     def repeated(steps):
         return SLoop("repeat", None, SConst(True, "yes or no"), None, steps, line, loop_id=object(),
@@ -503,23 +504,26 @@ def _tried_steps(each_steps, option_bodies, horizon, line, initial_checks=(), st
         return tuple(getattr(step, "sym", None) for step in steps)
 
     def checked(exprs):
-        return tuple(SNoop((expr,), expr_line) for expr, expr_line in exprs if expr is not None)
+        return tuple(detailed(SNoop((expr,), expr_line), sentence="tried condition") for expr, expr_line in exprs
+                     if expr is not None)
 
     options = tuple(repeated(syms(body)) for body in option_bodies if body)
     return SSuppose(checked(initial_checks) + (repeated(options + syms(each_steps) + checked(step_checks)),), line=line)
 
 
-def _found_later(bindings, line):
+def _found_later(bindings, line, noted=lambda node: node):
     """A look ahead changes only its two answers, and it can reach its search limit."""
     from .prover import SAssign, SMayFail, SUnknown
 
-    return (SMayFail("a look ahead can fail", line), *(
-        SAssign("var", binding.slot, None, SUnknown(binding.type, "the answer of a look ahead"), line,
+    return (noted(SMayFail("a look ahead can fail", line)), *(
+        SAssign("var", binding.slot, None, noted(SUnknown(binding.type, "the answer of a look ahead")), line,
                 name=binding.name, val_type=binding.type) for binding in bindings))
 
 
 def _plan_stateful(c, s, header):
+    from . import _private_flow as private_flow
     from ._counterfactual_syntax import asks_a_model, dry_run, imagined_block
+    from ._dependencies import recorded
     from ._information import bind_result_outputs
     from .compiler import Effects, Scope
     from .prover import SSeq
@@ -551,6 +555,7 @@ def _plan_stateful(c, s, header):
     max_nodes = None
     saw_protected = None
     saw_opinion = None
+    search = private_flow.search(c, line, 'an option of "Look ahead"')
 
     with imagined_block(c, "Look ahead:", line) as cb:
         for child in line.children:
@@ -590,7 +595,8 @@ def _plan_stateful(c, s, header):
                     c.try_saw_protected_stack.append(None)
                     c.try_saw_opinion_stack.append(None)
                     try:
-                        body = c.block(child.children, Scope(c.scope))
+                        with private_flow.trying(c, search):
+                            body = c.block(child.children, Scope(c.scope))
                     finally:
                         c.trying -= 1
                         bp = c.try_saw_protected_stack.pop()
@@ -614,7 +620,8 @@ def _plan_stateful(c, s, header):
                 c.try_saw_protected_stack.append(None)
                 c.try_saw_opinion_stack.append(None)
                 try:
-                    each_step_body = tuple(c.block(child.children, Scope(c.scope)))
+                    with private_flow.trying(c, search):
+                        each_step_body = tuple(c.block(child.children, Scope(c.scope)))
                 finally:
                     c.trying -= 1
                     bp = c.try_saw_protected_stack.pop()
@@ -633,8 +640,10 @@ def _plan_stateful(c, s, header):
                 c.recorders = [scratch]
                 c.present = saved_present
                 cs = _sub_sentence(child, prefix_len)
-                cond = c.condition(cs)
+                with c.flow.value() as read:
+                    cond = c.condition(cs)
                 c.end(cs)
+                cb.rests_on |= read.marks
                 _reject_external_effects(scratch, child)
                 if getattr(cond, "protected", False) and saw_protected is None:
                     saw_protected = getattr(cond, "protected_from", None) or "a horizon condition"
@@ -661,6 +670,7 @@ def _plan_stateful(c, s, header):
                 expr = c.expr(es)
                 c.need(es, expr)
                 c.end(es)
+                cb.rests_on |= expr.marks
                 _reject_external_effects(scratch, child)
                 if not c.fits(expr.type, score_base):
                     raise EnglishError(
@@ -704,6 +714,8 @@ def _plan_stateful(c, s, header):
                     'Use Option, Each step, Stay safe when, Stop when, Score by, Reward by, action-use, or Search at most clauses.',
                     child, teach="sentence_form",
                 )
+        cb.rests_on |= c.flow.here_left()
+    c.flow.rests_only_on(cb.rests_on)
 
     _reject_external_effects(cb.effects, line)
     if asks_a_model(cb):
@@ -752,6 +764,7 @@ def _plan_stateful(c, s, header):
         tuple((name, type_, leading + header.start(index + 2), leading + header.end(index + 2))
               for index, (name, type_) in enumerate(((names[0], "text?"), (names[1], score_opt_type))))
     )
+    private_flow.choice(search, bindings)
     for binding in bindings:
         if saw_protected is not None:
             binding.protected = True
@@ -864,7 +877,9 @@ def _plan_stateful(c, s, header):
 
     initial_checks = tuple(safety_syms) + tuple(stop_syms) + ((score_sym,) if stop_syms and score_sym is not None else ())
     step_checks = tuple(safety_syms) + tuple(stop_syms) + tuple(item for item in (reward_sym, score_sym) if item is not None)
-    execute.sym = SSeq((_tried_steps(each_steps, option_bodies, horizon, line, initial_checks, step_checks), *_found_later(bindings, line)))
+    c.flow.rests_on_all_seen()
+    execute.sym = SSeq((_tried_steps(each_steps, option_bodies, horizon, line, initial_checks, step_checks),
+                        *_found_later(bindings, line, recorded)))
     return execute
 
 

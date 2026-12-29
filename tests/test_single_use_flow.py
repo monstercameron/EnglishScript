@@ -513,7 +513,7 @@ For each n in nums at the same time:
             TOKEN + '''
 Let rx be a prescription token whose patient code is "P-1", whose medicine is "A".
 Dispense rx.
-Whichever finishes first:
+Whichever succeeds first:
   Cancel rx.
   Say "other".
 ''',

@@ -131,11 +131,18 @@ class Undoing:
                     self.statements(step.always_steps, line)
             self.put(f"es_raise(&{problem}, {message}, {hint});")
 
+    def number_the_attempt(self, step, index):
+        slot = detail_of(step).get("attempt_slot")
+        if slot is not None:
+            self.now.names[slot] = self.now.local()
+            self.put(f"es_set(&{self.now.names[slot]}, es_int({index} + 1));")
+
     def retry_attempt(self, step, line):
         max_tries = self.temporary(f"es_retry_count({self.value(step.retry_count_sym, line)})", "int64_t")
         idx = self.fresh("try_idx")
         with self.indented(f"for (int64_t {idx} = 0; {idx} < {max_tries}; {idx}++) {{"):
             attempt = self.fresh("attempt")
+            self.number_the_attempt(step, idx)
             self.put(f"es_attempt {attempt};")
             self.put(f"es_try(&{attempt}, false);")
             with self.indented(f"if (!setjmp({attempt}.place)) {{", "} else {"):
@@ -149,11 +156,7 @@ class Undoing:
             with self.indented_again():
                 message, hint, problem = self.keep_problem(attempt)
                 self.put("if (!es_now.recoverable) es_raise_now();")
-                if step.handlers:
-                    any_match = " || ".join(f"({self.caught(names)})" for names in step.caught_names)
-                else:
-                    any_match = "true"
-                self.put(f"if ({idx} + 1 < {max_tries} && ({any_match})) continue;")
+                self.put(f"if ({idx} + 1 < {max_tries} && {self.worth_another_attempt(step)}) continue;")
                 for (_, body), names in zip(step.handlers, step.caught_names):
                     with self.indented(f"if ({self.caught(names)}) {{", "} else {"):
                         saved = dict(self.now.names)

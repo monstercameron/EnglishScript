@@ -21,7 +21,7 @@ To pay an amount (money) from a giver (account) to a taker (account):
 Pay $300 from Ada to Bo.
 Say "{the number of rich accounts} rich."
 Say "Ada has {Ada's balance} and Bo has {Bo's balance}."
-For example, the total balance of all accounts is $1,240.
+For example, the total balance of accounts is $1,240.
 
 Try:
   Pay $500 from Bo to Ada.
@@ -335,7 +335,7 @@ The two are often confused because of the name, which was a piece of marketing i
 | Checked before it runs | That it can be parsed | Types, names, and that declared failures are handled | That every word has a meaning, that every sentence has one reading, the kinds of value, and that a value which may be missing has been looked for |
 | A missing value | `null` and `undefined`, found when used | `null`, found when used | `nothing`, allowed only where `if any` says so, and checked before use |
 | Objects | Prototypes, with classes written over them | Classes, interfaces and inheritance | Kinds with properties, adjectives, sub-kinds (`is a kind of`), tagged unions (`is one of:`), and encapsulated UI components (`Inside each`) |
-| Doing two things at once | One thread and a queue of events; promises | Threads | Live `async`/`await` (including Pyodide in the browser): `Wait`, `At the same time`, `Meanwhile`, `Whichever finishes first`, debounced `after ... of stillness`, and `stopping any earlier run`. `For each ... at the same time:` can use several cores in an executable, when the result provably stays the same |
+| Doing two things at once | One thread and a queue of events; promises | Threads | Live `async`/`await` (including Pyodide in the browser): `Wait`, `At the same time`, `Meanwhile`, `Whichever succeeds first`, debounced `after ... of stillness`, and `stopping any earlier run`. `For each ... at the same time:` can use several cores in an executable, when the result provably stays the same |
 | Splitting a program up | Modules, with `import` and `export` | Packages, and `public` or `private` on each member | Chapters and books with explicit sharing (`This chapter shares only ...`) and Go-style aliases (`Use the billing chapter as billing.`) |
 | Tests and rules | In libraries | In libraries | In the language: `For example`, `never`, `always`, and compile-time promises (`In every case`, `--prove`) |
 | Where it runs | Every browser, and servers | The Java virtual machine | Wherever Python does, in a browser through WebAssembly, and as [an executable](native.html) that needs no Python |

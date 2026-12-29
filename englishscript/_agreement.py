@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from fractions import Fraction
 import re
 
+from ._naming import as_call
 from .lexer import EnglishError, _strip_comment, read_source
 
 
@@ -152,7 +153,7 @@ def _parse_block(header, read, decision, lower, upper, second_decision=None, sec
         nested = next(child for child in children if child.children)
         _fail("Agreement wants and preferences cannot contain nested blocks.", nested)
     for child in children:
-        text = child.text.strip()
+        text = as_call(child.text.strip())
         rank = _parse_priority(text, child)
         result_call = _RESULT_CALL.fullmatch(text)
         conflicts_call = _CONFLICTS_CALL.fullmatch(text)
@@ -274,8 +275,8 @@ def extract_agreements(source):
         agreement = by_header[header.number]
         result = solve_agreement(agreement)
         for child in header.children:
-            value = _RESULT_CALL.fullmatch(child.text.strip())
-            conflicts = _CONFLICTS_CALL.fullmatch(child.text.strip())
+            value = _RESULT_CALL.fullmatch(as_call(child.text.strip()))
+            conflicts = _CONFLICTS_CALL.fullmatch(as_call(child.text.strip()))
             if value:
                 target = value.group(2).casefold() if value.group(2) else agreement.decision
                 selected = result.second_value if target == agreement.second_decision else result.value
@@ -399,8 +400,9 @@ def ahead(s):
 
 
 def statement(c, s):
-    """An agreement whose amounts are worked out while the program runs."""
-    from .compiler import Sentence
+    from . import _fallbacks as fallbacks_syntax
+    from . import _policy_syntax as policy_syntax
+    from .compiler import Expr, Sentence
 
     for _ in range(3):
         s.next()
@@ -423,16 +425,24 @@ def statement(c, s):
 
     first, second = decisions[0], decisions[1] if len(decisions) == 2 else (None, None, None, None)
     spec = _parse_block(s.line, read, first[0], first[1], first[2], *second[:3], first[3], second[3])
-    private = next((amount for amount in amounts if amount.protected), None)
-    slots = {kind: _call(c, s, kind, name, line, kinds, spec, private) for kind, name, line in spec.outputs}
+    metadata = Expr("number", lambda _env: None)
+    c.propagate_privacy(metadata, *amounts)
+    c.record_oracle_dep(*amounts)
+    if metadata.protected:
+        policy_syntax.mark_try_protected(c, metadata.protected_from or "an agreement", s.line.number)
+    if metadata.integrity == "opinion":
+        policy_syntax.mark_try_opinion(c, metadata.integrity_from or "an agreement", s.line.number)
+    slots = {kind: _call(c, s, kind, name, line, kinds, spec, metadata) for kind, name, line in spec.outputs}
 
     def step(env):
         result = solve_agreement(_worked(spec, env))
         for kind, slot in slots.items():
             if kind == "conflicts":
-                env.vars[slot] = tuple(f"Line {item.line} — {item.requirement}" for item in result.conflicts)
+                value = tuple(f"Line {item.line} — {item.requirement}" for item in result.conflicts)
             else:
-                env.vars[slot] = result.second_value if kind == f"value:{spec.second_decision}" else result.value
+                value = result.second_value if kind == f"value:{spec.second_decision}" else result.value
+            env.vars[slot] = value
+            fallbacks_syntax.store_origin(env, slot, fallbacks_syntax.origin_of(env, metadata, value))
 
     from .prover import SAssign, SSeq, SUnknown
 
@@ -447,20 +457,36 @@ def _output_type(kind, kinds, spec):
     return "list of text" if kind == "conflicts" else kinds[kind.partition(":")[2] or spec.decision] + "?"
 
 
-def _call(c, s, kind, name, line, kinds, spec, private):
+def _call(c, s, kind, name, line, kinds, spec, metadata):
+    from . import _policy_syntax as policy_syntax
     from .compiler import Sentence
 
     child = next(child for child in s.line.children if child.number == line)
     called = Sentence(child)
     words = name.lower().split()
-    called.i = next(i for i in range(len(called.toks)) if called.toks[i].low == words[0] and i > 2)
+    before = 0 if called.at_word("let") else 2
+    called.i = next(i for i in range(len(called.toks)) if called.toks[i].low == words[0] and i > before)
     toks = [called.next() for _ in words]
     c.check_new_name(called, toks, "a name")
     c.name_is_new(called, " ".join(words), toks[0], local=c.scope is not c.globals)
-    slot = c.bind_reply(called, " ".join(words), toks, _output_type(kind, kinds, spec), "an agreement")
-    if private is not None and kind != "conflicts":
-        binding = c.scope.names[slot]
-        binding.protected, binding.protected_from = True, private.protected_from
+    slot = c.bind_reply(
+        called, " ".join(words), toks, _output_type(kind, kinds, spec), "an agreement",
+        integrity=metadata.integrity, integrity_from=metadata.integrity_from,
+    )
+    binding = c.scope.names[slot]
+    binding.imagined = metadata.imagined or bool(c.pc_imagined_stack)
+    if metadata.protected:
+        binding.protected = True
+        binding.protected_from = metadata.protected_from or "an agreement"
+    elif c.type_contains_protected(binding.type):
+        binding.protected = True
+        binding.protected_from = c._protected_reason_for_type(binding.type)
+    binding.global_deps = binding.global_deps | metadata.global_deps
+    binding.role_deps = binding.role_deps | metadata.role_deps
+    binding.call_deps = binding.call_deps | metadata.call_deps
+    binding.field_deps = binding.field_deps | metadata.field_deps
+    binding.source_deps = binding.source_deps | metadata.source_deps | policy_syntax.current_pc_source_deps(c)
+    policy_syntax.mark_binding_from_pc(c, binding)
     return slot
 
 

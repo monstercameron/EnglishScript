@@ -363,6 +363,7 @@ class SolveResult:
     steps_used: int
     primal_verified: bool = False
     guidance_calls: int = 0
+    groups: tuple = ()
 
 
 @dataclass

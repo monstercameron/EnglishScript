@@ -657,6 +657,7 @@ def _world_supports_threads(world):
         or world.on_step
         or world.has_origins
         or world.revision_fuel is not None
+        or world.sandboxed
         or getattr(world, "places", None) is not None
     ):
         return False
@@ -695,7 +696,10 @@ def _build_shard_env(parent_env, shard_world, frac_cls, thing_map, rev_map):
 def _build_shard_world(parent_world, frac_cls, thing_map, rev_map, cloned_rules, reads_world_things):
     shard = World(out=lambda _: None, testing=parent_world.in_test_mode, seed=0)
     shard._fraction_cls = frac_cls
-    shard.currencies = dict(parent_world.currencies)
+    shard.offline_from_caller = parent_world.offline
+    shard.sandboxed = parent_world.sandboxed
+    shard.project = parent_world.project
+    shard.currencies = parent_world.currencies.copy()
     shard.superkinds = dict(parent_world.superkinds)
     shard.rules = cloned_rules
     shard.today_override = parent_world.today_override

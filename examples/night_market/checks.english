@@ -1,0 +1,99 @@
+# Checks for the night market. Each example starts with the market just set up, before the first evening.
+
+Use the square, purse, weather, ribbon and lost chapters.
+
+# The square.
+
+Example "One dark stall does not stop the band":
+  Now Honey Cart is not lit.
+  Expect Tin Whistles to be playing.
+  Expect Honey Cart to be waiting.
+
+Example "A gust through the river stops the band":
+  Gust through riverside.
+  Expect the number of lit stalls to be 2.
+  Expect Tin Whistles not to be playing.
+  Expect the number of waiting stalls to be 2.
+
+# The purse.
+
+Example "What each pitch costs":
+  Expect the pitch fee for Copper Pot to be $10.
+  Expect the pitch fee for Bright Moth to be $4.
+  Expect the pitch fee for Honey Cart to be $8.
+  Expect the pitch fee for Paper Boat to be $11.
+
+Example "A fee moves from the till to the purse, and half of it back":
+  Collect the fee from Copper Pot.
+  Expect Copper Pot's till to be $40.
+  Expect Market Purse's sum to be $10.
+  Give back half the fee to Copper Pot.
+  Expect Copper Pot's till to be $45.
+  Expect Market Purse's sum to be $5.
+
+Example "A stall that cannot pay keeps its till":
+  Set Paper Boat's till to $10.
+  Try:
+    Collect the fee from Paper Boat.
+  If that fails:
+    Expect the problem to be "Paper Boat can't pay $11.".
+  Expect Paper Boat's till to be $10.
+
+Example "Twenty-four tokens are two strips and four loose":
+  Expect the whole strips for 24 to be 2.
+
+Example "The flame wins, and only the flame is paid for":
+  Now Honey Cart is not lit.
+  Run the errands.
+  Expect Honey Cart to be lit.
+  Expect Lamp Fund's remaining allowance to be $4.
+  Expect Honey Cart not to be waiting.
+
+Example "The second stall waits when the fund runs low":
+  Gust through riverside.
+  Run the errands.
+  Expect Copper Pot to be lit.
+
+# The weather.
+
+Example "A calm evening put right to a wild one":
+  Collect the fee from Copper Pot.
+  Collect the fee from Honey Cart.
+  Read the weathercock.
+  Expect Old Tom not to be wild.
+  Hear the ferryman out.
+  Expect Old Tom to be wild.
+  Expect Copper Pot's till to be $45.
+  Expect Honey Cart's till to be $26.
+
+# The ribbon.
+
+Example "A small stall can beat a big one":
+  Cast 8 for Paper Boat.
+  Cast 5 for Bright Moth.
+  Expect whoever has won the ribbon to be Bright Moth.
+
+Example "The judge finds the words":
+  The judge replies:
+    "warmth".
+  Cast 1 for Copper Pot.
+  Pin the ribbon.
+  Expect Copper Pot to be crowned.
+
+Example "Nobody votes":
+  Pin the ribbon.
+  Expect there to be no crowned stall.
+
+# The lost.
+
+Example "The warden has the last word":
+  The person replies:
+    "yes".
+  Let the glove be a new find whose label is "red glove", whose contents is "a ticket" and whose neighbour is Honey Cart.
+
+  Expect whoever vouches for the glove to be Honey Cart.
+  Clear away the glove.
+  Expect the glove to be held.
+  Consult the warden about the glove.
+  Expect the glove to be returned.
+  Expect the glove not to be held.

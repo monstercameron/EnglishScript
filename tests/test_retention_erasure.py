@@ -155,7 +155,7 @@ A token has a forgettable code (text, if any), expiring after 5 minutes.
 A mirror has a forgettable code (text, if any).
 There is a token called Primary whose code is "otp-123".
 There is a mirror called Replica whose code is nothing.
-Wait 4 minutes.
+Wait for 4 minutes.
 Set Replica's code to Primary's code.
 '''
         world = compile_source(non_expiring_copy).run(testing=True, out=lambda _text: None)
@@ -168,9 +168,9 @@ A token has a forgettable code (text, if any), expiring after 5 minutes.
 A backup has a forgettable code (text, if any), expiring after 10 minutes.
 There is a token called Primary whose code is "otp-old".
 There is a backup called Replica whose code is nothing.
-Wait 2 minutes.
+Wait for 2 minutes.
 Set Replica's code to Primary's code.
-Wait 1 minute.
+Wait for 1 minute.
 Set Primary's code to "otp-new".
 '''
         at_five_minutes = []

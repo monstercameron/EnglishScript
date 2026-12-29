@@ -1,0 +1,12 @@
+The runs differ.
+Observed in one run of each version, not proved: 15 sentences and 14 events in the old run and 18 sentences and 15 events in the new run.
+Both had seed 0 and no recorded answers. Other inputs weren't tried.
+
+The first difference:
+  The new run met the problem "The dock is closed.".
+    new.english, line 28: Fail because "The dock is closed.".
+    inside new.english, line 27: Try:
+  The old run didn't.
+  The old run never carried out that sentence.
+
+At the end, everything shown is the same in both runs.

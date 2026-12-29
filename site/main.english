@@ -60,7 +60,7 @@ To show route for a path (text):
       Title the page "Research and thesis — EnglishScript".
     For "/proofs-spec":
       Now Doc View is not hidden.
-      Load document with "Proofs Specification" under "The formal design and rules of EnglishScript's System 3 compile-time prover." from "docs/PROOFS.md".
+      Load document with "Proofs Specification" under "A guide to promises: what the prover can settle, and what it can't." from "docs/PROOFS.md".
       Title the page "Proofs specification — EnglishScript".
     For "/how":
       Now Doc View is not hidden.

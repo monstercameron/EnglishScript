@@ -775,6 +775,28 @@ class Completion(unittest.TestCase):
         self.assertNotIn("month row", labels)  # the calendar keeps that to itself
 
 
+class Continuations(unittest.TestCase):
+    def test_the_editor_reports_the_same_scope_and_types_as_the_command_line(self):
+        from englishscript._completion import complete
+        text = ('An account has a balance (money) and a reason (text).\n'
+                'There is an account called Atlas whose balance is $10 and whose reason is "late".\n'
+                'Let the approved amount be $5.\n'
+                "Set Atlas's balance to the ")
+        editor = Editor()
+        uri = editor.open(text, version=3)
+        where = editor.place(uri, "to the ", len("to the "))
+        with mock.patch.object(serving, "EDITOR_SECONDS", 600), mock.patch.dict(complete.__kwdefaults__, {"compiles": 600}):
+            answer = editor.request("englishscript/continueAt", where)
+            here = complete(text, 4, len("Set Atlas's balance to the ") + 1, seconds=600)
+        for key in ("status", "revision", "replace"):
+            self.assertEqual(answer[key], here[key], key)
+        self.assertEqual([(entry["text"], entry.get("type")) for entry in answer["suggestions"]],
+                         [(entry["text"], entry.get("type")) for entry in here["suggestions"]])
+        self.assertIn("approved amount", [entry["text"] for entry in answer["suggestions"]])
+        self.assertEqual(answer["documentVersion"], 3)
+        self.assertEqual(answer["range"]["start"], where["position"])
+
+
 class RenameRequests(unittest.TestCase):
     def setUp(self):
         if [p for p in lint(WORLD) if p["kind"] == "error"]:

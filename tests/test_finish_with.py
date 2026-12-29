@@ -137,16 +137,16 @@ Settle Main.
         with self.assertRaisesRegex(EnglishError, "On return expectation"):
             self.run_source(source)
 
-    def test_finish_with_requires_opt_in(self):
-        source = '''A ledger has a balance (number).
+    def test_finish_with_needs_no_header(self):
+        output = self.run_source('''A ledger has a balance (number).
 There is a ledger called Main whose balance is 2.
 To settle a ledger:
   Finish with:
     Set the ledger's balance to 5.
 Settle Main.
-'''
-        with self.assertRaises(EnglishError):
-            compile_source(source)
+Say Main's balance.
+''')
+        self.assertEqual([str(value) for value in output], ["5"])
 
 
 if __name__ == "__main__":

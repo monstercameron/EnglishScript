@@ -15,7 +15,7 @@ class TestSA130G5Challenge(unittest.TestCase):
     SOURCE = (
         "EnglishScript 1.30.\n"
         "A box has a size (number).\n"
-        "A box's size is always at least 0.\n"
+        "A box's size is never less than 0.\n"
         "There is a box called B1 whose size is 0.\n"
         "To resize a b (box) to a n (number):\n"
         "  Set b's size to n.\n"
@@ -52,7 +52,7 @@ class TestSA130G5Challenge(unittest.TestCase):
         self.assertEqual(box.fields["size"], 0)
         first = _execute_challenge_sequence(compiler, world, sequence)
         self.assertFalse(first[0])
-        self.assertIn("always at least 0", first[2])
+        self.assertIn("never less than 0", first[2])
         self.assertEqual(box.fields["size"], 0)
         replay = _execute_challenge_sequence(compiler, world, sequence)
         self.assertEqual(first, replay)
@@ -101,7 +101,7 @@ class TestSA130G5Challenge(unittest.TestCase):
             source = (
                 "EnglishScript 1.30.\n"
                 "A box has a size (number).\n"
-                "A box's size is always at least 0.\n"
+                "A box's size is never less than 0.\n"
                 "There is a box called B1 whose size is 0.\n"
                 f'Write "setup" to the file "{target.as_posix()}".\n'
                 "To resize a b (box) to a n (number):\n"
@@ -115,7 +115,7 @@ class TestSA130G5Challenge(unittest.TestCase):
         source = (
             "EnglishScript 1.30.\n"
             "A box has a size (number).\n"
-            "A box's size is always at least 0.\n"
+            "A box's size is never less than 0.\n"
             'Ask the model "Question" and let got (text) be the reply.\n'
         )
         with self.assertRaises(EnglishError) as ctx:

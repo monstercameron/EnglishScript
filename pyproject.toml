@@ -15,15 +15,17 @@ llvm = ["llvmlite>=0.50,<0.51"]
 mlir = ["xdsl>=0.79,<0.80"]
 
 [project.scripts]
-englishscript = "englishscript.__main__:main"
+englishscript = "englishscript.__main__:command"
 
 [tool.setuptools]
-packages = ["englishscript", "englishscript.libraries", "englishscript.native", "englishscript._runtime", "englishscript._lean"]
+packages = ["englishscript", "englishscript.libraries", "englishscript.native", "englishscript._languages", "englishscript._runtime", "englishscript._lean", "englishscript._examples"]
 
 [tool.setuptools.package-dir]
+"englishscript._examples" = "examples"
 "englishscript._runtime" = "runtime"
 "englishscript._lean" = "lean"
 
 [tool.setuptools.package-data]
+"englishscript._examples" = ["dragons.english"]
 "englishscript._runtime" = ["*.c", "*.h"]
 "englishscript._lean" = ["Core.lean", "Native.lean"]

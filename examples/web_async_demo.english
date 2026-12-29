@@ -142,7 +142,7 @@ There is a task called First whose title is "Verify components" and whose priori
 Whenever Query is changed, after 250 milliseconds of stillness, stopping any earlier run:
     Set current state to loading.
     Show the current state.
-    Wait 120 milliseconds.
+    Wait for 120 milliseconds.
     Add 1 to runs.
     Let term be Query's wording.
     Let shown be "everything" if term is "", otherwise term.

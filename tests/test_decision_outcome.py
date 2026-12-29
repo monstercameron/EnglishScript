@@ -84,7 +84,7 @@ class DecisionOutcomeTests(unittest.TestCase):
             self.go_on()
 
     def test_a_verb_that_does_what_cannot_be_repeated_is_refused_before_it_starts(self):
-        for sentence in ('Ask the model "Why?" and let reason (text) be the reply.', "Wait 1 second."):
+        for sentence in ('Ask the model "Why?" and let reason (text) be the reply.', "Wait for 1 second."):
             with self.subTest(sentence):
                 self.entry.write_text(START + f"  {sentence}\nApprove Laptop by \"manager\".\n", encoding="utf-8")
                 self.workflow = self.store().create_workflow(compile_file(self.entry))

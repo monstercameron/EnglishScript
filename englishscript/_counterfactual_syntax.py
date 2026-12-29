@@ -1,14 +1,18 @@
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
+from . import _marks
+from . import _other_words
 from . import _policy_syntax as policy_syntax
+from . import _private_flow as private_flow
+from ._reasons import fullest
 from .lexer import EnglishError
 from .runtime import Env, _Signal
 
 
 SAFE_COUNTERFACTUAL_LIBRARIES = frozenset({"random", "time", "math"})
 _MARKS = ("protected", "protected_from", "role_deps", "global_deps", "source_deps", "call_deps", "field_deps",
-          "integrity", "integrity_from", "user_confirmed", "provenance_origins", "imagined")
+          "integrity", "integrity_from", "user_confirmed", "provenance_origins", "marks")
 
 
 class _SupposeAnswer(_Signal):
@@ -30,6 +34,10 @@ class SupposeReturnOwner:
     read_sources: set = field(default_factory=set)
 
 
+ASKED = ("model", "judge")
+LOOK_AHEAD = "Look ahead:"
+
+
 @dataclass
 class CounterfactualBlock:
     kind_label: str
@@ -42,12 +50,22 @@ class CounterfactualBlock:
     direct_forbidden: list = field(default_factory=list)
     called_procs: list = field(default_factory=list)
     called_workouts: list = field(default_factory=list)
+    undoes: list = field(default_factory=list)
     mocked_providers: list = field(default_factory=list)
     mutated_kinds: set = field(default_factory=set)
     touches_global: bool = False
     direct_waits: object = None
     direct_ends: object = None
     is_imagined: bool = False
+    rests_on: _marks.Marks = _marks.CLEAN
+
+
+def only_names_a_value(line):
+    """Does this sentence do nothing but give a value a name inside its block?"""
+    words = line.tokens
+    if len(words) > 4 and words[-4].is_word("over") and words[0].is_word("imagine", "compare"):
+        return True
+    return bool(words) and words[0].is_word("let") and not any(word.is_word("new") for word in words)
 
 
 def init_counterfactual_state(c):
@@ -55,6 +73,7 @@ def init_counterfactual_state(c):
     c.counterfactual_blocks = []
     c.counterfactual_return = None
     c.imagined_call_sites = []
+    c.flow = _marks.MarkFlow()
     c.pc_imagined_stack = []
     c.pc_exit_imagined = False
     c._last_block_pc_exit_imagined = False
@@ -133,7 +152,7 @@ def is_orderable_score_type(c, type_):
 
 def counterfactual_error_message(kind_label, line_num):
     return (
-        f'Inside "{kind_label}", a program may not contact the web, write files, wait, '
+        f'Inside "{kind_label}", a program may not contact the web, ask a model or a judge, write files, wait, '
         f"create obligations, forget data or change page elements (found on line {line_num}). "
         'Install a mock handler with "Using ... as ..." if you want to simulate it.'
     )
@@ -158,15 +177,37 @@ def record_forbidden_effect(c, category, line=None):
         if category == "web" and "web" in active:
             record_counterfactual_mock_providers(c, "web", ln)
             return
-        cb = c.counterfactual_stack[-1]
-        cb.direct_forbidden.append((category, ln))
-        raise EnglishError(
-            counterfactual_error_message(cb.kind_label, ln.number if ln is not None else 1),
-            ln,
-            ln.indent if ln is not None else 0,
-            max(1, len(ln.text.strip())) if ln is not None else 1,
-            teach="counterfactual",
-        )
+        _refuse_here(c.counterfactual_stack[-1], category, ln)
+
+
+def _refuse_here(cb, category, ln):
+    cb.direct_forbidden.append((category, ln))
+    raise EnglishError(
+        counterfactual_error_message(cb.kind_label, ln.number if ln is not None else 1),
+        ln,
+        ln.indent if ln is not None else 0,
+        max(1, len(ln.text.strip())) if ln is not None else 1,
+        teach="counterfactual",
+    )
+
+
+def record_unmocked_question(c, category, line):
+    """A question to a model or a judge with no mock in place. "Look ahead" refuses it with a message of its own."""
+    cb = next((cb for cb in reversed(c.counterfactual_stack) if cb.kind_label != LOOK_AHEAD), None)
+    if cb is not None:
+        _refuse_here(cb, category, line)
+
+
+def _is_mocked(category, active):
+    return category.removeprefix("library:") in active and category in ("web", "library:web", *ASKED)
+
+
+def _allowed(cb, category, active):
+    return _is_mocked(category, active) or category in ASKED and cb.kind_label == LOOK_AHEAD
+
+
+def _asked_directly(shape):
+    return [(cat, ln) for cat, ln in getattr(shape, "direct_unmocked_effects", {}).items() if cat in ASKED]
 
 
 def _record_owner_providers(c, provs, active, line):
@@ -259,7 +300,8 @@ def record_counterfactual_wait(c, line):
         if cb.direct_waits is None:
             cb.direct_waits = ln
         raise EnglishError(
-            counterfactual_error_message(cb.kind_label, ln.number if ln is not None else 1),
+            f'Inside "{cb.kind_label}", no time passes, so a program may not wait (found on line '
+            f"{ln.number if ln is not None else 1}). Leave the wait out, and write only what is different after it.",
             ln,
             ln.indent if ln is not None else 0,
             max(1, len(ln.text.strip())) if ln is not None else 1,
@@ -350,28 +392,51 @@ def is_if_none_fits_line(line):
     )
 
 
+def _waits_on_value(c, proc, seen):
+    """Whether this verb, or one it calls, waits for a time or condition that isn't written out."""
+    if id(proc) in seen:
+        return False
+    seen.add(id(proc))
+    return getattr(proc, "waits_on_value", False) or any(
+        _waits_on_value(c, callee, seen) for caller, callee, *_ in c.call_edges if caller is proc)
+
+
 def check_imagined_effect_calls(c, linting=False):
     """Reject imagined arguments at calls whose resolved effect graph changes reality."""
+    from ._timing import waits
     errors = []
-    for proc, imagined_args, line in getattr(c, "imagined_call_sites", ()):
+    known = {}
+    sites = getattr(c, "imagined_call_sites", ())
+    every = frozenset().union(*(marks.via for _, marked_args, _ in sites for _, _, marks in marked_args))
+    _marks.comes_from_imagined(_marks.Marks(via=every), known)
+    for proc, marked_args, line in sites:
+        imagined_args = [(text, span, marks) for text, span, marks in marked_args
+                         if _marks.comes_from_imagined(marks, known)]
+        if not imagined_args:
+            continue
         effects = getattr(proc, "effects", None)
         if effects is None:
             continue
         locals_ = set(effects.boundary.names.values()) if effects.boundary is not None else set()
-        changes_world = bool(getattr(effects, "direct_effects", {})) or bool(
-            getattr(proc, "actual_effects", {})
-        )
+        changes_world = bool({*getattr(effects, "direct_effects", ()), *getattr(proc, "actual_effects", ())} - {"user"})
         for key, _, _ in getattr(effects, "changes", ()):
             if key[0] == "var" and (key[1] in locals_ or key[1].slot not in c.globals.names):
                 continue
             changes_world = True
             break
+        text, span, marks = imagined_args[0]
+        does = "changes real state"
         if not changes_world:
-            continue
-        text, span = imagined_args[0]
+            conditional = text == "an imagined condition"
+            if not (waits(proc) if conditional else _waits_on_value(c, proc, set())):
+                continue
+            does = "decides a real wait"
+        cause = _marks.imagined_cause(marks) if text == "an imagined condition" else None
         errors.append(EnglishError(
-            f'An imagined value ({text}) cannot be passed to "{proc.verb}" because it changes real state. Adapt it to reality first.',
-            line, span[0], max(1, span[1] - span[0]), teach="evidence",
+            f'An imagined value ({text}) cannot be passed to "{proc.verb}" because it {does}. Adapt it to reality first.'
+            if cause is None else
+            f'"{proc.verb}" {does} here because of an imagined value: {cause}. Adapt it to reality first.',
+            line, span[0], max(1, span[1] - span[0]), teach="evidence", hint=_marks.TO_REALITY,
         ))
     if errors:
         if linting and c.lint is not None:
@@ -388,7 +453,7 @@ def dry_run(world, env, extra_things=()):
     hosts = ("out", "err", "web", "ask", "model", "judge", "judges", "model_tainted")
     kept = {name: getattr(world, name) for name in hosts}
     names = [(thing, thing.name) for things in (*world.things.values(), extra_things) for thing in things]
-    answers, traces, actors = dict(world.answers), list(world.tool_traces), list(world.actor_stack)
+    answers, traces, actors = world.answers.copy(), list(world.tool_traces), list(world.actor_stack)
     handlers = {effect: list(stack) for effect, stack in world.handler_stacks.items()}
     world.out = world.err = lambda _: None
     world.web = world.ask = world.model = world.judge = world.judges = None
@@ -435,20 +500,23 @@ def imagined_block(c, label, line):
         with marks_put_back(c.scope):
             yield block
     finally:
+        c.flow.undone()
         c.counterfactual_stack.pop()
         for name, value in kept.items():
             setattr(c, name, value)
 
 
 def asks_a_model(block):
-    """Whether a verb or worked-out value the block uses asks a model or a judge, however deep."""
+    """Whether a verb or worked-out value the block uses asks a model or a judge, however deep.
+    What a verb it is given may do is judged once every block is read."""
     seen, waiting = set(), [block]
     while waiting:
         used = waiting.pop()
         if id(used) in seen:
             continue
         seen.add(id(used))
-        if {"model", "judge"} & set(getattr(used, "direct_effects", ())):
+        only_assumed = set(getattr(used, "assumed_effects", ())) - set(getattr(used, "sure_effects", ()))
+        if {"model", "judge"} & set(getattr(used, "direct_effects", ())) - only_assumed:
             return True
         waiting.extend(entry[0] for name in ("called_procs", "called_workouts") for entry in getattr(used, name, ()))
     return False
@@ -519,7 +587,7 @@ def stmt_suppose(c, s):
     want_type = None
     if s.at_word("imagine"):
         s.next()
-        s.eat_word("a", "an")
+        s.eat_word("a", "an", "the")
         bind_toks = []
         while s.peek().kind == "WORD" and not s.peek().is_punct("("):
             bind_toks.append(s.next())
@@ -568,6 +636,8 @@ def stmt_suppose(c, s):
             s.expect_word("be", teach="sentence_form")
             s.expect_word("the", teach="sentence_form")
             s.expect_word("result", teach="sentence_form")
+        elif s.toks[0].is_word("suppose") and s.peek().kind == "WORD":
+            _other_words.imagined_first(s)
     c.needs_block(s, True)
     c.end(s)
 
@@ -589,9 +659,10 @@ def stmt_suppose(c, s):
     if ret_owner is not None:
         c.counterfactual_return = ret_owner
     try:
-        with marks_put_back(c.scope):
+        with marks_put_back(c.scope), private_flow.discarded(c):
             body = c.block(s.line.children)
     finally:
+        c.flow.undone()
         c.counterfactual_stack.pop()
         c.effects = saved_effects
         c.recorders = saved_recorders
@@ -638,7 +709,7 @@ def stmt_suppose(c, s):
             integrity="opinion" if is_op else ("verified" if (is_verified_type(want_type) or ret_owner.returns_integrity == "verified") else "unverified"),
             integrity_from=op_from,
         )
-        binding = c.scope.names.get(bind_name)
+        binding = c.scope.names.get(bind_slot)
         if binding is not None:
             binding.let = True
             binding.protected = is_prot
@@ -657,7 +728,7 @@ def stmt_suppose(c, s):
         from .runtime import _NeedAnswer
         world = env.world
         restore = world.imagined(env)
-        saved_answers = dict(world.answers)
+        saved_answers = world.answers.copy()
         saved_traces = list(world.tool_traces)
         saved_handlers = {k: list(v) for k, v in world.handler_stacks.items()}
         saved_actors = list(world.actor_stack)
@@ -812,9 +883,10 @@ def _rewrite_adapt_sym(node, result_slot, field_slots, field_types):
 
 
 def _adapt_affine(node):
+    from ._fixed_counts import count_of
     from .prover import SBin, SConst, SField, SNeg, SVar
 
-    if isinstance(node, (SVar, SConst, SField)):
+    if isinstance(node, (SVar, SConst, SField)) or count_of(node) is not None:
         return True
     if isinstance(node, SNeg):
         return _adapt_affine(node.inner)
@@ -865,7 +937,7 @@ def _adapt_value_for_type(value, whole):
 
 def _compile_adapt_where(c, s, imagined):
     from fractions import Fraction
-    from . import _find_syntax
+    from . import _find_syntax, _fixed_counts
     from .compiler import Binding, Expr, Scope, Sentence, base, fmt
     from .prover import SAssign, SConst, SFind, SMayFail, SSeq, SUnknown
     from .runtime import RecordValue
@@ -977,8 +1049,10 @@ def _compile_adapt_where(c, s, imagined):
                 c.lint.capital(child)
             cs = Sentence(child)
             c.needs_block(cs, False)
-            cond = c.condition(cs)
+            with _fixed_counts.in_a_limit(c):
+                cond = c.condition(cs)
             c.end(cs)
+            _fixed_counts.refuse_moving(cs, cond, {result_slot}, "an adaptation needs a count that stays the same")
             if getattr(cond, "imagined", False):
                 cs.fail_span("An adaptation constraint cannot depend on an imagined value.", cond.span, teach="evidence")
             if cond.sym is None:
@@ -1002,7 +1076,7 @@ def _compile_adapt_where(c, s, imagined):
         s, out_name, out_toks, target_type, "the adapted result",
         integrity=meta.integrity, integrity_from=meta.integrity_from,
     )
-    binding = c.scope.names[out_name]
+    binding = c.scope.names[out_slot]
     binding.imagined = False
     binding.protected = meta.protected
     binding.protected_from = meta.protected_from
@@ -1108,17 +1182,23 @@ def _compile_adapt_where(c, s, imagined):
 
 
 def stmt_adapt(c, s):
+    """"Adapt" is the one way an imagined value crosses into reality."""
+    if c.under_imagined:
+        s.fail("Cannot adapt an imagined value under an imagined condition.", s.toks[0], teach="evidence")
+    with c.flow.release("imagined"):
+        return _adapt(c, s)
+
+
+def _adapt(c, s):
     from .prover import SAssign
 
     if any(getattr(cb, "is_imagined", False) for cb in c.counterfactual_stack):
         s.fail("Cannot adapt an imagined value to reality inside an imaginary world.", s.toks[0],
                teach="counterfactual")
-    if getattr(c, "pc_imagined_stack", None):
-        s.fail("Cannot adapt an imagined value under an imagined condition.", s.toks[0], teach="evidence")
     s.next()
     imagined = c.expr(s)
     c.need(s, imagined)
-    if not getattr(imagined, "imagined", False):
+    if not _marks.settled(imagined.marks).imagined:
         s.fail_span('"Adapt" needs an imagined value. Adapt an imagined plan to reality first.', imagined.span,
                     teach="evidence")
     s.expect_word("to", teach="sentence_form")
@@ -1144,7 +1224,7 @@ def stmt_adapt(c, s):
         "projection": projection.text,
         "result": name,
     })
-    binding = c.scope.names[name]
+    binding = c.scope.names[slot]
     binding.imagined = False
     binding.protected = projection.protected
     binding.protected_from = projection.protected_from
@@ -1181,7 +1261,7 @@ def _eval_branch_common_scope(c, outer_scope, branch_scopes):
             merged_type = opt(base(b0.type)) if any_opt else b0.type
             any_prot = any(bsc.names[name].protected for bsc in branch_scopes)
             any_op = any(bsc.names[name].integrity == "opinion" for bsc in branch_scopes)
-            prot_from = next((bsc.names[name].protected_from for bsc in branch_scopes if bsc.names[name].protected), None)
+            prot_from = fullest(bsc.names[name].protected_from for bsc in branch_scopes if bsc.names[name].protected)
             op_from = next((bsc.names[name].integrity_from for bsc in branch_scopes if bsc.names[name].integrity == "opinion"), None)
             merged = Binding(
                 b0.name,
@@ -1406,7 +1486,7 @@ def consider_chain(c, lines, i):
     for mb in mutated_outer_bindings:
         if sel_prot:
             mb.protected = True
-            mb.protected_from = mb.protected_from or sel_prot_src
+            mb.protected_from = fullest((mb.protected_from, sel_prot_src))
         if sel_roles_fs:
             mb.role_deps = mb.role_deps | sel_roles_fs
         if sel_globals_fs:
@@ -1522,7 +1602,7 @@ def consider_chain(c, lines, i):
         world = env.world
         restore_initial = world.imagined(env)
         initial_things = tuple(thing for things in world.things.values() for thing in things)
-        saved_answers = dict(world.answers)
+        saved_answers = world.answers.copy()
         saved_traces = list(world.tool_traces)
         saved_handlers = {hk: list(hv) for hk, hv in world.handler_stacks.items()}
         saved_actors = list(world.actor_stack)
@@ -1537,7 +1617,7 @@ def consider_chain(c, lines, i):
             for idx, (label, bsteps, slot_remap) in enumerate(compiled_branches):
                 if idx > 0:
                     restore_initial()
-                    world.answers = dict(saved_answers)
+                    world.answers = saved_answers.copy()
                     world.tool_traces = list(saved_traces)
                     world.handler_stacks = {hk: list(hv) for hk, hv in saved_handlers.items()}
                     world.actor_stack = list(saved_actors)
@@ -1599,7 +1679,7 @@ def consider_chain(c, lines, i):
                         score_val,
                         idx,
                         apply_winner,
-                        dict(world.answers),
+                        world.answers.copy(),
                         list(out_buf),
                         list(err_buf),
                         list(world.tool_traces),
@@ -1681,10 +1761,26 @@ def _iter_provider_impls(pv):
         yield w
 
 
+def _forbidden_directly(shape):
+    """What this verb does that imagining may not, leaving out what was assumed of a verb that is now known."""
+    found = getattr(shape, "direct_counterfactual_forbidden", ())
+    if not getattr(shape, "all_performs_known", False):
+        return list(found)
+    performs = {id(perform.line) for perform in shape.unknown_performs}
+    return [(category, line) for category, line in found
+            if id(line) not in performs or category not in ("perform", "web", "files", "wait")]
+
+
 def check_counterfactual_blocks(c, linting=False):
+    from . import _undo_syntax as undo_syntax
+
     errors = []
     nonlocal_ids = {id(e) for e in c.nonlocal_reactions}
     rx_map = getattr(c, "_rx_transitive", {})
+    passed = c.passed_verbs
+    passed.settle(c)
+    calls_of = {id(cb): [(passed.version(proc, line), active, line) for proc, active, line in cb.called_procs]
+                for cb in c.counterfactual_blocks}
 
     all_workouts = [w for _, w in c.workouts.every()]
     all_shapes = []
@@ -1694,6 +1790,8 @@ def check_counterfactual_blocks(c, linting=False):
             if id(sh) not in seen_shapes:
                 seen_shapes.add(id(sh))
                 all_shapes.append(sh)
+    all_shapes.extend(passed.versions())
+    all_shapes.extend(undo_syntax.compensation_procs(c))
     for pv in c.providers.values():
         for impl in _iter_provider_impls(pv):
             if hasattr(impl, "verb"):
@@ -1712,6 +1810,7 @@ def check_counterfactual_blocks(c, linting=False):
         for cat, ln in getattr(w, "direct_effects", {}).items():
             if cat in ("web", "files"):
                 forb.append((cat, ln))
+        forb.extend(_asked_directly(w))
         workout_forbidden[id(w)] = forb
 
     changed = True
@@ -1729,13 +1828,14 @@ def check_counterfactual_blocks(c, linting=False):
 
     proc_forbidden = {}
     for sh in all_shapes:
-        forb = list(getattr(sh, "direct_counterfactual_forbidden", ()))
+        forb = _forbidden_directly(sh)
         lib = getattr(getattr(sh, "unit", None), "name", None) if getattr(getattr(sh, "unit", None), "kind", None) == "library" else None
         if lib is not None and lib not in SAFE_COUNTERFACTUAL_LIBRARIES:
             forb.append((f"library:{lib}", sh.line))
         for cat, ln in getattr(sh, "direct_effects", {}).items():
             if cat in ("web", "files"):
                 forb.append((cat, ln))
+        forb.extend(_asked_directly(sh))
         if getattr(sh, "direct_asks_user", None) is not None:
             forb.append(("ask_user", sh.direct_asks_user))
         if getattr(sh, "direct_waits", None) is not None:
@@ -1747,7 +1847,7 @@ def check_counterfactual_blocks(c, linting=False):
         proc_forbidden[id(sh)] = forb
 
     call_adj = {}
-    for caller, callee, _, cln in getattr(c, "call_edges", ()):
+    for caller, callee, _, cln in passed.settle(c):
         call_adj.setdefault(id(caller), []).append((callee, cln))
 
     changed = True
@@ -1785,7 +1885,7 @@ def check_counterfactual_blocks(c, linting=False):
         ))
 
     def _check_eff_block(cb, eff, active):
-        rforb = list(getattr(eff, "direct_counterfactual_forbidden", ()))
+        rforb = [*getattr(eff, "direct_counterfactual_forbidden", ()), *_asked_directly(eff)]
         entry = rx_map.get(id(eff))
         if entry is not None:
             r_cats, r_waits, r_ends, _, _ = entry
@@ -1798,12 +1898,12 @@ def check_counterfactual_blocks(c, linting=False):
                 rforb.append(("end", r_ends[0]))
         if getattr(eff, "direct_asks_user", None) is not None:
             rforb.append(("ask_user", eff.direct_asks_user))
-        for callee, _ in getattr(eff, "called_procs", ()):
+        for callee in passed.called_by(eff):
             rforb.extend(proc_forbidden.get(id(callee), ()))
         for cw, _ in getattr(eff, "called_workouts", ()):
             rforb.extend(workout_forbidden.get(id(cw), ()))
         for cat, oln in rforb:
-            if cat in ("web", "library:web") and "web" in active:
+            if _allowed(cb, cat, active):
                 continue
             _report_forb(cb, cb.line, oln or getattr(eff, "line", None))
             return True
@@ -1824,10 +1924,22 @@ def check_counterfactual_blocks(c, linting=False):
             for pv, pv_ab, pln in getattr(obj, "direct_counterfactual_providers", ()):
                 provider_queue.append((pv, pv_ab, pln or fallback_line))
 
+        def _check_reads(used, name, cln):
+            read = getattr(used, "direct_reads_beyond_calendar", None)
+            if cb.kind_label == LOOK_AHEAD and read is not None:
+                errors.append(EnglishError(
+                    f'Inside "Look ahead:", nothing is read from outside the program, and {name} does that on line {read.number}.',
+                    cln, cln.indent, max(1, len(cln.text.strip())), teach="counterfactual",
+                    hint='Read it before "Look ahead:", and use what was read inside.'))
+
+        undo_queue = list(cb.undoes)
+
         def _walk_proc_transitive(sh, cln):
             if id(sh) in visited_procs:
                 return
             visited_procs.add(id(sh))
+            undo_queue.extend((name, frozenset(), cln) for name in getattr(sh, "direct_undoes", ()))
+            _check_reads(sh, f'"{sh.verb}"', cln)
             _enqueue_callable_providers(sh, cln)
             for callee, sub_ln in call_adj.get(id(sh), ()):
                 _walk_proc_transitive(callee, sub_ln or cln)
@@ -1838,22 +1950,24 @@ def check_counterfactual_blocks(c, linting=False):
             if id(w) in visited_workouts:
                 return
             visited_workouts.add(id(w))
+            _check_reads(w, f'"the {w.name}"', cln)
             _enqueue_callable_providers(w, cln)
             for cw, sub_ln in getattr(w, "called_workouts", ()):
                 _walk_workout_transitive(cw, sub_ln or cln)
 
-        for proc, active, cln in cb.called_procs:
+        for proc, active, cln in calls_of[id(cb)]:
             for cat, oln in proc_forbidden.get(id(proc), ()):
-                if cat in ("web", "library:web") and "web" in active:
+                if _allowed(cb, cat, active):
                     continue
                 _report_forb(cb, cln or cb.line, oln)
                 break
             _walk_proc_transitive(proc, cln or cb.line)
-            if _collect_changes(getattr(proc, "effects", None), kinds):
-                touches_global = True
+            for used in (proc, *passed.performed_under(proc)):
+                if _collect_changes(getattr(used, "effects", None), kinds):
+                    touches_global = True
         for cw, active, cln in cb.called_workouts:
             for cat, oln in workout_forbidden.get(id(cw), ()):
-                if cat in ("web", "library:web") and "web" in active:
+                if _allowed(cb, cat, active):
                     continue
                 _report_forb(cb, cln or cb.line, oln)
                 break
@@ -1863,14 +1977,32 @@ def check_counterfactual_blocks(c, linting=False):
         rx_changed = True
         def _check_and_walk_eff(eff):
             _check_eff_block(cb, eff, frozenset())
+            _check_reads(eff, "a reaction it can set off", getattr(eff, "line", None) or cb.line)
             _enqueue_callable_providers(eff, getattr(eff, "line", None) or cb.line)
             for callee, cln in getattr(eff, "called_procs", ()):
-                _walk_proc_transitive(callee, cln or cb.line)
+                _walk_proc_transitive(passed.version(callee, cln), cln or cb.line)
             for cw, cln in getattr(eff, "called_workouts", ()):
                 _walk_workout_transitive(cw, cln or cb.line)
 
         while rx_changed:
             rx_changed = False
+            while undo_queue:
+                name, undo_ab, cln = undo_queue.pop()
+                for comp in undo_syntax.compensations_of(c, name):
+                    for cat, oln in proc_forbidden.get(id(comp), ()):
+                        if cat in ("web", "library:web") and "web" in undo_ab:
+                            continue
+                        errors.append(EnglishError(
+                            f'Inside "{cb.kind_label}", this "Undo" would run a compensation that reaches outside the '
+                            f'program: line {oln.number}, {oln.text.strip()}', cln, cln.indent,
+                            max(1, len(cln.text.strip())), teach="counterfactual",
+                            hint="Undo the step outside the block."))
+                        break
+                    if id(comp) not in visited_procs:
+                        rx_changed = True
+                        _walk_proc_transitive(comp, cln)
+                        if _collect_changes(getattr(comp, "effects", None), kinds):
+                            touches_global = True
             while provider_queue:
                 pv, pv_ab, cln = provider_queue.pop()
                 if id(pv) in checked_providers:
@@ -1880,7 +2012,7 @@ def check_counterfactual_blocks(c, linting=False):
                 for impl in _iter_provider_impls(pv):
                     forb_list = proc_forbidden.get(id(impl), ()) if hasattr(impl, "verb") else workout_forbidden.get(id(impl), ())
                     for cat, oln in forb_list:
-                        if cat in ("web", "library:web") and "web" in pv_ab:
+                        if _allowed(cb, cat, pv_ab):
                             continue
                         _report_forb(cb, cln or cb.line, oln)
                         break

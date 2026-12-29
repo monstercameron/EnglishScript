@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
 
+from ._real import RealValue
 from .lexer import EnglishError
 
 GONE = object()
@@ -11,6 +12,7 @@ LEDGERS = ("\0obligations", "\0assessments")
 PAGE_ACTIONS = ("\0page:actions", "\0page:history")
 QUIET_TABLES = ("made", "past", "provenance_log", "thing_parts", "component_slots", "kept_owners", "kept_order",
                 "kept_lists", "beliefs")
+LISTED = ("thing_parts", "kept_owners")
 ORDERED = ("keepers", "reactions", "settlers")
 
 
@@ -58,7 +60,28 @@ def picture(world):
 
 
 def _same(left, right):
-    return left is right or type(left) is type(right) and left == right
+    """Whether a value is untouched. Approximate values count as untouched only when their bits are,
+    which is a question about storage that the language's own "is" never asks."""
+    if left is right:
+        return True
+    if type(left) is not type(right):
+        return False
+    if type(left) is RealValue:
+        return left.value == right.value
+    try:
+        return left == right
+    except EnglishError:
+        return _same_parts(left, right)
+
+
+def _same_parts(left, right):
+    if isinstance(left, (list, tuple)):
+        return len(left) == len(right) and all(map(_same, left, right))
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(_same(value, right[key]) for key, value in left.items())
+    if is_dataclass(left):
+        return all(_same(getattr(left, part.name), getattr(right, part.name)) for part in fields(left))
+    return False
 
 
 def _differing(before, after):
@@ -75,7 +98,7 @@ def _thing_changes(before, after):
         was = old is not None and not old[3]
         now = not (new[3] if new is not None else thing.removed)
         if not was and now:
-            yield Change("made", thing, None, None, None)
+            yield Change("made", thing, None, None, (dict(new[1]), new[2]))
         elif was and not now:
             yield Change("removed", thing, None, (old[1], old[2]), None)
         elif was:
@@ -115,9 +138,53 @@ def _now(world, change):
 
 
 def _stands(world, change, value, made_exists):
+    if change.section == "made" and made_exists:
+        return not change.owner.removed and _same((change.owner.fields, change.owner.marks), (value[0], set(value[1])))
     if change.section in ("made", "removed"):
         return change.owner.removed != ((change.section == "made") == made_exists)
     return not (change.owner is not None and change.owner.removed) and _same(_now(world, change), value)
+
+
+def stands(world, change, undone):
+    """Is this one change as the step left it, or, once undone, as it was before the step?"""
+    return _stands(world, change, change.before if undone else change.after, not undone)
+
+
+def _state(world, change):
+    if change.section == "made":
+        return change.owner.removed, dict(change.owner.fields), frozenset(change.owner.marks)
+    if change.section == "removed":
+        return change.owner.removed
+    if change.owner is not None and change.owner.removed:
+        return GONE
+    return _copied(_now(world, change))
+
+
+def _as_left(change):
+    if change.section == "made":
+        return False, change.after[0], change.after[1]
+    return True if change.section == "removed" else change.after
+
+
+def note_later(world, line):
+    """After each sentence, note for each step which line last changed what the step had changed."""
+    for record in world.undo_steps.values():
+        if record.reversed_done:
+            continue
+        for index, change in enumerate(record.changes.changes):
+            now = _state(world, change)
+            history = record.later.get(index)
+            if _same(now, _as_left(change)):
+                if history:
+                    del record.later[index]
+            elif history is None:
+                record.later[index] = [(now, line)]
+            elif not _same(history[-1][0], now):
+                earlier = next((at for at, (value, _) in enumerate(history) if _same(value, now)), None)
+                if earlier is None:
+                    record.later[index] = [*history[-7:], (now, line)]
+                else:
+                    del history[earlier + 1:]
 
 
 def still_stands(world, changes):
@@ -149,8 +216,8 @@ def _restore_quietly(world, changes):
             if old is GONE:
                 table.pop(key, None)
             else:
-                table[key] = list(old) if type(new) is tuple and type(table.get(key)) is list else (
-                    _copied(old) if type(old) is dict else old)
+                listed = name in LISTED or type(new) is tuple and type(table.get(key)) is list
+                table[key] = list(old) if listed else _copied(old) if type(old) is dict else old
 
 
 def _restore_order(world, changes):

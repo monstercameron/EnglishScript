@@ -44,7 +44,7 @@ class InterruptingLocalServiceTests(unittest.TestCase):
 Supervise worker "feed" with up to {restart_allowance} restart in 10 seconds, waiting 1 second between attempts:
   Ask the web for "{address}" and let response (text) be the reply.
   Say "request completed".
-Wait 5 seconds.
+Wait for 5 seconds.
 '''
             compile_source(source).run(
                 out=output.append,

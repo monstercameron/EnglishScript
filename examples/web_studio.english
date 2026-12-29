@@ -315,7 +315,7 @@ To rebuild ledger:
   For each expense:
     Inside Cost Table:
       There is a new row whose words are a list of the expense's title and "{the expense's amount}".
-  Let the spent be the total amount of all expenses.
+  Let the spent be the total amount of expenses.
   Set Spend Stat's wording to "{the spent}".
   Set Budget Gauge's level to the spent / $1.
   If the spent is more than $750:

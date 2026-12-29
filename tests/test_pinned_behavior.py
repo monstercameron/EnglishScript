@@ -190,7 +190,7 @@ class PinnedBehaviorTests(unittest.TestCase):
             result = subprocess.run(command, cwd=Path(__file__).resolve().parents[1],
                                     capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 1)
-        self.assertIn('"status": "inconclusive"', result.stdout)
+        self.assertIn('"status": "behavior_changed"', result.stdout)
         self.assertIn('"uncompared_source_unchanged": false', result.stdout)
 
     def test_public_cli_rejects_zero_samples(self):

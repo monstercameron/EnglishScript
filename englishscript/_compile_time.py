@@ -65,7 +65,7 @@ def block(compiler, s, name, declared):
     with compiler.fresh(workout=workout), compiler.recording(workout.effects):
         workout.body = compiler.block(s.line.children, scope)
     workout.sym_body = tuple(getattr(step, 'sym', None) for step in workout.body)
-    if not compiler.answers(workout.body):
+    if compiler.lacks_answer(s.line, workout.body):
         s.fail('Not every path through this block reaches an answer.', s.toks[0],
                hint='Finish the block with "The answer is ...".', teach='answer_paths')
     value = compiler.stamp(s, Expr(declared, None), start)

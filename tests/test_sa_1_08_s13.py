@@ -144,7 +144,7 @@ class TestSA108S13PropertyTesting(unittest.TestCase):
             "A status may move from draft to active.\n"
             "A status may move from active to closed.\n"
             "A ticket has a state (status) and a code (number).\n"
-            "A ticket's code is always at least 1.\n"
+            "A ticket's code is never less than 1.\n"
             "No two tickets may have the same code.\n"
             "A point is a record with an x (number) and a y (number).\n"
             "A pat looks like 3 letters.\n"
@@ -324,7 +324,7 @@ class TestSA108S13PropertyTesting(unittest.TestCase):
         with_wait = (
             "EnglishScript 1.8.\n"
             "For 10 generated cases with an x (number):\n"
-            "  Wait 1 second.\n"
+            "  Wait for 1 second.\n"
             "  For example, x is x.\n"
         )
         with self.assertRaises(EnglishError) as c7:
@@ -362,7 +362,7 @@ class TestSA108S13PropertyTesting(unittest.TestCase):
         unsat = (
             "EnglishScript 1.8.\n"
             "An item has a score (number).\n"
-            "An item's score is always at least 100.\n"
+            "An item's score is never less than 100.\n"
             "An item's score is never at least 50.\n"
             "For 10 generated cases with an entry (item):\n"
             "  For example, entry's score is at least 0.\n"
@@ -418,7 +418,7 @@ class TestSA108S13PropertyTesting(unittest.TestCase):
             "EnglishScript 1.8.\n"
             "To work out the mystery (number) of an x (number):\n"
             "  By the end, the answer is at least 0.\n"
-            "  The answer is x * x.\n"
+            "  The answer is x * x + x + 1.\n"
             "For 50 generated cases with an x (number):\n"
             "  For example, the mystery of x is at least 0.\n"
         )
@@ -658,7 +658,7 @@ class TestSA108S13PropertyTesting(unittest.TestCase):
             "No two badges may have the same code.\n"
             "A big score is a whole number between 1 and 100.\n"
             "A holder has a tag (badge) and a score (big score).\n"
-            "A holder's score is always at least 60.\n"
+            "A holder's score is never less than 60.\n"
             "A holder's score is never more than 70.\n"
             "For 20 generated cases with a h (holder):\n"
             "  For example, h's score is at least 60.\n"

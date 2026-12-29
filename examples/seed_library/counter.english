@@ -1,0 +1,17 @@
+This chapter shares only lend.
+Use the seeds, people and keeping chapters.
+
+# Only a librarian lends, from 2 grams to 40. A loan can be taken back, and then the seed goes back into its jar.
+
+To lend a weight (mass) from a jar to a visitor as a librarian:
+  This verb works only when the weight is at least 2 grams and at most 40 grams.
+  If the jar's stock is less than the weight, fail because "{the jar} holds only {the jar's stock shown in grams}".
+  Grade the jar and let the promise be the result.
+  Subtract the weight from the jar's stock.
+  Add (a packet whose crop is the jar's name and whose weight is the weight and whose vigour is the promise) to the visitor's packets.
+  Say "{The librarian} hands {the visitor} {the weight shown in grams} of {the jar}.".
+
+To compensate for lending a weight (mass) from a jar to a visitor as a librarian:
+  Say "{The weight shown in grams} go back into {the jar}.".
+
+Only a librarian may lend.

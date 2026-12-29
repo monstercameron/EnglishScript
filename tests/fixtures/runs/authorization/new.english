@@ -1,0 +1,26 @@
+A person has a badge (text).
+A manager is a kind of person.
+A shipment has a stage (text) and a reserve (USD).
+A shipment can be staged.
+There is a person called Bo whose badge is "B".
+There is a manager called Mara whose badge is "M".
+There is a shipment called Freight whose stage is "on hold" and whose reserve is $60.
+
+To release a shipment:
+  Set the shipment's stage to "released".
+Nobody may release a shipment.
+
+Whenever a shipment becomes staged:
+  Say "Launch notice for {the shipment}.".
+
+Try:
+  Now Freight is staged.
+  Fail because "There is no crew.".
+If that fails:
+  Say "Held.".
+Try:
+  Acting as Mara:
+    Release Freight.
+If that fails:
+  Say "Refused.".
+Set Freight's stage to "on hold".

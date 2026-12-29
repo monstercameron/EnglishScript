@@ -1,6 +1,8 @@
 from fractions import Fraction
 import json
 import math
+import os
+from pathlib import Path
 import re
 
 from .lexer import EnglishError
@@ -23,11 +25,45 @@ def arguments(project, argv):
     return values
 
 
-def configure(compiler, structured):
-    folder = compiler.main.folder
+def is_same_file(one, other):
+    """Whether two spellings name one file, through links, `..` and the letter case the file system ignores."""
+    try:
+        return os.path.samefile(one, other)
+    except OSError:
+        return Path(one).resolve() == Path(other).resolve()
+
+
+def _belongs(project, structured, path):
+    return structured or path is not None and any(is_same_file(path, program) for program in project.programs.values())
+
+
+def project_beside(source, folder, name):
+    """The project a source file would be read with, before it is compiled."""
+    from ._structured import is_structured
+
+    if folder is None or not (Path(folder) / "project.english").is_file():
+        return None
     try:
         project = load_project(folder)
-        if not structured and compiler.main.path not in project.programs.values():
+    except (ValueError, OSError):
+        return None
+    path = None if name is None else (Path(folder) / Path(name).name).resolve()
+    return project if _belongs(project, is_structured(source), path) else None
+
+
+def configure(compiler, structured):
+    """Limit the program by the project it is beside, or by the one that holds the file it is a link to."""
+    main = compiler.main
+    path = None if main.path is None else main.folder / main.path.name
+    folders = [main.folder] if path is None else [main.folder, path.resolve().parent]
+    try:
+        for folder in dict.fromkeys(folders):
+            if not (folder / "project.english").is_file():
+                continue
+            project = load_project(folder)
+            if _belongs(project, structured, path):
+                break
+        else:
             return
         if project.libraries:
             check_lock(project)
@@ -96,7 +132,7 @@ def expand_lists(source, load):
 def with_glossary(source, path, project):
     if not project or not project.glossary:
         return source
-    if path == project.glossary:
+    if path is not None and is_same_file(path, project.glossary):
         lines = source.splitlines()
         if not lines or lines[0] != "Glossary.":
             raise EnglishError("The glossary needs a Glossary. heading.")

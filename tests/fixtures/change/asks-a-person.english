@@ -1,0 +1,5 @@
+Change how to work out the refund:
+  If the customer's membership is at least 3, the answer is the smaller of the purchase and (the old answer + 5% of the purchase).
+  Keep everything else the same.
+  In particular:
+    A person should check that the price list says so.

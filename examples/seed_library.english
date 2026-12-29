@@ -1,0 +1,43 @@
+# A Saturday at the seed library on Moss Lane. Seed goes out by the gram, and the gardeners bring seed back in autumn.
+
+Use the seeds, people, keeping, counter and book chapters of the seed library book.
+
+There is a jar called Runner Bean whose stock is 2 kilograms and whose age is 1 and whose sprouting is 9.
+There is a jar called Poppy whose stock is 30 grams and whose age is 2 and whose sprouting is 6.
+There is a jar called Leek whose stock is 60 grams and whose age is 4 and whose sprouting is 7.
+There is a jar called Kale whose stock is 90 grams and whose age is 3 and whose sprouting is 4.
+Now Kale is musty.
+
+Let the shelf be (the name of each jar in all jars that are not musty) joined with ", ".
+Say "On the shelf: {the shelf}.".
+Say "Dry seed: {(the total stock of jars that are not musty) shown in grams}.".
+
+# Each loan is a step of its own. The leeks have to wait: the two ways of judging them give different answers.
+
+Acting as Wren:
+  Do as a step called "Fern's beans":
+    Lend 40 grams from Runner Bean to Fern as Wren.
+  Do as a step called "Moss's poppies":
+    Lend 5 grams from Poppy to Moss as Wren.
+Acting as Wren:
+  Lend 10 grams from Leek to Moss as Wren.
+For each jar that is waiting:
+  Say "{The jar} still holds {the jar's stock shown in grams}.".
+
+# Fern finds beans in a coat pocket and brings the packet back. Moss may not take it in; Wren may.
+
+Try:
+  Acting as Moss:
+    Undo "Fern's beans".
+If that fails:
+  Say the problem.
+Acting as Wren:
+  Undo "Fern's beans".
+Say "Runner Bean holds {Runner Bean's stock shown in kilograms}.".
+
+# At closing time the tablet writes the loans in the book.
+
+For each visitor:
+  For each packet in the visitor's packets:
+    Record the packet.
+Say "Lent today: {Loan Book's lent shown in grams}.".

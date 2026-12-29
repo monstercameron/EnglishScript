@@ -263,6 +263,8 @@ def authority_extension_violations(rules, procedures=(), constitution_units=(), 
             continue
         changes_world = (mutates_world(proc) if mutates_world is not None
                          and hasattr(proc, "verb") else False)
+        if not changes_world and getattr(proc, "may_be_rewritten", False):
+            changes_world = bool(getattr(proc, "changes_only", None))
         has_external_effect = bool(proc.actual_effects) or bool(proc.actual_unmocked_effects)
         has_external_read = getattr(proc, "actual_reads_external", None) is not None
         can_wait = getattr(proc, "actual_waits", None) is not None

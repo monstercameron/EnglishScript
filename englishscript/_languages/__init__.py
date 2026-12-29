@@ -138,7 +138,8 @@ def lower_with_map(
     if lang is None:
         raise ValueError("language must be 'en' or 'es'")
     parsed = parse_with_meta(source, lang, glossary, fill_ins=fill_ins, folder=folder, read=read)
-    canonical, source_map = lower_to_english(parsed.program, parsed.spans, source, lang)
+    canonical, source_map = lower_to_english(
+        parsed.program, parsed.spans, source, lang, parsed.tokens, validate_glossary(glossary))
     return LoweredProgram(
         source=canonical,
         source_map=source_map,
@@ -158,7 +159,9 @@ def prepare_multilingual(source: str, unit=None, read=None) -> LoweredProgram | 
     try:
         lowered = lower_with_map(source, language=language, fill_ins=True, folder=folder, read=read)
     except ControlledLanguageError as error:
-        raise frontend_error_to_english_error(error, source) from None
+        refused = frontend_error_to_english_error(error, source)
+        refused.line.unit = unit
+        raise refused from None
     if unit is not None:
         unit.source_map = lowered.source_map
         unit.source_language = lowered.language

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from . import _policy_syntax
 from ._patch_proof import (
     PatchAtom,
     SPatchApply,
@@ -38,6 +39,7 @@ def expression(compiler, sentence):
         expr.text = "a snapshot of the world"
         return expr
     if form == "diff":
+        _rewinds(compiler, line, "A patch can't be made")
         for _ in range(3):
             sentence.next()
         before = compiler.primary(sentence)
@@ -106,7 +108,9 @@ def expression(compiler, sentence):
 def statement_ahead(compiler, sentence):
     if sentence.at_words("restore", "the", "world", "to"):
         binding = _matching_binding(compiler, sentence, 4, SNAPSHOT)
-        return binding is not None and _ends_after(sentence, 4 + binding[1], ())
+        if binding is None:
+            return "restore" not in compiler.procs
+        return _ends_after(sentence, 4 + binding[1], ())
     if sentence.at_word("apply"):
         binding = _matching_binding(compiler, sentence, 1, PATCH)
         if binding is None:
@@ -133,7 +137,9 @@ def statement_ahead(compiler, sentence):
 
 def statement(compiler, sentence):
     line = sentence.line
+    _policy_syntax.check_pc_mutation(compiler, sentence, False, "the world")
     if sentence.at_words("restore", "the", "world", "to"):
+        _rewinds(compiler, line, "The world can't be restored")
         for _ in range(4):
             sentence.next()
         snapshot = compiler.primary(sentence)
@@ -169,6 +175,7 @@ def statement(compiler, sentence):
 
         step = compiler.changing(run)
         step.sym = SSnapshotRestore(snapshot_slot, world_id, authority_key, line)
+        _invalidate_world_narrowing(compiler)
         _record_world_effects(compiler)
         return step
     if sentence.at_words("apply"):
@@ -343,7 +350,10 @@ def _world_has_protected_data(compiler):
 
 def _need_type(compiler, sentence, value, expected):
     if value.type != expected:
-        sentence.fail(f'This sentence needs a {expected}, but {value.text} is {compiler.describe(value.type)}.')
+        made = ('Take one with "Let saved be a snapshot of the world."' if expected == SNAPSHOT else
+                'Make one with "Let patch be the differences from saved to the world."')
+        sentence.fail(f'This sentence needs a {expected.lstrip(chr(0))}, but {value.text} is '
+                      f'{compiler.describe(value.type)}.', hint=made)
 
 
 def _require_authority(compiler, sentence):
@@ -358,15 +368,20 @@ def _require_authority(compiler, sentence):
         kind = compiler.kinds[target[1]]
         if target[2] in kind.private_fields:
             sentence.fail("Snapshot changes cannot target a private field.")
-        guard = getattr(compiler.structured, "writer_guard", None)
-        if guard is not None:
-            def fail_span(message, span=None, teach=None):
-                sentence.fail(message, teach=teach or "promise_form")
-            writer_kinds = tuple(compiler.kinds[name] for name in compiler.ancestors(kind.name)
-                                if name in compiler.kinds)
-            article = "an" if kind.word[:1].casefold() in "aeiou" else "a"
-            guard.authorize(writer_kinds, target[2], compiler.unit, verb,
-                            f"{article} {kind.word}'s {target[2]}", None, fail_span)
+        def fail_span(message, span=None, teach=None):
+            sentence.fail(message, teach=teach or "promise_form")
+        writer_kinds = tuple(compiler.kinds[name] for name in compiler.ancestors(kind.name)
+                             if name in compiler.kinds)
+        article = "an" if kind.word[:1].casefold() in "aeiou" else "a"
+        compiler.writer_guard.authorize(writer_kinds, target[2], compiler.unit, verb,
+                                        f"{article} {kind.word}'s {target[2]}", None, fail_span)
+
+
+def _invalidate_world_narrowing(compiler):
+    compiler.forget_after_verb()
+    for slot, binding in compiler.globals.names.items():
+        if not binding.fixed:
+            compiler.forget(("var", slot))
 
 
 def _record_world_effects(compiler):
@@ -380,6 +395,11 @@ def _record_world_effects(compiler):
     for target in targets:
         if target[0] == "field":
             compiler.affects("set", ("field", target[1], target[2], target[3]))
+    if verb is None:
+        for binding in compiler.globals.names.values():
+            if binding.fixed or binding.type in (SNAPSHOT, PATCH):
+                continue
+            compiler.affects("set", ("var", binding), binding)
 
 def _kind_has_private_fields(compiler, kind_name):
     for ancestor in compiler.ancestors(kind_name):
@@ -390,8 +410,7 @@ def _kind_has_private_fields(compiler, kind_name):
 
 
 def _authorizer(compiler):
-    structured = compiler.structured
-    guard = getattr(structured, "writer_guard", None)
+    guard = compiler.writer_guard
     unit = compiler.unit
     verb = compiler.verb
 
@@ -408,11 +427,10 @@ def _authorizer(compiler):
             kind = compiler.kinds.get(target.kind)
             if kind is None or item_key not in kind.fields or item_key in kind.private_fields:
                 return False
-            if guard is not None:
-                writer_kinds = tuple(compiler.kinds[name] for name in compiler.ancestors(kind.name)
-                                    if name in compiler.kinds)
-                if guard.check(writer_kinds, item_key, unit, verb) is not None:
-                    return False
+            writer_kinds = tuple(compiler.kinds[name] for name in compiler.ancestors(kind.name)
+                                 if name in compiler.kinds)
+            if guard.check(writer_kinds, item_key, unit, verb) is not None:
+                return False
             if verb is None:
                 return True
             if verb.changes_only is None:
@@ -448,14 +466,40 @@ def _authorizer(compiler):
     return authorize
 
 
+def _rewinds(compiler, line, refusal):
+    if not hasattr(compiler, "snapshot_rewinds"):
+        compiler.snapshot_rewinds = []
+    compiler.snapshot_rewinds.append((line, refusal))
+
+
+def check_reactions(compiler):
+    reactions = [effects for _, effects in compiler.reaction_effects]
+    reactions += compiler.keeper_effects + compiler.settled_effects
+    rewinds = getattr(compiler, "snapshot_rewinds", ())
+    if not reactions or not rewinds:
+        return
+    from .lexer import EnglishError
+    line, refusal = rewinds[0]
+    declared = getattr(reactions[0], "line", None)
+    where = f" (line {declared.number})" if declared is not None else ""
+    raise EnglishError(
+        f'{refusal} in a program with "Whenever" or "Keep"{where}: what those sentences keep up to date '
+        "would no longer match the values put back.",
+        line, teach="rewind", hint='To take back one action, do it as a step, "Do as a step called "pay":", and '
+                                   'write "Undo "pay"."',
+    )
+
+
 def _restore_refused():
     from .lexer import EnglishError
-    raise EnglishError("Snapshot restoration contains a change outside the authorized field boundary.",
-                       stage="run", recoverable=True, teach=None)
+    raise EnglishError("This snapshot can't be put back here: what changed since includes something a sentence "
+                       "written here may not change, such as a private property or one that only certain verbs "
+                       "may change.", stage="run", recoverable=True, teach=None)
 
 
 def _patch_step(compiler, line, patch, inverse, target_snapshot=None, sentence=None):
     from . import _patches
+    _rewinds(compiler, line, "A patch can't be applied")
     patch_fn = patch.fn
     authorize = _authorizer(compiler)
     patch_slot = patch.key[1] if patch.key and patch.key[0] == "var" else patch.sym
@@ -478,6 +522,7 @@ def _patch_step(compiler, line, patch, inverse, target_snapshot=None, sentence=N
         step = compiler.changing(run)
         if target_binding is not None:
             compiler.affects("set", ("var", target_binding), target_binding)
+        compiler.forget(("var", target_slot))
         step.sym = SPatchApply(patch_slot, ("held-world", target_slot), None, inverse, True, True,
                                _authority_key(compiler), "patch conflict", line)
         return step
@@ -490,6 +535,7 @@ def _patch_step(compiler, line, patch, inverse, target_snapshot=None, sentence=N
     step = compiler.changing(run)
     step.sym = SPatchApply(patch_slot, _world_id(compiler), None, inverse, True, True,
                            _authority_key(compiler), "patch conflict", line)
+    _invalidate_world_narrowing(compiler)
     _record_world_effects(compiler)
     return step
 
@@ -527,11 +573,11 @@ def _patch_slot(compiler, line):
 
 
 def _authority_key(compiler):
-    if compiler.structured is None:
+    if compiler.structured is None and not compiler.writer_guard.rules:
         return None
     verb = getattr(compiler.verb, "verb", None) or "program"
     rules = tuple(sorted((rule.owner, rule.field, rule.verb, str(getattr(rule.unit, "name", "")))
-                         for rule in compiler.structured.writer_guard.rules.values()))
+                         for rule in compiler.writer_guard.rules.values()))
     proc = compiler.verb
     frame = tuple((target[0], target[1], target[2], repr(target[3])) for target in
                   (proc.changes_only or ())) if proc is not None else ()

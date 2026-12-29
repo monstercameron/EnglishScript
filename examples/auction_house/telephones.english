@@ -1,0 +1,37 @@
+# What a bidder does on the telephone in their pocket.
+
+This chapter shares only offer and snap up.
+Use the lots and bids chapters.
+
+To offer an amount (money) for a title (text) with a paddle (number):
+  This verb works only when the amount is more than $0.
+  Let the news be "".
+  On the telephone:
+    Try:
+      On the auction house:
+        Let the wanted lot be the lot called the title.
+        If the wanted lot is nothing:
+          Set the news to "there is no such lot".
+        Otherwise:
+          There is a new sealed bid whose paddle is the paddle, whose lot is the wanted lot and whose amount is the amount.
+          Set the news to "your bid is in the box".
+    If that fails because of a network outage:
+      Set the news to "the line is dead, try again later".
+  Say "Paddle {the paddle}, {the title}: {the news}.".
+
+To snap up a title (text) with a paddle (number):
+  Let the news be "".
+  On the telephone:
+    Try:
+      On the auction house:
+        Let the wanted lot be the lot called the title.
+        If the wanted lot is nothing:
+          Set the news to "there is no such lot".
+        Otherwise if the wanted lot's buyer is nothing:
+          Set the wanted lot's buyer to the paddle.
+          Set the news to "yours for the price on the ticket".
+        Otherwise:
+          Set the news to "somebody was quicker".
+    If that fails because of a network outage:
+      Set the news to "the line is dead".
+  Say "Paddle {the paddle}, {the title}: {the news}.".

@@ -25,7 +25,7 @@ def _types(declarations):
         enums[_name(m[1])] = {_name(v): ' '.join(v.split()) for v in _enum_values(m[2])}
     for m in re.finditer(r'^\s*An? (.+?) is a whole number (?:from|between) (-?\d+) (?:through|and) (-?\d+)\.\s*$', declarations, re.I | re.M):
         bounds[_name(m[1])] = (int(m[2]), int(m[3]))
-    for m in re.finditer(r'^\s*An? (.+?) is a whole number of at least (-?\d+)\.\s*$', declarations, re.I | re.M):
+    for m in re.finditer(r'^\s*An? (.+?) is a whole number that is at least (-?\d+)\.\s*$', declarations, re.I | re.M):
         bounds[_name(m[1])] = (int(m[2]), None)
     for m in re.finditer(r'^\s*An? (.+?) is a whole number of ([a-z][a-z ]*)\.\s*$', declarations, re.I | re.M):
         units[_name(m[1])] = m[2].strip()

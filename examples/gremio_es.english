@@ -41,3 +41,14 @@ Para cada clave en las claves de puntajes:
 Ahora Ana no es valiente.
 Por ejemplo, el bolso de Ana es $25.00.
 Por ejemplo, la cantidad de entradas en puntajes es 1.
+
+# Los límites.
+Ejemplo "Un valor de 5 no basta para ser veterano y 6 sí":
+  Fije el valor de Bo a 5.
+  Por ejemplo, Bo no es veterano.
+  Fije el valor de Bo a 6.
+  Por ejemplo, Bo es veterano.
+
+Ejemplo "Un bolso puede quedar vacío":
+  Fije el bolso de Bo a $0.00.
+  Espere que el bolso de Bo sea $0.00.

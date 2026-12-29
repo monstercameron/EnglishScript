@@ -48,8 +48,8 @@ def value_environment_value(world, key):
     return os.environ.get(key)
 
 
-def _list_folder(folder, want_dir):
-    target = Path(folder)
+def _list_folder(world, folder, want_dir):
+    target = Path(world.project.resolve_read(folder) if world.project else folder)
     if not target.is_dir():
         raise EnglishError(f'There is no folder "{folder}".', stage="run", recoverable=True, teach="file")
     try:
@@ -61,11 +61,11 @@ def _list_folder(folder, want_dir):
 
 
 def value_files(world, folder):
-    return _list_folder(folder, False)
+    return _list_folder(world, folder, False)
 
 
 def value_folders(world, folder):
-    return _list_folder(folder, True)
+    return _list_folder(world, folder, True)
 
 
 def value_parent_folder(world, target):
@@ -105,10 +105,11 @@ def value_sha256(world, content):
 
 
 def verb_make_the_folder(world, target):
-    if world.testing is not None:
+    place = world.project.resolve_write(target) if world.project else target
+    if not world.may_write("make folders"):
         return
     try:
-        Path(target).mkdir(parents=True, exist_ok=True)
+        Path(place).mkdir(parents=True, exist_ok=True)
     except OSError as error:
         raise EnglishError(f'I could not make the folder "{target}": {error.strerror}.', stage="run",
                            recoverable=True, teach="file") from None

@@ -1,0 +1,108 @@
+# The purse: what a pitch costs, what a token is worth, and who pays for the lamp oil.
+
+Use the square chapter.
+
+A purse has a sum (money).
+A purse's sum is never less than $0.
+There is a purse called Market Purse whose sum is $0.
+
+# Some stalls opened on a loan. What they owe is between them and the market.
+
+A loan has a borrower (stall) and a private amount (money).
+There is a loan called Spring Loan whose borrower is Copper Pot and whose amount is $200.
+There is a loan called Paper Loan whose borrower is Paper Boat and whose amount is $90.
+
+The pitch rates give a rate (money) for a trade (trade) at a place (place):
+  soup at arcade gives $3.
+  soup at riverside gives $2.
+  candles at arcade gives $2.
+  candles at riverside gives $1.
+  honey at arcade gives $3.
+  honey at riverside gives $2.
+  books at arcade gives $1.
+  books at riverside gives $1.
+
+To work out the corner charge (money) for a frontage (number):
+  Choose the answer by the frontage:
+    For less than 3, use $0.
+    For 3 to 5, use $2.
+    Otherwise, use $5.
+
+# No pitch costs less than a dollar.
+
+To work out the pitch fee (money) for a stall:
+  By the end, the answer is at least $1.
+  Let the pitch be the pitch rates for the stall's trade at the stall's place.
+  Let the usual fee be the pitch's rate * the stall's frontage + the corner charge for the stall's frontage.
+  The answer is the larger of the usual fee and $1.
+
+To collect the fee from a stall:
+  Let the fee be the pitch fee for the stall.
+  If the fee is more than the stall's till:
+    Fail because "{The stall} can't pay {the fee}.".
+  Subtract the fee from the stall's till.
+  Add the fee to Market Purse's sum.
+
+To give back half the fee to a stall:
+  Let the share be the pitch fee for the stall / 2.
+  If the share is more than Market Purse's sum:
+    Fail because "The purse can't give back {the share}.".
+  Subtract the share from Market Purse's sum.
+  Add the share to the stall's till.
+
+# Visitors spend tokens. The market may change what a dollar buys, within these promises.
+
+To count the tokens for a price (number), giving (number):
+  This verb may be rewritten.
+  This verb works only when the price is at least 0.
+  This verb changes nothing.
+  This verb produces no external effects.
+  This verb never fails.
+  By the end, the answer is at least 2 * the price.
+  By the end, the answer is at most 3 * the price.
+  The answer is 2 * the price.
+
+A revision called late prices for count the tokens:
+  The answer is 3 * the price.
+
+# Tokens are torn from strips of ten.
+
+To work out the whole strips (number) for a handful (number):
+  This value works only when the handful is at least 0.
+  By the end, the answer * 10 is at most the handful.
+  Let the strips be 0.
+  Let the loose be the handful.
+  While the loose is at least 10:
+    Each time round, the strips * 10 + the loose is the handful.
+    Each time round, the loose is at least 0.
+    Subtract 10 from the loose.
+    Add 1 to the strips.
+  The answer is the strips.
+
+# Relighting is paid for from the lamp fund, by whoever gets there first.
+
+An allowance called Lamp Fund has a limit of $5.
+
+To lend the flame to a stall:
+  This verb spends $1.
+  Wait for 1 second.
+  Now the stall is lit.
+
+To fetch oil for a stall:
+  This verb spends $3.
+  Wait for 2 seconds.
+  Now the stall is lit.
+
+To relight a stall:
+  Try:
+    Within an allowance of $4 from Lamp Fund:
+      Whichever succeeds first:
+        Lend the flame to the stall.
+        Fetch oil for the stall.
+    Say "{The stall} is lit again.".
+  If that fails because of an exhausted allowance:
+    Say "{The stall} must wait: the lamp fund is spent.".
+
+To run the errands:
+  For each waiting stall:
+    Relight the stall.

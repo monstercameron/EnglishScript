@@ -908,7 +908,7 @@ class TestSA107I4ToolCalling(unittest.TestCase):
         )
         with self.assertRaises(EnglishError) as ctx1:
             compile_source(opaque_set)
-        self.assertEqual(ctx1.exception.key, "capability")
+        self.assertEqual(ctx1.exception.key, "privacy")
 
         late_set = (
             "A user has a private pin (number).\n"

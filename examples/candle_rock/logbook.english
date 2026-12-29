@@ -1,0 +1,45 @@
+# The logbook: one line for each evening, and nothing about where the lines are kept.
+#
+#     3 calm 6 $13
+#
+# is the third evening, the morning of that day, the oil left in the lamp and the ferry's takings.
+
+This chapter shares only entry, evening line, read back and recall.
+
+Use the weather chapter.
+
+An entry has a count (number) and a woke (morning) and an oil (number) and some takings (money).
+An entry's count is never less than 1.
+
+To work out the evening line (text) of an entry:
+  The answer is "{the entry's count} {the entry's woke} {the entry's oil} {the entry's takings}".
+
+# A line that can't be read is left out, and said so. An old logbook gets wet.
+
+To read back a line (text):
+  Let the parts be the words of the line.
+  Let the first part be item 1 of the parts or else "".
+  Let the second part be item 2 of the parts or else "".
+  Let the third part be item 3 of the parts or else "".
+  Let the fourth part be item 4 of the parts or else "".
+  Let the evening count be the first part as a number.
+  Let the morning seen be the second part as a morning.
+  Let the oil left be the third part as a number.
+  Let the cash taken be the fourth part as money.
+  If the evening count is nothing or the morning seen is nothing or the oil left is nothing or the cash taken is nothing:
+    Say "A line of the log is too wet to read.".
+    Stop.
+  If the evening count is less than 1 or the oil left is less than 0:
+    Say "A line of the log is too wet to read.".
+    Stop.
+  There is a new entry whose count is the evening count and whose woke is the morning seen and whose oil is the oil left and whose takings is the cash taken.
+
+# What the log knows of the weather: the evening itself, and a storm if the day began with a gale.
+
+To recall an entry:
+  Let the sunset be the calendar day of the entry's count.
+  If the entry's woke is gale:
+    For each evening whose day is 1 day before the sunset:
+      There is a new storm whose source is the evening and whose day is the sunset and whose entry day is the sunset.
+  Let the sight be the almanac for the turn of the entry's count.
+  There is a new evening whose sky is the sight's sky and whose day is the sunset and whose entry day is the sunset.

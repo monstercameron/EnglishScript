@@ -10,6 +10,7 @@ from typing import Any
 from threading import Lock
 from weakref import WeakKeyDictionary, ref
 
+from .runtime import remembered_too
 from .lexer import EnglishError
 
 
@@ -88,6 +89,10 @@ class WorldSnapshot:
     history_slots: tuple[str, ...] = ()
     history_guard: str = ""
     _owner_ref: Any = field(default=None, repr=False, compare=False)
+    past: Any = field(default=None, compare=False)
+    shapes: tuple[tuple[str, int], ...] = ()
+    charges: tuple[tuple[Any, Any], ...] = field(default=(), repr=False, compare=False)
+    steps: tuple[int, ...] = field(default=(), repr=False, compare=False)
 
     def __repr__(self):
         return "WorldSnapshot()"
@@ -273,16 +278,30 @@ def _thaw(value, entities, world_id, token):
     _fail("A world snapshot contains an unsupported frozen value.")
 
 
+def _library_guard(world):
+    states = {}
+    modules = []
+    for name, entry in sorted(world.libraries.items()):
+        if isinstance(entry, tuple) and len(entry) == 2:
+            module, state = entry
+            states[name] = state
+            modules.append((name, id(module)))
+        else:
+            states[name] = entry
+            modules.append((name, None))
+    return states, tuple(modules)
+
+
 def _guard(world, entities):
     history_guard = _history_guard(world, entities)
+    library_states, library_modules = _library_guard(world)
     values = (
-        world.authorizations,
+        [{key: value for key, value in grant.items() if key != "remaining"} for grant in world.authorizations],
         world.answers,
         world.given,
-        world.external_spend,
         world.provenance_log,
         world.tool_traces,
-        {name: state for name, (_, state) in world.libraries.items()},
+        library_states,
         world.today_override,
         world.random_seed,
         world.rng_state,
@@ -300,7 +319,7 @@ def _guard(world, entities):
         tuple(getattr(world, "_forgettable_fields", getattr(world, "_snapshot_forgettable_fields", ()))),
         history_guard,
         world.belief_clock if hasattr(world, "belief_clock") else None,
-        tuple(sorted((name, id(module)) for name, (module, _) in world.libraries.items())),
+        library_modules,
         tuple(sorted((name, tuple(frame.identity for frame in stack)) for name, stack in world.handler_stacks.items())),
         _checked_rules_guard(world),
     )
@@ -399,6 +418,8 @@ def capture(world):
     history_guard = _history_guard(world, registry)
     globals_ = {name: value for name, value in world.globals.vars.items()
                 if name not in history_slots and not _is_handle(value)}
+    past_items = sorted(getattr(world, "past", {}).items(), key=lambda item: repr(item[0]))
+    past = _freeze(dict(past_items), registry, world_id=id(world), token=token)
     return WorldSnapshot(
         id(world), things, order, named, tuple(sorted(world.made.items())), world.serials,
         _freeze_fields(globals_, registry, id(world), token), _freeze_fields(world.globals.provenance, registry, id(world), token),
@@ -406,8 +427,22 @@ def capture(world):
         _freeze(world.kept_order, registry, world_id=id(world), token=token), _freeze(world.kept_lists, registry, world_id=id(world), token=token), bool(world.changed),
         bool(world.keepers or world.reactions or world.settlers), beliefs_present, beliefs,
         getattr(world, "belief_clock", None), tuple(sorted(registry.items())), _guard(world, registry), _SEAL,
-        token, retention_guard(world), registered, history_slots, history_guard, ref(world),
+        token, retention_guard(world), registered, history_slots, history_guard, ref(world), past, _shapes(world),
+        tuple(world.charges.items()), _steps_done(world),
     )
+
+
+def _steps_done(world):
+    from ._undo_syntax import steps_done
+
+    return steps_done(world)
+
+
+def _shapes(world):
+    """Which revision of its properties each kind of thing is on, for the kinds that have left their first."""
+    live = getattr(world, "live_upgrades", None)
+    return tuple(sorted((kind, slot.active_rev) for kind, slot in getattr(live, "shapes", {}).items()
+                        if slot.active_rev != 1))
 
 
 def _validate(world, snapshot, authorize, *, allow_callbacks=False):
@@ -432,6 +467,9 @@ def _validate(world, snapshot, authorize, *, allow_callbacks=False):
         _fail("Restoring this world snapshot is not authorized.")
     if not allow_callbacks and (snapshot.has_callbacks or world.keepers or world.reactions or world.settlers):
         _fail("A world with Keep or Whenever callbacks cannot be restored from a snapshot.")
+    if _shapes(world) != snapshot.shapes:
+        _fail("Things have gained or lost properties since this snapshot was taken, so putting the world back "
+              "would lose values. Take the snapshot after the change to the properties.")
     current_entities = _registry_for(world)
     current_guard = _guard(world, current_entities)
     current_history_guard = _history_guard(world, current_entities)
@@ -481,8 +519,11 @@ def _validate(world, snapshot, authorize, *, allow_callbacks=False):
     kept_order = _thaw(snapshot.kept_order, entities, id(world), token)
     kept_lists = _thaw(snapshot.kept_lists, entities, id(world), token)
     beliefs = _thaw(snapshot.beliefs, entities, id(world), token)
+    past = {} if snapshot.past is None else _thaw(snapshot.past, entities, id(world), token)
     if not all(isinstance(value, dict) for value in (thing_parts, kept_owners, kept_order, kept_lists)):
         _fail("A world snapshot has invalid ownership indexes.")
+    if not isinstance(past, dict):
+        _fail("This snapshot of the world is damaged: what it saved of earlier values can't be read.")
     unique_index = {}
     for kind, prop, rule_text, value_type in world.unique_rules:
         entries = {}
@@ -501,13 +542,13 @@ def _validate(world, snapshot, authorize, *, allow_callbacks=False):
     if not isinstance(globals_, dict) or not isinstance(provenance, dict):
         _fail("A world snapshot has invalid global bindings.")
     prepared = (entities, records, target_order, names, restored_fields, globals_, provenance, thing_parts,
-                kept_owners, kept_order, kept_lists, beliefs, made, unique_index)
+                kept_owners, kept_order, kept_lists, beliefs, made, unique_index, past)
     _check_rules(world, snapshot, prepared)
     return prepared
 
 
 def _install(world, snapshot, prepared):
-    entities, records, target_order, names, restored_fields, globals_, provenance, thing_parts, kept_owners, kept_order, kept_lists, beliefs, made, unique_index = prepared
+    entities, records, target_order, names, restored_fields, globals_, provenance, thing_parts, kept_owners, kept_order, kept_lists, beliefs, made, unique_index, past = prepared
     globals_.update((name, value) for name, value in world.globals.vars.items()
                     if name in snapshot.history_slots or _is_handle(value))
     current = _registry_for(world)
@@ -528,10 +569,13 @@ def _install(world, snapshot, prepared):
     world.globals.vars.update(globals_)
     world.globals.provenance.clear()
     world.globals.provenance.update(provenance)
+    world.has_origins = world.has_origins or any(type(key) is tuple for key in provenance)
     world.thing_parts = thing_parts
     world.kept_owners = kept_owners
     world.kept_order = kept_order
     world.kept_lists = kept_lists
+    world.past = {key: remembered_too(world.past.get(key), past.get(key, world.past.get(key)))
+                  for key in {*past, *world.past}}
     world.indexes = {}
     world.unique_index = unique_index
     world.changed = snapshot.changed
@@ -560,6 +604,11 @@ def _check_rules(world, snapshot, prepared):
 def restore(world, snapshot, authorize=None, *, allow_callbacks=False):
     prepared = _validate(world, snapshot, authorize, allow_callbacks=allow_callbacks)
     _install(world, snapshot, prepared)
+    from ._allowance import charged_since, refund
+    refund(world, {entry: amount for entry, amount in charged_since(world, dict(snapshot.charges)).items()
+                   if not entry[2]})
+    from ._undo_syntax import give_nothing_back_twice
+    give_nothing_back_twice(world, snapshot.steps)
     world.remember_changes(())
     return None
 

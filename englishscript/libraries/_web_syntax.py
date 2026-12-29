@@ -156,22 +156,23 @@ def check_accessibility_post(compiler, *, linting=False, steps=()):
         require_labels="field_label" in structural_rules,
         require_picture_alt="picture_alt" in structural_rules,
     )
-    def report(message, line):
+    def report(message, line, empirical=False):
         line = line or next(iter(compiler.web_a11y_rules.values()), None)
         if line is None:
             return
+        refused = bool(compiler.web_a11y_rules) and not empirical
+        error = EnglishError(
+            message, line, 0, max(1, len(line.text.strip())),
+            hint="Give every control a label, every non-decorative picture a caption, and keep headings in order.",
+            stage="compile", teach="accessibility",
+        )
         if linting and compiler.lint is not None:
-            compiler.lint.warn(
-                line, 0, max(1, len(line.text.strip())), message,
-                hint="Give every control a label, every non-decorative picture a caption, and keep headings in order.",
-                teach="accessibility",
-            )
-        else:
-            raise EnglishError(
-                message, line, 0, max(1, len(line.text.strip())),
-                hint="Give every control a label, every non-decorative picture a caption, and keep headings in order.",
-                stage="compile", teach="accessibility",
-            )
+            if refused:
+                compiler.lint.add(error, "error")
+            else:
+                compiler.lint.warn(line, error.col, error.width, message, hint=error.hint, teach="accessibility")
+        elif refused:
+            raise error
 
     for finding in structural:
         report(finding.message, lines_by_number.get(finding.line))
@@ -187,9 +188,7 @@ def check_accessibility_post(compiler, *, linting=False, steps=()):
             level = rule.removeprefix("contrast_").upper()
             findings = _accessibility.check_contrast(compiler.web_looks, palette, level)
             for finding in findings:
-                if finding.empirical and not linting:
-                    continue
-                report(finding.message, line)
+                report(finding.message, line, finding.empirical)
             continue
         for message in failures:
             report(message, line)
@@ -202,23 +201,29 @@ def uses_page(compiler):
 def unnamed_markup_ahead(compiler, s):
     if not uses_page(compiler) or not compiler.inside_stack or compiler.comp_stack or not s.at_word("a", "an"):
         return False
-    match = compiler.match_noun(s, offset=1, singular_only=True)
-    if match is None or not any(compiler.is_subkind(match[2], kind) for kind in (
-        "link", "heading", "paragraph", "note", "prose", "badge", "divider", "picture", "quote", "button",
-    )):
+    offset = 3 if _level_ahead(s) else 1
+    match = compiler.match_noun(s, offset=offset, singular_only=True)
+    kinds = ("heading",) if offset == 3 else (
+        "link", "heading", "paragraph", "note", "prose", "badge", "divider", "picture", "quote", "button")
+    if match is None or not any(compiler.is_subkind(match[2], kind) for kind in kinds):
         return False
-    following = s.peek(1 + match[1])
+    following = s.peek(offset + match[1])
     return not following.is_word("has", "is", "can", "also", "starts", "always", "never")
+
+
+def _level_ahead(s, offset=1):
+    return s.peek(offset).is_word("level") and s.peek(offset + 1).kind == "NUMBER"
 
 
 def compile_unnamed_markup(compiler, s):
     from ..compiler import Sentence
 
     article = s.next()
+    level = [s.next(), s.next()] if _level_ahead(s, 0) else None
     match = compiler.match_noun(s, singular_only=True)
     kind_name, count, kind_key, _ = match
     kind_tokens = [s.next() for _ in range(count)]
-    values = []
+    values = [("level", *level)] if level else []
 
     def take_text(expected, property_name):
         marker = s.peek()

@@ -107,11 +107,13 @@ def ahead(compiler, line):
 
 
 def compile_wish(compiler, lines, index):
+    from . import _fallbacks
     from . import _find_syntax
+    from . import _fixed_counts
     from . import _policy_syntax
     from .compiler import Binding, Expr, Scope, Sentence, base, is_opt
     from .lexer import EnglishError
-    from .prover import SBetween, SBin, SBool, SCmp, SConst, SField, SIsWhole, SNeg, SOpaque, SVar
+    from .prover import SBetween, SBool, SCmp, SConst, SField, SIsWhole, SOpaque, SVar
 
     line = lines[index]
     if not line.children:
@@ -122,13 +124,7 @@ def compile_wish(compiler, lines, index):
     requirement_seen = False
 
     def affine(node):
-        if isinstance(node, (SVar, SConst)):
-            return True
-        if isinstance(node, SNeg):
-            return affine(node.inner)
-        if isinstance(node, SBin):
-            return node.op in ('+', '-', '*', '/') and affine(node.left) and affine(node.right)
-        return False
+        return _find_syntax.linear_shape(node, {entry[2] for entry in changes})
 
     def condition_allowed(node):
         if isinstance(node, SCmp):
@@ -211,8 +207,12 @@ def compile_wish(compiler, lines, index):
                 if not changes:
                     sentence.fail('List a changeable value before its conditions.', teach='sentence_form')
                 compiler.scope = decisions
-                condition = compiler.condition(sentence)
+                with _fixed_counts.in_a_limit(compiler):
+                    condition = compiler.condition(sentence)
                 compiler.end(sentence)
+                _fixed_counts.refuse_moving(sentence, condition, {entry[2] for entry in changes},
+                                            'a wish needs a count that stays the same')
+                _fixed_counts.refuse_proposed(compiler, sentence, condition, [entry[3] for entry in changes])
                 if not condition_allowed(condition.sym):
                     sentence.fail('A wish needs closed linear conditions.', teach='arith')
                 _find_syntax._check_nonlinear_sym(condition.sym, {entry[2] for entry in changes},
@@ -228,24 +228,32 @@ def compile_wish(compiler, lines, index):
         Sentence(line).fail('A wish needs changeable values and required conditions.', teach='sentence_form')
     metadata = Expr(changes[0][3].type, lambda env: None)
     compiler.propagate_privacy(metadata, *(entry[3] for entry in changes), *rules)
+    if metadata.origin_parts:
+        decision_origin_keys = {f'${entry[2]}' for entry in changes}
+        metadata.origin_parts = tuple(part for part in metadata.origin_parts
+                                      if not (isinstance(part, str) and part in decision_origin_keys))
     compiler.record_oracle_dep(*(entry[3] for entry in changes), *rules)
     if metadata.protected:
         _policy_syntax.mark_try_protected(compiler, metadata.protected_from or 'a wish', line.number)
     if metadata.integrity == 'opinion':
         _policy_syntax.mark_try_opinion(compiler, metadata.integrity_from or 'a wish', line.number)
+    wish_imagined = metadata.imagined or bool(compiler.pc_imagined_stack)
+    pc_sources = _policy_syntax.current_pc_source_deps(compiler)
     output_slots = []
     for name, names, _, original, _, child, _ in changes:
         compiler.line = child
         out = compiler.bind_reply(Sentence(child), name, names, original.type, 'the proposed change',
                                   integrity=metadata.integrity, integrity_from=metadata.integrity_from)
         binding = saved_scope.names[out]
-        binding.protected = metadata.protected
-        binding.protected_from = metadata.protected_from
-        binding.global_deps = metadata.global_deps
-        binding.role_deps = metadata.role_deps
-        binding.call_deps = metadata.call_deps
-        binding.field_deps = metadata.field_deps
-        binding.source_deps = metadata.source_deps
+        binding.imagined = wish_imagined
+        if metadata.protected:
+            binding.protected = True
+            binding.protected_from = metadata.protected_from
+        binding.global_deps = binding.global_deps | metadata.global_deps
+        binding.role_deps = binding.role_deps | metadata.role_deps
+        binding.call_deps = binding.call_deps | metadata.call_deps
+        binding.field_deps = binding.field_deps | metadata.field_deps
+        binding.source_deps = binding.source_deps | metadata.source_deps | pc_sources
         _policy_syntax.mark_binding_from_pc(compiler, binding)
         output_slots.append(out)
     compiler.line = line
@@ -288,8 +296,10 @@ def compile_wish(compiler, lines, index):
             raise EnglishError(f'The wish has no proven optimal repair ({result.status}).{detail}', line,
                                stage='run', recoverable=True, teach='fail')
         values = dict(result.values)
+        origin = _fallbacks.origin_of(env, metadata, True)
         for (name, *_), out in zip(changes, output_slots):
             env.vars[out] = values[name]
+            _fallbacks.store_origin(env, out, origin)
 
     step.sym = SOpaque('Wish for changes', line)
     return index + 1, compiler.located(line, step)

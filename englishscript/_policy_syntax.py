@@ -5,6 +5,11 @@ from datetime import date as _Date
 from fractions import Fraction
 
 from .lexer import EnglishError
+from . import _marks, _outcomes
+from ._marks import ByKind
+from ._allowance import cannot_be_undone, record_charge
+from ._order import ProgramOrder
+from ._reasons import ByType
 from .runtime import ProviderValue, TaggedValue, Thing, alive, fmt, parse_date
 
 
@@ -38,6 +43,8 @@ class AuthorityRule:
     line: object = None
     text: str = ""
     is_constitution: bool = False
+    roles_read: tuple = ()
+    usage: str = ""
 
 
 @dataclass
@@ -89,10 +96,16 @@ def init_policy_state(c):
     c.pc_exit_integrity = None
     c.pc_integrity_deps_stack = []
     c.pc_exit_integrity_deps = (frozenset(), frozenset(), frozenset(), frozenset())
+    c.outcomes = {}
+    c.handled_outcomes = []
+    c.body_starts = 0, 0, 0
+    c.tried_changes = []
+    c.undone_calls = []
     c.try_saw_opinion_stack = []
     c.opinion_globals = {}
-    c.opinion_fields = {}
-    c.no_opinion_establish_rules = {}
+    c.opinion_fields = ByKind(lambda asked, stored: c.is_subkind(asked, stored) or c.is_subkind(stored, asked))
+    c.self_reported_fields = c.opinion_fields.copy()
+    c.no_opinion_establish_rules = ByKind(c.is_subkind)
     c.establish_checks = []
     c.unverified_establish_sources = {}
     c.field_write_deps = []
@@ -143,6 +156,7 @@ def current_pc_source_deps(c):
 
 def current_pc_deps(c):
     eg, er, ec = getattr(c, "pc_exit_deps", (frozenset(), frozenset(), frozenset()))
+    eg = eg | c.timing.deps
     if not c.pc_dep_stack:
         return eg, er, ec
     g, r, k = set(eg), set(er), set(ec)
@@ -172,18 +186,33 @@ def _attach_condition_dependencies(effects, private, globals_, calls, roles):
     effects.role_deps = frozenset(roles)
 
 
+RELEASE_HINT = ('If this one yes-or-no may be known, release it and check what was released: "Let allowed be whether '
+                '...", then "Release allowed as public because \\"<reason>\\".", then "If allowed is yes:".')
+
+
+def sent_to(sink_name):
+    """What a sentence that tells others something does: some sinks are named by what is done, as "crossing to the bank"."""
+    return sink_name if sink_name.startswith(("crossing to ", "performing ")) else f"sending to {sink_name}"
+
+
 def check_pc_sink(c, s, sink_name, span=None):
+    from . import _private_flow as private_flow
+    private_flow.note_step(c, "send", sink_name)
     active, src, ln = current_pc_protected(c)
     if active:
         where = f" on line {ln}" if ln else ""
+        failing = getattr(s.line, "fails_as", None)
         msg = (
-            f"Sending to {sink_name} runs only when the private check ({src}){where} holds, "
+            f"{failing}, and here whether it does depends on the private check ({src}){where}, "
+            "which would reveal private information." if failing else
+            f"{sent_to(sink_name)[0].upper()}{sent_to(sink_name)[1:]} runs only when the private check ({src}){where} holds, "
             "which would reveal private information."
         )
         if span is not None:
-            s.fail_span(msg, span, teach="privacy")
-        s.fail(msg, s.toks[0], teach="privacy")
+            s.fail_span(msg, span, hint=RELEASE_HINT, teach="privacy")
+        s.fail(msg, s.toks[0], hint=RELEASE_HINT, teach="privacy")
     pc_g, pc_r, pc_c = current_pc_deps(c)
+    pc_g = pc_g | c.timing.sending
     if pc_r:
         owner = c.workout or c.verb
         if owner is not None:
@@ -192,6 +221,8 @@ def check_pc_sink(c, s, sink_name, span=None):
                 owner.disclosed_role_info.setdefault(rname, (sink_name, s.line))
     if pc_g or pc_c:
         err_span = span if span is not None else (s.toks[0].col, s.toks[-1].end)
+        from . import _private_flow as private_flow
+        private_flow.sending(c, s.line, len(c.privacy_global_sinks))
         c.privacy_global_sinks.append(("sink", s.line, err_span, sink_name, pc_g, pc_c))
 
 
@@ -209,8 +240,8 @@ def check_pc_mutation(c, s, is_private, target_desc, span=None, verb_word="Chang
             "which would reveal private information."
         )
         if span is not None:
-            s.fail_span(msg, span, teach="privacy")
-        s.fail(msg, s.toks[0], teach="privacy")
+            s.fail_span(msg, span, hint=RELEASE_HINT, teach="privacy")
+        s.fail(msg, s.toks[0], hint=RELEASE_HINT, teach="privacy")
     pc_g, pc_r, pc_c = current_pc_deps(c)
     if pc_r:
         c.record_store_role_deps(target_desc, s.line, pc_r)
@@ -225,8 +256,8 @@ def mark_binding_from_pc(c, binding):
     active, src, ln = current_pc_protected(c)
     if active:
         binding.protected = True
-        type_reason = c._protected_reason_for_type(binding.type)
-        if not binding.protected_from or binding.protected_from == type_reason:
+        if (not binding.protected_from or c.only_for_its_type(binding.protected_from, binding.type)
+                or ln and isinstance(binding.protected_from, ByType)):
             where = f" checked on line {ln}" if ln else ""
             binding.protected_from = f"{src}{where}"
     pc_g, pc_r, pc_c = current_pc_deps(c)
@@ -296,12 +327,14 @@ def stmt_release(c, s):
     binding.role_deps = frozenset()
     binding.global_deps = frozenset()
     binding.call_deps = frozenset()
-    c.declassifications.append({
+    released = {
         "file": c.unit.file if c.unit else None,
         "line": s.line.number,
         "name": vname,
         "reason": reason,
-    })
+    }
+    if released not in c.declassifications:
+        c.declassifications.append(released)
 
     def step(env):
         return None
@@ -328,8 +361,25 @@ def depends_only_ahead(s):
     return False
 
 
+def _allowed_inputs(s):
+    found = set()
+    while not s.at_end():
+        s.eat_word("the") or s.eat_word("a") or s.eat_word("an")
+        part_toks = []
+        while not s.at_end() and not s.peek().is_punct(",") and not s.at_word("and"):
+            part_toks.append(s.next())
+        if not part_toks:
+            s.fail('List the allowed inputs after "depends only on".', s.peek(), teach="privacy")
+        found.add(" ".join(t.low for t in part_toks).replace(" 's ", "'s "))
+        if s.eat_punct(","):
+            s.eat_word("and")
+            continue
+        if not s.eat_word("and"):
+            break
+    return found
+
+
 def parse_depends_only(c, s, owner, is_workout):
-    c.needs_block(s, False)
     target_kind = "answer"
     target_desc = "the answer"
     if s.at_words("the", "answer", "depends", "only", "on"):
@@ -340,27 +390,22 @@ def parse_depends_only(c, s, owner, is_workout):
         while not s.at_end() and not s.at_words("depends", "only", "on"):
             tgt_toks.append(s.next())
         target_kind = "target"
-        target_desc = " ".join(t.text for t in tgt_toks)
+        target_desc = " ".join(t.text for t in tgt_toks).replace(" 's ", "'s ")
         for _ in range(3):
             s.next()
-    allowed = set()
-    while not s.at_end():
-        start = s.i
-        s.eat_word("the")
-        part_toks = []
-        while not s.at_end() and not s.peek().is_punct(",") and not s.at_word("and"):
-            part_toks.append(s.next())
-        if not part_toks:
-            s.fail('List the allowed inputs after "depends only on".', s.peek(), teach="privacy")
-        norm = " ".join(t.low for t in part_toks).replace(" 's ", "'s ")
-        allowed.add(norm)
-        if s.eat_punct(","):
-            s.eat_word("and")
-            continue
-        if s.eat_word("and"):
-            continue
-        break
-    c.end(s)
+    block = s.at_end() and s.line.terminator == ":"
+    c.needs_block(s, block)
+    allowed = _allowed_inputs(s)
+    if block:
+        from .compiler import Sentence
+        for child in s.line.children:
+            item = Sentence(child)
+            allowed |= _allowed_inputs(item)
+            c.end(item)
+    else:
+        c.end(s)
+    if not allowed:
+        s.fail('List the allowed inputs after "depends only on".', s.toks[0], teach="privacy")
     if not hasattr(owner, "depends_only_on"):
         owner.depends_only_on = []
     owner.depends_only_on.append((target_kind, target_desc, frozenset(allowed), s.line))
@@ -405,7 +450,8 @@ def _register_kind_lifecycle_state(c, s, K, spec, state_word):
         def make_test(st_val):
             return lambda world, thing, st_val=st_val: thing.fields.get(spec.prop_name) == st_val
         adj = Adj(low, make_test(low), f"{K.word} lifecycle state {state_word}", stored=True, local=True,
-                  unit=K.unit, line=s.line, mark=f"\0lstate:{low}", owner_kind=K.name)
+                  unit=K.unit, line=s.line, mark=f"\0lstate:{low}", owner_kind=K.name,
+                  field_deps=frozenset(((K.name, spec.prop_name),)))
         K.adjectives[low] = adj
         c.adjective_names.add(low)
 
@@ -568,6 +614,7 @@ def using_ahead(s):
 
 def stmt_using(c, s):
     c.needs_block(s, True)
+    c.mocks_used = True
     s.next()
     if s.at_words("the", "fixed", "date"):
         for _ in range(3):
@@ -581,6 +628,8 @@ def stmt_using(c, s):
         s.expect_word("clock", teach="sentence_form")
         c.end(s)
         c.record_oracle_dep(dt_expr)
+        if not dt_expr.literal:
+            c.clock_varies = True
         if dt_expr.literal:
             parsed = parse_date(dt_expr.fn(None))
             if parsed is None:
@@ -792,6 +841,8 @@ def authority_rule_ahead(c, s):
             cand = " ".join(sub_words)
             if cand in c.nouns:
                 return True
+            if len(sub_words) > 1 and sub_words[0] in c.adjective_names and " ".join(sub_words[1:]) in c.nouns:
+                return True
         else:
             cand = " ".join(words[:idx])
             if cand in c.names:
@@ -807,6 +858,24 @@ def _match_verb_in_authority(c, s):
     for _ in range(count):
         s.next()
     return c.procs[vkey]
+
+
+def _actor_kind(c, s, opening):
+    """The kind of actor named here. An adjective before it is refused with the condition that says it."""
+    nm = c.match_noun(s, singular_only=True)
+    if nm is None:
+        adjective = s.peek()
+        noun = adjective.low in c.adjective_names and c.match_noun(s, offset=1, singular_only=True)
+        may = next((tok for tok in s.toks[s.i:] if tok.is_word("may")), None)
+        if noun and may is not None:
+            from .compiler import article
+            word = c.kinds[noun[2]].word
+            done = s.line.text[may.end:s.toks[-1].col].strip().rstrip(".")
+            joined = "and" if " when " in f" {done} " else "when"
+            written = f"Only {article(word)}" if opening == "Only a" else article(word).capitalize()
+            s.fail(f'"{adjective.text}" says which {word}s, so it goes in the condition.', adjective,
+                   hint=f"Write: {written} may {done} {joined} the {word} is {adjective.low}.", teach="authority")
+    return nm
 
 
 def define_authority_rule(c, s):
@@ -832,7 +901,7 @@ def define_authority_rule(c, s):
         rule_kind = "only"
         while not s.at_end() and not s.at_word("may"):
             s.eat_word("a", "an")
-            nm = c.match_noun(s, singular_only=True)
+            nm = _actor_kind(c, s, "Only a")
             if nm is None:
                 s.fail('Expected an actor kind after "Only".', s.peek(), teach="unknown_kind")
             for _ in range(nm[1]):
@@ -844,7 +913,7 @@ def define_authority_rule(c, s):
         s.expect_word("may", teach="authority")
     elif s.at_word("a", "an"):
         s.next()
-        nm = c.match_noun(s, singular_only=True)
+        nm = _actor_kind(c, s, "A")
         if nm is None:
             s.fail('Expected an actor kind before "may".', s.peek(), teach="unknown_kind")
         for _ in range(nm[1]):
@@ -880,10 +949,13 @@ def define_authority_rule(c, s):
         ab = Binding(c.kinds[actor_kinds[0]].word, actor_kinds[0], slot=actor_slot)
         rscope.names[c.kinds[actor_kinds[0]].word] = ab
         rscope.names[actor_slot] = ab
+    actor_scope = Scope(c.globals)
+    actor_scope.names.update(rscope.names)
 
     for p in proc.params:
         binding = Binding(p.name, p.type, slot=p.name)
         binding.role_deps = frozenset((p.name,))
+        binding.marks = _marks.Marks(deps=frozenset((("param", proc.summary, p.name),)))
         rscope.names[p.name] = binding
 
     while not s.at_end() and not s.at_word("when"):
@@ -907,10 +979,11 @@ def define_authority_rule(c, s):
         prefix.append(Token("POS", "'s", whose_toks[0].col))
         wsub = Sentence(s.line, prefix + whose_toks + [s.toks[-1]])
         saved_scope = c.scope
-        c.scope = rscope
+        c.scope = actor_scope
         try:
-            with c.recording(cond_effects):
+            with c.recording(cond_effects), c.flow.aside() as read:
                 wcond = c.condition(wsub)
+            c.dependencies.refused(proc.summary, read, s.line)
             cond_fn = wcond.fn
             cond_sym = wcond.sym
             cond_text = " ".join(t.text for t in whose_toks)
@@ -920,13 +993,15 @@ def define_authority_rule(c, s):
             role_deps.update(wcond.role_deps)
         finally:
             c.scope = saved_scope
+    roles_read = ()
     if s.eat_word("when"):
         cstart = s.peek().col
         saved_scope = c.scope
         c.scope = rscope
         try:
-            with c.recording(cond_effects):
+            with c.recording(cond_effects), c.flow.aside() as read:
                 cond = c.condition(s)
+            c.dependencies.refused(proc.summary, read, s.line)
             if cond_fn is not None:
                 prev_fn = cond_fn
                 cond_fn = lambda env, f1=prev_fn, f2=cond.fn: f1(env) and f2(env)
@@ -943,6 +1018,7 @@ def define_authority_rule(c, s):
             global_deps.update(cond.global_deps)
             call_deps.update(cond.call_deps)
             role_deps.update(cond.role_deps)
+            roles_read = tuple(p.name for p in proc.params if p.name in cond.role_deps)
         finally:
             c.scope = saved_scope
     c.end(s)
@@ -968,9 +1044,54 @@ def define_authority_rule(c, s):
         line=s.line,
         text=s.line.text.strip(),
         is_constitution=bool(getattr(c.unit, "is_constitution", False)),
+        roles_read=roles_read,
+        usage=proc.summary,
     )
+    c.dependencies.edge(("fails", proc.summary), ("runs", proc.summary), s.line)
+    c.dependencies.edge(("fails", proc.summary), ("grants",), s.line)
     c.authority_rules.setdefault(proc.verb, []).append(rule)
     return None
+
+
+def check_rule_roles(c, linting=False):
+    """A rule about who may do something is refused where "the nurse" could be the one acting or a role of the verb.
+    For `Nobody may`, the ones acting are the kinds the verb's other rules name."""
+    errors = []
+    for rules in c.authority_rules.values():
+        named = [_actors(c, rule) for rule in rules]
+        anyone = set().union(*named) if named else set()
+        for rule, actors in zip(rules, named):
+            acting = {c.kinds[kind].word for actor in actors or anyone for kind in c.ancestors(actor)
+                      if kind in c.kinds}
+            role = next((name for name in rule.roles_read if name in acting), None)
+            if role is None:
+                continue
+            said = rule.line.text.lower().find(f"the {role}")
+            col, width = (said, len(role) + 4) if said >= 0 else (rule.line.indent, len(rule.line.text.strip()))
+            meant = "" if actors else ', and here say "the chosen {0}"'.format(role)
+            errors.append(EnglishError(
+                f'This rule can be read two ways: "the {role}" could be the one acting, or the {role} given to '
+                f'"{rule.verb_key}".', rule.line, col, width,
+                hint=f'Give the verb\'s role a name of its own, as in "a chosen {role} ({role})" in place of '
+                     f'"a {role}" in its "To ...:" line{meant}. Then "the chosen {role}" is the one it is done for'
+                     + (f', and "the {role}" the one acting.' if actors else "."),
+                teach="authority"))
+    if errors:
+        if linting and c.lint is not None:
+            for error in errors:
+                c.lint.add(error, "error")
+        else:
+            raise errors[0]
+
+
+def _actors(c, rule):
+    """The kinds the rule names as acting."""
+    if rule.actor_kind is not None:
+        return {rule.actor_kind}
+    if rule.actor_name is not None:
+        named = c.names.get(rule.actor_name)
+        return {named[1]} if named else set()
+    return set(rule.actor_kinds)
 
 
 def acting_as_ahead(s):
@@ -983,9 +1104,9 @@ def stmt_acting_as(c, s):
     s.next()
     actor_expr = c.expr(s)
     c.need(s, actor_expr)
-    if getattr(actor_expr, "imagined", False):
-        s.fail_span("An imagined value cannot grant real authority. Adapt it to reality first.",
-                    actor_expr.span, teach="evidence")
+    if getattr(actor_expr, "imagined_before_block", getattr(actor_expr, "imagined", False)):
+        s.fail_span("An imagined value cannot grant real authority.", actor_expr.span, teach="evidence",
+                    hint="Act as a thing made with \"There is\".")
     if actor_expr.type not in c.kinds or c.kinds[actor_expr.type].is_record:
         s.fail_span('"Acting as" needs a thing representing an actor.', actor_expr.span, teach="authority")
     if getattr(actor_expr, "integrity", None) == "opinion":
@@ -1013,7 +1134,8 @@ def stmt_acting_as(c, s):
     c.end(s)
     c.in_actor_scope += 1
     try:
-        body = c.block(s.line.children)
+        with c.flow.under(actor_expr.marks):
+            body = c.block(s.line.children)
     finally:
         c.in_actor_scope -= 1
     afn = actor_expr.fn
@@ -1143,7 +1265,8 @@ def stmt_authorize(c, s):
             line=line,
         )
     from .prover import SNoop
-    step.sym = SNoop()
+    step.sym = c.dependencies.grants(c, SNoop(), line, grantee, grantor, limit_expr, until_expr,
+                                     limited=limit_expr is not None, dated=until_expr is not None)
     return c.changing(step)
 
 
@@ -1188,11 +1311,12 @@ def stmt_revoke(c, s):
     def step(env):
         env.world.revoke_authorization(alive(g_fn(env)), alive(r_fn(env)), vname, line=line)
     from .prover import SNoop
-    step.sym = SNoop()
+    step.sym = c.dependencies.grants(c, SNoop(), line, grantee, grantor)
     return c.changing(step)
 
 
-def evaluate_authority_for_call(world, proc, arg_map, rules, line):
+def evaluate_authority_for_call(world, proc, arg_map, rules, line, taking_back=False):
+    """Refuse a call the actors in effect may not make. `taking_back` asks who may undo one, which spends nothing."""
     if not rules:
         return
     def deny(message):
@@ -1213,12 +1337,13 @@ def evaluate_authority_for_call(world, proc, arg_map, rules, line):
         renv.vars.update(arg_map)
         renv.vars["\0auth_actor"] = actor
         if rule.actor_kind is not None:
-            renv.vars[actor.kind] = actor
-            for anc in world.ancestors(actor.kind):
-                renv.vars[anc] = actor
+            for name in (actor.kind, *world.ancestors(actor.kind)):
+                if name not in arg_map:
+                    renv.vars[name] = actor
         if rule.actor_kinds:
-            for anc in world.ancestors(actor.kind):
-                renv.vars[anc] = actor
+            for name in world.ancestors(actor.kind):
+                if name not in arg_map:
+                    renv.vars[name] = actor
         return bool(rule.cond_fn(renv))
 
     def actor_has_direct(actor):
@@ -1245,7 +1370,7 @@ def evaluate_authority_for_call(world, proc, arg_map, rules, line):
         return False
 
     spend_val = None
-    if getattr(proc, "spends_expr", None) is not None:
+    if getattr(proc, "spends_expr", None) is not None and not taking_back:
         senv = Env(world.globals, world)
         senv.vars.update(arg_map)
         spend_val = proc.spends_expr.fn(senv)
@@ -1296,6 +1421,11 @@ def evaluate_authority_for_call(world, proc, arg_map, rules, line):
 
     for grant, amount in grants_to_debit:
         grant["remaining"] -= amount
+        record_charge(world, "grant", grant["number"], amount, cannot_be_undone(proc))
+
+    step = getattr(world, "undo_active", None)
+    if step is not None and not taking_back:
+        step.governed.append((proc, dict(arg_map)))
 
 
 def assumption_ahead(s):
@@ -1326,8 +1456,10 @@ def define_assumption(c, s):
     cstart = s.peek().col
     from .compiler import Effects
     cond_effects = Effects(c.scope)
-    with c.recording(cond_effects):
+    with c.recording(cond_effects), c.flow.value() as read:
         cond = c.condition(s)
+    c.dependencies.assumes(read, s.line)
+    c.flow.may_fail()
     ctext = s.line.text[cstart:s.prev_end(cstart)].strip()
     c.end(s)
     _attach_condition_dependencies(
@@ -1493,6 +1625,7 @@ def current_pc_integrity_deps(c):
     eg, er, ec, ef = getattr(
         c, "pc_exit_integrity_deps", (frozenset(), frozenset(), frozenset(), frozenset())
     )
+    eg = eg | _outcomes.outcomes_so_far(c)
     if not c.pc_integrity_deps_stack:
         return eg, er, ec, ef
     g, r, k, f = set(eg), set(er), set(ec), set(ef)
@@ -1519,6 +1652,8 @@ def mark_binding_integrity_from_pc(c, binding):
             where = f" on line {ln}" if ln else ""
             default = "a model" if lvl == "opinion" else "a self-report"
             binding.integrity_from = f"{src or default}{where}"
+    if c.tried_changes:
+        c.tried_changes[-1].append(binding)
     pc_g, pc_r, pc_c, pc_f = current_pc_integrity_deps(c)
     if pc_g:
         binding.global_deps = binding.global_deps | pc_g
@@ -1531,6 +1666,8 @@ def mark_binding_integrity_from_pc(c, binding):
 
 
 def record_opinion_write(c, target_kind, key, expr, line_num=0):
+    if target_kind == "field" and c.tried_changes:
+        c.tried_changes[-1].append(key)
     if isinstance(expr, str):
         is_op = True
         src = expr
@@ -1547,6 +1684,42 @@ def record_opinion_write(c, target_kind, key, expr, line_num=0):
             c.opinion_globals.setdefault(key, (src or "a model", line_num))
         elif target_kind == "field":
             c.opinion_fields.setdefault(key, (src or "a model", line_num))
+    elif target_kind == "field":
+        if getattr(expr, "integrity", None) == "self-reported":
+            c.self_reported_fields.setdefault(key, (expr.integrity_from or "a self-report", line_num))
+        elif lvl == "self-reported":
+            c.self_reported_fields.setdefault(key, (f"{pc_src or 'a self-report'} (line {pc_ln})", line_num))
+
+
+def adjective_place(kind, mark):
+    """Where a stored adjective is kept, as an opinion or a report about it is followed."""
+    return kind, f"*is {mark}"
+
+
+def record_membership_change(c, kind):
+    """Which things of a kind there are is stored like a property of it, so that a count can carry an opinion."""
+    record_state_change(c, (kind, "*things"))
+
+
+def record_state_change(c, key, value=None):
+    """Something that is stored for a kind, though it is no property of it, is changed here."""
+    if not c.line:
+        return
+    record_opinion_write(c, "field", key, value, c.line.number)
+    globals_, roles, calls, fields = current_pc_integrity_deps(c)
+    if value is not None:
+        globals_, roles = globals_ | value.global_deps, roles | value.role_deps
+        calls, fields = calls | value.call_deps, fields | value.field_deps
+    if globals_ or fields or calls:
+        c.field_write_deps.append((key, globals_, fields, calls, c.line.number))
+    owner = c.workout or c.verb
+    if owner is not None:
+        if roles:
+            c.field_write_role_deps.append((owner, key, roles, c.line.number))
+        if hasattr(owner, "written_fields_set"):
+            owner.written_fields_set.add(key)
+    if c.current_reaction_effects is not None:
+        c.current_reaction_effects.written_fields_set.add(key)
 
 
 def define_no_opinion_establish_rule(c, s):
@@ -1638,6 +1811,8 @@ def stmt_establish(c, s):
                 confirmed_actor.span,
             ))
     c.end(s)
+    if confirmed_actor is not None:
+        c.flow.confirm()
 
     from .compiler import (
         base, is_opt, is_verified_type, unwrap_verified, is_self_reported_type,
@@ -1856,19 +2031,17 @@ def record_perform_call(c, targets, arguments, result, field, line):
 
 def check_integrity_graph(c, linting=False):
     from .compiler import Proc, is_verified_type
+    in_order = c.program_order = ProgramOrder(c)
     opinion_globals = dict(c.opinion_globals)
-    opinion_fields = dict(c.opinion_fields)
+    opinion_fields = c.opinion_fields.copy()
     unverified_globals = {}
-    self_reported_globals = {}
-    all_callables_by_id = {}
-    for w in c.workouts.values():
-        all_callables_by_id[id(w)] = w
-    for p in c._all_procs():
-        all_callables_by_id[id(p)] = p
-    for p in getattr(c, "provider_procs", ()):
-        all_callables_by_id[id(p)] = p
-    for w in getattr(c, "provider_workouts", ()):
-        all_callables_by_id[id(w)] = w
+    self_reported_globals = ByKind(c.opinion_fields.related, {
+        ("field", key): found for key, found in c.self_reported_fields.items()})
+    _outcomes.check_after_reactions(c, c.lint if linting else None)
+    followed = _outcomes.follow_calls(c)
+    outcomes, strict = _outcomes.settle_outcomes(c), _outcomes.guards_evidence(c)
+    variables = {**c.globals.names, **outcomes}
+    all_callables_by_id = c.callables_by_id()
     all_callables = list(all_callables_by_id.values())
 
     for entry in getattr(c, "field_set_opinion_checks", ()):
@@ -1900,6 +2073,10 @@ def check_integrity_graph(c, linting=False):
                 self_reported_globals.setdefault(("field", fkey), (pc_src or "a self-report", call_line.number))
 
     def _callable_opinion(cid):
+        if isinstance(cid, tuple) and len(cid) == 3 and cid[0] == "contract":
+            return _provider_verb_opinion(cid[1], cid[2])
+        if isinstance(cid, tuple) and len(cid) == 3 and cid[0] == "contract-workout":
+            return _provider_workout_opinion(cid[1], cid[2])
         if isinstance(cid, tuple) and len(cid) == 2 and cid[0] == "explain":
             callee = all_callables_by_id.get(cid[1])
             if callee is None:
@@ -1912,10 +2089,10 @@ def check_integrity_graph(c, linting=False):
                 return getattr(callee, "returns_integrity_from", None) or (
                     callee.verb if isinstance(callee, Proc) else f"the {callee.name}"
                 )
-            for dep in getattr(callee, "explain_global_deps", ()) | getattr(callee, "result_global_deps", ()):
+            for dep in in_order(getattr(callee, "explain_global_deps", set()) | getattr(callee, "result_global_deps", set())):
                 if dep in opinion_globals:
                     return opinion_globals[dep][0]
-            for fdep in getattr(callee, "explain_field_deps", ()) | getattr(callee, "result_field_deps", ()):
+            for fdep in in_order(getattr(callee, "explain_field_deps", set()) | getattr(callee, "result_field_deps", set())):
                 if fdep in opinion_fields:
                     return opinion_fields[fdep][0]
             return None
@@ -1926,10 +2103,10 @@ def check_integrity_graph(c, linting=False):
             return getattr(callee, "returns_integrity_from", None) or (
                 callee.verb if isinstance(callee, Proc) else f"the {callee.name}"
             )
-        for dep in getattr(callee, "result_global_deps", ()):
+        for dep in in_order(getattr(callee, "result_global_deps", ())):
             if dep in opinion_globals:
                 return opinion_globals[dep][0]
-        for fdep in getattr(callee, "result_field_deps", ()):
+        for fdep in in_order(getattr(callee, "result_field_deps", ())):
             if fdep in opinion_fields:
                 return opinion_fields[fdep][0]
         return None
@@ -1945,7 +2122,7 @@ def check_integrity_graph(c, linting=False):
             return getattr(callee, "returns_integrity_from", None) or (
                 callee.verb if isinstance(callee, Proc) else f"the {callee.name}"
             )
-        for dep in getattr(callee, "result_global_deps", ()):
+        for dep in in_order(getattr(callee, "result_global_deps", ())):
             if dep in unverified_globals:
                 return unverified_globals[dep]
         return None
@@ -1958,15 +2135,15 @@ def check_integrity_graph(c, linting=False):
             return getattr(callee, "returns_integrity_from", None) or (
                 callee.verb if isinstance(callee, Proc) else f"the {callee.name}"
             )
-        for dep in getattr(callee, "result_global_deps", ()):
+        for dep in in_order(getattr(callee, "result_global_deps", ())):
             if dep in self_reported_globals:
                 return self_reported_globals[dep][0]
-        for fdep in getattr(callee, "result_field_deps", ()):
+        for fdep in in_order(getattr(callee, "result_field_deps", ())):
             if ("field", fdep) in self_reported_globals:
                 return self_reported_globals[("field", fdep)][0]
         return None
 
-    for slot, b in c.globals.names.items():
+    for slot, b in variables.items():
         if getattr(b, "integrity", "verified") == "opinion":
             opinion_globals.setdefault(slot, (b.integrity_from or b.name, 0))
         elif getattr(b, "integrity", "verified") == "unverified":
@@ -1994,14 +2171,27 @@ def check_integrity_graph(c, linting=False):
                 return op
         return None
 
+    def _find_opinion(gdeps, fdeps, cdeps):
+        for dep in in_order(gdeps):
+            if dep in opinion_globals:
+                return opinion_globals[dep][0]
+        for fd in in_order(fdeps):
+            if fd in opinion_fields:
+                return opinion_fields[fd][0]
+        for cid in in_order(cdeps):
+            found = _callable_opinion(cid)
+            if found is not None:
+                return found
+        return None
+
     def _find_self_reported(gdeps, fdeps, cdeps):
-        for dep in gdeps:
+        for dep in in_order(gdeps):
             if dep in self_reported_globals:
                 return self_reported_globals[dep][0]
-        for fd in fdeps:
+        for fd in in_order(fdeps):
             if ("field", fd) in self_reported_globals:
                 return self_reported_globals[("field", fd)][0]
-        for cid in cdeps:
+        for cid in in_order(cdeps):
             found = _callable_self_reported(cid)
             if found is not None:
                 return found
@@ -2010,34 +2200,46 @@ def check_integrity_graph(c, linting=False):
     changed = True
     while changed:
         changed = False
-        for slot, b in c.globals.names.items():
-            if slot not in opinion_globals:
+        for place, told in followed.items():
+            if place not in self_reported_globals:
+                reported = next((found for deps in told if (found := _find_self_reported(*deps))), None)
+                if reported is not None:
+                    self_reported_globals[place] = (reported, 0)
+                    changed = True
+            known, key = (opinion_fields, place[1]) if place[0] == "field" else (opinion_globals, place)
+            if strict and not (known.has(key) if known is opinion_fields else key in known):
+                judged = next((found for deps in told if (found := _find_opinion(*deps))), None)
+                if judged is not None:
+                    known[key] = (judged, 0)
+                    changed = True
+        for slot, b in variables.items():
+            if slot not in opinion_globals and (strict or slot not in outcomes):
                 found = None
-                for dep in b.global_deps:
+                for dep in in_order(b.global_deps):
                     if dep in opinion_globals:
                         found = opinion_globals[dep][0]
                         break
                 if found is None:
-                    for fdep in getattr(b, "field_deps", ()):
+                    for fdep in in_order(getattr(b, "field_deps", ())):
                         if fdep in opinion_fields:
                             found = opinion_fields[fdep][0]
                             break
                 if found is None:
-                    for cid in b.call_deps:
+                    for cid in in_order(b.call_deps):
                         found = _callable_opinion(cid)
                         if found is not None:
                             break
                 if found is not None:
-                    opinion_globals[slot] = (found, 0)
+                    opinion_globals[slot] = (_outcomes.said_of_outcome(slot, found), 0)
                     changed = True
             if slot not in unverified_globals and slot not in opinion_globals:
                 ufound = None
-                for dep in b.global_deps:
+                for dep in in_order(b.global_deps):
                     if dep in unverified_globals:
                         ufound = unverified_globals[dep]
                         break
                 if ufound is None:
-                    for cid in b.call_deps:
+                    for cid in in_order(b.call_deps):
                         ufound = _callable_unverified(cid)
                         if ufound is not None:
                             break
@@ -2046,37 +2248,53 @@ def check_integrity_graph(c, linting=False):
                     changed = True
             if slot not in self_reported_globals:
                 reported = None
-                for dep in b.global_deps:
+                for dep in in_order(b.global_deps):
                     if dep in self_reported_globals:
                         reported = self_reported_globals[dep][0]
                         break
                 if reported is None:
-                    for fdep in getattr(b, "field_deps", ()):
+                    for fdep in in_order(getattr(b, "field_deps", ())):
                         if ("field", fdep) in self_reported_globals:
                             reported = self_reported_globals[("field", fdep)][0]
                             break
                 if reported is None:
-                    for cid in b.call_deps:
+                    for cid in in_order(b.call_deps):
                         reported = _callable_self_reported(cid)
                         if reported is not None:
                             break
                 if reported is not None:
-                    self_reported_globals[slot] = (reported, 0)
+                    self_reported_globals[slot] = (_outcomes.said_of_outcome(slot, reported), 0)
+                    changed = True
+        for relation in (each for group in c.relations.values() for each in group):
+            if relation.key not in opinion_globals:
+                found = next((opinion_globals[dep][0] for dep in in_order(relation.global_deps) if dep in opinion_globals), None)
+                found = found or next((opinion_fields[dep][0] for dep in in_order(relation.field_deps) if dep in opinion_fields), None)
+                found = found or next((source for cid in in_order(relation.call_deps) if (source := _callable_opinion(cid))), None)
+                if found:
+                    opinion_globals[relation.key] = (found, 0)
+                    changed = True
+            if relation.key not in self_reported_globals:
+                found = next((self_reported_globals[dep][0] for dep in in_order(relation.global_deps) if dep in self_reported_globals), None)
+                found = found or next((self_reported_globals[("field", dep)][0] for dep in in_order(relation.field_deps)
+                                       if ("field", dep) in self_reported_globals), None)
+                found = found or next((source for cid in in_order(relation.call_deps) if (source := _callable_self_reported(cid))), None)
+                if found:
+                    self_reported_globals[relation.key] = (found, 0)
                     changed = True
         for caller in all_callables:
             if getattr(caller, "returns_integrity", "verified") != "opinion":
                 found = None
-                for dep in getattr(caller, "result_global_deps", ()):
+                for dep in in_order(getattr(caller, "result_global_deps", ())):
                     if dep in opinion_globals:
                         found = opinion_globals[dep][0]
                         break
                 if found is None:
-                    for fdep in getattr(caller, "result_field_deps", ()):
+                    for fdep in in_order(getattr(caller, "result_field_deps", ())):
                         if fdep in opinion_fields:
                             found = opinion_fields[fdep][0]
                             break
                 if found is None:
-                    for cid in getattr(caller, "result_call_deps", ()):
+                    for cid in in_order(getattr(caller, "result_call_deps", ())):
                         found = _callable_opinion(cid)
                         if found is not None:
                             break
@@ -2086,12 +2304,12 @@ def check_integrity_graph(c, linting=False):
                     changed = True
             if getattr(caller, "returns_integrity", "verified") == "verified":
                 ufound = None
-                for dep in getattr(caller, "result_global_deps", ()):
+                for dep in in_order(getattr(caller, "result_global_deps", ())):
                     if dep in unverified_globals:
                         ufound = unverified_globals[dep]
                         break
                 if ufound is None:
-                    for cid in getattr(caller, "result_call_deps", ()):
+                    for cid in in_order(getattr(caller, "result_call_deps", ())):
                         ufound = _callable_unverified(cid)
                         if ufound is not None:
                             break
@@ -2101,12 +2319,12 @@ def check_integrity_graph(c, linting=False):
                     changed = True
             if getattr(caller, "returns_integrity", "verified") not in ("opinion", "unverified", "self-reported"):
                 reported = None
-                for dep in getattr(caller, "result_global_deps", ()):
+                for dep in in_order(getattr(caller, "result_global_deps", ())):
                     if dep in self_reported_globals:
                         reported = self_reported_globals[dep][0]
                         break
                 if reported is None:
-                    for cid in getattr(caller, "result_call_deps", ()):
+                    for cid in in_order(getattr(caller, "result_call_deps", ())):
                         reported = _callable_self_reported(cid)
                         if reported is not None:
                             break
@@ -2128,9 +2346,8 @@ def check_integrity_graph(c, linting=False):
             callee_res_roles = getattr(callee, "result_depends_on_roles", ())
             returned_report = None
             returned_unverified = False
-            for result_role in callee_res_roles:
-                result_arg = arg_info.get(result_role)
-                if result_arg is None:
+            for result_role, result_arg in arg_info.items():
+                if result_role not in callee_res_roles:
                     continue
                 result_integrity, result_source, _, _, result_globals, result_fields, result_calls = result_arg
                 if result_integrity == "unverified":
@@ -2138,28 +2355,28 @@ def check_integrity_graph(c, linting=False):
                 elif result_integrity == "self-reported":
                     returned_report = result_source
                 if returned_report is None:
-                    returned_report = next((self_reported_globals[dep][0] for dep in result_globals if dep in self_reported_globals), None)
+                    returned_report = next((self_reported_globals[dep][0] for dep in in_order(result_globals) if dep in self_reported_globals), None)
                 if returned_report is None:
-                    returned_report = next((self_reported_globals[("field", dep)][0] for dep in result_fields if ("field", dep) in self_reported_globals), None)
+                    returned_report = next((self_reported_globals[("field", dep)][0] for dep in in_order(result_fields) if ("field", dep) in self_reported_globals), None)
                 if returned_report is None:
-                    returned_report = next((source for cid in result_calls if (source := _callable_self_reported(cid)) is not None), None)
+                    returned_report = next((source for cid in in_order(result_calls) if (source := _callable_self_reported(cid)) is not None), None)
             if getattr(callee, "may_fail_from_opinion", False) and caller is not None and not getattr(caller, "may_fail_from_opinion", False):
                 caller.may_fail_from_opinion = True
                 changed = True
             for pname, (aint, afrom, rdeps, _, gdeps, fdeps, cdeps) in arg_info.items():
                 arg_op = afrom if aint == "opinion" else None
                 if arg_op is None:
-                    for dep in gdeps:
+                    for dep in in_order(gdeps):
                         if dep in opinion_globals:
                             arg_op = opinion_globals[dep][0]
                             break
                 if arg_op is None:
-                    for fdep in fdeps:
+                    for fdep in in_order(fdeps):
                         if fdep in opinion_fields:
                             arg_op = opinion_fields[fdep][0]
                             break
                 if arg_op is None:
-                    for cid in cdeps:
+                    for cid in in_order(cdeps):
                         arg_op = _callable_opinion(cid)
                         if arg_op is not None:
                             break
@@ -2216,7 +2433,7 @@ def check_integrity_graph(c, linting=False):
                     if ret_binding.slot in c.globals.names and ret_binding.slot not in opinion_globals:
                         opinion_globals[ret_binding.slot] = (op, call_line.number)
                         changed = True
-                if set_fkey is not None and set_fkey not in opinion_fields:
+                if set_fkey is not None and not opinion_fields.has(set_fkey):
                     opinion_fields[set_fkey] = (op, call_line.number)
                     changed = True
         for caller, ckey, wname, target_expr, call_line in getattr(c, "contract_workout_call_sites", ()):
@@ -2242,7 +2459,7 @@ def check_integrity_graph(c, linting=False):
                         if ret_binding.slot in c.globals.names and ret_binding.slot not in opinion_globals:
                             opinion_globals[ret_binding.slot] = (op, call_line.number)
                             changed = True
-                    if set_fkey is not None and set_fkey not in opinion_fields:
+                    if set_fkey is not None and not opinion_fields.has(set_fkey):
                         opinion_fields[set_fkey] = (op, call_line.number)
                         changed = True
                 if caller is not None:
@@ -2255,20 +2472,25 @@ def check_integrity_graph(c, linting=False):
                                     caller.opinion_role_info[r] = info
                                     changed = True
         for fkey, gdeps, fdeps, cdeps, ln in getattr(c, "field_write_deps", ()):
-            if fkey in opinion_fields:
+            if not self_reported_globals.has(("field", fkey)):
+                report = _find_self_reported(gdeps, fdeps, cdeps)
+                if report is not None:
+                    self_reported_globals[("field", fkey)] = (report, ln)
+                    changed = True
+            if opinion_fields.has(fkey):
                 continue
             found = None
-            for dep in gdeps:
+            for dep in in_order(gdeps):
                 if dep in opinion_globals:
                     found = opinion_globals[dep][0]
                     break
             if found is None:
-                for fd in fdeps:
+                for fd in in_order(fdeps):
                     if fd in opinion_fields:
                         found = opinion_fields[fd][0]
                         break
             if found is None:
-                for cid in cdeps:
+                for cid in in_order(cdeps):
                     found = _callable_opinion(cid)
                     if found is not None:
                         break
@@ -2288,17 +2510,17 @@ def check_integrity_graph(c, linting=False):
             for pname, (aint, afrom, rdeps, _, gdeps, fdeps, cdeps) in arg_info.items():
                 arg_op = afrom if aint == "opinion" else None
                 if arg_op is None:
-                    for dep in gdeps:
+                    for dep in in_order(gdeps):
                         if dep in opinion_globals:
                             arg_op = opinion_globals[dep][0]
                             break
                 if arg_op is None:
-                    for fd in fdeps:
+                    for fd in in_order(fdeps):
                         if fd in opinion_fields:
                             arg_op = opinion_fields[fd][0]
                             break
                 if arg_op is None:
-                    for cid in cdeps:
+                    for cid in in_order(cdeps):
                         arg_op = _callable_opinion(cid)
                         if arg_op is not None:
                             break
@@ -2308,7 +2530,7 @@ def check_integrity_graph(c, linting=False):
                             opinion_globals[gslot] = (arg_op, ln)
                             changed = True
                     for fkey, ln in f_wroles.get((id(callee), pname), ()):
-                        if fkey not in opinion_fields:
+                        if not opinion_fields.has(fkey):
                             opinion_fields[fkey] = (arg_op, ln)
                             c.opinion_mutated_kinds.setdefault(fkey[0], (arg_op, ln))
                             changed = True
@@ -2320,7 +2542,7 @@ def check_integrity_graph(c, linting=False):
                                 self_reported_globals[gslot] = (arg_report, ln)
                                 changed = True
                         for fkey, ln in f_wroles.get((id(callee), pname), ()):
-                            if ("field", fkey) not in self_reported_globals:
+                            if not self_reported_globals.has(("field", fkey)):
                                 self_reported_globals[("field", fkey)] = (arg_report, ln)
                                 changed = True
                     if caller is not None and rdeps:
@@ -2339,24 +2561,11 @@ def check_integrity_graph(c, linting=False):
     c.opinion_fields.update(opinion_fields)
     errors = []
 
-    def _find_opinion(gdeps, fdeps, cdeps):
-        for dep in gdeps:
-            if dep in opinion_globals:
-                return opinion_globals[dep][0]
-        for fd in fdeps:
-            if fd in opinion_fields:
-                return opinion_fields[fd][0]
-        for cid in cdeps:
-            found = _callable_opinion(cid)
-            if found is not None:
-                return found
-        return None
-
     def _find_unverified(gdeps, cdeps):
-        for dep in gdeps:
+        for dep in in_order(gdeps):
             if dep in unverified_globals:
                 return unverified_globals[dep]
-        for cid in cdeps:
+        for cid in in_order(cdeps):
             found = _callable_unverified(cid)
             if found is not None:
                 return found
@@ -2403,9 +2612,9 @@ def check_integrity_graph(c, linting=False):
             col = span[0] if span else (line.indent if line else 0)
             width = max(1, span[1] - span[0]) if span else 1
             errors.append(EnglishError(
-                f'"{ev_text}" comes from {op_src} (an opinion), and '
-                f'"{c.no_opinion_establish_rules[fkey][3]}" forbids establishing {target_desc} from a model\'s or judge\'s opinion alone.',
-                line, col, width, teach="evidence",
+                f'"{ev_text}" comes from {op_src} (an opinion), and the program says '
+                f'"{c.no_opinion_establish_rules[fkey][3]}"',
+                line, col, width, teach="evidence", hint=_marks.NOT_AN_OPINION.format(target_desc),
             ))
 
     for caller, ckey, vname, ret_binding, set_fkey, call_line in getattr(c, "contract_call_sites", ()):
@@ -2413,9 +2622,10 @@ def check_integrity_graph(c, linting=False):
             op = _provider_verb_opinion(ckey, vname)
             if op is not None:
                 errors.append(EnglishError(
-                    f'"{vname}" returns {op} (an opinion), and '
-                    f'"{c.no_opinion_establish_rules[set_fkey][3]}" forbids establishing it from a model\'s or judge\'s opinion alone.',
+                    f'"{vname}" gives {op} (an opinion), and the program says '
+                    f'"{c.no_opinion_establish_rules[set_fkey][3]}"',
                     call_line, call_line.indent, max(1, len(call_line.text.strip())), teach="evidence",
+                    hint=_marks.NOT_AN_OPINION.format("it"),
                 ))
 
     for caller, targets, arg_list, ret_binding, set_fkey, call_line in getattr(c, "perform_call_sites", ()):
@@ -2424,9 +2634,10 @@ def check_integrity_graph(c, linting=False):
                 op = _callable_opinion(id(tgt))
                 if op is not None:
                     errors.append(EnglishError(
-                        f'"{tgt.verb}" returns {op} (an opinion), and '
-                        f'"{c.no_opinion_establish_rules[set_fkey][3]}" forbids establishing it from a model\'s or judge\'s opinion alone.',
+                        f'"{tgt.verb}" gives {op} (an opinion), and the program says '
+                        f'"{c.no_opinion_establish_rules[set_fkey][3]}"',
                         call_line, call_line.indent, max(1, len(call_line.text.strip())), teach="evidence",
+                        hint=_marks.NOT_AN_OPINION.format("it"),
                     ))
 
     for owner, actor_text, gdeps, fdeps, rdeps, cdeps, line, span in c.opinion_actor_checks:
@@ -2498,6 +2709,19 @@ def check_integrity_graph(c, linting=False):
                 ))
                 break
 
+    ran = [(targets, deps, f'Calling "{getattr(targets[0], "verb", "this")}" here depends on', line)
+           for _, targets, deps, _, _, _, line, _ in c.e5_pc_call_sites if targets]
+    ran += [((body,), deps, "This reaction runs because of", line) for body, deps, line in _outcomes.reactions_set_off(c)]
+    for targets, (globals_, _, called, fields), why, line in ran:
+        report = _find_self_reported(globals_, fields, called)
+        found = report and next((each for target in targets for proc in _collect_reachable_procs(c, target)
+                                 for each in getattr(proc, "unconfirmed_establishes", ())), None)
+        if found:
+            errors.append(EnglishError(
+                f'{why} {report} (self-reported evidence), so it cannot establish {found[0]} without '
+                '", confirmed by <actor>".', line, line.indent, max(1, len(line.text.strip())), teach="evidence",
+            ))
+
     for called_procs, fails_establishes, fails_policy_writes in getattr(c, "try_opinion_calls", ()):
         op_fail_proc = None
         for cp in called_procs:
@@ -2523,7 +2747,9 @@ def check_integrity_graph(c, linting=False):
                     ))
 
     for kind_key, rx_eff, trig_adjs in getattr(c, "reaction_integrity_records", ()):
-        op_trigger_src = c.opinion_mutated_kinds.get(kind_key)
+        op_trigger_src = c.opinion_mutated_kinds.get(kind_key) or next(
+            (source for kind, source in c.opinion_mutated_kinds.items()
+             if c.is_subkind(kind, kind_key) or c.is_subkind(kind_key, kind)), None)
         if op_trigger_src is None:
             for adj in trig_adjs:
                 if getattr(adj, "integrity", "verified") == "opinion":
@@ -2552,7 +2778,7 @@ def check_integrity_graph(c, linting=False):
                     f'A reaction triggered by {op_trigger_src[0]} (an opinion) cannot establish {td} without ", confirmed by <actor>".',
                     eln, eln.indent, max(1, len(eln.text.strip())), teach="evidence",
                 ))
-        for fkey in rx_written:
+        for fkey in in_order(rx_written):
             if fkey in c.no_opinion_establish_rules:
                 rline = rx_eff.line
                 errors.append(EnglishError(

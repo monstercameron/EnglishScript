@@ -50,7 +50,41 @@ For each account:
     Say "{the account} has {the account's balance}."
 
 Say "Thriving: {the number of thriving accounts} of {the number of accounts}."
-Say "The bank holds {the total balance of all accounts}."
+Say "The bank holds {the total balance of accounts}."
 
 # $940 at 5% for ten years, to the cent.
 For example, Ada's balance is between $1,531.16 and $1,531.17.
+
+# The edges: a frozen account pays nothing, the smallest sum is still a payment,
+# an account can be emptied but no more, and $1,000 is just enough to thrive.
+Example "a frozen account pays nothing":
+  Set Cy's balance to $50.
+  Now Cy is frozen.
+  Attempt $10 from Cy to Bo.
+  For example, Cy's balance is $50.
+  Expect what is said to be "No payment from Cy: Cy's account is frozen".
+
+Example "one cent is a payment, and nothing is not":
+  Set Cy's balance to $50.
+  Pay $0 from Cy to Bo.
+  Expect that to fail because "a payment has to be more than nothing".
+  Pay $0.01 from Cy to Bo.
+  For example, Cy's balance is $49.99.
+  Expect what is said to be "Cy pays Bo $0.01.".
+
+Example "an account can be emptied, but no more":
+  Set Cy's balance to $50.
+  Pay $50.01 from Cy to Bo.
+  Expect that to fail because of a broken rule.
+  For example, Cy's balance is $50.
+  Attempt $50 from Cy to Bo.
+  For example, Cy's balance is $0.
+
+Example "just enough to thrive":
+  Set Cy's balance to $1,000.
+  For example, Cy is thriving.
+  Now Cy is frozen.
+  For example, Cy is not thriving.
+  Now Cy is not frozen.
+  Set Cy's balance to $999.99.
+  For example, Cy is not thriving.

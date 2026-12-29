@@ -6,6 +6,7 @@ import re
 import sys
 from pathlib import Path
 
+from . import _command_line
 from .lexer import EnglishError
 from .project import Library, ProjectError, load_project
 from ._project_lock import _resolved, check_lock, write_lock
@@ -36,9 +37,12 @@ def dispatch(argv, main):
         parser.add_argument('--samples', type=int, default=500)
         parser.add_argument('--seed', type=int, default=0)
         parser.add_argument('--baseline-pin')
+        parser.add_argument('--change')
+        parser.add_argument('--maintaining')
+        parser.add_argument('--accept')
         parser.add_argument('--json', action='store_true')
     elif command in ('why', 'what-if-removed'):
-        parser.add_argument('line', type=int)
+        parser.add_argument('line', type=_command_line.line_of, metavar='PLACE')
         parser.add_argument('--project', default='.')
         parser.add_argument('--program', default='main')
         parser.add_argument('--json', action='store_true')
@@ -64,6 +68,7 @@ def dispatch(argv, main):
         parser.add_argument('--model')
         parser.add_argument('--write-case')
         parser.add_argument('--json', action='store_true')
+        parser.add_argument('--show-private', action='store_true')
     elif command == 'lint':
         parser.add_argument('project', nargs='?', default='.')
         parser.add_argument('--program', default='main')
@@ -85,12 +90,15 @@ def dispatch(argv, main):
             parser.add_argument('--format', default='markdown')
             parser.add_argument('--actor', '--role', dest='actor')
             parser.add_argument('--program', default='main')
-        if command == 'check':
-            parser.add_argument('--strict-a11y', action='store_true')
+    if command in _command_line.IN_PROJECTS:
+        from .__main__ import program_parser
+        whole = program_parser()
+        _command_line.share_flags(command, parser, whole)
     if command == 'run':
         project_path = rest.pop(0) if rest and not rest[0].startswith('-') else '.'
         selected = 'main'
         strict_a11y = False
+        show_private = False
         revision_ledger = None
         program_args = []
         while rest:
@@ -106,6 +114,8 @@ def dispatch(argv, main):
                 selected = item.split('=', 1)[1]
             elif item == '--strict-a11y':
                 strict_a11y = True
+            elif item == '--show-private':
+                show_private = True
             elif item == '--revision-ledger':
                 if not rest:
                     parser.error('--revision-ledger needs a value')
@@ -115,7 +125,7 @@ def dispatch(argv, main):
             else:
                 program_args.append(item)
         args = argparse.Namespace(project=project_path, program=selected, strict_a11y=strict_a11y,
-                                  revision_ledger=revision_ledger)
+                                  show_private=show_private, revision_ledger=revision_ledger)
     else:
         args = parser.parse_args(rest)
     try:
@@ -163,6 +173,11 @@ def dispatch(argv, main):
             forwarded = ['--diff', old_path, new_path, '--samples', str(args.samples), '--seed', str(args.seed)]
             if args.baseline_pin is not None:
                 forwarded.extend(['--baseline-pin', args.baseline_pin])
+            if args.change is not None:
+                forwarded.extend(['--change', str((project.root / args.change).resolve())])
+            for option in ('maintaining', 'accept'):
+                if getattr(args, option) is not None:
+                    forwarded.extend([f'--{option}', getattr(args, option)])
             if args.json:
                 forwarded.append('--json')
             return main(forwarded)
@@ -196,7 +211,7 @@ def dispatch(argv, main):
                     forwarded.append('--json')
                 return main(forwarded)
             if command == 'lint':
-                forwarded = [selected, '--lint', '--style', args.style]
+                forwarded = [selected, '--lint', '--style', args.style, *_command_line.shared_flags(command, args, whole)]
                 if args.json:
                     forwarded.append('--json')
                 return main(forwarded)
@@ -210,6 +225,8 @@ def dispatch(argv, main):
                     forwarded.extend(['--model', args.model])
             if args.write_case:
                 forwarded.extend(['--write-case', args.write_case])
+            if args.show_private:
+                forwarded.append('--show-private')
             if args.json:
                 forwarded.append('--json')
             return main(forwarded)
@@ -221,7 +238,7 @@ def dispatch(argv, main):
             if command == 'decision':
                 return main([selected, '--decision', args.name])
             if command == 'describe':
-                forwarded = [selected, '--describe', '--format', args.format]
+                forwarded = [selected, '--describe', '--format', args.format, *_command_line.shared_flags(command, args, whole)]
                 if args.actor:
                     forwarded.extend(['--actor', args.actor])
                 return main(forwarded)
@@ -244,12 +261,12 @@ def dispatch(argv, main):
             prefix = [selected]
             if args.strict_a11y:
                 prefix.append('--strict-a11y')
+            if args.show_private:
+                prefix.append('--show-private')
             if args.revision_ledger is not None:
                 prefix.extend(['--revision-ledger', args.revision_ledger])
             return main([*prefix, '--', *program_args])
-        if command == 'check' and args.strict_a11y:
-            return main([selected, '--strict-a11y', '--check'])
-        return main([selected, '--' + command])
+        return main([selected, '--' + command, *_command_line.shared_flags(command, args, whole)])
     except (ProjectError, EnglishError, OSError) as error:
         print(f'Project error: {error}', file=sys.stderr)
         return 1

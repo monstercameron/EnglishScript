@@ -1,9 +1,12 @@
 """Expand named typed relationship aliases."""
 
 import re
+from copy import copy
 
-from .compiler import article, pluralize
+from ._relations import _opposites
+from .compiler import Expr, base, pluralize
 from .lexer import EnglishError
+from .prover import SBool, SIsKind
 
 
 _RELATION = re.compile(
@@ -12,7 +15,7 @@ _RELATION = re.compile(
     r"(?P<field>[a-z][a-z ]*?)\.$",
     re.IGNORECASE,
 )
-_COUNT_PREFIX = re.compile(r"\bthe number of (?P<kind>[a-z][a-z ]*?)\s+", re.IGNORECASE)
+_COUNT_PREFIX = re.compile(r"\b(?:the number of(?: all)?|all) (?!all\b)(?P<kind>[a-z][a-z ]*?)\s+", re.IGNORECASE)
 
 
 def _name(value):
@@ -88,24 +91,6 @@ def named_inverse_phrases(source, target, links, subject_kind, subject_text):
     return tuple(dict.fromkeys(phrases))
 
 
-def _entity_kinds(text):
-    entities = {}
-    pattern = re.compile(
-        r"^There is (?:a|an) (?:new )?(?P<kind>[a-z][a-z ]*?) called (?P<tail>.+)$",
-        re.IGNORECASE,
-    )
-    for line in text.splitlines():
-        match = pattern.match(line.strip())
-        if match:
-            tail = match["tail"].strip()
-            if tail.startswith('"') and '"' in tail[1:]:
-                name = tail[1:tail.index('"', 1)]
-            else:
-                name = re.split(r"\s+whose\b|[,\.]", tail, maxsplit=1, flags=re.IGNORECASE)[0]
-            entities[_name(name)] = _name(match["kind"])
-    return entities
-
-
 def _replace_counts(text, relationships):
     output = []
     cursor = 0
@@ -122,7 +107,7 @@ def _replace_counts(text, relationships):
                 continue
             verb_pattern = re.compile(
                 rf"\s+(?P<verb>{re.escape(verb)})(?=\s+(?:is|are|and|or|plus|minus|times|divided|"
-                rf"the number of|more than|less than|at least|at most)\b|[),.;:?}}]|$)",
+                rf"the number of|more than|less than|at least|at most|where|whose|that\s+is|that\s+are)\b|[),.;:?}}]|$)",
                 re.IGNORECASE,
             )
             for match in verb_pattern.finditer(text, prefix.end(), search_end):
@@ -144,6 +129,8 @@ def _replace_counts(text, relationships):
             )
         field, subject = next(iter(meanings))
         output.append(f'whose {field} is {subject}')
+        if re.match(r"\s+whose\b", text[nearest_end:], re.IGNORECASE):
+            output.append(" and")
         cursor = nearest_end
     output.append(text[cursor:])
     return "".join(output)
@@ -190,112 +177,140 @@ def _map_english(text, transform):
     return "".join(output)
 
 
-def _visible_names(text):
-    names, verbs, workouts = set(), set(), set()
+def _visible_verbs(text):
+    verbs = set()
     for line in text.splitlines():
-        sentence = line.strip()
-        variable = re.match(r'Let (?:the )?([a-z][a-z ]*?)(?: \([^)]*\))?(?: always)? be\b',
-                            sentence, re.IGNORECASE)
         verb = re.match(r'To (?!work out\b)([a-z][a-z ]*?)(?=\s+(?:a|an|the|with|for|to|from|on|at|by)\b|:)',
-                        sentence, re.IGNORECASE)
-        if variable:
-            names.add(_name(variable[1]))
+                        line.strip(), re.IGNORECASE)
         if verb:
             verbs.add(_name(verb[1]))
-        workout = re.match(r'To work out the ([a-z][a-z ]*?) \(', sentence, re.IGNORECASE)
-        if workout:
-            workouts.add(_name(workout[1]))
-        if sentence.casefold().startswith('to '):
-            for parameter in re.finditer(r'\b(?:a|an) ([a-z][a-z ]*?) \(', sentence, re.IGNORECASE):
-                names.add(_name(parameter[1]))
-    return names, verbs, workouts
+    return verbs
 
 
-def _direct_conditions(line, relationships, entity_kinds, visible_names, visible_verbs, workouts):
-    header = re.fullmatch(r'(?P<indent> *)If (?P<body>.+):', line, re.IGNORECASE)
-    if not header or '"' in header['body'] or '(' in header['body'] or ')' in header['body']:
-        return line
-    pieces = re.split(r'(\s+\b(?:and|or)\b\s+)', header['body'], flags=re.IGNORECASE)
-    changed = False
-    changed_parts = []
-    for index in range(0, len(pieces), 2):
-        clause = pieces[index].strip()
-        if clause.casefold().startswith(('the number of ', 'there is ')):
-            changed_parts.append(False)
+def _declared(c):
+    return getattr(c.layer and c.layer.relations, "relationships", None) or {}
+
+
+def _phrase_ahead(s, relationships):
+    """The longest declared phrase that stands here, as (its verb, its written words, whether it is negated)."""
+    found = None
+    for verb in dict.fromkeys(verb for _, verb in relationships):
+        words = tuple(verb.split())
+        for written, negated in [(words, False), *((other, True) for other in _opposites(words))]:
+            if s.at_words(*written) and (found is None or len(written) > len(found[1])):
+                found = verb, written, negated
+    return found
+
+
+def condition(c, s, left):
+    """"Alice owns Tablet" and "Alice does not own Tablet", once Alice has been read, as a test of Tablet's owner."""
+    relationships = _declared(c)
+    found = _phrase_ahead(s, relationships) if relationships else None
+    if found is None:
+        return None
+    verb, written, negated = found
+    phrase = " ".join(written)
+    c.need(s, left)
+    for _ in written:
+        s.next()
+    right = c.expr(s)
+    c.need(s, right)
+    span = (left.span[0], right.span[1])
+    clause = _name(s.line.text[span[0]:span[1]])
+    if _is_name(c, clause) or any(clause == name or clause.startswith(name + " ") for name in c.layer.relations.verbs):
+        s.fail_span("This condition is also a named thing or value or verb. Use an explicit property comparison.", span,
+                    teach="ambiguous_name")
+    kinds = {c.kind_word(target): field for (target, name), (field, _) in relationships.items() if name == verb}
+    kinds.pop(None, None)
+    held = base(right.type)
+    fits = [(kind, field) for kind, field in kinds.items() if c.is_subkind(held, kind)]
+    checked = not fits
+    fits = fits or [(kind, field) for kind, field in kinds.items() if c.is_subkind(kind, held)]
+    if not fits:
+        wanted = " or ".join(c.describe(kind) for kind in kinds)
+        s.fail_span(f'"{phrase}" needs {wanted} after it, and {right.text} is {c.describe(right.type)}.', right.span,
+                    teach="relation")
+    if len(fits) > 1:
+        choices = "; ".join(sorted(f"{c.kinds[kind].word}'s {field}" for kind, field in fits))
+        s.fail_span(f'The condition "{s.line.text[span[0]:span[1]]}" has more than one reading: {choices}. '
+                    "Compare the property itself.", span, teach="ambiguous_name")
+    kind, field = fits[0]
+    if checked:
+        if right.key is None:
+            s.fail_span("Use a stored thing or variable as the relationship target, not a worked-out value.",
+                        right.span, teach="relation")
+        right = copy(right)
+        right.type = kind
+    c.rule_member(s, right, field, right.span)
+    result = c.compare(s, "=", left, c.stamp(s, c.member_expr(right, field), right.span[0]))
+    if checked:
+        result = _of_kind(c, right, kind, result)
+    _in_full(c, s, phrase)
+    return c.negate(result) if negated else result
+
+
+def _of_kind(c, right, kind, test):
+    held, holds = right.fn, test.fn
+    result = Expr("truth", lambda env: env.world.is_kind(held(env), kind) and holds(env))
+    c.propagate_privacy(result, right, test)
+    if right.sym is not None and test.sym is not None:
+        result.sym = SBool("and", (SIsKind(right.sym, kind), test.sym))
+    return result
+
+
+def _is_name(c, words):
+    name = words.removeprefix("the ")
+    return bool(name) and (name in c.names or c.scope.find(name) is not None)
+
+
+def _in_full(c, s, phrase):
+    """Refuse "Alice owns Tablet or Phone", where the second test is a name alone."""
+    if not s.at_word("and", "or"):
+        return
+    at, words = 1, []
+    while s.peek(at).kind == "WORD" and not s.peek(at).is_word("and", "or"):
+        words.append(s.peek(at).low)
+        at += 1
+    if _is_name(c, " ".join(words)):
+        s.fail("Write each combined relationship condition in full.", s.peek(1),
+               hint=f'Say who or what "{phrase}" it, as before the "{s.peek().text}".', teach="comparison")
+
+
+def named_alike(c, s, left):
+    """Refuse a name such as "Alice owns Tablet" standing where the relationship itself could be meant."""
+    text = _name(left.text)
+    for verb in dict.fromkeys(verb for _, verb in _declared(c)):
+        before, _, after = text.partition(f" {verb} ")
+        if not after or not _is_name(c, before) or not _is_name(c, after):
             continue
-        candidates = []
-        for (target, verb), (field, _) in relationships.items():
-            if len(list(re.finditer(rf'\s+{re.escape(verb)}\s+', clause, re.IGNORECASE))) > 1:
-                raise EnglishError('This relationship condition has more than one possible reading. Use explicit properties.')
-            candidate = re.fullmatch(
-                rf'(?P<subject>.+?) {re.escape(verb)} (?P<object>.+)', clause, re.IGNORECASE,
-            )
-            if (candidate and entity_kinds.get(_name(candidate['object']), target) == target):
-                candidates.append((candidate, target, verb, field))
-        if not candidates:
-            changed_parts.append(False)
-            continue
-        normalized = _name(clause)
-        if (normalized in entity_kinds or normalized in visible_names
-                or any(normalized == verb or normalized.startswith(verb + ' ') for verb in visible_verbs)):
-            raise EnglishError('This condition is also a named thing or value or verb. Use an explicit property comparison.')
-        readings = {(target, field, _name(candidate['subject']), _name(candidate['object']))
-                    for candidate, target, _, field in candidates}
-        if len(readings) > 1:
-            choices = '; '.join(f"{target}'s {field}" for target, field, _, _ in sorted(readings))
-            candidate, _, verb, _ = candidates[0]
-            raise EnglishError(
-                f'The condition "{candidate["subject"]} {verb} {candidate["object"]}" has more than one '
-                f'reading: {choices}. Choose one with "whose <property> is".'
-            )
-        candidate, target, _, field = candidates[0]
-        target_expr = candidate['object'].strip()
-        if not re.fullmatch(r'[a-z][a-z ]*', target_expr, re.IGNORECASE):
-            raise EnglishError('Use a named thing or variable as the relationship target.')
-        target_name = _name(target_expr)
-        if target_name.startswith('the '):
-            target_name = target_name[4:]
-        if any(target_name == workout or target_name.startswith(workout + ' ') for workout in workouts):
-            raise EnglishError('Use a stored thing or variable as the relationship target, not a worked-out value.')
-        if target_name not in entity_kinds and target_name not in visible_names and target_name != target:
-            raise EnglishError('The relationship target must be a named thing or a declared variable.')
-        pieces[index] = (f'({target_expr} is {article(target)} and '
-                         f'{target_expr}\'s {field} is {candidate["subject"]})')
-        changed = True
-        changed_parts.append(True)
-    if not changed:
-        return line
-    if len(pieces) > 1:
-        for index, rewritten in zip(range(0, len(pieces), 2), changed_parts):
-            if not rewritten and not re.search(r'\b(?:is|are|has|have|does|do|there)\b', pieces[index], re.IGNORECASE):
-                raise EnglishError('Write each combined relationship condition in full.')
-    return f'{header["indent"]}If {"".join(pieces)}:'
+        s.fail_span("This condition is also a named thing or value or verb. Use an explicit property comparison.",
+                    left.span, teach="ambiguous_name")
 
 
-def expand(source: str, declarations: str) -> str:
+def reader(declarations: str):
+    """A function that writes one line's relationship phrases out as properties, or None if no file declares one."""
     relationships = _declarations(declarations)
     if not relationships:
-        return source
-    entity_kinds = _entity_kinds(declarations + "\n" + source)
-    visible_names, visible_verbs, workouts = _visible_names(declarations + "\n" + source)
+        return None
 
-    output = []
-    for line in source.splitlines():
+    def rewrite(line):
         if _RELATION.fullmatch(line.strip()):
-            output.append("")
-            continue
+            return ""
         for (target, verb), (field, subject_kind) in relationships.items():
             loop = re.fullmatch(
-                rf"(?P<indent> *)For each (?P<item>{re.escape(target)}) (?:that )?(?P<subject>.+?) {re.escape(verb)}:",
+                rf"(?P<indent> *)For each (?P<item>{re.escape(target)}) (?:that )?(?P<subject>.+?) {re.escape(verb)}"
+                rf"(?P<filter> +(?:that +(?:is|are)|where|whose) .+)?:",
                 line, re.IGNORECASE,
             )
             if loop:
                 subject = loop["subject"].strip()
                 if subject.casefold() in {"the " + subject_kind, "a " + subject_kind, "an " + subject_kind}:
                     subject = subject[subject.find(" ") + 1:]
-                line = f'{loop["indent"]}For each {loop["item"]} whose {field} is {subject}:'
+                kept = loop["filter"] or ""
+                if kept.lstrip().casefold().startswith("whose "):
+                    kept = " and" + kept
+                line = f'{loop["indent"]}For each {loop["item"]} whose {field} is {subject}{kept}:'
                 break
-        line = _direct_conditions(line, relationships, entity_kinds, visible_names, visible_verbs, workouts)
 
         def replace_code(text):
             text = _replace_counts(text, relationships)
@@ -310,7 +325,8 @@ def expand(source: str, declarations: str) -> str:
                 )
             return text
 
-        line = _map_english(line, replace_code)
-        output.append(line)
-    result = "\n".join(output)
-    return result + ("\n" if source.endswith(("\n", "\r")) else "")
+        return _map_english(line, replace_code)
+
+    rewrite.relationships = relationships
+    rewrite.verbs = _visible_verbs(declarations)
+    return rewrite

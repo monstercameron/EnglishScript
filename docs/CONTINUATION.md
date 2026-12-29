@@ -1,21 +1,39 @@
 # EnglishScript development status
 
-As of December 23, 2026.
+As of December 28, 2026.
 
 ## Where things stand
 
-- Everything finished is in `main`. No other branch holds work that is missing from it.
-- The last recorded release is 1.13.0. What came after it is listed under "Unreleased" in [`CHANGELOG.md`](../CHANGELOG.md). `python -m englishscript --version` prints 1.41.0, the newest syntax header that the compiler accepts. It is not a release number.
+- The `blender-fixes` branch was merged into `main` on December 28. It adds the fixes and features listed under "Unreleased" in [`CHANGELOG.md`](../CHANGELOG.md).
+- The last recorded release is 1.13.0. `python -m englishscript --version` prints 1.41.0, the newest syntax header that the compiler accepts. It is not a release number.
+- [`SYNTAX.md`](SYNTAX.md) is the reference for the language. The design documents in this folder are records of their day.
 - The December 12 review began with 118 open issues. 117 are closed. [The review](../TODO.md#feature-review-for-december-12-2026) says for each one what works, what its limits are, and which test shows it.
-- One issue is open: [#138](https://github.com/monstercameron/EnglishScript/issues/138), the [reader study](READER_STUDY.md). It needs answers from people.
+- One issue of that review is open: [#138](https://github.com/monstercameron/EnglishScript/issues/138), the [reader study](READER_STUDY.md). It needs answers from people.
+- The faults and gaps known at the merge are listed in [TODO.md](../TODO.md#open).
+
+## Combining features
+
+From December 27, programs were written to mix features in unusual ways, and what broke was fixed in rounds. The tests are in `tests/test_blender_*.py`. Most faults were one of these:
+
+- A rule, a privacy limit or a permission that one path kept and another lost: a passed verb, a reaction, a waiting `Try`, a race, undo, a built page or a program split across places.
+- The interpreter, a native build and a built page giving different results for the same program.
+
+Two causes were fixed at the root. Whether a value is imagined or someone's opinion travels with the value (`englishscript/_marks.py`), so a feature that forgets about it refuses the program. A verb charges its allowance whenever it runs, including through `Perform` and `Whenever`.
+
+## How to go on
+
+1. Run the whole suite, which takes much longer than it did on December 23. There are over 900 test modules. On a Mac, some native tests fail because they pass Windows linker flags or need optional packages.
+2. Rebuild the site with `python tools/build_site.py`, then run `tests/test_site.py`.
+3. Take the next item from [TODO.md](../TODO.md#open). Reproduce it, write the failing test, then fix it.
+4. To look for new faults, write programs that combine features, and compare the interpreter, `native` and a built page. `tests/mixing.py` puts one feature inside another and can print the program of a pair and what it does; the pairs still failing are in the `OPEN` list of `tests/test_mixing.py`.
 
 ## Checks
 
-| What | Command | Result |
+| What | Command | Last recorded result |
 |---|---|---|
-| The whole suite | `python -m unittest discover -s tests` | Every test passed on December 23, 2026 (about 4 minutes) |
-| Campaign and layout | `python -m unittest discover -s apps/red-syntax` | 11 tests passed on December 23, 2026 (about 100 seconds) |
-| Examples written in the campaign's chapters | `python -m englishscript test apps/red-syntax` | 404 held |
+| The whole suite | `python -m unittest discover -s tests` | On December 28 every test module was run on the last code before the merge, about half of them on a copy from a few minutes earlier. Eight fail on this Mac, and they fail on the old `main` too: seven need other C tools or a processor instruction, one an optional package |
+| Campaign and layout | `python -m unittest discover -s apps/red-syntax` | On December 28 on a Mac, 10 of 11 passed. The relocation test fails there because the temporary folder is a link; it passed with `TMPDIR` set to the real folder |
+| Examples written in the campaign's chapters | `python -m englishscript test apps/red-syntax` | 1,220 held on December 28, 2026 |
 
 The campaign checks replay all three starters through 4,354 recorded inputs and compare the milestones and trainer flags with the original recordings.
 

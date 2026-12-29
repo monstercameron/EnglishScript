@@ -1,0 +1,7 @@
+Use the loyalty chapter.
+Use the seasonal chapter.
+
+To work out the final price (USD) for a customer from a price (USD) with a season (text):
+  This value works only when the price is at least $0.
+  By the end, the answer is at least 60% of the price.
+  The answer is the seasonal price of (the loyal price for the customer from the price) with the season.

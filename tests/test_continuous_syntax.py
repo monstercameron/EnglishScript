@@ -39,6 +39,17 @@ def run(source):
 
 
 class ContinuousSyntaxGoalTests(unittest.TestCase):
+    def test_a_rate_that_reads_another_thing_is_refused(self):
+        source = """Use the dynamics library.
+A pump has a push (speed).
+There is a pump called Main whose push is 2 metres per second.
+A vehicle has a position (approximate length).
+Continuously for each vehicle:
+  Its position changes at Main's push.
+"""
+        with self.assertRaisesRegex(EnglishError, "can read only that vehicle's own properties"):
+            compile_source(source)
+
     def test_vehicle_braking_simulation_and_cli(self):
         output = run(VEHICLE_PROGRAM)
         self.assertEqual(output[0], "1")
@@ -504,7 +515,7 @@ Let d (approximate length) be 10 metres.
 Let n (approximate number) be 2.
 """
         refused = (
-            ("wait", header + "Wait t.\n"),
+            ("wait", header + "Wait for t.\n"),
             ("every", header + "Every t until 1 is 1:\n  Say \"x\".\n"),
             ("try_within", header + "Try within t:\n  Say \"x\".\nIf that fails:\n  Say \"y\".\n"),
             ("stillness", header + "A box has a count (number).\nWhenever a box's count changes, after t of stillness:\n  Say \"x\".\n"),
@@ -527,7 +538,7 @@ Let n (approximate number) be 2.
         rounded_out = []
         compile_source(header + """Let exact (length) be d rounded to the nearest 0.01 metres.
 Say exact shown in metres.
-Wait (t rounded to the nearest 1 second).
+Wait for (t rounded to the nearest 1 second).
 Say "waited".
 """).run(rounded_out.append, simulated=True)
         self.assertEqual(rounded_out, ["10 metres", "waited"])
@@ -653,7 +664,7 @@ Simulate Car for 5 seconds with a step of 0.01 seconds.
         asyncio.run(program.run_async(out_async.append))
         self.assertEqual(out_async, out_sync)
 
-        timed_source = VEHICLE_PROGRAM + 'Wait 1 millisecond.\nSay "done".\n'
+        timed_source = VEHICLE_PROGRAM + 'Wait for 1 millisecond.\nSay "done".\n'
         out_timed = []
         asyncio.run(compile_source(timed_source).run_async(out_timed.append, simulated=True))
         self.assertEqual(out_timed[:-1], out_sync)

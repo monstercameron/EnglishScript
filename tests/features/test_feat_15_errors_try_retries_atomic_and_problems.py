@@ -585,7 +585,7 @@ Together as one change:
             self,
             '''
 Together as one change:
-  Wait 1 second.
+  Wait for 1 second.
 ''',
         )
         assert_refused(
@@ -649,7 +649,7 @@ Together as one change:
             self,
             '''
 To pause briefly:
-  Wait 1 second.
+  Wait for 1 second.
 Together as one change:
   Pause briefly.
 ''',

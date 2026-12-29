@@ -12,7 +12,7 @@ enum { ES_NOTHING, ES_BOOL, ES_NUMBER, ES_BIG, ES_TEXT, ES_LIST, ES_SET, ES_MAP,
 
 enum { ES_T_RULE, ES_T_ZERO, ES_T_COUNT, ES_T_MISSING_ITEM, ES_T_REMOVED, ES_T_DEPTH, ES_T_LOOP, ES_T_ANSWER,
        ES_T_FAIL, ES_T_ROUNDING, ES_T_EXAMPLE, ES_T_KEEP_ROUNDS, ES_T_TIME, ES_T_TIMEOUT, ES_T_INTERRUPTION,
-       ES_T_STUCK, ES_T_COUNTED };
+       ES_T_STUCK, ES_T_STRANDS, ES_T_COUNTED };
 
 typedef struct es_object es_object;
 
@@ -53,6 +53,7 @@ typedef struct {
     const char *problem;
     bool recoverable;
     void *limit_owner;
+    bool written;
 } es_problem;
 
 typedef struct es_frame {
@@ -66,7 +67,8 @@ typedef struct es_attempt {
     jmp_buf place;
     struct es_attempt *before;
     es_frame *frame;
-    size_t pool, undo, rx_mark;
+    size_t pool, undo, rx_mark, hold_adds, hold_floor;
+    void *hold;
     int line, depth;
     bool keeps;
 } es_attempt;
@@ -83,6 +85,15 @@ extern const int es_field_count;
 extern int (*const es_kind_rules[])(esv thing);
 extern const char *const es_rule_texts[];
 
+typedef struct {
+    const char *owner;
+    const char *field;
+    unsigned char set;
+    const char *shape;
+} es_held_field;
+extern const es_held_field es_held_fields[];
+extern const char *const es_shapes[];
+
 extern es_group es_groups[];
 extern int64_t es_made[];
 extern int es_line;
@@ -95,8 +106,11 @@ extern void (*es_hook_change)(esv thing, int field, esv value);
 extern void (*es_hook_try)(es_attempt *attempt);
 extern void (*es_hook_tried)(es_attempt *attempt);
 extern void (*es_hook_failed)(es_attempt *attempt);
+enum { ES_TRY_BEGUN, ES_TRY_DONE, ES_TRY_FAILED };
+extern void (*es_hook_hold)(es_attempt *attempt, int step);
 extern bool (*es_hook_say)(esv text, bool to_error);
 extern void (*es_hook_settle)(void);
+extern void (*es_hook_keep)(void);
 extern void (*es_hook_end)(int status);
 
 typedef struct {
@@ -179,6 +193,8 @@ esv es_words(const char *text);
 esv es_join(const esv *parts, int count);
 esv es_joined(esv list, esv between, char type);
 esv es_show(esv value, char type);
+const char *es_held_shape(esv owner, esv field, unsigned char set);
+esv es_show_held(esv value, const char *shape);
 esv es_text_length(esv text);
 esv es_word_count(esv text);
 esv es_text_trim(esv text);
@@ -239,6 +255,7 @@ void es_tried(es_attempt *attempt);
 void es_failed(es_attempt *attempt);
 _Noreturn void es_fail(esv message, esv hint, int teach, bool recoverable);
 _Noreturn void es_fail_as(esv message, const char *problem, int own);
+_Noreturn void es_fail_written(esv message, const char *kind, int own);
 _Noreturn void es_fail_again(esv message, esv hint, const es_problem *before);
 _Noreturn void es_raise(const es_problem *problem, esv message, esv hint);
 _Noreturn void es_raise_now(void);
@@ -247,6 +264,8 @@ _Noreturn void es_end_with(esv status);
 int64_t es_times(esv count);
 void es_examples(void);
 
+void es_keep_private(const char *sentences, const char *names);
+void es_said_lines(const char *numbers);
 int es_start(void (*program)(void));
 
 #endif

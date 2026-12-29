@@ -5,8 +5,10 @@ import math
 import re
 from fractions import Fraction
 
+from ._dimensions import Dimensions
 from .lexer import SUPERSCRIPTS, EnglishError, _strip_comment
 from ._source_map import SourceMap
+from .runtime import BUILTIN_CURRENCIES
 
 
 _SIGNATURE = re.compile(r"^([a-zA-Z]\w*):\s*(.+?)\s*→\s*(.+)\.$")
@@ -20,20 +22,104 @@ _LINKS = ("of", "with", "for", "from")
 _REAL_FUNCTIONS = {"exp": "exponential", "ln": "natural logarithm", "sin": "sine", "cos": "cosine",
                    "tan": "tangent", "sigmoid": "sigmoid"}
 _NAME = re.compile(r"[a-zA-Z][a-zA-Z0-9_]*")
+_CUSTOM_CURRENCY = re.compile(
+    r'^\s*([A-Z]{2,5})(?:\s+\(written\s+"([^"]+)"\))?(?:\s+with\s+\d+\s+decimal\s+places)?\s+is\s+a\s+currency\.\s*$'
+)
+_GUARD_OP = (
+    r"\b(?:is at least|is no less than|is greater than or equal to|"
+    r"is more than|is greater than|is at most|is no more than|is less than or equal to|"
+    r"is less than|is fewer than|is not|is)\b|≥|>=|>|≤|<=|<|≠|!="
+)
 _GUARD = re.compile(
-    r"^(?P<subject>.+?)\s*(?P<op>is at least|is no less than|is greater than or equal to|≥|>=|"
-    r"is more than|is greater than|>|is at most|is no more than|is less than or equal to|≤|<=|"
-    r"is less than|is fewer than|<|is not|≠|!=|is)\s*"
-    r"(?P<currency>[$€£])?\s*(?P<number>[+-]?\d+(?:\.\d+)?)\s*$", re.I)
+    rf"^(?P<subject>.+?)\s*(?P<op>{_GUARD_OP})\s*(?P<rhs>.+?)\s*$", re.I)
 
 
-def _guard_region(condition: str):
+def _load_currencies(text: str):
+    symbols = {symbol: code for code, (symbol, _) in BUILTIN_CURRENCIES.items() if symbol}
+    codes = set(BUILTIN_CURRENCIES)
+    for line in text.splitlines():
+        match = _CUSTOM_CURRENCY.fullmatch(line)
+        if not match:
+            continue
+        code, symbol = match.groups()
+        codes.add(code)
+        if symbol:
+            symbols[symbol] = code
+    return symbols, codes
+
+
+def _load_dimensions(text: str) -> Dimensions:
+    try:
+        return Dimensions(text)
+    except EnglishError:
+        return Dimensions("")
+
+
+def _currency_type(code: str) -> str:
+    return "money" if code == "USD" else code
+
+
+def _measure_type_for(unit, dimensions: Dimensions):
+    names = [name for name, value in dimensions.measures.items() if value == unit.dimensions]
+    return min(names, key=lambda name: (len(name), name)) if names else None
+
+
+def _parse_rhs(rhs: str, symbols: dict[str, str], codes: set[str], dimensions: Dimensions):
+    rhs = rhs.strip()
+    for symbol in sorted(symbols, key=len, reverse=True):
+        match = re.fullmatch(rf"(?P<pre>[+-])?\s*{re.escape(symbol)}\s*(?P<num>[+-]?[\d,]+(?:\.\d+)?)", rhs)
+        if match:
+            if match["pre"] and match["num"][:1] in "+-":
+                return None
+            sign = match["pre"] or ""
+            return ("currency", symbols[symbol]), Fraction((sign + match["num"]).replace(",", ""))
+    match = re.fullmatch(r"(?P<num>[+-]?[\d,]+(?:\.\d+)?)(?:\s+(?P<suffix>.+))?", rhs)
+    if not match:
+        return None
+    raw_value = Fraction(match["num"].replace(",", ""))
+    suffix = match["suffix"].strip() if match["suffix"] else ""
+    if not suffix:
+        return ("plain", ""), raw_value
+    if suffix in codes:
+        return ("currency", suffix), raw_value
+    unit = dimensions.units.get(" ".join(suffix.casefold().split()))
+    if unit is not None:
+        return ("measure", unit.dimensions), unit.offset + raw_value * unit.scale
+    return None
+
+
+def _piecewise_result_type(value: str, symbols: dict[str, str], codes: set[str], dimensions: Dimensions) -> str:
+    text = value.strip()
+    for symbol in sorted(symbols, key=len, reverse=True):
+        if re.match(rf"^(?:[+-]\s*)?{re.escape(symbol)}\s*(?:[+-]\s*)?\d", text):
+            return _currency_type(symbols[symbol])
+    code_match = re.fullmatch(r"[+-]?[\d,]+(?:\.\d+)?\s+([A-Z]{2,5})", text)
+    if code_match and code_match[1] in codes:
+        return _currency_type(code_match[1])
+    unit_match = re.fullmatch(r"[+-]?[\d,]+(?:\.\d+)?\s+([a-z][a-z ]*)", text, re.I)
+    if unit_match:
+        unit = dimensions.units.get(" ".join(unit_match[1].casefold().split()))
+        if unit is not None:
+            measure = _measure_type_for(unit, dimensions)
+            if measure is not None:
+                return measure
+    return "number"
+
+
+def _guard_region(condition: str, currencies=None, dimensions: Dimensions | None = None):
     match = _GUARD.fullmatch(re.sub(r"\s+", " ", condition.strip()))
     if not match:
         return None
+    if currencies is None:
+        currencies = _load_currencies("")
+    if dimensions is None:
+        dimensions = Dimensions("")
+    symbols, codes = currencies
+    parsed_rhs = _parse_rhs(match["rhs"], symbols, codes, dimensions)
+    if parsed_rhs is None:
+        return None
+    kind, value = parsed_rhs
     subject = match["subject"].strip().casefold()
-    currency = match["currency"] or ""
-    value = Fraction(match["number"])
     op = match["op"].casefold()
     if op in ("is at least", "is no less than", "is greater than or equal to", "≥", ">="):
         intervals = [(value, True, None, False)]
@@ -49,7 +135,7 @@ def _guard_region(condition: str):
         intervals = [(value, True, value, True)]
     else:
         return None
-    return (subject, currency), intervals
+    return (subject, kind), intervals
 
 
 def _intersection(first, second):
@@ -405,8 +491,9 @@ def _replace(mapped: SourceMap, start: int, end: int, replacement: str, origins:
                 width = len(original_lines[current_origin.line - 1])
             anchor = SourceSpan(current_origin.line, current_origin.column, width, True)
         generated.extend([anchor] * len(chunk))
-    return SourceMap(mapped.text[:start] + replacement + mapped.text[end:], mapped.original,
-                     mapped.positions[:start] + tuple(generated) + mapped.positions[end:])
+    result = SourceMap(mapped.text[:start] + replacement + mapped.text[end:], mapped.original,
+                       mapped.positions[:start] + tuple(generated) + mapped.positions[end:])
+    return result
 
 
 def lower_with_map(source: str | SourceMap, math_symbols: bool = False) -> SourceMap | None:
@@ -421,7 +508,7 @@ def lower_with_map(source: str | SourceMap, math_symbols: bool = False) -> Sourc
     version = None
     for line in text.splitlines():
         first = _strip_comment(line).strip()
-        if not first:
+        if not first or first.casefold() == "use structured english.":
             continue
         version = re.fullmatch(r"EnglishScript\s+([0-9]+)\.([0-9]+)\.", first, re.I)
         break
@@ -446,8 +533,11 @@ def lower_with_map(source: str | SourceMap, math_symbols: bool = False) -> Sourc
                  and (match := _EQUATION.fullmatch(line.rstrip("\r\n")))}
     signatures = {name: _signature(match) for name, match in signatures.items() if name in equations}
     real_functions = {name for name, (_, result) in signatures.items() if result == "real"}
+    currencies = _load_currencies(text)
+    dimensions = _load_dimensions(text)
 
     replacements = []
+    formulas = {_spoken_name(name).casefold() for name in equations.values()}
     index = 0
     while index < len(lines):
         raw = lines[index]
@@ -489,7 +579,7 @@ def lower_with_map(source: str | SourceMap, math_symbols: bool = False) -> Sourc
             otherwise = _OTHERWISE.fullmatch(row)
             if match:
                 condition = match[2].strip()
-                parsed_guard = _guard_region(condition)
+                parsed_guard = _guard_region(condition, currencies, dimensions)
                 if parsed_guard:
                     key, regions = parsed_guard
                     if _has_whole_number_field(text, argument, key[0]):
@@ -514,7 +604,7 @@ def lower_with_map(source: str | SourceMap, math_symbols: bool = False) -> Sourc
             index += 1
             continue
         value = rows[0][0]
-        result_type = "money" if value.startswith(("$", "€", "£")) else "number"
+        result_type = _piecewise_result_type(value, currencies[0], currencies[1], dimensions)
         article = "an" if argument[:1].lower() in "aeiou" else "a"
         otherwise_rows = [n for n, row in enumerate(rows) if row[1] is None]
         if len(otherwise_rows) > 1 or (otherwise_rows and otherwise_rows[0] != len(rows) - 1):
@@ -549,6 +639,7 @@ def lower_with_map(source: str | SourceMap, math_symbols: bool = False) -> Sourc
             output.append(indentation + f"The answer is {value}.")
             origins.append(source_row + 1)
         replacement = "\n".join(output)
+        formulas.add(" ".join(name.casefold().split()))
         replacements.append((offsets[index], offsets[j - 1] + len(lines[j - 1].rstrip("\r\n")), replacement, origins))
         index = j
 
@@ -557,4 +648,5 @@ def lower_with_map(source: str | SourceMap, math_symbols: bool = False) -> Sourc
     mapped = input_map or SourceMap.identity(text)
     for start, end, replacement, origins in reversed(replacements):
         mapped = _replace(mapped, start, end, replacement, origins)
+    mapped.formulas = formulas
     return mapped

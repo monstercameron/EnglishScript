@@ -3,7 +3,8 @@ from __future__ import annotations
 from contextlib import contextmanager
 
 from ..compiler import base, is_list, is_map, is_set
-from ..prover import SSeq, detail_of
+from ..prover import SAugAssign, SCall, SCreate, SLoop, SOpaque, SSeq, SSetAdj, _parts, detail_of
+from .ir import UnsupportedSemanticsError
 
 
 def _refuse(what, line=None):
@@ -19,6 +20,38 @@ def _quoted(text):
 def _function(names, answers=False):
     from .c_program import Function
     return Function(names, answers)
+
+
+def _blocks(step):
+    if not isinstance(step, SOpaque):
+        return _parts(step)
+    detail = detail_of(step)
+    parts = [part for name in ("steps", "body") if (part := detail.get(name))]
+    if getattr(step, "loop", None) is not None and not parts:
+        parts = [(step.loop,)]
+    return parts
+
+
+def _all_steps(steps, seen=frozenset()):
+    for step in steps:
+        if step is None:
+            continue
+        yield step
+        for part in _blocks(step):
+            yield from _all_steps(part, seen)
+        if isinstance(step, SCall) and id(step.proc) not in seen:
+            yield from _all_steps(getattr(step.proc, "sym_body", ()) or (), seen | {id(step.proc)})
+        if detail_of(step).get("sentence") == "reaction":
+            yield from _all_steps(detail_of(step)["body"], seen)
+
+
+def _at_once(one, other):
+    """Can sentences in these two places run at the same time? Each place is whether it goes on in the
+    background, and which branch of which "At the same time:" it is in."""
+    if one[0] or other[0]:
+        return True
+    branches = dict(other[1])
+    return any(block in branches and (branch is None or branch != branches[block]) for block, branch in one[1])
 
 
 class Reactions:
@@ -52,6 +85,101 @@ class Reactions:
 
     def has_any_reactive(self):
         return self.has_reactions() or self.has_reactive_turn() or self.has_unique()
+
+    def check_held_reactions(self):
+        """What a waiting "Try" or a race sets off is applied again with what it holds, even where another part
+        of the program made the same change and set it off too. Refused until the built program can tell."""
+        if not self.has_reactions() or not self.time_shared():
+            return
+        writes, holds, reactions = [], [], []
+        program = [getattr(step, "sym", None) for step in self.program.steps]
+        aside = any(detail_of(step).get("time_form") in ("meanwhile", "every") for step in _all_steps(program))
+
+        def field_or_mark(step):
+            if isinstance(step, SSetAdj):
+                kind = self.compiler.kinds.get(base(getattr(step.target, "type_", "") or ""))
+                adjective = kind.adjectives.get(step.adj) if kind is not None else None
+                return None if adjective is None else (("mark", adjective.mark), False)
+            if getattr(step, "target_kind", None) == "field":
+                return ("field", step.prop), isinstance(step, SAugAssign) or bool(detail_of(step).get("held_add"))
+            target = getattr(step, "ret_target", None)
+            if target is not None and target[0] == "field":
+                return ("field", target[2]), False
+            return None
+
+        def walk(steps, line, under, place, again, seen):
+            for step in steps:
+                if step is None:
+                    continue
+                detail = detail_of(step)
+                here = detail.get("line") or getattr(step, "line", None) or line
+                form = detail.get("time_form")
+                inner, where, often = under, place, again or isinstance(step, SLoop)
+                if form in ("meanwhile", "every"):
+                    where, often = (True, place[1]), often or form == "every"
+                if isinstance(step, SLoop) and "group" in detail:
+                    where = (where[0], (*where[1], (id(step), None)))
+                if form == "whichever" or (type(step).__name__ == "STry" and detail.get("may_wait")):
+                    holds.append((len(holds), here, form == "whichever", where, again))
+                    inner = (*under, len(holds) - 1)
+                if (found := field_or_mark(step)) is not None:
+                    writes.append((*found, inner, where))
+                if detail.get("sentence") == "reaction":
+                    reactions.append(detail)
+                    walk(detail["body"], here, inner, (aside, where[1]), True, seen)
+                if form == "together":
+                    for number, branch in enumerate(detail["steps"]):
+                        walk((branch,), here, inner, (where[0], (*where[1], (id(step), number))), often, seen)
+                else:
+                    for part in _blocks(step):
+                        walk(part, here, inner, where, often, seen)
+                if isinstance(step, SCall) and id(step.proc) not in seen:
+                    body = getattr(step.proc, "sym_body", ()) or ()
+                    walk(body, here, inner, where, often, seen | {id(step.proc)})
+
+        for step in self.program.steps:
+            walk((getattr(step, "sym", None),), getattr(step, "line", None), (), (False, ()), False, frozenset())
+
+        def adds(steps, seen):
+            for step in steps:
+                if step is None:
+                    continue
+                if isinstance(step, (SAugAssign, SCreate, SOpaque)) or detail_of(step).get("held_add"):
+                    return True
+                if any(adds(part, seen) for part in _blocks(step)):
+                    return True
+                if isinstance(step, SCall) and id(step.proc) not in seen:
+                    if adds(getattr(step.proc, "sym_body", ()) or (), seen | {id(step.proc)}):
+                        return True
+            return False
+
+        for detail in reactions:
+            if not detail.get("first") and not adds(detail["body"], frozenset()):
+                continue
+            for kind_name, _, adj, _, _ in detail["triggers"]:
+                mark = adj.mark or ""
+                changes = mark.startswith("\0change:")
+                if changes or mark.startswith("\0prop:"):
+                    watched = ("field", mark.split(":")[1])
+                else:
+                    watched = ("mark", adj.mark) if adj.stored else None
+                for hold, line, race, place, again in holds:
+                    found = [write for write in writes if watched is None or write[0] == watched]
+                    inside = [write for write in found if hold in write[2]]
+                    repeated = (place[0] and again) or any(branch is None for _, branch in place[1])
+                    outside = [write for write in found
+                               if (hold not in write[2] and _at_once(place, write[3])) or repeated]
+                    if inside and outside and not (changes and all(write[1] for write in inside + outside)):
+                        where = line.number if line is not None else 0
+                        sentence = '"Whichever succeeds first:"' if race else 'a waiting "Try"'
+                        ending = "race" if race else '"Try"'
+                        error = UnsupportedSemanticsError(
+                            f"The native build doesn't support {sentence} that can set off a \"Whenever\" which "
+                            f"another part of the program may set off meanwhile on line {where} yet. Make that "
+                            f"change after the {ending}, on a line of its own, or run the "
+                            "program without building it.")
+                        error.line = line
+                        raise error
 
     def top_statement(self, sym, line=None):
         """Emit one top-level sentence, settling keeps and settled blocks when the program has them."""
@@ -182,6 +310,10 @@ class Reactions:
         try:
             if shared is None:
                 self.put("(void)self;")
+            if detail.get("first"):
+                mark = self.marks["first", id(body_line)]
+                self.put(f"if (es_marked(self, {mark})) goto done;")
+                self.put(f"es_mark(self, {mark}, true);")
             self.statements(detail["body"], body_line)
             self.functions += self.function_text(
                 head, self.now, "trigger_line", False, "done: __attribute__((unused));\n    es_leave(&f);"

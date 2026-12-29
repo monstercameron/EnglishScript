@@ -63,7 +63,7 @@ class TestL1LeanBackend(unittest.TestCase):
             "To work out the shifted square (number) for a count (number):",
             "  This value works only when the count is a whole number.",
             "  By the end, the answer is at least 0.",
-            "  The answer is (the count - 1) * (the count - 1).",
+            "  The answer is (the count - 1) * (the count - 2).",
         ])
         simplex_res, _, _ = prove_source(src_hard, prover="simplex")
         self.assertEqual(len(simplex_res), 1)
@@ -87,7 +87,7 @@ class TestL1LeanBackend(unittest.TestCase):
             "To work out the shifted square (number) for a count (number):",
             "  This value works only when the count is a whole number.",
             "  By the end, the answer is at least 0.",
-            "  The answer is (the count - 1) * (the count - 1).",
+            "  The answer is (the count - 1) * (the count - 2).",
         ])
         missing = "definitely_missing_lean_binary_111"
         with self.assertRaises(EnglishError) as ctx:
@@ -146,7 +146,7 @@ class TestL1LeanBackend(unittest.TestCase):
         src = "\n".join([
             "EnglishScript 1.11.",
             "A bounded score is a whole number between 0 and 100.",
-            "A strict score is a whole number that is greater than 0 and less than 100.",
+            "A strict score is a whole number that is more than 0 and less than 100.",
             "To work out the kept (number) of a b (bounded score) with a s (strict score):",
             "  By the end, the answer is at least 1.",
             "  The answer is b + s.",
@@ -349,7 +349,7 @@ class TestL1LeanBackend(unittest.TestCase):
                 "EnglishScript 1.11.",
                 "Use the helper chapter.",
                 "To work out the positive only (number) for a count (number):",
-                "  This value works only when (the count - 1) * (the count - 1) is greater than 0.",
+                "  This value works only when the count * the count + the count + 1 is more than 0.",
                 "  The answer is the count.",
                 "To work out the caller (number) for a count (number):",
                 "  By the end, the answer is the count.",
@@ -382,7 +382,7 @@ class TestL1LeanBackend(unittest.TestCase):
         src = "\n".join([
             "EnglishScript 1.11.",
             "To work out the reciprocal (number) of a value (number):",
-            "  This value works only when the value is greater than 0.",
+            "  This value works only when the value is more than 0.",
             "  The answer is 1 / the value.",
             "To work out the caller (number) of a value (number):",
             "  By the end, the answer is at least 0.",
@@ -402,7 +402,7 @@ class TestL1LeanBackend(unittest.TestCase):
             src_rule = "\n".join([
                 "EnglishScript 1.11.",
                 "An account has a balance (number).",
-                "An account's balance is always at least 0.",
+                "An account's balance is never less than 0.",
                 "To drain an acc (account):",
                 "  Set acc's balance to 0 - 5.",
             ])

@@ -15,6 +15,9 @@ _DECLARATION = re.compile(
     r"(?:\s*(?:\bby\b|×)\s*(?P<second>[A-Za-z_][A-Za-z0-9_]*|\d[\d,]*))?"
     r"(?:\s+filled\s+with\s+(?P<fill>-?\d+(?:\.\d+)?)|\s+with\s+values\s+(?P<values>-?\d+(?:\.\d+)?(?:\s*,\s*-?\d+(?:\.\d+)?)*))?\.$"
 )
+_NAMED_FILL = re.compile(
+    r"(?i)^let\s+\w+\s+be\s+(?:a\s+)?(?:matrix|vector)\s+of\s+size\s+.+?\s+filled\s+with\s+(?!-?\d+(?:\.\d+)?\.$)(.+?)\.$"
+)
 _EXPRESSION = re.compile(r"(?i)^let\s+(?P<name>[A-Za-z][A-Za-z0-9_]*)\s+be\s+(?P<expr>.+)\.$")
 _SHAPE_ASSERTION = re.compile(
     r"(?i)^(?P<example>for example,\s*)?(?P<universal>in every case,\s*)?"
@@ -387,6 +390,10 @@ def statement_ahead(compiler, sentence):
     text = sentence.line.text.strip()
     if _DECLARATION.fullmatch(text):
         return True
+    named_fill = _NAMED_FILL.match(text)
+    if named_fill:
+        sentence.fail(f'"filled with" takes a number written out, such as "filled with 0", not '
+                      f'"{named_fill[1]}".', teach="sentence_form")
     assertion = _SHAPE_ASSERTION.fullmatch(text)
     if assertion:
         target = assertion.group("name") or assertion.group("plain_name")

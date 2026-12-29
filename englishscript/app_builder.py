@@ -60,7 +60,7 @@ def build_runtime_zip():
     return buf.getvalue()
 
 
-def _collect_chapters(program, folder):
+def _collect_chapters(program, folder, source=""):
     files = {}
     if folder is None:
         return files
@@ -74,7 +74,23 @@ def _collect_chapters(program, folder):
         except ValueError:
             rel = unit.file or p.name
         files[rel] = p.read_text(encoding="utf-8").replace("\r\n", "\n")
+    _add_replacements(files, base_dir, source)
     return files
+
+
+_REPLACES = re.compile(r'^\s*Replace the [^"\n]*? chapter with "([^"\n]+)"', re.I | re.M)
+
+
+def _add_replacements(files, base_dir, main_text):
+    """The files that a "Replace the ... chapter" sentence reads while the program runs."""
+    waiting = [main_text, *files.values()]
+    while waiting:
+        folders = {Path(name).parent for name in files} | {Path()}
+        for name in [folder / said for said in _REPLACES.findall(waiting.pop()) for folder in sorted(folders)]:
+            beside = (base_dir / name).resolve()
+            if name.as_posix() not in files and beside.is_relative_to(base_dir) and beside.is_file():
+                files[name.as_posix()] = beside.read_text(encoding="utf-8").replace("\r\n", "\n")
+                waiting.append(files[name.as_posix()])
 
 
 def _dry_run_metadata(program):
@@ -128,6 +144,21 @@ def _dry_run_metadata(program):
     return title, description, theme, css, font_urls
 
 
+def _refuse_what_stays_behind(compiler):
+    for library in sorted(compiler.libraries):
+        if f"{library}.py" in EXCLUDED_MODULES:
+            raise EnglishError(
+                f'The "{library}" library works only on a computer of your own, so it isn\'t in a browser app.',
+                stage="compile", teach="library",
+                hint=f'Remove "Use the {library} library." or run this program with python -m englishscript.')
+
+
+def _may_be_rewritten(compiler):
+    """Such a verb runs only with its proof, so the page has to prove the program again."""
+    return any(getattr(shape, "may_be_rewritten", False) for _, proc in compiler.procs.every()
+               for shape in getattr(proc, "shapes", (proc,)))
+
+
 def build_app_html(
     source,
     *,
@@ -148,7 +179,8 @@ def build_app_html(
             hint='Remove "Use the system library." or run this program with python -m englishscript.',
             teach="library",
         )
-    chapters = _collect_chapters(program, folder)
+    _refuse_what_stays_behind(program.compiler)
+    chapters = _collect_chapters(program, folder, source)
     if extra_files:
         for rel, text in extra_files.items():
             clean_rel = str(rel).replace("\\", "/").lstrip("/")
@@ -164,6 +196,8 @@ def build_app_html(
         "allow_hosts": list(allow_hosts) if allow_hosts is not None else None,
         "answers": answers,
         "ai_proxy": ai_proxy,
+        "proves": _may_be_rewritten(program.compiler),
+        "says": "page" not in program.compiler.libraries,
     }
     payload_b64 = base64.b64encode(json.dumps(payload, ensure_ascii=False).encode("utf-8")).decode("ascii")
     zip_b64 = base64.b64encode(zip_bytes).decode("ascii")
@@ -199,6 +233,9 @@ def build_app_html(
   #es-splash .es-bar {{ width: min(280px, 80vw); height: 6px; border-radius: 999px; background: var(--es-token-border, #d6d3cd); overflow: hidden; }}
   #es-splash .es-fill {{ height: 100%; width: 15%; background: var(--es-token-accent, #2563eb); transition: width 0.25s ease; }}
   #es-splash .es-msg {{ font-size: 0.95rem; color: var(--es-token-muted, #6b655e); max-width: 440px; }}
+  #es-said {{ margin: 32px auto; padding: 0 20px; max-width: 42rem; line-height: 1.6; overflow-wrap: anywhere;
+    font-family: var(--es-default-font, system-ui, -apple-system, sans-serif); }}
+  #es-said p {{ margin: 0 0 0.5em; min-height: 1em; white-space: pre-wrap; }}
   #es-splash .es-err {{ color: var(--es-token-bad, #b91c1c); white-space: pre-wrap; text-align: left; font-family: ui-monospace, monospace; font-size: 0.85rem; max-width: 680px; padding: 12px 16px; border: 1px solid currentColor; border-radius: 8px; }}
 </style>
 <style id="es-app-style">
@@ -211,7 +248,7 @@ def build_app_html(
   <div class="es-bar"><div class="es-fill" id="es-fill"></div></div>
   <div class="es-msg" id="es-msg">Starting WebAssembly runtime…</div>
 </div>
-<main id="englishscript-page"></main>
+<main id="englishscript-page">{'' if "page" in program.compiler.libraries else '<div id="es-said" role="log"></div>'}</main>
 <script id="es-payload" type="application/octet-stream">{payload_b64}</script>
 <script id="es-runtime" type="application/octet-stream">{zip_b64}</script>
 <script type="module">
@@ -259,6 +296,8 @@ async function boot() {{
   pyodide.FS.writeFile("/work/" + payload.name, payload.main);
   progress(85, "Reading the program…");
   pyodide.globals.set("_es_main_name", payload.name);
+  pyodide.globals.set("_es_proves", Boolean(payload.proves));
+  pyodide.globals.set("_es_says", Boolean(payload.says));
   pyodide.globals.set("_es_timed", Boolean(payload.timed));
   pyodide.globals.set("_es_allow_hosts", payload.allow_hosts || null);
   pyodide.globals.set("_es_ai_proxy", payload.ai_proxy || "");
@@ -268,21 +307,36 @@ async function boot() {{
 import asyncio, os, sys
 sys.path.insert(0, "/site")
 os.chdir("/work")
-from englishscript import compile_source
+from englishscript import EnglishError, compile_source
 from englishscript._page_listener import page_listeners as _es_page_listeners
 from englishscript.libraries import page as _es_page, web as _es_web
 
 _es_hosts = list(_es_allow_hosts) if _es_allow_hosts is not None else None
 _es_browser_web = _es_web.make_browser_handler(allow_hosts=_es_hosts)
 with open("/work/" + _es_main_name, encoding="utf-8") as _es_file:
-    _es_program = compile_source(_es_file.read(), folder="/work", name=_es_main_name, prove=False)
+    _es_program = compile_source(_es_file.read(), folder="/work", name=_es_main_name, prove=_es_proves)
+def _es_out(text=""):
+    if _es_says:
+        import js
+        line = js.document.createElement("p")
+        line.textContent = str(text)
+        js.document.getElementById("es-said").appendChild(line)
 _es_who = _es_page_listeners(_es_answers, _es_ai_proxy)
 _es_who = dict(model=_es_who[0], judge=_es_who[1], judges=_es_who.judges)
-if _es_timed or _es_program.compiler.timed or _es_program.compiler.uses_web():
-    _es_world = await _es_program.run_async(out=lambda *_: None, web=_es_browser_web, **_es_who)
-else:
-    _es_world = _es_program.run(out=lambda *_: None, web=_es_browser_web, **_es_who)
+_es_problem = ""
+try:
+    if _es_timed or _es_program.compiler.timed or _es_program.compiler.uses_web():
+        _es_world = await _es_program.run_async(out=_es_out, web=_es_browser_web, **_es_who)
+    else:
+        _es_world = _es_program.run(out=_es_out, web=_es_browser_web, **_es_who)
+except EnglishError as _es_error:
+    _es_problem = _es_error.render(_es_main_name)
 `);
+  const problem = pyodide.globals.get("_es_problem");
+  if (problem) {{
+    showError(problem);
+    return;
+  }}
   progress(100, "Ready.");
   splash.hidden = true;
 }}
@@ -847,7 +901,7 @@ def build_hybrid_app_site(
     routes = discover_routes(program, source)
     route_files = _route_file_map(routes, flat_html=flat_html, reserved_files=reserved_files)
     theme_buttons = _detect_theme_buttons(program)
-    chapters = _collect_chapters(program, folder)
+    chapters = _collect_chapters(program, folder, source)
     if extra_files:
         for rel, text in sorted(extra_files.items()):
             clean_rel = str(rel).replace("\\", "/").lstrip("/")

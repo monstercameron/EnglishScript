@@ -167,7 +167,7 @@ class ProofsInBigAppsTests(unittest.TestCase):
 
     def test_read_as_count_or_else(self):
         source = (
-            "A count is a whole number that is never less than 0.\n"
+            "A count is a whole number that is at least 0.\n"
             "Let frac be 3.5 as a count or else 1.\n"
             "Let whole be 4 as a count or else 1.\n"
             "Let neg be (-2) as a count or else 1.\n"
@@ -189,7 +189,7 @@ class ProofsInBigAppsTests(unittest.TestCase):
     def test_list_mixing_value_type_and_base_type_compiles(self):
         source = (
             "A tag is a text whose length is between 1 and 24.\n"
-            "A count is a whole number that is never less than 0.\n"
+            "A count is a whole number that is at least 0.\n"
             'Let label (tag) be "harbour".\n'
             'Let plain (text) be "dock".\n'
             "Let labels be a list of label and plain.\n"

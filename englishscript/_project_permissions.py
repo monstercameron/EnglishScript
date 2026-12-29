@@ -49,6 +49,9 @@ class ProjectPermissions:
     def resolve_write(self, path):
         return self._resolve(path, self.write_folders, "writing")
 
+    def resolve_look(self, path):
+        return self._resolve(path, (*self.read_folders, *self.write_folders), "reading")
+
     def check_network(self):
         if self.deny_network:
             raise EnglishError("The project does not allow network access.",

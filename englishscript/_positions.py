@@ -91,12 +91,15 @@ def parse_index(compiler, s, items):
                     number.span, teach="list")
     s.expect_punct("]")
     line, read_items, read_number = s.line, items.fn, number.fn
+    said = compiler.may_be_said(line, items, number)
 
     def item(env):
         values, place = read_items(env), read_number(env)
         if place.denominator != 1 or not 1 <= place <= len(values):
-            raise EnglishError(f"There is no item {place} in a list of {len(values)}.", line, stage="run",
-                               recoverable=True, teach="missing_item")
+            error = EnglishError(f"There is no item {place} in a list of {len(values)}.", line, stage="run",
+                                 recoverable=True, teach="missing_item")
+            error.as_written = said()
+            raise error
         return values[int(place) - 1]
 
     out = Expr(item_type(items.type), item)
@@ -228,7 +231,7 @@ def _cannot_tell(reason, line=None):
 def _where(state, left, op, right):
     branch = state.copy()
     branch.add_lin(left, op, right)
-    return [branch] if branch.check_sat()[0] else []
+    return [branch] if branch.can_hold() else []
 
 
 def _list_and_position(verifier, expr, state, answer_val):
@@ -298,7 +301,7 @@ def _new_item(verifier, state, cid, place, item_type):
     for branch in states:
         _keep_order(branch, info, cid, place, value)
         branch.list_items[cid] = (*branch.list_items.get(cid, ()), (place, value))
-    states = [branch for branch in states if branch.check_sat()[0]]
+    states = [branch for branch in states if branch.can_hold()]
     if not verifier.placing_items:
         verifier.placing_items = True
         try:
@@ -379,7 +382,7 @@ def _find_position(verifier, cond, low, high, state, answer_val):
     place = LinTerm.var(branch.fresh_var("rat", "number", cond.label, source="var", whole=True))
     branch.add_lin(place, ">=", low)
     branch.add_lin(place, "<=", high)
-    if not branch.check_sat()[0]:
+    if not branch.can_hold():
         return []
     saved = branch.env.get(cond.var_slot, _MISSING)
     branch.env[cond.var_slot] = ("rat", place)
@@ -450,7 +453,7 @@ def split_permutation(verifier, cond, truth, state, answer_val=None):
                 known = branch.copy()
                 known.approx_used = True
                 known.add_lin(known.colls[left[1]].len_term, "==", known.colls[right[1]].len_term)
-                if known.check_sat()[0]:
+                if known.can_hold():
                     out.append(known)
             elif answer is None:
                 raise _cannot_tell("I can't tell whether the two lists hold the same items")

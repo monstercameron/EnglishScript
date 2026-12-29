@@ -542,7 +542,7 @@ def _build_tree_resolver(elements, looks_map, kind_looks_map, palette, mode):
         elem_id = item.get("id", idx)
         by_id[elem_id] = item
         ordered.append((elem_id, item))
-    base_cache = {}
+    base_cache, alike = {}, {}
 
     def resolve_one(elem_id, state="base", visiting=None):
         if state == "base" and elem_id in base_cache:
@@ -553,8 +553,17 @@ def _build_tree_resolver(elements, looks_map, kind_looks_map, palette, mode):
         item = by_id[elem_id]
         parent_id = item.get("parent")
         parent_ctx = resolve_one(parent_id, "base", visiting | {elem_id}) if parent_id in by_id else root_ctx
-        props = _element_props(item, looks_map, kind_looks_map, mode, state)
         kind = str(item.get("kind", "")).lower()
+        dressed_alike = None
+        if not item.get("style"):
+            dressed_alike = (id(parent_ctx), kind, tuple(item.get("ancestors") or (item.get("kind"),)),
+                             item.get("look"), tuple(item.get("layers") or ()), state)
+            if dressed_alike in alike:
+                ctx = alike[dressed_alike][1]
+                if state == "base":
+                    base_cache[elem_id] = ctx
+                return ctx
+        props = _element_props(item, looks_map, kind_looks_map, mode, state)
         base_bg_pair, base_fg_pair = _BASE_ELEMENT_DEFAULTS.get(kind, (None, None))
 
         fg_spec = props.get("color", props.get("text-color"))
@@ -605,6 +614,8 @@ def _build_tree_resolver(elements, looks_map, kind_looks_map, palette, mode):
             "large": font_size >= 24 or (_is_bold(font_weight) and font_size >= 18.67),
             "ratio": ratio,
         }
+        if dressed_alike is not None:
+            alike[dressed_alike] = (parent_ctx, ctx)
         if state == "base":
             base_cache[elem_id] = ctx
         return ctx

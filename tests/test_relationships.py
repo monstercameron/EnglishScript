@@ -1,7 +1,14 @@
+from pathlib import Path
+import tempfile
 import unittest
 
 from englishscript import EnglishError, compile_source
-from englishscript._relationships import expand
+from englishscript._relationships import reader
+
+
+def expand(source, declarations):
+    rewrite = reader(declarations + "\n" + source)
+    return "".join(rewrite(line) + "\n" for line in source.splitlines())
 
 
 class TestNamedRelationships(unittest.TestCase):
@@ -58,6 +65,18 @@ Say "the number of devices Alice owns: {the number of devices Alice owns} device
         output = []
         compile_source(source).run(output.append)
         self.assertEqual(output, ['1', 'the number of devices Alice owns: 1 devices Alice owns'])
+
+    def test_relationships_need_no_header_and_cross_chapters(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "things.english").write_text(
+                "A device has an owner (person).\nA person has a title (text).\nThere is a person called Alice whose title is \"A\".\n"
+                "A person owns a device when the person is the device's owner.\n"
+                "There is a device called First whose owner is Alice.\n", encoding="utf-8")
+            output = []
+            compile_source("Use the things chapter.\nFor each device Alice owns:\n  Say the device's name.\n"
+                           "If Alice owns First:\n  Say the number of devices Alice owns.\n",
+                           folder).run(output.append)
+        self.assertEqual(output, ["First", "1"])
 
     def test_relationship_words_in_if_string_are_literal(self):
         source = '''Use structured English.
@@ -126,7 +145,7 @@ There is a device called Alice owns Tablet whose owner is Alice.
 If Alice owns Tablet:
   Say "wrong".
 '''
-        with self.assertRaisesRegex(EnglishError, 'also a named thing'):
+        with self.assertRaisesRegex(EnglishError, 'needs a name'):
             compile_source(source)
 
     def test_condition_matching_visible_value_or_verb_is_not_reinterpreted(self):
@@ -299,8 +318,9 @@ A building has an owner (person).
 A person owns a device when the person is the device's owner.
 A person owns a building when the person is the building's owner.
 There is a person called Alice whose title is "Alice".
-If Alice owns Thing:
-  Say "ambiguous".
+To inspect a place (thing):
+  If Alice owns the place:
+    Say "ambiguous".
 '''
         with self.assertRaisesRegex(EnglishError, "more than one reading"):
             compile_source(source)
@@ -416,8 +436,11 @@ To work out the chosen device (device):
 If Alice owns the chosen device:
   Say "owned".
 '''
+        output = []
+        compile_source(source).run(output.append)
+        self.assertEqual(output, ['owned'])
         with self.assertRaisesRegex(EnglishError, 'worked-out value'):
-            compile_source(source)
+            compile_source(source.replace('chosen device (device)', 'chosen device (thing)'))
 
     def test_wrongly_typed_relationship_is_refused(self):
         declarations = self.DECLARATIONS.replace(

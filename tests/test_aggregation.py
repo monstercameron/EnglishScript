@@ -1,7 +1,6 @@
 import unittest
 
 from englishscript import EnglishError, compile_source
-from englishscript._group_loops import lower
 
 
 class AggregationTests(unittest.TestCase):
@@ -29,10 +28,10 @@ There is an employee called Cathy whose grade is 1 and whose salary is 30.
 For each department of employees grouped by grade:
   Say "{department's key}:{the number of items in department's items}:{the total salary of department's items}".
 '''
-        lowered = lower(source)
-        self.assertIn("an empty map from number to number", lowered)
+        program = compile_source(source)
+        self.assertEqual(program.compiler.group_loop_specs[0].key_type, "number")
         output = []
-        compile_source(lowered).run(output.append)
+        program.run(output.append)
         self.assertEqual(output, ["2:2:30", "1:1:30"])
 
     def test_list_source_preserves_source_item_order_and_supports_aggregates(self):
@@ -48,7 +47,7 @@ For each group of logbook grouped by place:
   Say "{the group's key}:{the total cost of the group's items}:{the average cost of the group's items or else $0}".
 '''
         output = []
-        compile_source(lower(source)).run(output.append)
+        compile_source(source).run(output.append)
         self.assertEqual(output, ["North:$10:$5", "South:$8:$8"])
 
     def test_empty_input_creates_no_groups(self):
@@ -58,7 +57,7 @@ For each group of employees grouped by location:
 Say "done".
 '''
         output = []
-        compile_source(lower(source)).run(output.append)
+        compile_source(source).run(output.append)
         self.assertEqual(output, ["done"])
 
     def test_non_hashable_optional_group_key_is_refused(self):
@@ -66,8 +65,8 @@ Say "done".
 For each group of employees grouped by location:
   Say group's key.
 '''
-        with self.assertRaisesRegex(EnglishError, "cannot be used as a group key"):
-            lower(source)
+        with self.assertRaisesRegex(EnglishError, "an employee without one would be in no group"):
+            compile_source(source)
 
     def test_private_aggregate_cannot_reach_model_sink(self):
         source = '''An employee has a location (text) and a private salary (money).
@@ -76,7 +75,7 @@ For each group of employees grouped by location:
   Ask the model "Summarize this pay" about the average salary of the group's items or else $0 and let answer (text) be the reply.
 '''
         with self.assertRaisesRegex(EnglishError, "private"):
-            compile_source(lower(source))
+            compile_source(source)
 
     def test_private_group_key_cannot_control_a_model_sink(self):
         source = '''An employee has a private location (text) and a salary (money).
@@ -85,7 +84,7 @@ For each group of employees grouped by location:
   Ask the model "Counts?" about the number of items in the group's items and let answer (text) be the reply.
 '''
         with self.assertRaisesRegex(EnglishError, "private"):
-            compile_source(lower(source))
+            compile_source(source)
 
 
 if __name__ == "__main__":

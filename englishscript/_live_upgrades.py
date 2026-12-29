@@ -10,7 +10,8 @@ from pathlib import Path
 import re
 import textwrap
 
-from .lexer import EnglishError
+from . import _amount_forms, _list_limits, _upgrade_fit
+from .lexer import EnglishError, Token, tokenize
 from .pgre import SealedContract, VerbSlot, VerifiedImpl, _clean_clause, _format_type, _indent_body
 
 
@@ -61,6 +62,8 @@ class ShapeOp:
     default_expr: str = ""
     cond_expr: str = ""
     else_expr: str = ""
+    default_value: object = None
+    else_value: object = None
     optional: bool = False
     is_private: bool = False
     is_permanent: bool = False
@@ -110,6 +113,7 @@ class ChapterRevisionData:
     unique_rules: tuple
     kind_shapes: dict
     added_fields: dict
+    values: object = None
 
 
 @dataclass
@@ -434,6 +438,11 @@ def _parse_contract_block(children, subject_word: str, line):
     }
 
 
+def _whole_name(name: str, names) -> str:
+    longer = "".join(rf"(?!{re.escape(other[len(name):])}\b)" for other in names if other.startswith(name + " "))
+    return rf"{re.escape(name)}\b{longer}"
+
+
 def _extract_changed_pairs(compiler, body_source: str, kind_name: str | None) -> set:
     pairs = set()
     if not kind_name:
@@ -445,7 +454,7 @@ def _extract_changed_pairs(compiler, body_source: str, kind_name: str | None) ->
     for fname in K.fields:
         pat = re.compile(
             rf"\b(?:set\s+(?:the\s+)?(?:{re.escape(K.word)}|it)'s\s+{re.escape(fname)}\s+to|"
-            rf"(?:add|subtract)\s+.+?\s+(?:to|from)\s+(?:the\s+)?(?:{re.escape(K.word)}|it)'s\s+{re.escape(fname)}|"
+            rf"(?:add|subtract)\s+.+?\s+(?:to|from)\s+(?:the\s+)?(?:{re.escape(K.word)}|it)'s\s+{_whole_name(fname, (*K.fields, *K.props))}|"
             rf"(?:multiply|divide)\s+(?:the\s+)?(?:{re.escape(K.word)}|it)'s\s+{re.escape(fname)}\s+by)\b",
             re.I,
         )
@@ -465,7 +474,7 @@ def _extract_read_fields(compiler, formula_text: str, kind_name: str) -> set:
         return reads
     low = formula_text.casefold()
     for fname in K.fields:
-        pat = re.compile(rf"(?:its|{re.escape(K.word)}'s)\s+{re.escape(fname)}\b", re.I)
+        pat = re.compile(rf"(?:its|{re.escape(K.word)}'s)\s+{_whole_name(fname, (*K.fields, *K.props))}", re.I)
         if pat.search(low):
             reads.add((kind_name, fname))
     return reads
@@ -1000,6 +1009,13 @@ def _parse_shape_type(compiler, raw_type: str, line) -> tuple[str, bool]:
         base_t = low
     elif low in compiler.refinements:
         base_t = low
+    elif re.match(r"(?:append[- ]only )?(?:list|set|map) of ", low):
+        raise EnglishError(
+            f'A shape revision can\'t add a list, a set or a map: "{text}".',
+            line, stage="compile", teach="types",
+            hint='Describe it where the kind is described, as in "A door has some tags (list of text).", '
+                 'and start the program again.',
+        )
     else:
         raise EnglishError(
             f'I do not know the property type "{text}" in this shape revision.',
@@ -1009,69 +1025,22 @@ def _parse_shape_type(compiler, raw_type: str, line) -> tuple[str, bool]:
     return (f"{base_t}?" if optional else base_t), optional
 
 
-def _fitting_literal(compiler, text: str, ftype: str, line):
-    value = _parse_literal_value(text, compiler.base_prim(ftype), line)
-    refinement = compiler.refinements.get(ftype.rstrip("?"))
-    if refinement is not None and value is not None and not refinement.check(value):
-        raise EnglishError(
-            f"{text.strip()} does not fit {compiler.describe(ftype.rstrip('?'))}: {refinement.rule_text}.",
-            line, stage="compile", teach="refinement",
-        )
+def _starting_literal(compiler, K, fname: str, want: str, raw: str, line, col: int):
+    """A revision's written starting value, read as "starts with" reads one."""
+    from .compiler import Sentence
+    toks = tokenize(line.text, line, col, col + len(raw))
+    if compiler.amounts:
+        toks = _amount_forms.one_word(toks, compiler.amounts)
+    toks.append(Token("END", "", col + len(raw)))
+    s = Sentence(line, toks)
+    value = compiler.starting_value(s, K, fname, want)
+    if not s.at_end():
+        s.fail("A starting value is one value written out.", s.peek(), teach="starts_form")
     return value
 
 
-def _parse_literal_value(text: str, ftype: str, line):
-    raw = text.strip()
-    base_t = ftype.rstrip("?")
-    if raw.casefold() == "nothing":
-        if not ftype.endswith("?"):
-            raise EnglishError(
-                '"nothing" can only be used for an "if any" property.',
-                line, stage="compile", teach="fit",
-            )
-        return None
-    if base_t == "text":
-        if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
-            return raw[1:-1]
-        raise EnglishError(
-            f'A text starting value must be in quotes, not {raw}.',
-            line, stage="compile", teach="quotes",
-        )
-    if base_t == "money":
-        m = re.fullmatch(r"(-?)\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)", raw)
-        if m:
-            sign = -1 if m.group(1) else 1
-            return sign * Fraction(m.group(2).replace(",", ""))
-        raise EnglishError(
-            f'A money starting value looks like $0 or $10, not {raw}.',
-            line, stage="compile", teach="fit",
-        )
-    if base_t == "number":
-        cleaned = raw.replace(",", "")
-        if re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", cleaned):
-            return Fraction(cleaned)
-        raise EnglishError(
-            f'A number starting value must be a number, not {raw}.',
-            line, stage="compile", teach="fit",
-        )
-    if base_t == "percent":
-        m = re.fullmatch(r"(-?[0-9]+(?:\.[0-9]+)?)%", raw)
-        if m:
-            return Fraction(m.group(1)) / 100
-        raise EnglishError(
-            f'A percent starting value looks like 10%, not {raw}.',
-            line, stage="compile", teach="fit",
-        )
-    if base_t == "yes or no":
-        if raw.casefold() == "yes":
-            return True
-        if raw.casefold() == "no":
-            return False
-        raise EnglishError(
-            f'A yes-or-no starting value must be "yes" or "no", not {raw}.',
-            line, stage="compile", teach="fit",
-        )
-    return raw
+def _after_starting(line, raw: str) -> int:
+    return line.text.index(raw, line.text.casefold().index("starting"))
 
 
 def _rule_mentions_field(rule, field_name: str) -> bool:
@@ -1099,9 +1068,9 @@ def declare_shape_revision(compiler, s, name: str, kind_name: str, children):
     """Parse and validate 'A revision called <name> for <kind>:'."""
     K = compiler.kinds[kind_name]
     if K.is_record:
-        s.fail(f'"{K.word}" is a record, not a stored kind of thing.', s.line, teach="fit")
+        s.fail(f'"{K.word}" is a record, not a stored kind of thing.', teach="fit")
     if not children:
-        s.fail(f'Write at least one property change under the revision "{name}".', s.line, teach="empty_block")
+        s.fail(f'Write at least one property change under the revision "{name}".', teach="empty_block")
 
     live_kinds = getattr(compiler, "_live_shape_kinds", None)
     if live_kinds is None:
@@ -1135,16 +1104,22 @@ def declare_shape_revision(compiler, s, name: str, kind_name: str, children):
                     f'{K.word.capitalize()} already has a property called "{fname}".',
                     child, stage="compile", teach="taken",
                 )
+            default_value = else_value = None
             if default_raw:
+                want = f"{ftype.rstrip('?')}?" if optional else ftype
                 m_when = re.fullmatch(r"(.+?)\s+when\s+(.+?),\s*otherwise\s+(.+)", default_raw, re.I)
                 if m_when:
                     default_raw = m_when.group(1).strip()
                     cond_expr = m_when.group(2).strip()
                     else_expr = m_when.group(3).strip()
-                    _fitting_literal(compiler, default_raw, ftype, child)
-                    _fitting_literal(compiler, else_expr, ftype, child)
+                    default_value = _starting_literal(compiler, K, fname, want, default_raw, child,
+                                                      _after_starting(child, default_raw))
+                    else_value = _starting_literal(compiler, K, fname, want, else_expr, child,
+                                                   child.text.rindex(else_expr))
+                    _check_starting_condition(compiler, K, kind_name, fname, ftype, "private" in mods, cond_expr, child)
                 else:
-                    _fitting_literal(compiler, default_raw, ftype, child)
+                    default_value = else_value = _starting_literal(compiler, K, fname, want, default_raw, child,
+                                                                   _after_starting(child, default_raw))
             op = ShapeOp(
                 op="add",
                 field_name=fname,
@@ -1153,6 +1128,8 @@ def declare_shape_revision(compiler, s, name: str, kind_name: str, children):
                 default_expr=default_raw,
                 cond_expr=cond_expr,
                 else_expr=else_expr,
+                default_value=default_value,
+                else_value=else_value,
                 optional=optional,
                 is_private="private" in mods,
                 is_permanent="permanent" in mods,
@@ -1167,10 +1144,10 @@ def declare_shape_revision(compiler, s, name: str, kind_name: str, children):
                 K.permanent_fields.add(fname)
             if op.is_forgettable:
                 if compiler.structured is None:
-                    from .structured import FrontEnd
+                    from ._structured import FrontEnd
                     compiler.structured = FrontEnd(compiler)
                 compiler.structured.forgettable_fields.add((K.word.casefold(), fname))
-            K.starts[fname] = None if optional else _fitting_literal(compiler, default_raw, ftype, child)
+            K.starts[fname] = None if optional else default_value
             prospective[(kind_name, fname)] = op
             live_kinds.add(kind_name)
             continue
@@ -1316,13 +1293,15 @@ def declare_shape_revision(compiler, s, name: str, kind_name: str, children):
                     hint=f'Write: Make {fname} required, starting as <value> when nothing.',
                 )
             target_type = K.fields[fname].rstrip("?")
-            _fitting_literal(compiler, default_raw, target_type, child)
+            fill = _starting_literal(compiler, K, fname, target_type, default_raw, child,
+                                     _after_starting(child, default_raw))
             ops.append(ShapeOp(
                 op="narrow_required",
                 field_name=fname,
                 field_type=target_type,
                 plain_type=compiler.base_prim(target_type),
                 default_expr=default_raw,
+                default_value=fill,
                 line=child,
             ))
             live_kinds.add(kind_name)
@@ -1350,13 +1329,72 @@ def declare_shape_revision(compiler, s, name: str, kind_name: str, children):
     return spec
 
 
+_STARTING_CONDITION_RE = re.compile(
+    r"(?:its|the\s+[a-z][a-z0-9 ]*?'s)\s+([a-z][a-z0-9 ]*?)\s+"
+    r"(is at least|is at most|is more than|is less than|is not|is)\s+(.+)",
+    re.I,
+)
+
+
+def _check_starting_condition(compiler, K, kind_name, fname, ftype, private, cond_expr, line):
+    """A starting value chosen by another property tells about it, and must be chosen by one that can be read."""
+    match = _STARTING_CONDITION_RE.fullmatch(cond_expr.strip())
+    source = " ".join(match.group(1).casefold().split()) if match else None
+    against = match.group(3).strip() if match else ""
+    if source is None or source not in K.fields or not re.fullmatch(
+            r'-?\$?\d[\d,]*(?:\.\d+)?%?|"[^"]*"|yes|no', against):
+        raise EnglishError(
+            f'I can\'t read the condition "{cond_expr}" on the starting value of "{fname}".',
+            line, stage="compile", teach="starts_form",
+            hint=f'Compare one property of the {K.word}, such as "starting as ... when its balance is at least $100, '
+                 'otherwise ...".',
+        )
+    forgettable = source in compiler.forgettable_fields(kind_name)
+    hidden = source in K.private_fields or compiler.type_contains_protected(K.fields[source])
+    if forgettable or (hidden and not private):
+        raise EnglishError(
+            f'The starting value of "{fname}" would tell what the {K.word}\'s {source} is, which is '
+            f'{"forgettable" if forgettable else "private"}.',
+            line, stage="compile", teach="privacy",
+            hint="Choose the starting value by a property anyone may see." if forgettable else
+                 f"Add it as a private property: Add a private {fname} ({ftype}) starting as ... .",
+        )
+    _check_compared_value(compiler, K, source, match.group(2).casefold(), against, line)
+
+
+_COMPARED_VALUES = {
+    "number": (r"-?\d[^%]*", "5"),
+    "money": (r"-?\$[^%]*", "$5"),
+    "percent": (r"-?\d.*%", "5%"),
+    "text": (r'".*"', '"x"'),
+    "yes or no": ("yes|no", "yes"),
+}
+
+
+def _check_compared_value(compiler, K, source, comparison, against, line):
+    """The value a starting condition names must be of the property's own type."""
+    held = K.fields[source].rstrip("?")
+    choices = compiler.choice_sets.get(held)
+    form, example = _COMPARED_VALUES.get(compiler.base_prim(held), (None, None))
+    if choices is not None:
+        form, example = "|".join(re.escape(f'"{one}"') for one in choices.displays), f'"{choices.displays[0]}"'
+    if form is None or not re.fullmatch(form, against):
+        raise EnglishError(
+            f"I can't compare the {K.word}'s {source} with {against}: the {source} is {compiler.describe(held)}.",
+            line, stage="compile", teach="compare_kinds",
+            hint=f"Compare it with a value such as {example}." if example else
+                 "Choose the starting value by a property that is a number, money, a percent, text or a choice.",
+        )
+    if comparison not in ("is", "is not") and example not in ("5", "$5", "5%"):
+        raise EnglishError(
+            f"The {K.word}'s {source} is {compiler.describe(held)}, which can't be more or less than another value.",
+            line, stage="compile", teach="compare_kinds",
+            hint=f'Use "is" or "is not": its {source} is {example}.',
+        )
+
+
 def _eval_default_cond(world, thing, cond_expr: str) -> bool:
-    m = re.fullmatch(
-        r"(?:its|the\s+[a-z][a-z0-9 ]*?'s)\s+([a-z][a-z0-9 ]*?)\s+"
-        r"(is at least|is at most|is more than|is less than|is not|is)\s+(.+)",
-        cond_expr.strip(),
-        re.I,
-    )
+    m = _STARTING_CONDITION_RE.fullmatch(cond_expr.strip())
     if not m:
         return False
     fname = " ".join(m.group(1).strip().casefold().split())
@@ -1365,14 +1403,12 @@ def _eval_default_cond(world, thing, cond_expr: str) -> bool:
     lhs = thing.fields.get(fname)
     if lhs is None:
         return False
-    if raw_rhs.startswith("$"):
-        rhs = Fraction(raw_rhs[1:].replace(",", ""))
-    elif raw_rhs.startswith('"') and raw_rhs.endswith('"'):
+    if raw_rhs.startswith('"') and raw_rhs.endswith('"'):
         rhs = raw_rhs[1:-1]
     elif raw_rhs.casefold() in ("yes", "no"):
         rhs = raw_rhs.casefold() == "yes"
     else:
-        rhs = Fraction(raw_rhs.replace(",", ""))
+        rhs = Fraction(re.sub(r"[$,%]", "", raw_rhs)) / (100 if raw_rhs.endswith("%") else 1)
     if op == "is at least":
         return lhs >= rhs
     if op == "is at most":
@@ -1445,8 +1481,25 @@ def read_field(world, thing, kind_name: str, field_name: str, *, for_rule: bool 
     return thing.fields[field_name]
 
 
-def check_field_writable(world, thing, kind_name: str, field_name: str):
+def _made_required(world, live, kind_name: str, field_name: str) -> bool:
+    """Whether an installed revision made this property, which the program declares "if any", required."""
+    for kind in world.ancestors(kind_name):
+        slot = live.shapes.get(kind)
+        declared = world.revision_compiler.kinds[kind].fields.get(field_name)
+        if slot is not None and declared is not None and declared.endswith("?"):
+            if not slot.field_types.get(field_name, "?").endswith("?"):
+                return True
+    return False
+
+
+def check_field_writable(world, thing, kind_name: str, field_name: str, value=...):
     live = getattr(world, "live_upgrades", None)
+    if live is not None and value is None and _made_required(world, live, kind_name, field_name):
+        raise EnglishError(
+            f'"{field_name}" is required on every {kind_name} since a revision made it so, so {thing.name}\'s '
+            "cannot be nothing.",
+            stage="run", recoverable=True, teach="fit",
+        )
     if live is None or kind_name not in live.shapes:
         return
     slot = live.shapes[kind_name]
@@ -1495,7 +1548,8 @@ def apply_shape_to_new_thing(world, kind_name: str, fields: dict):
             if fname not in slot.active_fields and fname in getattr(world.revision_compiler.kinds[k], "fields", ()):
                 fields.pop(fname, None)
         for fname, val_fn in slot.defaults.items():
-            if fname in slot.active_fields and fname not in fields:
+            if fname in slot.active_fields and (fields.get(fname) is None and _made_required(world, live, k, fname)
+                                                or fname not in fields):
                 fields[fname] = val_fn(world, fields)
 
 
@@ -1578,9 +1632,8 @@ def _rename_retention_state(world, kind_name: str, old_name: str, new_name: str)
     olow = old_name.casefold()
     nlow = new_name.casefold()
     ffields = getattr(world, "_forgettable_fields", None)
-    if isinstance(ffields, set) and (klow, olow) in ffields:
-        ffields.discard((klow, olow))
-        ffields.add((klow, nlow))
+    if ffields and (klow, olow) in ffields:
+        world._forgettable_fields = frozenset(ffields) - {(klow, olow)} | {(klow, nlow)}
     fexp = getattr(world, "_forgettable_expirations", None)
     if isinstance(fexp, dict) and (klow, olow) in fexp:
         fexp[(klow, nlow)] = fexp.pop((klow, olow))
@@ -1617,8 +1670,8 @@ def _apply_shape_spec(world, slot: ShapeSlot, next_rev: int, spec: ShapeRevision
                     f'"{op.field_name}" is already on {spec.kind_name}.',
                     op.line, stage="run", recoverable=True, teach="taken",
                 )
-            default_val = None if op.optional else _parse_literal_value(op.default_expr, op.plain_type, op.line)
-            else_val = _parse_literal_value(op.else_expr, op.plain_type, op.line) if op.else_expr else default_val
+            default_val = None if op.optional else op.default_value
+            else_val = op.else_value if op.else_expr else default_val
             for thing in things:
                 if op.cond_expr:
                     val = default_val if _eval_default_cond(world, thing, op.cond_expr) else else_val
@@ -1634,11 +1687,8 @@ def _apply_shape_spec(world, slot: ShapeSlot, next_rev: int, spec: ShapeRevision
                 slot.permanent_fields.add(op.field_name)
             if op.is_forgettable:
                 slot.forgettable_fields.add(op.field_name)
-                ffields = getattr(world, "_forgettable_fields", None)
-                if ffields is None:
-                    ffields = set()
-                    world._forgettable_fields = ffields
-                ffields.add((spec.kind_name.casefold(), op.field_name.casefold()))
+                world._forgettable_fields = frozenset(getattr(world, "_forgettable_fields", None) or ()) | {
+                    (spec.kind_name.casefold(), op.field_name.casefold())}
             if op.cond_expr:
                 slot.defaults[op.field_name] = (
                     lambda w, flds, dv=default_val, ev=else_val, ce=op.cond_expr: (
@@ -1678,6 +1728,7 @@ def _apply_shape_spec(world, slot: ShapeSlot, next_rev: int, spec: ShapeRevision
                     if old_key in world.unique_index:
                         world.unique_index[(rk, op.new_name)] = world.unique_index.pop(old_key)
             _rename_retention_state(world, spec.kind_name, op.field_name, op.new_name)
+            _list_limits.renamed(world, spec.kind_name, op.field_name, op.new_name)
         elif op.op == "remove":
             if op.field_name not in slot.active_fields:
                 raise EnglishError(
@@ -1699,7 +1750,7 @@ def _apply_shape_spec(world, slot: ShapeSlot, next_rev: int, spec: ShapeRevision
                     f'"{op.field_name}" is not currently on {spec.kind_name}.',
                     op.line, stage="run", recoverable=True, teach="unknown_property",
                 )
-            fill = _parse_literal_value(op.default_expr, op.plain_type, op.line)
+            fill = op.default_value
             for thing in things:
                 if thing.fields.get(op.field_name) is None:
                     thing.fields[op.field_name] = fill
@@ -1763,6 +1814,7 @@ def _apply_shape_restore(world, slot: ShapeSlot, target_rev: int):
                 if rk == slot.kind_name and rp == cur_name:
                     world.unique_rules[idx] = (rk, want_name, rtext, vtype)
             _rename_retention_state(world, slot.kind_name, cur_name, want_name)
+            _list_limits.renamed(world, slot.kind_name, cur_name, want_name)
     slot.field_aliases = dict(target_aliases)
     slot.reverse_aliases = {v: k for k, v in target_aliases.items()}
     slot.active_fields = set(target_fields)
@@ -1804,7 +1856,9 @@ def _safe_chapter_path(base_folder: str | None, file_name: str, line) -> Path:
     try:
         resolved = candidate.resolve(strict=True)
     except OSError:
-        raise EnglishError(f'I could not find the replacement chapter "{file_name}".', line, stage="run", recoverable=True, teach="file")
+        raise EnglishError(f'I could not find the replacement chapter "{file_name}". It is looked for beside the '
+                           f'chapter it replaces, in the folder "{root.name}".', line, stage="run", recoverable=True,
+                           teach="file")
     if root not in resolved.parents and resolved != root:
         raise EnglishError("A replacement chapter path cannot leave the program folder.", line, stage="run", recoverable=True, teach="chapter")
     if not resolved.is_file():
@@ -1821,7 +1875,7 @@ def _chapter_exports(compiler, unit):
             if sh.unit is unit and (shares is None or vname in shares):
                 procs[(vname, tuple(p.prep or "" for p in sh.params))] = sh
     workouts = {}
-    for wname, w in compiler.workouts.items():
+    for wname, w in compiler.workouts.every():
         if w.unit is unit and (shares is None or wname in shares):
             workouts[wname] = w
     kinds = {}
@@ -1928,15 +1982,15 @@ def _check_chapter_compatibility(old_compiler, old_unit, new_compiler, new_unit,
     return added_fields
 
 
-def _build_chapter_revision_data(rev_id: int, source: str, folder: str | None, program, unit, added_fields: dict) -> ChapterRevisionData:
-    from .compiler import compile_source
+def _build_chapter_revision_data(rev_id: int, source: str, folder: str | None, program, unit, added_fields: dict,
+                                 chapter: ChapterSlot, line) -> ChapterRevisionData:
     compiler = program.compiler
     procs = {}
     for vname, proc in compiler.procs.every():
         for sh in (getattr(proc, "shapes", ()) or (proc,)):
             if sh.unit is unit:
                 procs[(vname, tuple(p.prep or "" for p in sh.params))] = sh
-    workouts = {wname: w for wname, w in compiler.workouts.items() if w.unit is unit}
+    workouts = {wname: w for wname, w in compiler.workouts.every() if w.unit is unit}
     temp_out = []
     temp_world = program.run(out=temp_out.append, testing=True)
     reactions = tuple(r for r in temp_world.reactions if getattr(getattr(r, "line", None), "unit", None) is unit)
@@ -1967,6 +2021,7 @@ def _build_chapter_revision_data(rev_id: int, source: str, folder: str | None, p
         unique_rules=unique_rules,
         kind_shapes=kind_shapes,
         added_fields=added_fields,
+        values=_upgrade_fit.chapter_values(chapter, compiler, temp_world, line),
     )
 
 
@@ -1988,7 +2043,8 @@ def stage_chapter_replace(world, chapter_key: str, file_name: str, line) -> str 
         path = _safe_chapter_path(cslot.folder, file_name, line)
         new_source = path.read_text(encoding="utf-8-sig")
         new_folder = str(path.parent)
-        new_prog = compile_source(new_source, folder=new_folder, name=str(path))
+        new_prog = compile_source(new_source, folder=new_folder, name=str(path),
+                                  keeping=_upgrade_fit.KeptPlaces(cslot))
         cur_data = cslot.revisions[cslot.active_rev]
         old_compiler = cur_data.program.compiler
         old_unit = cslot.unit if cslot.active_rev == 1 else old_compiler.main
@@ -1997,8 +2053,12 @@ def stage_chapter_replace(world, chapter_key: str, file_name: str, line) -> str 
             cur_data.source, new_source, cur_data.folder, new_folder, line,
         )
         next_rev = max(cslot.revisions, default=1) + 1
-        data = _build_chapter_revision_data(next_rev, new_source, new_folder, new_prog, new_prog.compiler.main, added_fields)
+        data = _build_chapter_revision_data(next_rev, new_source, new_folder, new_prog, new_prog.compiler.main, added_fields,
+                                            cslot, line)
+        _upgrade_fit.check_running_program(world, chapter_key, data)
     except EnglishError as err:
+        if err.key == "file":
+            raise
         return err.message
     except Exception as err:
         return f'The replacement chapter "{file_name}" could not be checked: {err}'
@@ -2030,8 +2090,21 @@ def stage_chapter_restore(world, chapter_key: str, target_rev: int) -> str | Non
                 f'Restoring the "{chapter_key}" chapter to revision {target_rev} would drop {names} '
                 f'from {kname} and lose existing values.'
             )
+    try:
+        _upgrade_fit.check_running_program(world, chapter_key, want_data)
+    except EnglishError as err:
+        return err.message
     live.pending_chapter_restores[chapter_key] = target_rev
     return None
+
+
+def _carry_history(world, old_rules, new_rules):
+    """What the old rules about the past remember goes on to the same rules of the new revision."""
+    new_ids = {rule.text: id(rule) for rule in new_rules if hasattr(rule, "remember")}
+    carried = {id(rule): new_ids[rule.text] for rule in old_rules if rule.text in new_ids}
+    world.past.update({(carried[rule_id], serial): past for (rule_id, serial), past in world.past.items()
+                       if rule_id in carried})
+    world.keeps_history = world.keeps_history or bool(new_ids)
 
 
 def _apply_chapter_data(world, cslot: ChapterSlot, data: ChapterRevisionData):
@@ -2050,6 +2123,10 @@ def _apply_chapter_data(world, cslot: ChapterSlot, data: ChapterRevisionData):
         old_data.unique_rules = tuple(
             u for u in world.unique_rules if u[0] in old_data.kind_shapes
         )
+    if old_data.values is None:
+        old_data.values = _upgrade_fit.values_in_use(old_data.program.compiler, old_unit, world)
+    if data.values is not None:
+        _upgrade_fit.carry_on(world, data.values)
     old_rx_ids = {id(r) for r in old_data.reactions}
     old_kp_ids = {id(k) for _, k in old_data.keepers}
 
@@ -2070,6 +2147,7 @@ def _apply_chapter_data(world, cslot: ChapterSlot, data: ChapterRevisionData):
                 slot.defaults[fname] = lambda _w, _f, dv=default_val: dv
 
     for kname, rules in data.rules_by_kind.items():
+        _carry_history(world, world.rules.get(kname, ()), rules)
         world.rules[kname] = list(rules)
     chapter_kinds = set(data.kind_shapes)
     world.unique_rules = [u for u in world.unique_rules if u[0] not in chapter_kinds] + list(data.unique_rules)
@@ -2121,6 +2199,7 @@ def _apply_chapter_data(world, cslot: ChapterSlot, data: ChapterRevisionData):
                         hint="None of the chapter's verbs, reactions, or shapes were switched because an existing thing broke a rule.",
                         teach="rule_broken",
                     )
+            world.remember(thing)
 
     cslot.revisions[data.rev_id] = data
     cslot.active_rev = data.rev_id
@@ -2183,17 +2262,37 @@ def _active_chapter_data(world, unit) -> ChapterRevisionData | None:
     return None
 
 
-def dispatch_chapter_proc(world, proc, frame):
-    data = _active_chapter_data(world, proc.unit)
+def _replacement_steps(world, owner, frame):
+    """The upgraded sentences of a chapter's verb or worked-out value, or None when it has not been upgraded."""
+    data = _active_chapter_data(world, owner.unit)
     if data is None or data.rev_id == 1:
-        return None, False
-    key = (proc.verb, tuple(p.prep or "" for p in proc.params))
-    target = data.procs.get(key)
+        return None
+    if hasattr(owner, "verb"):
+        target = data.procs.get((owner.verb, tuple(p.prep or "" for p in owner.params)))
+    else:
+        target = data.workouts.get(owner.name)
     if target is None or target.body is None:
+        return None
+    given = [frame.vars.get(param.name) for param in owner.params]
+    for param, value in zip(target.params, given):
+        frame.vars[param.name] = value
+    return target.body
+
+
+def steps_in_use(world, owner, frame):
+    if world.live_upgrades is None:
+        return owner.body
+    steps = _replacement_steps(world, owner, frame)
+    return owner.body if steps is None else steps
+
+
+def dispatch_chapter_proc(world, proc, frame):
+    steps = _replacement_steps(world, proc, frame)
+    if steps is None:
         return None, False
     from .compiler import _Answer, _StopVerb
     try:
-        for step in target.body:
+        for step in steps:
             world.consume_revision_step()
             step(frame)
     except _Answer as ans:
@@ -2204,15 +2303,12 @@ def dispatch_chapter_proc(world, proc, frame):
 
 
 def dispatch_chapter_workout(world, workout, frame):
-    data = _active_chapter_data(world, workout.unit)
-    if data is None or data.rev_id == 1:
-        return None, False
-    target = data.workouts.get(workout.name)
-    if target is None or target.body is None:
+    steps = _replacement_steps(world, workout, frame)
+    if steps is None:
         return None, False
     from .compiler import _Answer
     try:
-        for step in target.body:
+        for step in steps:
             world.consume_revision_step()
             step(frame)
     except _Answer as ans:
@@ -2309,7 +2405,7 @@ def prepare_compiled_program(world, compiler):
             for sh in (getattr(proc, "shapes", ()) or (proc,)):
                 if sh.unit is unit:
                     procs[(vname, tuple(p.prep or "" for p in sh.params))] = sh
-        workouts = {wname: w for wname, w in compiler.workouts.items() if w.unit is unit}
+        workouts = {wname: w for wname, w in compiler.workouts.every() if w.unit is unit}
         kind_shapes = {
             kname: frozenset(K.fields)
             for kname, K in compiler.kinds.items()

@@ -1,0 +1,36 @@
+# Three voices: what the log counted, what it would cost, and what a listener thinks. Only the first two decide.
+
+Use the weather chapter.
+
+To weigh up a risk (percent) at a price (money), giving (text):
+  Imagine sailing over 1 day:
+    Spend $3 today.
+    Within 1 day, a full boat contributes the price * 10.
+    Within 1 day, a gale costs $90.
+    Consider these outcomes:
+      100% - the risk have a full boat.
+      the risk have a gale.
+    Call the forecast the sailing.
+  Imagine staying over 1 day:
+    Spend $0 today.
+    Within 1 day, a quiet night contributes $5.
+    Consider these outcomes:
+      100% have a quiet night.
+    Call the forecast the staying.
+  Compare the sailing and the staying over 1 day:
+    Spend at most $5 today.
+    Prefer the greatest expected contribution.
+    When tied, prefer the lower cost today.
+    Call the recommendation the counsel.
+  Say "Sailing is worth {the expected contribution of the sailing}, staying {the expected contribution of the staying}.".
+  Adapt the counsel to reality using (the choice of the counsel or else "staying") and let the settled choice be the result.
+  The answer is the settled choice.
+
+# A listener may say how a letter sounds. It is said, and that is all that is done with it.
+
+To listen to a letter (text):
+  Try:
+    Judge "Does the writer sound worried?" about the letter and let the worry (percent) be the chance.
+    Say "Someone thinks the letter sounds worried: {the worry}.".
+  If that fails:
+    Say "Nobody here can say how the letter sounds.".

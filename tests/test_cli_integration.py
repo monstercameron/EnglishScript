@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from englishscript import compile_source
 from englishscript.__main__ import main, test_program
-from englishscript.runtime import Example
 
 
 class CLIIntegrationTests(unittest.TestCase):
@@ -228,7 +228,7 @@ class CLIIntegrationTests(unittest.TestCase):
         source.write_text(
             'EnglishScript 1.25.\n'
             'A box has a size (number).\n'
-            "A box's size is always at least 0.\n"
+            "A box's size is never less than 0.\n"
             'There is a box called B1 whose size is 0.\n'
             'To resize a b (box) to a n (number):\n'
             "  Set b's size to n.\n",
@@ -284,7 +284,7 @@ class CLIIntegrationTests(unittest.TestCase):
         source.write_text(
             'EnglishScript 1.25.\n'
             'A box has a size (number).\n'
-            "A box's size is always at least 0.\n"
+            "A box's size is never less than 0.\n"
             'There is a box called B1 whose size is 0.\n'
             'To resize a b (box) to a n (number):\n'
             "  Set b's size to n.\n",
@@ -328,20 +328,17 @@ class CLIIntegrationTests(unittest.TestCase):
         self.assertEqual(target.calls[0]['allow_hosts'], ())
 
     def test_test_output_groups_property_cases_and_named_scenario_results(self):
-        example = Example(None, 2, 'The answer is 2.', True, None)
-        property_case = Example(None, 5, 'For 20 generated cases:', True,
-                                'held across 20 generated cases, seed 0 — not a universal proof')
-        scenario_case = Example(None, 8, 'The order is approved.', False, 'In fact, declined.')
-        program = types.SimpleNamespace(
-            test=lambda seed=None: [example, property_case],
-            test_examples=lambda seed=None: {'when approved': [scenario_case]},
-        )
+        program = compile_source(
+            'For example, 1 + 1 is 2.\n'
+            'For 20 generated cases with a size (number):\n  For example, size is size.\n'
+            'Let order be "declined".\n'
+            'Example "when approved":\n  Expect order to be "approved".\n')
         self.assertEqual(test_program(program, 'program.english'), 1)
         output = self.stdout.getvalue()
         self.assertIn('Examples:', output)
         self.assertIn('Property cases:', output)
         self.assertIn('Scenario: when approved:', output)
-        self.assertIn('DOES NOT HOLD: The order is approved.', output)
+        self.assertIn('DOES NOT HOLD: Expect order to be "approved".', output)
         self.assertNotIn('proof:', output.casefold())
 
 

@@ -10,6 +10,7 @@ from .prover import SCmp, SField, SNoop, SVar
 
 BEFORE = "\0before"
 ORDERED = ("number", "money", "percent", "time", "date", "real")
+SPENT = "\0spent"  # remembered after a restart of a private value that was not saved
 
 
 @dataclass
@@ -23,6 +24,8 @@ class HistoryRule:
     owner_kind: object = None
     provably: bool = False
     has_private_dep: bool = False
+    note: object = None  # (thing, memory, private) -> what a saved state has to add for this rule
+    recall: object = None  # (world, thing, noted) -> the memory, once the saved values are back
 
     @property
     def props(self):
@@ -165,6 +168,8 @@ def _define_change(c, s, kind, trigger):
 
     def holds(_world, thing, past):
         value = thing.fields[prop]
+        if type(past) is str:
+            return value is None
         return past is None or value is None or not (value < past if falling else value > past)
 
     def remember(world, thing, past):
@@ -173,12 +178,29 @@ def _define_change(c, s, kind, trigger):
             return past
         return value
 
+    def note(thing, memory, private):
+        if memory is None:
+            return None
+        if thing.fields[prop] is not None:
+            return {"on": True}
+        return {"spent": True} if private or type(memory) is str else {"value": memory}
+
+    def recall(world, thing, noted):
+        if noted:
+            if "spent" in noted:
+                return SPENT
+            if "value" in noted:
+                return noted["value"]
+            if thing.fields[prop] is not None:
+                return thing.fields[prop]
+        return remember(world, thing, None)
+
     sym = None
     if trigger is None and not optional:
         subject = SField(SVar(kind.name, kind.word, kind.name), prop, declared)
         sym = SCmp(">=" if falling else "<=", subject, SVar(BEFORE, f"the {prop} as it was", declared))
     return _state(c, s, kind, holds, remember, prop=prop, sym=sym, provably=provably,
-                  private=prop in kind.private_fields)
+                  private=prop in kind.private_fields, note=note, recall=recall)
 
 
 def _define_become(c, s, kind, trigger):
@@ -205,11 +227,21 @@ def _define_become(c, s, kind, trigger):
     def remember(world, thing, past):
         return bool(past and past[0] or known.fn(world, thing)), bool(target.fn(world, thing))
 
-    return _state(c, s, kind, holds, remember, private=bool(target.protected or known.protected))
+    def note(thing, memory, private):
+        return {"on": True} if memory and memory[0] else None
+
+    def recall(world, thing, noted):
+        reached, was = remember(world, thing, None)
+        return reached or bool(noted), was
+
+    return _state(c, s, kind, holds, remember, private=bool(target.protected or known.protected), note=note,
+                  recall=recall)
 
 
-def _state(c, s, kind, holds, remember, *, prop=None, sym=None, provably=False, private=False):
-    rule = HistoryRule(s.line.text.strip(), None, remember, s.line, prop, sym, kind.name, provably, private)
+def _state(c, s, kind, holds, remember, *, prop=None, sym=None, provably=False, private=False, note=None,
+           recall=None):
+    rule = HistoryRule(s.line.text.strip(), None, remember, s.line, prop, sym, kind.name, provably, private, note,
+                       recall)
     rule.fn = lambda world, thing: holds(world, thing, world.past.get((id(rule), thing.serial)))
     kind.history_rules.append(rule)
     if provably:

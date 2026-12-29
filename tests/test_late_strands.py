@@ -19,13 +19,13 @@ class LateStrandTests(unittest.TestCase):
         self.assertEqual(["1", "2"], run_late(
             "Let delays be a list of 2 and 1.\n"
             "For each delay in delays at the same time:\n"
-            "  Wait the delay * 10 milliseconds.\n"
+            "  Wait for the delay * 10 milliseconds.\n"
             "  Say the delay.\n"))
 
     def test_a_wait_that_ends_before_the_limit_is_in_time(self):
         self.assertEqual(["in time"], run_late(
             "Try within 30 milliseconds:\n"
-            "  Wait 10 milliseconds.\n"
+            "  Wait for 10 milliseconds.\n"
             '  Say "in time".\n'
             "If that fails:\n"
             '  Say "too late".\n'))
@@ -33,7 +33,7 @@ class LateStrandTests(unittest.TestCase):
     def test_a_wait_that_ends_after_the_limit_is_too_late(self):
         self.assertEqual(["too late"], run_late(
             "Try within 10 milliseconds:\n"
-            "  Wait 30 milliseconds.\n"
+            "  Wait for 30 milliseconds.\n"
             '  Say "in time".\n'
             "If that fails:\n"
             '  Say "too late".\n'))

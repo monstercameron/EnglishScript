@@ -18,7 +18,7 @@ Here is an independent example. The office manager edits the assignments. The qu
 
 ```english
 Use structured English.
-A cent count is a whole number of at least 0.
+A cent count is a whole number that is at least 0.
 An invoice has a total (cent count).
 There is an invoice called Pending whose total is 0.
 

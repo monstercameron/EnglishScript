@@ -1,0 +1,33 @@
+# The ribbon: visitors vote, a judge finds the words, and nobody's debts come into it.
+
+Use the square chapter.
+
+A virtue is one of warmth, wit or patience.
+For a virtue, warmth means "it makes a cold evening kinder".
+A stall can be crowned.
+
+# A stall is expected to win a vote for every metre it takes up; what counts is what it wins beyond that.
+
+To cast a count (number) for a stall:
+  Add the count to the stall's votes.
+
+To work out the standing (number) of a stall:
+  Changing only the stall's banner may never change the answer.
+  The answer is the stall's votes - the stall's frontage.
+
+Who has won the ribbon?
+  Answer with a stall, if any.
+  Let the leaders be all stalls whose votes is more than 0 in reverse order of standing.
+  The answer is the first of the leaders.
+
+To pin the ribbon:
+  Let the winner be whoever has won the ribbon.
+  If the winner is nothing:
+    Say "Nobody voted, so the ribbon stays in its box.".
+    Stop.
+  Now the winner is crowned.
+  Try:
+    Judge "What is this stall loved for?" about the winner and let the virtue (virtue) be the verdict.
+    Say "The ribbon goes to {the winner}, for its {the virtue}.".
+  If that fails:
+    Say "The ribbon goes to {the winner}.".

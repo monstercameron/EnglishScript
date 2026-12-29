@@ -1,0 +1,17 @@
+# Who works at the clinic. Why somebody is away is written down at the front desk and stays there.
+
+This chapter shares only nurse, senior, absence, Maren, Ivo and Tove.
+
+A nurse has some nights (number) and a limit (number).
+A nurse can be senior.
+A nurse starts with some nights of 0 and a limit of 3.
+A nurse lives on the front desk.
+A nurse's nights is never more than its limit.
+
+There is a senior nurse called Maren.
+There is a nurse called Ivo.
+There is a nurse called Tove whose limit is 2.
+
+An absence has a nurse (nurse), a night (text) and a reason (text).
+An absence lives on the front desk.
+An absence may never leave the front desk.

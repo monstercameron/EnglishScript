@@ -5,6 +5,7 @@ import hashlib
 import re
 
 from . import compile_source
+from .lexer import first_of_two
 from ._connect_adapter import (
     ChoiceSet,
     ConnectChoiceError,
@@ -116,7 +117,8 @@ def connect_sources(
         if isinstance(choices, ChoiceSet)
         else parse_choices(choice_texts=choices, choices_file=choices_file)
     )
-    program_a = _compile_checked(source_a, folder_a, path_a)
+    with first_of_two():
+        program_a = _compile_checked(source_a, folder_a, path_a)
     program_b = _compile_checked(source_b, folder_b, path_b)
     comp_a, comp_b = program_a.compiler, program_b.compiler
     has_private = _program_has_private(comp_a) or _program_has_private(comp_b)
@@ -452,7 +454,8 @@ def _find_unit(compiler, name):
 
 
 def _sha256(source):
-    return hashlib.sha256(source.encode("utf-8")).hexdigest()
+    from . import _shown
+    return _shown.digest(source.encode("utf-8"), _shown.names_private(source))
 
 
 def _endpoints(compiler):
@@ -582,12 +585,12 @@ def _entails(source, target, guarantees, assumptions):
             if guarantee is None or isinstance(guarantee, SUnknown):
                 return {"status": "refused", "method": "symbolic implication",
                         "reason": "A source guarantee is opaque or unknown."}
-            if any(not state.check_sat()[0] for state in states):
+            if any(not state.can_hold() for state in states):
                 return {"status": "refused", "method": "unknown",
                         "reason": "A source assumption has no concrete satisfiable state."}
             for state in states:
                 failures = source_v._split_cond(guarantee, False, state.copy())
-                if any(failure.check_sat()[0] for failure in failures):
+                if any(failure.can_hold() for failure in failures):
                     return {"status": "refused", "method": "unknown",
                             "reason": "A source guarantee is not proved to hold on every reachable input."}
             next_states = []
@@ -606,7 +609,7 @@ def _entails(source, target, guarantees, assumptions):
                 input_state = state.copy()
                 aliased = _alias_role_values(state, source.params, target.params)
                 counterexamples = [probe for probe in target_v._split_cond(assumption, False, aliased)
-                                   if probe.check_sat()[0]]
+                                   if probe.can_hold()]
                 if counterexamples:
                     probe = counterexamples[0]
                     sat, model = probe.check_sat()

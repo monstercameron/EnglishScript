@@ -1,8 +1,7 @@
 import unittest
 
-from englishscript import compile_source
-from englishscript._structured import _rebase_source_map, logical, lower_with_map, refinements
-from englishscript._tally_forms import lower as lower_tallies
+from englishscript import EnglishError, compile_source
+from englishscript._structured import logical
 
 
 class StructuredLiteralTests(unittest.TestCase):
@@ -31,56 +30,35 @@ Say note.
         compile_source(source).run(output.append)
         self.assertEqual(output, ["First line.\nSecond line?"])
 
-    def test_refinements_leave_quoted_text_unchanged(self):
-        source = (
-            '"A private note is a whole number from 1 through 9."\n'
-            'A permitted amount is a whole number from 1 through 9.\n'
-            '"An age is a whole number of at least 18."\n'
-            'An eligible age is a whole number of at least 18.\n'
-        )
-        self.assertEqual(
-            refinements(source),
-            '"A private note is a whole number from 1 through 9."\n'
-            'A permitted amount is a whole number between 1 and 9.\n'
-            '"An age is a whole number of at least 18."\n'
-            'An eligible age is a whole number that is at least 18.\n',
-        )
+    def test_a_range_leaves_quoted_text_unchanged(self):
+        source = ('A permitted amount is a whole number between 1 and 9.\n'
+                  'Say "A permitted amount is a whole number from 1 through 9.".\n')
+        output = []
+        compile_source(source).run(output.append)
+        self.assertEqual(output, ["A permitted amount is a whole number from 1 through 9."])
 
     def test_tallies_change_only_in_interpolations(self):
-        source = '''Say "the count of pens in the note; tally of supplies".
+        source = '''A supply is one of pen or pencil.
+A desk has an inventory (tally of supplies).
+There is a desk called Office.
+Say "the count of pens in the note; tally of supplies".
 Say "{the count of pens in Office's inventory}|tally of supplies".
 '''
-        self.assertEqual(
-            lower_tallies(source),
-            '''Say "the count of pens in the note; tally of supplies".
-Say "{the entry for pen in Office's inventory or else 0}|tally of supplies".
-''',
-        )
+        output = []
+        compile_source(source).run(output.append)
+        self.assertEqual(output, ["the count of pens in the note; tally of supplies", "0|tally of supplies"])
 
-    def test_lowering_keeps_example_source_locations(self):
+    def test_a_tally_failure_names_its_command(self):
         source = '''Use structured English.
-Example "A note":
-  Say "{the count of pens in Office's inventory}".
-'''
-        mapped, cases = lower_with_map(source, "")
-        case_map = mapped.case_maps["A note"]
-        self.assertEqual(case_map.text, "Say \"{the entry for pen in Office's inventory or else 0}\".\n")
-        self.assertEqual(cases["A note"], case_map.text.splitlines())
-        origin = case_map.locate(4, 1)
-        self.assertEqual((origin.line, origin.column, origin.width, origin.synthetic), (3, 6, 1, False))
-
-    def test_generated_tally_diagnostic_maps_to_its_command(self):
-        source = '''A supply is one of pen, pencil, or eraser.
+A supply is one of pen, pencil, or eraser.
 A desk has an inventory (tally of supplies).
 There is a desk called Office.
 Subtract 1 from the count of pencils in Office's inventory.
 Say "done".
 '''
-        mapped, _ = lower_with_map(source, source)
-        mapped = _rebase_source_map(mapped, source)
-        diagnostic = mapped.text.index("Tally underflow")
-        origin = mapped.locate(diagnostic, len("Tally"))
-        self.assertEqual((origin.line, origin.synthetic), (4, True))
+        with self.assertRaisesRegex(EnglishError, "would go below 0") as caught:
+            compile_source(source).run(lambda _: None)
+        self.assertEqual(caught.exception.line.text, "Subtract 1 from the count of pencils in Office's inventory.")
 
     def test_model_receives_unmodified_prompt_and_context(self):
         prompt = "How many is the count of private notes in the tally of supplies?"

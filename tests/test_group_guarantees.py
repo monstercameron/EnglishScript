@@ -3,7 +3,6 @@ import tempfile
 from pathlib import Path
 
 from englishscript import compile_source
-from englishscript._group_loops import lower
 
 
 class GroupGuaranteesTests(unittest.TestCase):
@@ -15,11 +14,11 @@ Let the selected visits be logbook.
 For each group of the selected visits grouped by place:
   Say group's key.
 '''
-        lowered = lower(source)
-        self.assertEqual(lowered.count("Let esgroup1values be the selected visits."), 1)
-        self.assertIn("Let esgroup1values be the selected visits.", lowered)
-        self.assertIn("For each esgroup1record in esgroup1values:", lowered)
-        self.assertIn("Let esgroup1groups be an empty map from text to list of visits.", lowered)
+        program = compile_source(source)
+        witness, = program.compiler.group_loop_specs
+        values = witness.generated_names[0]
+        self.assertEqual(witness.source_prelude[0], f"Let {values} be the selected visits.")
+        self.assertTrue(witness.source_prelude[2].endswith("to list of visits."))
 
     def test_mutating_one_group_does_not_change_another_group(self):
         source = '''Use structured English.

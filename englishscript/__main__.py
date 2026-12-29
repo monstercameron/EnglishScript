@@ -1,14 +1,19 @@
 """Command line:  python -m englishscript [FILE] [--explain | --check | --lint [--json] | --test | --trace]
 [--model SPEC]"""
 import argparse
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import asdict
+from functools import partial
+import io
 import json
 import os
 import sys
 import unicodedata
 from pathlib import Path
 
+from . import _command_line, _refusals
 from . import EnglishError, __version__, build_app_file, build_app_html, compile_source, explain, lint, prove_source
+from ._proof_profile import current_profile
 from .app_builder import DEFAULT_PYODIDE_URL
 from .linter import tally
 from .tour import tour
@@ -21,25 +26,22 @@ def main(argv=None):
         except (AttributeError, ValueError):
             pass
     raw_input = list(sys.argv[1:] if argv is None else argv)
-    if raw_input and raw_input[0] == "causes":
-        from ._cause_cli import main as causes_main
-        return causes_main(raw_input[1:])
-    if raw_input and raw_input[0] == "check-upgrade":
-        from ._upgrade_cli import main as upgrade_main
-        return upgrade_main(raw_input[1:])
-    if raw_input and raw_input[0] == "migrate":
-        from ._migrate_cli import main as migrate_main
-        return migrate_main(raw_input[1:])
-    if raw_input and raw_input[0] == "native":
-        from .native.cli import main as native_main
-        return native_main(raw_input[1:])
-    if raw_input and raw_input[0] == "improve":
-        from ._evolution import improvement_cli
-        return improvement_cli(raw_input[1:])
+    if _refusals.wanted(raw_input):
+        return _refusals.answering(lambda: _dispatch(raw_input, argv))
+    return _dispatch(raw_input, argv)
+
+
+def _dispatch(raw_input, argv):
+    if raw_input and raw_input[0] in _command_line.COMMANDS:
+        return _command_line.run(raw_input[0], raw_input[1:])
     from ._project_cli import COMMANDS, dispatch
     if raw_input and raw_input[0] in COMMANDS:
         return dispatch(raw_input, main)
     cli_input = raw_input[:raw_input.index("--")] if "--" in raw_input else raw_input
+    from . import _report_cli
+    report_option = _report_cli.wanted(cli_input)
+    if report_option:
+        return _report_cli.main(report_option, raw_input)
     if any(value == "--check-amendment" or value.startswith("--check-amendment=") for value in cli_input):
         amendment_parser = argparse.ArgumentParser(
             prog="python -m englishscript --check-amendment",
@@ -89,11 +91,13 @@ def main(argv=None):
         else:
             print(format_report(report))
         return 0
-    parser = argparse.ArgumentParser(
-        prog="python -m englishscript",
-        description="Run a program written in EnglishScript. With no file, takes you on a tour.",
-        epilog="Project commands: run, check, test, prove, outline, install, update, add, build, build-hybrid, decision, describe, diff, questions, why, causes, check-upgrade, what-if-removed, eval, challenge, lint. Native compilation: python -m englishscript native --help.\nOffline trace analysis: python -m englishscript --mine-specs TRACE.jsonl [--min-support N] [--json] [--against FILE.english] [--draft FILE.english [--model SPEC]].",
-    )
+    return _carry_out(program_parser(), argv)
+
+
+def program_parser():
+    parser = argparse.ArgumentParser(prog="python -m englishscript", usage="python -m englishscript FILE [--FLAG]",
+                                     add_help=False)
+    parser.add_argument("-h", "--help", action=_command_line.ShowHelp)
     parser.add_argument("--version", action="version", version=f"EnglishScript {__version__}")
     parser.add_argument("file", nargs="?", help="a .english file")
     parser.add_argument("--language", choices=("en", "es"), help="parse a deterministic controlled-English or controlled-Spanish program")
@@ -108,24 +112,79 @@ def main(argv=None):
                         help="with --synthesize: put the body into the file once every promise is proved")
     parser.add_argument("--explain", action="store_true", help="show how each sentence was read; don't run it")
     parser.add_argument("--check", action="store_true", help="compile only; don't run it")
+    parser.add_argument("--partial", action="store_true",
+                        help="with --check: prove what can be proved while some steps are still to be written, and "
+                             "say what each result rests on")
+    parser.add_argument("--continue-at", metavar="PLACE",
+                        help="say what may be written next there, each word checked by compiling")
+    parser.add_argument("--read-at", metavar="PLACE",
+                        help="say how the sentence there was read, phrase by phrase, or where its reading stopped")
+    parser.add_argument("--scope-at", metavar="PLACE",
+                        help="say what may be named there, what is known there and what is refused there")
+    parser.add_argument("--repair-name", metavar="PLACE",
+                        help="plan another name for the refused name declared there, with every use that is certainly it; "
+                             "writes nothing")
+    parser.add_argument("--new-name", metavar="NAME", help="with --repair-name: the name you want")
+    parser.add_argument("--apply-plan", metavar="PLAN",
+                        help="make the changes of a plan saved from --repair-name --json, if the file is still the same")
     parser.add_argument("--outline", action="store_true", help="show files, sections, imports and action relationships as JSON without running")
+    parser.add_argument("--context", metavar="NAME",
+                        help="say what NAME reads, changes, calls and sets off, and what does the same to it; "
+                             "don't run it")
+    parser.add_argument("--direction", metavar="WAY",
+                        help="with --context: \"forward\" for what it sets off, \"reverse\" for what can set it off, or \"both\"")
+    parser.add_argument("--depth", type=int, metavar="N", help="with --context: stop N steps out, and say so")
+    parser.add_argument("--since", metavar="FILE",
+                        help="with --context: a result saved earlier with --json; name what was removed or added")
     parser.add_argument("--pin", action="store_true",
                         help="print the content pin for a chapter file, ready for 'Use the ... chapter (pinned \"...\").'")
     parser.add_argument("--prove", action="store_true", help="check every promise and never/always rule; don't run it")
+    parser.add_argument("--proof-cache", metavar="DIR",
+                        help="keep proofs in this folder and reuse those that still fit the program")
+    parser.add_argument("--no-proof-cache", action="store_true", help="prove everything from the start")
+    parser.add_argument("--proof-profile", action="store_true",
+                        help="with --prove: say which sentences the proof spends its work on; --json for tools")
+    parser.add_argument("--proof-work-limit", type=int, metavar="N",
+                        help="with --proof-profile: stop after this much work; what is left counts as \"can't tell\"")
+    parser.add_argument("--watch", action="store_true",
+                        help="with --prove: prove again after each change to the files, but only what the change can affect")
+    parser.add_argument("--explain-cache", action="store_true",
+                        help="with --prove: say which proofs were reused, and why each other one was made again")
     parser.add_argument("--report-perf", action="store_true",
                         help="say how each loop runs, what slows it and what to change; don't run the program")
     parser.add_argument("--prover", choices=("simplex", "lean", "auto"), default="simplex",
                         help="with --prove or --certificate: choose built-in simplex, Lean 4, or auto escalation")
     parser.add_argument("--emit-lean", metavar="FILE",
                         help="compile and emit a core Lean 4 module for the program's definitions and promises")
+    parser.add_argument("--explain-proof", metavar="PLACE",
+                        help="with --prove: show the branches that establish the promise there, or where a needed fact was lost; "
+                             "name a chapter's line as rules.english:10")
     parser.add_argument("--write-case", metavar="FILE", help="with --prove: write the first failing counterexample transcript")
+    parser.add_argument("--write-cases", metavar="FILE",
+                        help="with --prove: write every failed or undecided promise to FILE, with typed inputs that can be run again")
+    parser.add_argument("--recheck-cases", metavar="FILE",
+                        help="run the cases --write-cases wrote against this program, and say which still fail")
+    parser.add_argument("--as-examples", action="store_true",
+                        help="with --recheck-cases: print each case that was seen to fail as an Example to review and keep")
     parser.add_argument("--lint", action="store_true",
                         help="list every problem, with advice and warnings; don't run it")
-    parser.add_argument("--json", action="store_true", help="with --lint: the problems as JSON")
+    parser.add_argument("--group-causes", action="store_true",
+                        help="with --lint: put later errors under the sentence they may come from, and preview certain corrections")
+    parser.add_argument("--json", action="store_true", help="give the answer as data")
+    parser.add_argument("--check-revisions", action="store_true",
+                        help="report each 'Install ... only when, replaying ...' sentence, showing nothing, asking nothing and writing no file")
+    parser.add_argument("--compare-revisions", action="store_true",
+                        help="like --check-revisions, but replay the same calls with every declared revision and install none")
     parser.add_argument("--test", action="store_true",
                         help="check every 'For example', saying nothing else, asking nothing and writing no file")
+    parser.add_argument("--case", action="append", metavar="WORDS",
+                        help="with --test: run only the cases with this id, choice or example title; give it again to narrow further")
     parser.add_argument("--trace", action="store_true", help="say each sentence as it is carried out")
+    parser.add_argument("--write-referrals", metavar="FILE",
+                        help="after a run, write as JSON each case an undecided question sent to \"Until decided\"")
     parser.add_argument("--seed", metavar="VALUE", help="seed for the random library (whole number or text)")
+    parser.add_argument("--show-private", action="store_true",
+                        help="let a problem of a run quote the values of a program with private information")
     parser.add_argument("--model", metavar="SPEC",
                         help="who answers 'Ask the model' and 'Judge' (see englishscript/models.py); "
                              "with --synthesize, proposes a body for proof checking; with --prover lean or auto, "
@@ -155,7 +214,10 @@ def main(argv=None):
     parser.add_argument("--actor", "--role", dest="actor", metavar="KIND",
                         help="with --describe: describe the program as an actor or role of this kind")
     parser.add_argument("--ask", metavar="QUESTION",
-                        help='with --describe: answer a question about roles, such as "What may a customer do?"')
+                        help='run the program once, as --test does, and answer a question such as "Why did Smaug '
+                             'become awake?" or "Why is Ada\'s balance not 15?" (--why LINE instead tells why a line '
+                             'is in the source); with --describe, answer a question about roles, such as "What may a '
+                             'customer do?"')
     parser.add_argument("--eval-results", metavar="FILE",
                         help="with --certificate or --describe: include a report written by --eval --json")
     parser.add_argument("--connect", nargs=2, metavar=("SOURCE", "TARGET"),
@@ -172,15 +234,22 @@ def main(argv=None):
                         help="compare the behavior and promises of two program versions")
     parser.add_argument("--baseline-pin", metavar="SHA256",
                         help="with --diff: require OLD and its imported chapters to match this sha256 AST pin")
+    parser.add_argument("--change", metavar="FILE",
+                        help="with --diff and --baseline-pin: check NEW against what FILE says may differ")
+    parser.add_argument("--maintaining", metavar="NAME",
+                        help="with --change: require OLD to have the lists for an assistant maintaining NAME")
+    parser.add_argument("--accept", metavar="CODE",
+                        help="with --change: a person has checked the points of the report that gave this code")
     parser.add_argument("--samples", type=int, default=500,
                         help="with --diff: empirical comparison samples (default: 500)")
     parser.add_argument("--questions", action="store_true",
                         help="audit the program for missing requirements and unresolved design questions")
     parser.add_argument("--critic", action="store_true",
                         help="with --questions: add read-only model review questions (requires --model)")
-    parser.add_argument("--why", type=int, metavar="LINE",
-                        help="explain recorded rationale and history for a source line")
-    parser.add_argument("--what-if-removed", type=int, metavar="LINE",
+    parser.add_argument("--why", type=_command_line.line_of, metavar="PLACE",
+                        help="explain recorded rationale and history for a source line (--ask asks why a value is "
+                             "what it is in a run)")
+    parser.add_argument("--what-if-removed", type=_command_line.line_of, metavar="PLACE",
                         help="simulate removing a source line and report affected promises and examples")
     parser.add_argument("--eval", action="store_true",
                         help="evaluate each semantic concept against its held-out cases (requires --model)")
@@ -216,6 +285,10 @@ def main(argv=None):
                         help="with --strict-guarantees: allow all assumptions, or only those listed in FILE")
     parser.add_argument("--pyodide", default=DEFAULT_PYODIDE_URL, metavar="URL_OR_PATH",
                         help="with --build-app or --build-hybrid: Pyodide WASM base URL or local directory path")
+    return parser
+
+
+def _carry_out(parser, argv):
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     program_args = []
     had_separator = "--" in raw_argv
@@ -224,6 +297,48 @@ def main(argv=None):
         program_args = raw_argv[sep + 1:]
         raw_argv = raw_argv[:sep]
     args = parser.parse_args(raw_argv)
+    refused = _command_line.refusal(parser, args)
+    if refused:
+        parser.error(refused)
+    if args.ask is not None and not args.describe:
+        from ._debug import main as debug_cli
+        passed = [args.file, "--command", args.ask]
+        for flag, value in (("--seed", args.seed), ("--model", args.model)):
+            if value is not None:
+                passed += [flag, value]
+        passed += ["--show-private"] * args.show_private + ["--json"] * args.json
+        return debug_cli(passed, echo=False)
+    if args.json and (args.describe or args.certificate):
+        args.format = "json"
+    if args.proof_profile or args.proof_work_limit is not None:
+        if current_profile() is None:
+            return _with_proof_profile(parser, args, argv)
+    if args.watch:
+        from ._recheck import watch
+        if not args.file:
+            parser.error("--watch needs a program file")
+        if args.proof_cache is not None or args.no_proof_cache or args.language or args.prover != "simplex":
+            parser.error("--watch keeps its proofs in memory and uses the built-in prover, for an English program")
+        return watch(args.file, explain=args.explain_cache)
+    if args.proof_cache is not None or args.no_proof_cache or args.explain_cache:
+        from ._proof_cache import is_chosen
+        if not is_chosen():
+            return _with_proof_cache(parser, args, argv)
+    if args.continue_at is not None:
+        from ._completion import cli as continue_cli
+        return continue_cli(args.file, args.continue_at, as_json=args.json)
+    if args.read_at is not None:
+        from ._reading import cli as read_cli
+        return read_cli(args.file, args.read_at, args.json)
+    if args.scope_at is not None:
+        from ._scope_at import cli as scope_cli
+        return scope_cli(args.file, args.scope_at, args.json)
+    if args.repair_name is not None:
+        from ._name_repair import cli as repair_cli
+        return repair_cli(args.file, args.repair_name, args.new_name, args.json)
+    if args.apply_plan is not None:
+        from ._name_repair import apply_cli
+        return apply_cli(args.file, args.apply_plan)
     detected_header_language = None
     if not args.language and args.file and (args.translate_to or args.glossary):
         try:
@@ -358,10 +473,14 @@ def main(argv=None):
         return 1
     if args.candidate or args.target or args.write:
         parser.error("--candidate, --target and --write go with --synthesize")
-    if args.json and not (args.lint or args.diff or args.connect or args.questions or args.why or args.what_if_removed or args.eval or args.challenge):
-        parser.error("--json goes with --lint, --diff, --connect, --questions, --why, --what-if-removed, --eval, or --challenge")
+    if args.partial and (not args.file or args.prove or args.test or args.lint or args.language):
+        parser.error("--partial needs a program file, and doesn't go with --prove, --test, --lint or --language")
     if args.write_case and not (args.prove or args.challenge):
         parser.error("--write-case goes with --prove or --challenge")
+    if args.write_cases and (args.explain_proof is not None or args.certificate):
+        parser.error("--write-cases doesn't go with --explain-proof or --certificate")
+    if args.as_examples and args.json:
+        parser.error("--as-examples doesn't go with --json")
     if args.prover != "simplex" and not (args.prove or args.certificate):
         parser.error("--prover goes with --prove or --certificate")
     if args.interactive_routes and not args.build_hybrid:
@@ -405,14 +524,10 @@ def main(argv=None):
         parser.error("--max-depth goes with --challenge")
     if args.samples != 500 and not args.diff:
         parser.error("--samples goes with --diff")
-    if args.diff and args.samples < 1:
-        parser.error("--samples must be a positive whole number")
     if args.baseline_pin is not None and not args.diff:
         parser.error("--baseline-pin goes with --diff")
     if args.style and not args.lint:
         parser.error("--style goes with --lint")
-    if args.ask and not args.describe:
-        parser.error("--ask goes with --describe")
     if args.ask and args.actor:
         parser.error("--ask answers the author, so it does not go with --actor")
     if args.eval_results and not (args.certificate or args.describe):
@@ -461,13 +576,18 @@ def main(argv=None):
             print(f"Choice refused: {error}", file=sys.stderr)
             return 1
         except EnglishError as error:
-            print("\n" + error.render(right_path), file=sys.stderr)
+            print("\n" + error.render(left_path if getattr(error, "in_first", False) else right_path), file=sys.stderr)
             return 1
         if args.json:
             print(json.dumps(report, ensure_ascii=False, indent=2))
         else:
             print(format_connect_report(report))
         return 0 if report["status"] == "compatible" else 1
+
+    if args.change is not None:
+        return check_change_files(*args.diff, args.change, args.baseline_pin, as_json=args.json, samples=args.samples,
+                                  seed=_integer_seed(args.seed, parser) if args.seed is not None else 0,
+                                  maintaining=args.maintaining, reviewed=args.accept)
 
     if args.diff:
         old_path, new_path = args.diff
@@ -478,6 +598,8 @@ def main(argv=None):
                 comparison_args = dict(
                     old_folder=os.path.dirname(old_path) or ".",
                     new_folder=os.path.dirname(new_path) or ".",
+                    old_name=os.path.basename(old_path),
+                    new_name=os.path.basename(new_path),
                     samples=args.samples,
                     seed=_integer_seed(args.seed, parser) if args.seed is not None else 0,
                 )
@@ -488,8 +610,21 @@ def main(argv=None):
                 else:
                     from .describe import semantic_diff
                     report = semantic_diff(old_source, new_source, **comparison_args)
+                behavior = report["behavior"] if args.baseline_pin is not None else report
+                if not behavior.get("identical") and behavior["verdict"] != "equivalent":
+                    from ._run_diff import compare_behaviour
+                    behavior["run"] = compare_behaviour(
+                        (old_source, comparison_args["old_folder"], comparison_args["old_name"]),
+                        (new_source, comparison_args["new_folder"], comparison_args["new_name"]),
+                        comparison_args["seed"])
+                    if behavior["run"]["status"] == "differs":
+                        behavior["verdict"] = "changed"
+                        if args.baseline_pin is not None:
+                            report["status"] = "behavior_changed"
+                            report["note"] = ("The pinned baseline is intact; running the two versions found a "
+                                              "difference.")
             except EnglishError as error:
-                print("\n" + error.render(new_path), file=sys.stderr)
+                print("\n" + error.render(old_path if getattr(error, "in_first", False) else new_path), file=sys.stderr)
                 return 1
         except (OSError, UnicodeError) as error:
             path = getattr(error, "filename", None) or old_path
@@ -507,8 +642,7 @@ def main(argv=None):
             _print_diff_report(report)
         if args.baseline_pin is not None:
             return 0 if report["status"] == "no_behavior_change_found" else 1
-        from ._regression import comparison_changed
-        return int(comparison_changed(report))
+        return int(report["verdict"] != "equivalent")
 
     if args.questions or args.why is not None or args.what_if_removed is not None or args.eval or args.challenge or args.concept_package:
         if not args.file:
@@ -547,7 +681,7 @@ def main(argv=None):
                 seed = _integer_seed(args.seed, parser) if args.seed is not None else 0
                 report = challenge_program(source, folder=folder, name=args.file, actor=args.actor,
                                            runs=args.runs, max_depth=args.max_depth, seed=seed,
-                                           red_team_model=red_team_model)
+                                           red_team_model=red_team_model, show_private=args.show_private)
                 payload = {
                     "immune_goals": report.immune_goals,
                     "exploits": report.exploits,
@@ -570,7 +704,7 @@ def main(argv=None):
                         print(f"I couldn't write {args.write_case}: {error.strerror}.", file=sys.stderr)
                         return 1
                     print(f"Wrote {len(report.exploits)} verified challenge case(s) to {args.write_case}.",
-                          file=sys.stderr if args.json else sys.stdout)
+                          file=_refusals.live() if args.json else sys.stdout)
                 return 1 if report.exploits else 0
             from . import describe as describe_api
             if args.questions:
@@ -690,12 +824,16 @@ def main(argv=None):
             return 1
     if args.strict_a11y:
         accessibility = [problem for problem in lint(source, folder, args.file)
-                          if problem.kind == "warning" and problem.category == "accessibility"]
+                          if problem.category == "accessibility"]
         for problem in accessibility:
             problem.kind = "error"
             print(problem.render(args.file), file=sys.stderr)
         if accessibility:
             return 1
+    if args.lint and args.group_causes:
+        from ._diagnosis import cli as grouped_cli
+        return grouped_cli(args.file, source, folder, args.json,
+                           style_items=_style_report_items(source, args.style or "mixed"))
     if args.lint:
         return lint_file(args.file, source, args.json, folder, style=args.style or "mixed")
     if args.emit_lean:
@@ -725,7 +863,8 @@ def main(argv=None):
         from .describe import build_certificate, render_certificate
         rc = 0
         try:
-            proved = prove_source(source, folder, args.file, prover=args.prover, proof_model=proof_helper)
+            proved = prove_source(source, folder, args.file, prover=args.prover, proof_model=proof_helper,
+                                  show_private=args.show_private)
             results, proved_rules, comp = proved
             if args.prove:
                 rc = prove_file(args.file, source, folder, args.write_case,
@@ -740,26 +879,70 @@ def main(argv=None):
         bad_proofs = [r for r in results if r.rule_text is None and r.status in ("fails", "unknown")]
         if bad_proofs:
             for r in bad_proofs:
-                where = f"line {r.line.number}" if r.line is not None else args.file
+                where = _proof_place(r.line, args.file)
                 print(f"{where}: {r.message}", file=sys.stderr)
             rc = 1
         if args.strict_guarantees and _strict_guarantee_violation(comp, cert.conditional, args.allow_assumptions):
             print("Strict guarantees refused conditional claims or declassifications.", file=sys.stderr)
             return 1
         return rc
+    if args.explain_proof is not None:
+        if args.write_case or args.strict_guarantees or args.language:
+            parser.error("--explain-proof doesn't go with --write-case, --strict-guarantees or --language")
+        from ._proof_explain import cli as explain_proof_cli
+        return explain_proof_cli(source, args.explain_proof, folder, args.file, as_json=args.json,
+                                 prover=args.prover, proof_model=proof_helper)
     if args.prove:
         proved = None
         if args.language:
             from ._controlled_diagnostics import remap_proof_lines
             try:
-                proved = prove_source(source, folder, args.file, prover=args.prover, proof_model=proof_helper)
+                proved = prove_source(source, folder, args.file, prover=args.prover, proof_model=proof_helper,
+                                      show_private=args.show_private)
                 proved = remap_proof_lines(proved, original_source, args.language, glossary)
             except EnglishError as error:
                 print(remap_compiler_error(error, original_source, controlled_program, args.language, glossary), file=sys.stderr)
                 return 1
-        return prove_file(args.file, source, folder, args.write_case,
-                          strict_guarantees=args.strict_guarantees, allow_assumptions=args.allow_assumptions,
-                          prover=args.prover, proved=proved, model=proof_helper)
+        prove = partial(prove_file, args.file, source, folder, args.write_case,
+                        strict_guarantees=args.strict_guarantees, allow_assumptions=args.allow_assumptions,
+                        prover=args.prover, model=proof_helper, write_cases=args.write_cases,
+                        show_private=args.show_private)
+        if not args.json or args.proof_profile:
+            return prove(proved=proved)
+        if proved is None:
+            try:
+                proved = prove_source(source, folder, args.file, prover=args.prover, proof_model=proof_helper,
+                                      show_private=args.show_private)
+            except EnglishError as error:
+                print("\n" + error.render(args.file), file=sys.stderr)
+                return 1
+        said = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(said):
+            code = prove(proved=proved)
+        print(json.dumps(_proof_problems(*proved) + ([_refusals.general(said.getvalue().strip())]
+                                                     if code and said.getvalue().strip() else []),
+                         ensure_ascii=False, indent=2))
+        return code
+    if args.context is not None:
+        from . import _context
+        said, code = _context.command(source, args.context, folder=folder, name=args.file,
+                                      direction=args.direction or "both", depth=args.depth, since=args.since,
+                                      as_json=args.json)
+        print(said, file=sys.stderr if code else sys.stdout)
+        return code
+    if args.partial:
+        from . import _placeholders
+        report = _placeholders.check(source, folder, args.file)
+        print(json.dumps(report, ensure_ascii=False, indent=2) if args.json else _placeholders.written(report))
+        return _placeholders.EXITS[report["verdict"]]
+    if args.recheck_cases:
+        from ._cases import report as recheck_report
+        try:
+            return recheck_report(source, args.recheck_cases, folder=folder, name=args.file, as_json=args.json,
+                                  as_examples=args.as_examples)
+        except EnglishError as error:
+            print("\n" + error.render(args.file), file=sys.stderr)
+            return 1
     if args.report_perf:
         from .native._coaching import render_loop_report
         try:
@@ -787,6 +970,8 @@ def main(argv=None):
             print("\n" + error.render(args.file), file=sys.stderr)
             return 1
         print(f"Built web app in {args.build_web} ({len(written)} files).")
+        for note in getattr(artifact, "notes", ()):
+            print(f"  {note}")
         return 0
     if args.build_hybrid:
         from .web_targets import build_hybrid_site, write_build_artifact
@@ -800,6 +985,8 @@ def main(argv=None):
             print("\n" + error.render(args.file), file=sys.stderr)
             return 1
         print(f"Built hybrid site in {args.build_hybrid} ({len(written)} files, {len(artifact.routes)} routes).")
+        for note in getattr(artifact, "notes", ()):
+            print(f"  {note}")
         for warning in artifact.warnings:
             print(f"Warning: {warning}", file=sys.stderr)
         return 0
@@ -813,6 +1000,8 @@ def main(argv=None):
             print("\n" + error.render(args.file) if isinstance(error, EnglishError) else f"I couldn't build the places: {error}", file=sys.stderr)
             return 1
         print(f"Built places in {args.build_places} ({len(written)} files, {len(artifact.routes)} places).")
+        for note in getattr(artifact, "notes", ()):
+            print(f"  {note}")
         for warning in artifact.warnings:
             print(f"Warning: {warning}", file=sys.stderr)
         return 0
@@ -830,6 +1019,9 @@ def main(argv=None):
             print("\n" + error.render(args.file), file=sys.stderr)
             return 1
         print(f"Built {out_path} ({out_path.stat().st_size:,} bytes).")
+        from . import _shown
+        for note in _shown.carried_note(compile_source(source, folder, args.file).compiler, out_path.name):
+            print(f"  {note}")
         return 0
     try:
         if args.explain:
@@ -851,6 +1043,8 @@ def main(argv=None):
             print(canonical_chapter_pin(source))
             return 0
         program = compile_source(source, folder, args.file)
+        if args.show_private:
+            program.compiler.show_private = True
         if args.decision:
             from ._decision_view import render_decision
             try:
@@ -864,14 +1058,18 @@ def main(argv=None):
             print(json.dumps(program.outline(), ensure_ascii=False, indent=2))
             return 0
         if args.check:
-            print("Every sentence reads one way. Nothing was run.")
+            print("[]" if args.json else "Every sentence reads one way. Nothing was run.")
             return 0
         seed_val = None
         if args.seed is not None:
             raw_s = args.seed.strip()
             seed_val = int(raw_s) if (raw_s.isdigit() or (raw_s.startswith("-") and raw_s[1:].isdigit())) else args.seed
         if args.test:
-            return test_program(program, args.file, seed=seed_val)
+            return test_program(program, args.file, seed=seed_val, as_json=args.json, only=tuple(args.case or ()))
+        if args.check_revisions or args.compare_revisions:
+            from ._replay import report_program
+            return report_program(program, args.file, as_json=args.json, compare=args.compare_revisions,
+                                  seed=seed_val, cli_args=program_args)
         model = judge = judges = None
         if args.model:
             # Only now: the compiler itself depends on no model, nor on this module.
@@ -890,7 +1088,7 @@ def main(argv=None):
             def trace(depth, file, line, sentence, cause):
                 where = f"{file}, line {line}" if file else f"line {line}"
                 because = f"   (because {cause})" if cause else ""
-                print(f"{'  ' * depth}[{where}] {sentence}{because}", file=sys.stderr, flush=True)
+                print(f"{'  ' * depth}[{where}] {sentence}{because}", file=_refusals.live(), flush=True)
         blocked_env = []
         web_handler = None
         if args.web is not None or args.web_key:
@@ -962,7 +1160,15 @@ def main(argv=None):
         sys.stdout.flush()
         if world.examples:
             noun = "example" if world.examples == 1 else "examples"
-            print(f"\n({world.examples} {noun} checked.)", file=sys.stderr)
+            print(f"\n({world.examples} {noun} checked.)", file=_refusals.live())
+        if args.write_referrals:
+            try:
+                Path(args.write_referrals).write_text(
+                    json.dumps({"referrals": getattr(world, "referrals", [])}, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8")
+            except OSError as error:
+                print(_command_line.cannot_write(args.write_referrals, error), file=sys.stderr)
+                return 1
         return world.exit_status
     except EnglishError as error:
         sys.stdout.flush()
@@ -1020,6 +1226,20 @@ def _unique_json_object(pairs):
 def _read_cli_source(path):
     with open(path, encoding="utf-8") as handle:
         return handle.read()
+
+
+def check_change_files(old_path, new_path, change_path, pin, *, as_json=False, samples=500, seed=0, maintaining=None,
+                       reviewed=None):
+    from ._change import EXITS, assess, format_assessment
+
+    def check(sources):
+        return assess(sources["old"], sources["new"], sources["change"], pin, samples=samples, seed=seed,
+                      old_folder=os.path.dirname(old_path) or ".", new_folder=os.path.dirname(new_path) or ".",
+                      old_name=os.path.basename(old_path), new_name=os.path.basename(new_path),
+                      maintaining=maintaining, reviewed=reviewed)
+
+    return _command_line.report_on_files({"old": old_path, "new": new_path, "change": change_path}, check,
+                                         format_assessment, EXITS, as_json)
 
 
 def check_amendment_files(current_path, proposed_path, *, as_json=False):
@@ -1098,15 +1318,52 @@ def _diff_case(case):
     return f"{'when ' + given if given else 'always'}: {case['old_value']} → {case['new_value']}"
 
 
+_DIFF_CONCLUSIONS = {
+    "equivalent": "equivalent. Everything that differs was proved to give the same results.",
+    "changed": "changed.",
+    "not_settled": "not settled. I can't tell whether they always behave the same: the sentences below differ or "
+                   "were not compared for every input.",
+}
+
+
+def _print_sentence_change(item):
+    where = item["file"] or "the main file"
+    if item["sort"] == "project file":
+        print(f"The project file {where} differs. What that changes was not compared.")
+        return
+    said = "a sentence" if item["sort"] == "sentence" else f'the {item["sort"]}' if item["sort"] == "opening" else (
+        f'{"an" if item["sort"][0] in "aeiou" else "a"} {item["sort"]}')
+    said += f' of {item["of"]}' if item.get("of") else ""
+    if item["sort"] == "order":
+        print(f'Different order in {where}: line {item["old_line"]} was "{item["old"]}", '
+              f'and line {item["new_line"]} says "{item["new"]}" there now.')
+        return
+    line = item["old_line"] or item["new_line"]
+    what = "Reworded" if item["old"] and item["new"] else "Removed" if item["old"] else "Added"
+    print(f"{what}: {said}, line {line} of {where}. What that changes was not compared.")
+    for mark, text in (("-", item["old"]), ("+", item["new"])):
+        for each in (text or "").splitlines():
+            print(f"  {mark} {each}")
+
+
 def _print_diff_report(report):
     print("Semantic comparison")
     print(f"Old syntax hash: {report.get('old_ast_sha256', 'unavailable')}")
     print(f"New syntax hash: {report.get('new_ast_sha256', 'unavailable')}")
     print(f"Identical syntax: {'yes' if report.get('identical_ast') else 'no'}")
+    if report["identical"]:
+        print("Conclusion: equivalent. The two versions are identical, apart from any comments and spacing.")
+        return
+    print("Conclusion: " + _DIFF_CONCLUSIONS[report["verdict"]])
+    if "run" in report:
+        from ._run_diff import lines
+        print("\n".join(lines(report["run"])))
+    if report["not_compared"]:
+        print("Not compared for every input: " + ", ".join(item["name"] for item in report["not_compared"]) + ".")
     for item in report.get("compared", []):
         status = item.get("status", "unknown")
         method = item.get("method", "unknown")
-        name = item.get("name", "unnamed behavior")
+        name = item.get("shown") or item.get("name", "unnamed behavior")
         if status == "changed" and method == "symbolic":
             only = {"higher": ", and is never lower", "lower": ", and is never higher"}.get(item.get("direction"), "")
             print(f"Changed: {name}{only}. Exact examples:")
@@ -1118,7 +1375,8 @@ def _print_diff_report(report):
         elif status == "equivalent" and method == "symbolic":
             print(f"Equivalent under the checked symbolic conditions: {name}")
         elif status == "no_difference_found":
-            print(f"No difference found in sampled runs for {name}; this is not an exact guarantee.")
+            print(f"No difference found in sampled runs for {name}; this is not an exact guarantee."
+                  + (f" {item['note']}" if item.get("stopped_runs") else ""))
         else:
             print(f"{status.replace('_', ' ').capitalize()} for {name}: {item.get('note') or item.get('message', method)}")
     for item in report.get("signature_changes", []):
@@ -1140,6 +1398,10 @@ def _print_diff_report(report):
             print("  " + promise["message"])
     for claim in report.get("unstated_promises", []):
         print(f"Promise no longer written, but it still holds: {claim}")
+    for item in report["moved"]:
+        print(f'Moved: {item["name"]}, from {item["old_file"] or "the main file"} to {item["new_file"] or "the main file"}.')
+    for item in report["sentence_changes"]:
+        _print_sentence_change(item)
     print(f"Samples: {report.get('samples', 0)}; seed: {report.get('seed', 0)}")
 
 
@@ -1274,13 +1536,23 @@ def _print_challenge_report(report):
         print("No verified exploit was found in the reported analysis.")
 
 
-def test_program(program, filename, seed=None):
+def test_program(program, filename, seed=None, *, as_json=False, only=()):
     """--test: report every example; 1 if one did not hold or the program stopped."""
-    try:
-        base = list(program.test(seed=seed))
-        scenarios = program.test_examples(seed=seed)
-    except EnglishError as error:
-        print(error.render(filename), file=sys.stderr)
+    from . import _examples, _shown
+    report = program.test_report(seed=seed, only=only)
+    unmatched = bool(only) and not report.runs and not report.refused
+    if as_json:
+        found = _examples.as_data(report, filename)
+        found["passed"] = found["passed"] and not unmatched
+        if not _shown.may_tell_whether_it_stopped(program.compiler):
+            _shown.untold_stops(found)
+        print(json.dumps(found, ensure_ascii=False, indent=2))
+        return 1 if report.failed or unmatched else 0
+    if report.base_problem is not None:
+        print(report.base_problem.render(filename), file=sys.stderr)
+        return 1
+    if unmatched:
+        print(f"No case matches {' and '.join(only)}.", file=sys.stderr)
         return 1
     results = []
     groups = []
@@ -1296,12 +1568,18 @@ def test_program(program, filename, seed=None):
         if property_cases:
             groups.append((f"{prefix}Property cases" if prefix else "Property cases", property_cases))
 
-    add_groups("", base)
-    for scenario, examples in scenarios.items():
-        title = scenario[-1] if isinstance(scenario, tuple) and scenario else scenario
-        groups.append((f"Scenario: {title}", []))
-        add_groups("  ", examples)
-    for label, examples in groups:
+    add_groups("", report.base)
+    problems = {}
+    for run in report.runs:
+        title = f"Scenario: {run.title}"
+        groups.append((title, []))
+        add_groups("  ", run.outcomes)
+        if run.problem is not None:
+            told = any(one.fact == run.problem.message for one in run.outcomes)
+            problems[len(groups) - 1] = "The example ended there." if told else run.problem.render(filename)
+        elif not run.started:
+            problems[len(groups) - 1] = "The program ended before this example began."
+    for number, (label, examples) in enumerate(groups):
         print(label + ":")
         results.extend(examples)
         for example in examples:
@@ -1316,11 +1594,22 @@ def test_program(program, filename, seed=None):
                     print(f"  {where}: DOES NOT HOLD: {example.sentence}")
                     if example.fact:
                         print(f"      {example.fact}")
+        if number in problems:
+            print("  STOPPED: " + problems[number].replace("\n", "\n      "))
+    for block, error in report.refused:
+        print(f"Scenario: {block.title}:\n  NOT RUN: " + error.render(filename).replace("\n", "\n      "))
+    for text in _examples.summary_lines(report):
+        print(text)
     failed = sum(not example.held for example in results)
     count = len(results)
     noun = "example" if count == 1 else "examples"
     print(f"\n{count} {noun}: {count - failed} held, {failed} did not.")
-    return 1 if failed else 0
+    stopped = len(problems) + len(report.refused)
+    if stopped:
+        print(f"This is not a full result: {stopped} {'scenario' if stopped == 1 else 'scenarios'} did not finish.")
+    if only:
+        print(f"Only the cases matching {' and '.join(only)} were run; {report.skipped} were left out.")
+    return 1 if report.failed else 0
 
 
 def write_synthesis(path, original, checked, target, proofs):
@@ -1358,15 +1647,48 @@ def proof_model(spec):
     return proof_writer(listen)
 
 
-def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=False, allow_assumptions=False, prover="simplex", proved=None, model=None):
+def _proof_place(line, filename):
+    """The line of a proof result, naming its chapter when it is not in the file that was asked about."""
+    from .lexer import chapter_of
+    if line is None:
+        return filename
+    chapter = chapter_of(line)
+    return f"line {line.number}" if chapter is None else f"{chapter.file}, line {line.number}"
+
+
+def _proof_problems(results, proved_rules, compiler):
+    from .lexer import chapter_of, sentence_on
+    found = []
+    for result in results:
+        if result.rule_text is None and result.status == "holds":
+            continue
+        line = result.line
+        chapter = chapter_of(line)
+        entry = _refusals.general(result.message, "proof", line=line.number if line is not None else None,
+                                  sentence=sentence_on(line) if line is not None else None,
+                                  file=chapter.file if chapter is not None else None,
+                                  kind="error" if result.rule_text is None else "warning")
+        entry["hint"] = result.hint or None
+        found.append(entry)
+    for text in compiler.unsettled_rules:
+        found.append(_refusals.general(f'I can\'t tell for every change: "{text}" It is checked while running.',
+                                       "proof", kind="warning"))
+    return found
+
+
+def prove_file(filename, source, folder,write_case=None, *, strict_guarantees=False, allow_assumptions=False, prover="simplex", proved=None, model=None, write_cases=None, show_private=False):
+    from .lexer import sentence_on
     try:
         if proved is not None:
             results, proved_rules, compiler = proved
         else:
-            results, proved_rules, compiler = prove_source(source, folder, filename, prover=prover, proof_model=model)
+            results, proved_rules, compiler = prove_source(source, folder, filename, prover=prover, proof_model=model,
+                                                           show_private=show_private)
     except EnglishError as error:
         print("\n" + error.render(filename), file=sys.stderr)
         return 1
+    if current_profile() is not None:
+        current_profile().proved = results, proved_rules, compiler
     promises = [r for r in results if r.rule_text is None]
     held = [r for r in promises if r.status == "holds"]
     failed = [r for r in promises if r.status == "fails"]
@@ -1374,8 +1696,8 @@ def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=F
     rule_warns = [r for r in results if r.rule_text is not None]
     printed = False
     for r in promises:
-        where = f"line {r.line.number}" if r.line is not None else filename
-        sentence = r.line.text.strip() if r.line is not None else ""
+        where = _proof_place(r.line, filename)
+        sentence = sentence_on(r.line) if r.line is not None else ""
         tail = f": {sentence}" if sentence else ""
         printed = True
         if r.status == "holds":
@@ -1396,7 +1718,7 @@ def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=F
             if r.hint:
                 print(f"    {r.hint}")
     for r in rule_warns:
-        where = f"line {r.line.number}" if r.line is not None else filename
+        where = _proof_place(r.line, filename)
         printed = True
         print(f"{where}: RULE MAY BREAK: {r.message}")
         if r.hint:
@@ -1408,6 +1730,15 @@ def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=F
     for text in unsettled:
         printed = True
         print(f'CAN\'T TELL for every change: "{text}"')
+        print("    It is still checked while running: a change that would break it is refused.")
+    if write_cases:
+        from ._cases import write_file
+        try:
+            print(write_file(write_cases, source, promises, compiler, folder=folder, name=filename))
+        except OSError as error:
+            print(_command_line.cannot_write(write_cases, error), file=sys.stderr)
+            return 1
+        printed = True
     if write_case:
         target = next((r for r in failed if getattr(r, "replay_transcript", None) or r.transcript), None)
         if target is not None:
@@ -1419,7 +1750,7 @@ def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=F
             print(f"(Case written to {write_case}; run with --model replay:{write_case} to see it happen.)")
         elif failed and failed[0].counterexample:
             target = failed[0]
-            where = f"line {target.line.number}" if target.line is not None else filename
+            where = _proof_place(target.line, filename)
             lines_out = [f"# Counterexample for {filename}, {where}: {target.message}"]
             for label, val in target.counterexample.items():
                 lines_out.append(f"# {label}: {val}")
@@ -1430,11 +1761,10 @@ def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=F
         else:
             printed = True
             print("(No failing case to write.)")
-    if not promises and not proved_rules and not rule_warns and not unsettled:
-        print(("\n" if printed else "") + "No promises or rules to check.")
-        return 0
     summary = f"{len(held)} held, {len(failed)} did not hold, {len(unknown) + len(unsettled)} couldn't tell."
-    if proved_rules or rule_warns:
+    if not promises and not proved_rules and not rule_warns and not unsettled:
+        summary = "No promises or rules to check."
+    elif proved_rules or rule_warns:
         rule_parts = []
         if proved_rules:
             noun = "rule" if len(proved_rules) == 1 else "rules"
@@ -1444,11 +1774,15 @@ def prove_file(filename, source, folder, write_case=None, *, strict_guarantees=F
             rule_parts.append(f"{len(rule_warns)} {noun} may break")
         summary += " " + ", ".join(rule_parts) + "."
     print(("\n" if printed else "") + summary)
+    if compiler.unfinished:
+        print("Some steps are still to be written, so this is not a release certificate. "
+              "--check --partial says which results rest on them.")
     decls = getattr(compiler, "declassifications", ())
     if decls:
         print("\nDeclassification Ledger:")
         for entry in decls:
-            print(f'  line {entry["line"]}: released "{entry["name"]}" because "{entry["reason"]}"')
+            where = f'{entry["file"]}, line' if entry.get("file") else "line"
+            print(f'  {where} {entry["line"]}: released "{entry["name"]}" because "{entry["reason"]}"')
     has_conditional = any(getattr(r, "assumptions", ()) for r in promises)
     if has_conditional:
         print("\nAssumptions:")
@@ -1550,5 +1884,49 @@ def _style_report_items(source, style):
     return found
 
 
+def _with_proof_profile(parser, args, argv):
+    """Prove the program from the start while counting the work, then show the counts after the usual answer."""
+    from contextlib import nullcontext, redirect_stdout
+    from io import StringIO
+    from ._proof_profile import profiling, render, report
+    if not args.file:
+        parser.error("--proof-profile needs a program file")
+    if args.watch or args.proof_cache is not None or args.explain_cache:
+        parser.error("--proof-profile doesn't go with --watch, --proof-cache or --explain-cache, since it proves from the start")
+    if args.proof_work_limit is not None and args.proof_work_limit < 1:
+        parser.error("--proof-work-limit must be a positive whole number")
+    with profiling(args.proof_work_limit) as profile:
+        with redirect_stdout(StringIO()) if args.json else nullcontext():
+            status = main(argv)
+    if profile.proved is None:
+        return status
+    if profile.is_stopped:
+        status = status or 1
+    results, _, compiler = profile.proved
+    told = report(profile, results, compiler.unsettled_rules, args.file)
+    print(json.dumps(told, ensure_ascii=False, indent=2) if args.json else "\n" + render(told))
+    return status
+
+
+def _with_proof_cache(parser, args, argv):
+    """Do the rest of the command with the chosen folder of proofs, or with none."""
+    from ._proof_cache import chosen, explained
+    if args.proof_cache is not None and args.no_proof_cache:
+        parser.error("--proof-cache doesn't go with --no-proof-cache")
+    with chosen(args.proof_cache, off=args.no_proof_cache) as kept:
+        status = main(argv)
+    if args.explain_cache:
+        print("\nEvidence:")
+        for sentence in explained(kept):
+            print(f"  {sentence}")
+    return status
+
+
+def command():
+    from ._proof_cache import kept_proofs
+    with kept_proofs():
+        return main()
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(command())

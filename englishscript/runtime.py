@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import hashlib
 import inspect
 import math
@@ -16,8 +17,12 @@ from datetime import date as _Date, timedelta as _TimeDelta
 from fractions import Fraction
 import json as _json
 
-from .lexer import EnglishError
+from .lexer import EnglishError, sentence_on
+from ._allowance import charged_since, forget_charges, put_back_charges, refund
+from ._intervals import Interval as _Interval
 from ._real import RealValue
+from . import _exact, _held_edits, _held_state, _named_work, _sandbox, _running_place, _tries
+from ._step_changes import _now, _same as _untouched, keeps_ledger
 
 
 @contextmanager
@@ -40,6 +45,21 @@ def no_digit_limit():
         sys.set_int_max_str_digits(saved)
 
 
+@contextmanager
+def unhurried_collection():
+    """Look for unused objects less often. Nearly all that compiling makes is kept until it is done."""
+    saved = gc.get_threshold()
+    if not 0 < saved[0] < COMPILING_COLLECTION:
+        yield
+        return
+    gc.set_threshold(COMPILING_COLLECTION, *saved[1:])
+    try:
+        yield
+    finally:
+        gc.set_threshold(*saved)
+
+
+COMPILING_COLLECTION = 10_000
 REACTION_LIMIT = 200
 ANSWERS = ("\0relations", None)  # where World.indexes keeps the relations already worked out
 RECURSION_LIMIT = 20_000
@@ -53,6 +73,19 @@ BUILTIN_CURRENCIES = {
     "CHF": (None, 2),
 }
 _ACTIVE_CURRENCIES = ContextVar("_ACTIVE_CURRENCIES", default=BUILTIN_CURRENCIES)
+
+
+class Currencies(dict):
+    """The currencies a program knows, and what type each field of its records and choices holds."""
+
+    records = {}
+    choices = {}
+    bases = {}
+
+    def copy(self):
+        other = Currencies(self)
+        other.records, other.choices, other.bases = self.records, self.choices, self.bases
+        return other
 
 
 def active_currencies():
@@ -118,6 +151,10 @@ class _EndProgram(_Signal):
         self.status = int(status)
 
 
+class GivenUp(BaseException):
+    """Thrown into a strand that is given up at its wait, so that its "Either way:" is carried out."""
+
+
 class Example:
     """A "For example" sentence reached while testing (Program.test)."""
 
@@ -173,13 +210,21 @@ class ProviderValue:
 
 
 class VerbValue:
-    __slots__ = ("name", "fn", "ret_type", "pure")
+    __slots__ = ("name", "fn", "ret_type", "pure", "verb", "waits")
 
-    def __init__(self, name, fn, ret_type=None, pure=False):
+    def __init__(self, name, fn, ret_type=None, pure=False, verb=None, waits=None):
         self.name = name
         self.fn = fn
         self.ret_type = ret_type
         self.pure = pure
+        self.verb = verb if verb is not None else id(self)
+        self.waits = waits
+
+    def __eq__(self, other):
+        return isinstance(other, VerbValue) and self.verb == other.verb
+
+    def __hash__(self):
+        return hash(self.verb)
 
     def __str__(self):
         return self.name
@@ -197,6 +242,8 @@ def join(items):
 
 def alive(thing):
     """The thing itself, or a problem if it has been removed."""
+    if type(thing) is Thing and not thing.removed:
+        return thing
     if isinstance(thing, RecordValue):
         return thing
     if thing.removed:
@@ -223,6 +270,10 @@ def named(world, slot):
         raise GoneName(slot) from None
 
 
+class NumberTooLong(Exception):
+    """A sampled case stored a number too long to go on with."""
+
+
 class Env:
     """A chain of variable tables. The root one holds the globals."""
 
@@ -243,9 +294,16 @@ class Env:
         raise GoneName(name)
 
     def set(self, name, value):
+        bits = self.world.number_bits
+        if bits is not None and (
+                isinstance(value, Fraction) and value.numerator.bit_length() + value.denominator.bit_length() > bits
+                or isinstance(value, (str, tuple)) and len(value) > _sandbox.MOST_LENGTH):
+            raise NumberTooLong
         env = self
         while env is not None:
             if name in env.vars:
+                if self.world.hold is not None and env.parent is not None:
+                    self.world.hold.locals.append((env, name, env.vars[name], value))
                 env.vars[name] = value
                 return
             env = env.parent
@@ -264,9 +322,14 @@ def read_line(prompt):
 class Reaction:
     """One "Whenever" sentence, once it has been reached."""
 
-    __slots__ = ("kind", "adjective", "test", "becomes", "thing", "run", "text", "local", "line", "word", "owner_id", "handler_snapshot")
+    __slots__ = ("kind", "adjective", "test", "becomes", "thing", "run", "text", "local", "line", "word", "owner_id", "handler_snapshot",
+                 "effects", "lasts", "first")
 
-    def __init__(self, kind, adjective, test, becomes, thing, run, text, local=False, line=None, word=None, owner_id=None, handler_snapshot=None):
+    def __init__(self, kind, adjective, test, becomes, thing, run, text, local=False, line=None, word=None, owner_id=None,
+                 handler_snapshot=None, effects=None, lasts=None, first=None):
+        self.lasts = lasts
+        self.first = first
+        self.effects = effects
         self.line = line
         self.word = word
         self.local = local
@@ -295,6 +358,7 @@ class _HandlerFrame:
 
 class World:
     pairing = False
+    number_bits = None
 
     def __init__(self, out=print, ask=None, model=None, judge=None, judges=None, web=None, *,
                  err=None, cli_args=(), blocked_env=(), seed=None, testing=False):
@@ -319,8 +383,9 @@ class World:
         self.judges = judges
         self.web = web
         # Every answer a model has given in this run, by its question: the same question about
-        # the same state is asked once. Outside the world: a failed "Try" does not forget them.
-        self.answers = {}
+        # the same state is asked once. Outside the world: a failed "Try" does not forget them, though
+        # its next attempt asks again.
+        self.answers = _tries.Answers(self)
         self.things = {}  # kind -> [Thing], in order of creation; removed things leave
         self.named = {}  # lowercased name -> Thing
         self.made = {}  # kind -> how many have been made, for default names
@@ -337,6 +402,10 @@ class World:
         self.settlers = []  # [(Line, run(world))]: each "Whenever everything has settled", once reached
         self.keepers = []  # [(Line, keep(world) -> [what changed])]: each "Keep" sentence, once reached
         self.on_step = []
+        self.scripts = {}
+        self.asker = None  # the strand whose question is being put to a person
+        self.observations = []
+        self.questions_asked = {}
         self.changed = False  # has the turn being carried out changed anything?
         self.settling = False  # is a settled block being carried out?
         self.rules = {}
@@ -366,14 +435,20 @@ class World:
         self.kept_lists = {}
         self._building_component = []
         self.reaction_strands = {}
+        self.lasting = {}  # (id of the reaction, serial of the thing) -> the count that began when it came to fit
         self.on_async_error = None
         self.handler_stacks = {}
         self._next_handler_identity = 0
         self.actor_stack = []
         self.authorizations = []
+        self.grants_made = 0
         self.supervisors = {}
         self.model_tainted = False
         self.in_test_mode = bool(testing)
+        self.offline_from_caller = False
+        self.sandboxed = False
+        self.sandbox_shelf = None
+        self.hosted = 0
         self.today_override = None
         self.assumptions = {}
         self.formal_assumptions = []
@@ -386,7 +461,11 @@ class World:
         self.live_upgrades = None
         self.code_epoch = 0
         self.revision_fuel = None
+        self.replay_log = None
+        self.replay_reports = []
+        self.replaying = 0
         self.external_spend = {}
+        self.charges = {}
         self.has_origins = False
         self.allowance_stack = []
         self.confirmed_caches = {}
@@ -399,15 +478,23 @@ class World:
         self.tool_traces = []
         self.places = None
         self.location_ledger = {}
-        self.location_committed = {}
-        self.location_try_stacks = {}
+        self.location_committed = [None, None]
+        self.location_open = None
+        self.location_tries = []
+        self.location_place = None
         self.location_try_seq = 0
+
+    def asked_about(self, channel, what):
+        counts = self.questions_asked.setdefault(channel, {})
+        counts[what] = counts.get(what, 0) + 1
 
     def active_handler(self, ability):
         stack = self.handler_stacks.get(ability)
         return stack[-1].handler if stack else None
 
     def consume_revision_step(self):
+        if self.sandboxed:
+            _sandbox.step()
         strand = self.strands.current if self.strands is not None else None
         target = strand if strand is not None else self
         remaining = target.revision_fuel
@@ -444,7 +531,7 @@ class World:
         return stack[-1].identity if stack else None
 
     def check_formal_assumptions(self, line=None):
-        for name, check_fn, decl_line in self.formal_assumptions:
+        for name, check_fn, decl_line in () if self.pairing else self.formal_assumptions:
             if not check_fn(self):
                 raise EnglishError(
                     f'The formal assumption "{name}" no longer holds.',
@@ -552,6 +639,16 @@ class World:
         from .native.jit import reconcile_world_jit
         reconcile_world_jit(self)
 
+    @property
+    def offline(self):
+        return self.testing is not None or self.in_test_mode or self.offline_from_caller or self.sandboxed
+
+    def may_write(self, what):
+        if self.sandboxed:
+            raise EnglishError(f"A program run by the sandbox cannot {what}.", stage="run", recoverable=True,
+                               teach="file")
+        return not self.offline
+
     def current_auth_date(self):
         if self.in_test_mode or (self.strands is not None and self.strands.simulated):
             return today_date(self)
@@ -577,7 +674,9 @@ class World:
                 "An authorization limit cannot be negative.",
                 line, stage="run", recoverable=True, teach="unauthorized_action",
             )
+        self.grants_made += 1
         self.authorizations.append({
+            "number": self.grants_made,
             "grantor": grantor,
             "grantee": grantee,
             "verb": verb_name,
@@ -617,6 +716,11 @@ class World:
         self.serials += 1
         return self.serials
 
+    def heard(self, what, *said):
+        told = getattr(self.trace, what, None)
+        if told is not None:
+            return told(*said)
+
     def traced(self, line, cause=None, cause_signal=None):
         """Tell the trace (Program.run's `trace`) that the sentence on `line` is being
         carried out: (depth, file, line number, sentence, cause). The depth is how far
@@ -632,7 +736,12 @@ class World:
         observe_cause = getattr(self.trace, "observe_cause", None)
         if cause_signal is not None and callable(observe_cause):
             observe_cause(cause_signal)
-        self.trace(depth, file, line.number, line.text.strip(), cause)
+        said = sentence_on(line)
+        if said != line.text.strip():
+            origin = line.original_at(None)
+            if origin is not None and origin.synthetic:
+                return
+        self.trace(depth, file, line.number, said, cause)
 
     # Finding things by a stored property, without a search ---------------------
 
@@ -651,6 +760,8 @@ class World:
         return index.get(self._key(value), ())
 
     def ancestors(self, kind):
+        if kind is not None and self.superkinds.get(kind) is None:
+            return (kind,)
         chain = []
         cur = kind
         while cur is not None:
@@ -665,6 +776,8 @@ class World:
 
     def rules_for(self, kind):
         found = []
+        if not self.rules:
+            return found
         for k in self.ancestors(kind):
             found.extend(self.rules.get(k, ()))
         return found
@@ -683,7 +796,8 @@ class World:
             before = {id(thing): (fields, marks) for thing, fields, marks, _ in states}
             for items in list(self.things.values()):
                 for thing in items:
-                    if before.get(id(thing)) != (thing.fields, thing.marks):
+                    old = before.get(id(thing))
+                    if old is None or old[1] != thing.marks or not _untouched(thing.fields, old[0]):
                         self.remember(thing)
 
     def mark(self, thing, mark, on):
@@ -700,9 +814,10 @@ class World:
             self.remember(thing)
 
     def base_kind(self, kind, choices):
-        for k in self.ancestors(kind):
-            if k in choices:
-                return k
+        while kind is not None:
+            if kind in choices:
+                return kind
+            kind = self.superkinds.get(kind)
         return None
 
     def changed_field(self, thing, name, old):
@@ -742,20 +857,29 @@ class World:
         hold = self.hold
         if hold is None:
             return restore
-        adds, sets = dict(hold.adds), set(hold.sets)
+        adds, sets, fired, later = dict(hold.adds), set(hold.sets), set(hold.fired), len(hold.later)
+        stale, clashes, undone = dict(hold.stale), set(hold.clashes), len(hold.undone)
+        edits = {key: list(made) for key, made in hold.edits.items()}
+        derived, brought = set(hold.derived), dict(hold.brought)
 
         def put_back():
             restore()
-            hold.adds, hold.sets = dict(adds), set(sets)
+            hold.adds, hold.sets, hold.fired, hold.stale = dict(adds), set(sets), set(fired), dict(stale)
+            hold.edits, hold.clashes = {key: list(made) for key, made in edits.items()}, set(clashes)
+            hold.derived, hold.brought = set(derived), dict(brought)
+            del hold.later[later:]
+            del hold.undone[undone:]
         return put_back
 
     def imagined(self, env, extra_things=()):
         """As `snapshot`, for a block that only tries something out: what it carried out never happened either."""
         restore, put_back = self.snapshot(env, extra_things=extra_things), self.carried_out()
+        charges = dict(self.charges)
 
         def forget():
             restore()
             put_back()
+            forget_charges(self, charges)
         return forget
 
     def carried_out(self):
@@ -783,17 +907,10 @@ class World:
         table one level deep is enough. The serial count is not put back.
         """
         things = {kind: list(items) for kind, items in self.things.items()}
-        seen = set()
-        states = []
-        for items in self.things.values():
-            for thing in items:
-                if id(thing) not in seen:
-                    seen.add(id(thing))
-                    states.append((thing, dict(thing.fields), set(thing.marks), thing.removed))
+        every = {id(thing): thing for items in things.values() for thing in items}
         for thing in extra_things:
-            if id(thing) not in seen:
-                seen.add(id(thing))
-                states.append((thing, dict(thing.fields), set(thing.marks), thing.removed))
+            every[id(thing)] = thing
+        states = [(thing, thing.fields.copy(), set(thing.marks), thing.removed) for thing in every.values()]
         tables = []
         while env is not None:
             tables.append((env, dict(env.vars), dict(env.provenance)))
@@ -808,6 +925,7 @@ class World:
         keepers = list(self.keepers)
         reactions = list(self.reactions)
         settlers = list(self.settlers)
+        lasting = dict(self.lasting)
         past = dict(self.past)
         unique_rules = list(self.unique_rules)
         unique_index = {k: dict(v) for k, v in self.unique_index.items()}
@@ -824,11 +942,18 @@ class World:
         belief_clock = self.belief_clock
         allowance_stack = list(self.allowance_stack)
         find_certificates = list(self.find_certificates)
-        undo_steps = {name: (step, step.reversed_done) for name, step in getattr(self, "undo_steps", {}).items()}
+        charges = dict(self.charges)
+        undo_steps = {name: (step, step.reversed_done, step.reversed_log)
+                      for name, step in getattr(self, "undo_steps", {}).items()}
         from ._retention import expiry_state
         retention_expiry = expiry_state(self)
+        replay_mark = self.replay_log.mark() if self.replay_log is not None else None
+        begun = 0 if self.strands is None else self.strands.count
+        crossed = self.location_committed
 
         def restore():
+            if self.strands is not None:
+                self.strands.put_back(begun)
             self.indexes = {}
             self.things = {kind: list(items) for kind, items in things.items()}
             self.named = dict(named)
@@ -848,6 +973,7 @@ class World:
             self.keepers = list(keepers)
             self.reactions = list(reactions)
             self.settlers = list(settlers)
+            self.lasting = dict(lasting)
             self.past = dict(past)
             self.unique_rules = list(unique_rules)
             self.unique_index = {k: dict(v) for k, v in unique_index.items()}
@@ -856,6 +982,7 @@ class World:
             self.changed = changed
             self.today_override = today_override
             self.authorizations = [dict(g) for g in authorizations]
+            put_back_charges(self, charges)
             self.assumptions = dict(assumptions)
             self.formal_assumptions = list(formal_assumptions)
             self.confirmed_caches = {k: dict(v) for k, v in confirmed_caches.items()}
@@ -864,22 +991,24 @@ class World:
             self.belief_clock = belief_clock
             self.allowance_stack = list(allowance_stack)
             self.find_certificates[:] = find_certificates
+            if replay_mark is not None:
+                self.replay_log.back(replay_mark)
             cur_undo = getattr(self, "undo_steps", None)
             if cur_undo is not None:
                 for k in list(cur_undo):
-                    if k not in undo_steps and not (cur_undo[k].calls or cur_undo[k].uncompensated_effects):
+                    if k not in undo_steps and not _step_leaves_effects(cur_undo[k]):
                         del cur_undo[k]
-                for k, (step, reversed_done) in undo_steps.items():
-                    step.reversed_done = reversed_done
-                    if cur_undo.get(k) is None or not cur_undo[k].calls:
+                for k, (step, reversed_done, reversed_log) in undo_steps.items():
+                    step.reversed_done, step.reversed_log = reversed_done, reversed_log
+                    if cur_undo.get(k) is None or not _step_leaves_effects(cur_undo[k]):
                         cur_undo[k] = step
             from ._retention import restore_expiry_state
             restore_expiry_state(self, retention_expiry)
             from ._retention import redact_forgotten
             redact_forgotten(self)
-            if self.location_committed:
-                from ._locations import restore_committed
-                restore_committed(self)
+            if crossed[1] is not None:
+                from ._crossings_done import put_back
+                put_back(self, crossed)
         return restore, states
 
     def seed_random(self, seed):
@@ -984,6 +1113,8 @@ class World:
                 self.unique_index.setdefault((rk, rp), {})[self._key(val)] = thing
 
     def check_and_update_unique(self, thing, prop, old_val, new_val):
+        if not self.unique_rules:
+            return
         ancs = set(self._thing_ancestors(thing.kind))
         matching = [(rk, rp, rtext, vtype) for rk, rp, rtext, vtype in self.unique_rules if rp == prop and rk in ancs]
         if not matching:
@@ -1066,13 +1197,35 @@ class World:
         found = test(self, thing)
         return found if getattr(test, "watches_value", False) else bool(found)
 
-    def react(self, before):
+    def as_set_off(self, start):
+        """`start`, to be called later under the abilities, person and allowance that hold now."""
+        kept = self.snapshot_handlers(), list(self.actor_stack), self.model_tainted, list(self.allowance_stack)
+        place = _running_place.now(self)
+
+        def later():
+            saved = self.handler_stacks, self.actor_stack, self.model_tainted, self.allowance_stack
+            self.handler_stacks, self.actor_stack, self.model_tainted, self.allowance_stack = kept
+            try:
+                with _running_place.at(self, place):
+                    start()
+            finally:
+                self.handler_stacks, self.actor_stack, self.model_tainted, self.allowance_stack = saved
+        return later
+
+    def react(self, before, done=(), again=()):
         """Carry out the reactions to what changed since `before` (from noting).
 
         Only things that existed before can "become"; a thing removed since
         becomes nothing. The things are taken in the order they were made, and
-        for each one the reactions in the order they were written.
+        for each one the reactions in the order they were written. Those in `done`,
+        (reaction, thing), have run already. Those in `again` run whether or not anything they watch changed.
         """
+        self.set_off(before, done, again)
+        if any(reaction.lasts is not None for reaction in self.reactions):
+            from ._lasting import follow
+            follow(self)
+
+    def set_off(self, before, done, again):
         due = []
         for key, (test, fits) in before.items():
             for thing, was in fits:
@@ -1084,12 +1237,33 @@ class World:
                 for order, reaction in enumerate(self.reactions):
                     if reaction.becomes in (None, now) and reaction.watches() == key:
                         due.append((thing.serial, order, thing, reaction))
+        if not due:
+            return
+        found = {(reaction, thing) for _, _, thing, reaction in due}
+        due += [(thing.serial, self.reactions.index(reaction), thing, reaction)
+                for reaction, thing in again if (reaction, thing) not in found and reaction in self.reactions]
         due.sort(key=lambda entry: (entry[0], entry[1]))
+        if due and self.trace is not None and hasattr(self.trace, "queued"):
+            self.trace.queued([(thing, reaction) for _, _, thing, reaction in due])
         from ._live_upgrades import turn_pin_scope
         with turn_pin_scope(self):
             for _, _, thing, reaction in due:
-                if thing.removed:
+                if thing.removed or (reaction, thing) in done:
                     continue
+                if reaction.lasts is not None:
+                    from ._lasting import changed
+                    changed(self, reaction, thing)
+                    continue
+                if reaction.first is not None:
+                    if reaction.first.over(self, thing) and (reaction, thing) not in again:
+                        continue
+                    if not reaction.first.late:
+                        reaction.first.mark(self, thing)
+                hold = self.hold
+                if hold is not None:
+                    hold.fired.add((reaction, thing))
+                    hold.stale.pop((reaction, thing), None)
+                    charged, since = dict(self.charges), hold.before_reaction()
                 self.reacting += 1
                 self.chain.append((reaction.text, thing.name))
                 if self.trace is not None and reaction.line is not None:
@@ -1107,7 +1281,12 @@ class World:
                             + self.circle(), stage="run", teach="depth",
                             hint="Look for a reaction that undoes what set it off, or that sets itself off again.",
                         )
-                    reaction.run(self, thing)
+                    with _running_place.at(self, getattr(reaction.effects, "home", None)):
+                        reaction.run(self, thing)
+                    if hold is not None:
+                        hold.after_reaction((reaction, thing), since)
+                        if self.charges != charged:
+                            hold.charged.add((reaction, thing))
                 finally:
                     self.reacting -= 1
                     self.chain.pop()
@@ -1163,6 +1342,11 @@ class World:
             self.settling = False
             self.changed = False
 
+    def keep_before_waiting(self, line):
+        """A wait ends the turn, so the kept values are worked out before "Wait until" first looks."""
+        with _sandbox.turn(self):
+            self._keep_up(line)
+
     def _keep_up(self, line):
         """Put the kept values right, naming the sentence that formed the turn if that goes wrong."""
         if not self.keepers:
@@ -1209,6 +1393,10 @@ class World:
         Returns True, or False without calling `change` once the program has
         ended. See englishscript/libraries/__init__.py.
         """
+        with _sandbox.turn(self):
+            return self._event(change)
+
+    def _event(self, change):
         if self.busy:
             raise RuntimeError(
                 "world.event() was called while a sentence or another event is being carried out; "
@@ -1240,6 +1428,12 @@ class World:
         except RecursionError:
             restore()
             raise EnglishError("This program nests more deeply than I can follow.", stage="run", teach="depth") from None
+        except EnglishError as error:
+            restore()
+            from ._undecided import at_event
+            with no_digit_limit(), using_currencies(getattr(self, "currencies", None)):
+                if not at_event(self, error):
+                    raise
         except BaseException:
             restore()
             raise
@@ -1253,10 +1447,11 @@ class World:
     def _check_rules(self, states):
         """The never/always rules of every thing whose properties an event changed."""
         for thing, fields, marks, _ in sorted(states, key=lambda state: state[0].serial):
-            if thing.removed or thing.fields == fields and thing.marks == marks:
+            same = _untouched(thing.fields, fields)
+            if thing.removed or same and thing.marks == marks:
                 continue
             for rule in self.rules_for(thing.kind):
-                if thing.fields == fields and not hasattr(rule, "remember"):
+                if same and not hasattr(rule, "remember"):
                     continue
                 if not rule.fn(self, thing):
                     raise EnglishError(f'That would break a rule: "{rule.text}"', stage="run", recoverable=True,
@@ -1331,39 +1526,128 @@ class Limit:
         return error
 
 
+def _step_leaves_effects(step):
+    from .compiler import outside_effects
+    if step.uncompensated_effects:
+        return True
+    return any(
+        outside_effects(getattr(proc, "actual_effects", None) or {})
+        or getattr(proc, "actual_asks_user", None) is not None
+        for proc, _ in step.calls
+    )
+
+
+def _same_cache_entry(old, new):
+    return (
+        old is new
+        or (
+            type(old) is type(new)
+            and type(getattr(old, "value", None)) is type(getattr(new, "value", None))
+            and old == new
+        )
+    )
+
+
+def remembered_too(held, other):
+    """What a history rule remembers, keeping what was once reached in `other` ("may never become")."""
+    if held is None:
+        return other
+    pairs = all(type(memory) is tuple and len(memory) == 2 and all(type(flag) is bool for flag in memory)
+                for memory in (held, other))
+    return (held[0] or other[0], held[1]) if pairs else held
+
+
+DATA_CHANGES = ("new", "field", "marks", "removed", "var", "past")  # what a settled block follows
+
+
 class HeldChanges:
     """What a strand's waiting "Try" has changed and not yet applied. While the strand runs, its
     changes are in the world; while it waits they are taken out (`leave`) and kept as what each
     change did, then put back on the world as it is when the strand goes on (`enter`). An Add is
     kept as the amount added, so another strand's change in between is not lost."""
 
-    def __init__(self, world):
+    def __init__(self, world, parent=None):
         self.steps_done = []
         self.world = world
         self.adds = {}  # (thing, property) or ("var", slot) -> how much Add and Subtract changed it, in all
         self.sets = set()  # those keys once something else has changed them too
+        self.edits = {}  # the same keys -> what was done to the list, set or map there
+        self.clashes = set()  # the names of those an edit could not be joined to
+        self.derived = set()  # (thing, property) worked out from what was there, so no later change may sit under it
+        self.derived_left = []  # those changed here, each with its value for others when last taken out
+        self.undone = []  # what "Undo" put back here, which must not overwrite anything newer
+        self.undone_left = []  # each of those with its value for others when these changes were last taken out
         self.kept = []
+        self.locals = []  # (table, name, value before, value after) for each change to a variable of a verb
+        self.charges = {}
+        self.fired = set()  # (reaction, thing): run already, so not again when these are applied
+        self.runs = 0  # how many reactions have run here
+        self.brought = {}  # (reaction, thing) -> what it added here, or None where that is not all it did
+        self.triggers = {}  # (reaction, thing) -> what it watches, for others, when these changes were last taken out
+        self.overtaken = set()  # (reaction, thing) whose watched value others have changed since
+        self.later = []  # reactions that run on their own, started only once these are applied
+        self.stale = {}  # (reaction, thing) run already -> the name of what it read that has changed since
+        self.charged = set()  # (reaction, thing) whose run was charged for
+        self.outside = None  # what others could change, as it was when these changes were last taken out
+        self.clashed = set()  # keys of what history rules remember that others have changed since it was learned here
+        self.parent = parent  # the holding "Try:" this strand was started inside, whose changes these sit on
+        self.changed_before = world.changed  # whether the turn had changed something without these
+        self.counted_before = _held_state.counted(world)
+        self.counted_left = None  # the counters when these changes were last taken out
+        self.others = set()  # the counters others have moved since these changes began
         self.look()
 
     def look(self):
         """Note the world as other strands see it."""
         world = self.world
+        self.charges_seen = dict(world.charges)
         self.things = {kind: list(items) for kind, items in world.things.items()}
-        self.states = [(thing, dict(thing.fields), set(thing.marks), thing.removed)
-                       for items in world.things.values() for thing in items]
+        each_once = {id(thing): thing for items in world.things.values() for thing in items}
+        self.states = [(thing, dict(thing.fields), set(thing.marks), thing.removed) for thing in each_once.values()]
         self.vars = dict(world.globals.vars)
         self.past = dict(world.past)
+        self.unique_index = {rule: dict(holders) for rule, holders in world.unique_index.items()}
+        self.confirmed_caches = {name: dict(entries) for name, entries in world.confirmed_caches.items()}
+        self.held = _held_state.taken(world)
+
+    def moved_by_others(self):
+        if self.counted_left is not None:
+            now = _held_state.counted(self.world)
+            self.others.update(key for key in {*now, *self.counted_left}
+                               if now.get(key) != self.counted_left.get(key))
+            self.counted_left = None
+
+    def give_back(self):
+        """For changes that are dropped: the counters go back too, where no one else has moved them."""
+        self.moved_by_others()
+        _held_state.give_back(self.world, self.counted_before, self.others)
 
     def added(self, key, amount):
         self.adds[key] = self.adds.get(key, 0) + amount
 
-    def change(self, key, old, new):
+    def edited(self, key, edits):
+        if edits:
+            self.edits.setdefault(key, []).extend(edits)
+
+    def change(self, key, old, new, gone=()):
+        if key[0] == "var" and keeps_ledger(self.world, key[1]):
+            edits = _held_edits.recorded(old, new)
+            if edits:
+                return ("edit", edits)
         if key not in self.sets and key in self.adds:
             try:
                 if new - old == self.adds[key]:
                     return ("add", self.adds[key])
-            except TypeError:
+            except (TypeError, EnglishError):
                 pass
+        if key not in self.sets and isinstance(old, (tuple, ESMap, ESSet)):
+            edits = self.edits.get(key, []) + [("gone", thing) for thing in gone if _held_edits.holds(old, thing)]
+            if edits:
+                try:
+                    if _held_edits.replay(edits, old) == new:
+                        return ("edit", edits)
+                except _held_edits.Unjoinable:
+                    return ("edit", edits)
         self.sets.add(key)
         return ("set", new)
 
@@ -1371,35 +1655,58 @@ class HeldChanges:
         """The changes made since the world was looked at: [(what, ...)], in a fixed order."""
         world = self.world
         known, changes = set(), []
+        gone = [thing for thing, _, _, removed in self.states if thing.removed and not removed]
         for thing, fields, marks, removed in self.states:
             known.add(id(thing))
             for name, value in thing.fields.items():
                 old = fields.get(name)
-                if value is not old and value != old:
-                    changes.append(("field", thing, name) + self.change((thing, name), old, value))
+                if value is not old and not _untouched(value, old):
+                    changes.append(("field", thing, name) + self.change((thing, name), old, value, gone))
             if thing.marks != marks:
                 changes.append(("marks", thing, thing.marks - marks, marks - thing.marks))
             if thing.removed and not removed:
                 changes.append(("removed", thing))
-        for items in world.things.values():
-            changes += [("new", thing) for thing in items if id(thing) not in known]
+        for kind, items in world.things.items():
+            changes += [("new", thing, kind) for thing in items if id(thing) not in known]
         for slot, value in world.globals.vars.items():
             old = self.vars.get(slot)
-            if slot not in self.vars or (value is not old and value != old):
-                changes.append(("var", slot) + self.change(("var", slot), old, value))
-        return changes
+            if slot not in self.vars or not _untouched(value, old):
+                changes.append(("var", slot) + self.change(("var", slot), old, value, gone))
+        for name, entries in world.confirmed_caches.items():
+            old_entries = self.confirmed_caches.get(name)
+            if old_entries is None:
+                changes.append(("cache_table", name))
+                old_entries = {}
+            for key, entry in entries.items():
+                if key not in old_entries or not _same_cache_entry(old_entries[key], entry):
+                    changes.append(("cache", name, key, entry))
+            for key in old_entries:
+                if key not in entries:
+                    changes.append(("cache_del", name, key))
+        for key, learned in world.past.items():
+            if key not in self.past or self.past[key] != learned:
+                changes.append(("past", key, learned))
+        return changes + _held_state.differences(self.held, world)
 
     def apply(self, changes):
         world = self.world
         for change in changes:
             what = change[0]
+            if _held_state.apply(world, change):
+                continue
             if what == "new":
-                world.things.setdefault(change[1].kind, []).append(change[1])
+                items = world.things.setdefault(change[2], [])
+                at = len(items)
+                while at and items[at - 1].serial > change[1].serial:
+                    at -= 1
+                items.insert(at, change[1])
             elif what == "field":
                 _, thing, name, how, value = change
                 if how == "add":
                     thing.fields[name] = thing.fields[name] + value
                 else:
+                    if how == "edit":
+                        value = self.joined(name, value, thing.fields[name])
                     from ._retention import assert_writable, is_registered_field, mark_forgotten
                     assert_writable(world, thing, name, value)
                     thing.fields[name] = value
@@ -1409,13 +1716,51 @@ class HeldChanges:
                 change[1].marks = (change[1].marks | change[2]) - change[3]
             elif what == "removed":
                 thing = change[1]
-                if thing in world.things.get(thing.kind, ()):
-                    world.things[thing.kind].remove(thing)
+                for items in world.things.values():
+                    if thing in items:
+                        items.remove(thing)
                 thing.removed = True
+            elif what == "past":
+                world.past[change[1]] = change[2]
+            elif what == "cache_table":
+                world.confirmed_caches.setdefault(change[1], {})
+            elif what == "cache":
+                world.confirmed_caches.setdefault(change[1], {})[change[2]] = change[3]
+            elif what == "cache_del":
+                table = world.confirmed_caches.get(change[1])
+                if table is not None:
+                    table.pop(change[2], None)
             else:
                 _, slot, how, value = change
+                if how == "edit":
+                    value = self.joined(slot, value, world.globals.vars.get(slot))
                 world.globals.vars[slot] = world.globals.vars.get(slot, 0) + value if how == "add" else value
         world.indexes = {}
+        for kind, prop, _, _ in world.unique_rules:
+            world.unique_index[kind, prop] = {world._key(thing.fields[prop]): thing
+                                              for thing in world.things.get(kind, ())
+                                              if not thing.removed and thing.fields.get(prop) is not None}
+
+    def joined(self, name, edits, value):
+        try:
+            return _held_edits.replay(edits, value)
+        except _held_edits.Unjoinable:
+            self.clashes.add(next(part for part in str(name).split("\0") if part))
+            return value
+
+    def cannot_join(self, changes):
+        """The name of something these changes can't be applied to without losing what others did."""
+        world = self.world
+        for change in changes:
+            what = change[0]
+            if what not in ("field", "var") or change[-2] != "edit":
+                continue
+            name, edits = change[-3], change[-1]
+            current = change[1].fields[name] if what == "field" else world.globals.vars.get(name)
+            self.joined(name, edits, current)
+            if any(isinstance(item, Thing) and item.removed for item in _held_edits.brought_in(edits)):
+                self.clashes.add(name)
+        return min(self.clashes, default=None)
 
     def put_outside(self):
         world = self.world
@@ -1425,59 +1770,374 @@ class HeldChanges:
         world.globals.vars.clear()
         world.globals.vars.update(self.vars)
         world.past = dict(self.past)
+        world.unique_index = {rule: dict(holders) for rule, holders in self.unique_index.items()}
+        world.confirmed_caches = {name: dict(entries) for name, entries in self.confirmed_caches.items()}
+        _held_state.put_back(world, self.held)
         world.indexes = {}
         from ._retention import redact_forgotten
         redact_forgotten(world)
 
+    def take_charges(self):
+        """Add the charges this strand has made since it last looked to those it holds."""
+        for entry, amount in charged_since(self.world, self.charges_seen).items():
+            self.charges[entry] = self.charges.get(entry, 0) + amount
+        self.charges_seen = dict(self.world.charges)
+
+    def refund_charges(self, since):
+        if self.world.hold is self:
+            self.take_charges()
+        refund(self.world, {entry: amount - since.get(entry, 0) for entry, amount in self.charges.items()
+                            if not entry[2] and amount != since.get(entry, 0)})
+        self.charges = {entry: amount if entry[2] else since.get(entry, 0) for entry, amount in self.charges.items()}
+        self.charges_seen = dict(self.world.charges)
+
     def leave(self):
+        self.take_charges()
         self.kept = self.state()
+        self.counted_left = _held_state.counted(self.world)
         self.put_outside()
+        self.derived_left = [(change[1], change[2], change[1].fields.get(change[2])) for change in self.kept
+                             if change[0] == "field" and (change[1], change[2]) in self.derived]
+        self.triggers = {entry: self.world.noted(entry[0].test, entry[1])
+                         for entry in self.fired if not entry[1].removed}
+        self.leave_parent()
+        self.undone_left = [(change, _now(self.world, change)) for change in self.undone]
+        self.outside = self.seen_now() if self.fired else None
+
+    def leave_parent(self):
+        if self.parent is not None:
+            self.parent.charges_seen = dict(self.world.charges)
+            self.parent.leave()
+
+    def discard(self):
+        """Put the world back as it was before this strand's changes, for good."""
+        self.drop_locals()
+        self.put_outside()
+        self.leave_parent()
+        self.give_back()
+        self.not_settled()
+        self.world.heard("hold_put_back")
+
+    def not_settled(self):
+        """What is held or dropped is no change for "Whenever everything has settled:" to follow."""
+        hold = self
+        while hold.parent is not None:
+            hold = hold.parent
+        self.world.changed = hold.changed_before
+
+    def into_parent(self):
+        """Keep these changes as the enclosing hold's own, to be applied or dropped with its."""
+        self.take_charges()
+        self.state()
+        parent = self.parent
+        for key, amount in self.adds.items():
+            if key not in self.sets:
+                parent.added(key, amount)
+        parent.sets |= self.sets
+        for key, edits in self.edits.items():
+            if key not in self.sets:
+                parent.edited(key, edits)
+        parent.clashes |= self.clashes
+        parent.derived |= self.derived
+        parent.undone += self.undone
+        parent.locals += self.locals
+        for entry, amount in self.charges.items():
+            parent.charges[entry] = parent.charges.get(entry, 0) + amount
+        parent.steps_done.extend(self.steps_done)
+        parent.fired |= self.fired
+        for entry, brought in self.brought.items():
+            parent.brought[entry] = None if entry in parent.brought else brought
+        parent.overtaken |= self.overtaken
+        parent.later.extend(self.later)
+        parent.stale.update(self.stale)
+        parent.charged |= self.charged
+        parent.clashed |= self.clashed
+        self.leave_parent()
 
     def enter(self):
+        if self.outside is not None:
+            self.note_stale()
+        if self.parent is not None:
+            self.parent.enter()
+        self.moved_by_others()
+        self.overtaken.update(entry for entry, left in self.triggers.items()
+                              if not entry[1].removed and self.world.noted(entry[0].test, entry[1]) != left)
+        self.clashed.update(change[1] for change in self.kept
+                            if change[0] == "past" and self.world.past.get(change[1]) != self.past.get(change[1]))
+        self.changed_before = self.world.changed
+        self.clashes.update(change[2] if change[0] == "field" else change[1].name for change in self.kept
+                            if change[0] in ("field", "marks", "removed") and change[1].removed)
+        self.clashes.update(self.undone_since_changed())
+        self.clashes.update(f"{thing.name}'s {name}" for thing, name, seen in self.derived_left
+                            if not _untouched(seen, thing.fields.get(name)))
         self.look()
         self.apply(self.kept)
         self.kept = []
 
+    def undone_since_changed(self):
+        """The names of what an "Undo" here put back and others have changed since these changes were taken out."""
+        return {change.key for change, old in self.undone_left if not _untouched(old, _now(self.world, change))}
+
+    def keep_up(self):
+        """Now that the strand's changes are back, carry out what time has brought to the obligations made in
+        them, and work the kept values out again from what the strand sees."""
+        world = self.world
+        outer, world.hold = world.hold, self
+        try:
+            self.fall_due()
+            if world.keepers:
+                world.keep()
+        finally:
+            world.hold = outer
+
+    def fall_due(self):
+        """An obligation made here is hidden from the clock the others run by, until these changes are applied."""
+        world = self.world
+        obligations = world.things.get("obligation")
+        if not obligations:
+            return
+        from ._obligations import transition
+        outside, now = self.things.get("obligation", ()), world.strands.now()
+        for each in list(obligations):
+            if each not in outside and each.fields["status"] == "pending" and each.fields["due at"] <= now:
+                transition(world, each, "overdue")
+
+    def seen_now(self):
+        world = self.world
+        seen = {}
+        for kind, items in world.things.items():
+            seen["things", kind] = tuple(items)
+            for thing in items:
+                seen["marks", thing] = set(thing.marks)
+                for name, value in thing.fields.items():
+                    seen["field", thing, name] = value
+        for slot, value in world.globals.vars.items():
+            seen["var", slot] = value
+        return seen
+
+    def note_stale(self):
+        """Which reactions already run here read something that others have changed since."""
+        moved = {}
+        now = self.seen_now()
+        for key, value in now.items():
+            old = self.outside.get(key)
+            if value is old or _untouched(value, old) or key[0] in ("marks", "things") and value == old:
+                continue
+            if key[0] == "field":
+                moved["field", key[2]] = key[2]
+            elif key[0] == "var":
+                moved["var", key[1]] = None
+            else:
+                moved[key[0], None if key[0] == "marks" else key[1]] = None
+        self.outside = None
+        for reaction, thing in self.fired:
+            effects = reaction.effects
+            if effects is None or getattr(effects, "slow", False):
+                continue
+            for key, _ in effects.reads:
+                if key[0] == "var":
+                    read = ("var", key[1].slot)
+                elif key[0] == "field":
+                    read = ("field", key[2])
+                elif key[0] == "mark":
+                    read = ("marks", None)
+                else:
+                    read = key[:2]
+                if read in moved or read == ("field", "*") and any(each[0] == "field" for each in moved):
+                    name = moved.get(read) or (key[1].name if key[0] == "var" else str(key[1]))
+                    self.stale[reaction, thing] = name
+                    break
+
+    def before_reaction(self):
+        self.runs += 1
+        return dict(self.adds), sum(map(len, self.edits.values())), self.runs, dict(self.world.charges)
+
+    def after_reaction(self, entry, since):
+        """Keep what the run added, to take out again if others run it for the same change meanwhile."""
+        adds, edited, runs, charges = since
+        changes = getattr(entry[0].effects, "changes", None)
+        if (entry in self.brought or changes is None or runs != self.runs or charges != self.world.charges
+                or edited != sum(map(len, self.edits.values()))
+                or any(how != "add" or key[0] not in ("field", "var") for key, how, _ in changes)):
+            self.brought[entry] = None
+        else:
+            self.brought[entry] = {key: amount - adds[key] if key in adds else amount
+                                   for key, amount in self.adds.items() if key not in adds or amount != adds[key]}
+
+    def run_already(self):
+        """What each reaction overtaken by others sees here, before these changes are taken out to be applied."""
+        return {entry: self.world.noted(entry[0].test, entry[1])
+                for entry in sorted(self.overtaken & self.fired, key=lambda each: each[1].serial)
+                if not entry[1].removed}
+
+    def once_only(self, changes, held):
+        """Where these changes no longer alter what a reaction watches, others have made them and run it:
+        `changes` without what it did here, and the name of a thing where that can't be taken out."""
+        spare = {}
+        for entry, value in held.items():
+            reaction, thing = entry
+            if thing.removed or self.world.noted(reaction.test, thing) != value:
+                continue
+            self.stale.pop(entry, None)
+            brought = self.brought.get(entry)
+            if brought is None:
+                made = getattr(reaction.effects, "changes", None)
+                if made is None or any(how != "set" or key[0] not in ("field", "mark", "var") for key, how, _ in made):
+                    return changes, thing.name
+                continue
+            for key, amount in brought.items():
+                spare[key] = spare[key] + amount if key in spare else amount
+        kept = []
+        for change in changes:
+            if change[0] in ("field", "var") and change[-2] == "add":
+                key = (change[1], change[2]) if change[0] == "field" else ("var", change[1])
+                if key in spare:
+                    change = change[:-1] + (change[-1] - spare[key],)
+            kept.append(change)
+        return kept, None
+
+    def can_repeat(self, reaction, thing):
+        """Would running this reaction again only work its values out again?"""
+        if (reaction, thing) in self.charged or getattr(reaction.effects, "outside", True):
+            return False
+        kept = self.world.globals.vars
+        return all(how == "set" or key[0] == "var" and key[1].slot not in kept
+                   for key, how, _ in reaction.effects.changes)
+
     def mark(self):
-        return self.state(), dict(self.adds), set(self.sets), len(self.steps_done)
+        self.take_charges()
+        return (self.state(), dict(self.adds), set(self.sets), len(self.steps_done), dict(self.charges),
+                set(self.fired), len(self.later), dict(self.stale), _held_state.counted(self.world), set(self.others),
+                {key: list(edits) for key, edits in self.edits.items()}, set(self.clashes), len(self.undone),
+                set(self.derived), dict(self.brought), len(self.locals))
+
+    def drop_locals(self, since=0):
+        """Put back the variables of verbs, but for those that another strand has changed since."""
+        for env, name, before, after in reversed(self.locals[since:]):
+            if env.vars.get(name) is after:
+                env.vars[name] = before
+        del self.locals[since:]
 
     def drop_steps(self, since=0):
-        """A step done in what is dropped was never done, unless it carried out something that stays."""
+        """A step done in what is dropped was never done, unless it carried out something that stays. Nor was
+        anything set off, which is kept here under no name."""
         steps = getattr(self.world, "undo_steps", {})
+        set_off = {strand.order for name, strand in self.steps_done[since:] if name is None}
         for name, earlier in reversed(self.steps_done[since:]):
-            if steps[name].calls or steps[name].uncompensated_effects:
+            if name is None:
+                if earlier.first in set_off:
+                    self.world.strands.abandon(earlier)
+                    _named_work.never_started(self.world, earlier)
+                continue
+            if name in steps and _step_leaves_effects(steps[name]):
                 continue
             if earlier is None:
-                del steps[name]
+                steps.pop(name, None)
             else:
                 steps[name] = earlier
         del self.steps_done[since:]
 
     def rollback(self, mark):
         self.drop_steps(mark[3])
+        self.refund_charges(mark[4])
         changes, self.adds, self.sets = mark[0], dict(mark[1]), set(mark[2])
+        self.edits, self.clashes = {key: list(edits) for key, edits in mark[10].items()}, set(mark[11])
+        del self.undone[mark[12]:]
+        self.derived = set(mark[13])
+        self.brought = dict(mark[14])
+        self.drop_locals(mark[15])
+        self.fired = set(mark[5])
+        del self.later[mark[6]:]
+        self.stale = dict(mark[7])
         self.put_outside()
+        _held_state.give_back(self.world, mark[8], self.others - mark[9])
         self.look()
         self.apply(changes)
 
     def commit(self):
-        """Apply the changes as one step: the rules are checked, and the reactions carried out. If a
+        try:
+            self.apply_as_one()
+        except BaseException:
+            self.world.heard("hold_put_back")
+            raise
+        self.world.heard("hold_kept")
+
+    def apply_as_one(self):
+        """Apply the changes as one step: the rules are checked, the reactions that wait for it are
+        started, and those that only the two sets of changes together set off are carried out. If a
         rule would be broken, nothing is applied."""
+        if self.parent is not None:
+            self.into_parent()
+            return
         world = self.world
+        held = self.run_already()
         changes = self.state()
+        learned = {change[1]: change[2] for change in changes if change[0] == "past" and change[1] in self.clashed}
+        changes = [change for change in changes if change[0] != "past" or change[1] not in self.clashed]
+        world.heard("committing")
         self.put_outside()
+        self.not_settled()
+        changes, twice = self.once_only(changes, held)
+        if twice is None and self.clashed:
+            from ._lasting import ran_twice
+            twice = ran_twice(world, self.clashed, held, self.fired)
+        stuck = next((name for entry, name in self.stale.items() if not self.can_repeat(*entry)), None)
+        lost = self.cannot_join(changes)
+        if twice is not None:
+            self.drop_steps()
+            self.give_back()
+            self.refund_charges({})
+            raise EnglishError(
+                f'This "Try" could clash over "{twice}": something else made the same change while the "Try" waited, '
+                "and what the reaction did here can't be taken out again.",
+                stage="run", recoverable=True, teach="strands",
+                hint="Wait before making the change, not after it.")
+        if stuck is not None or lost is not None:
+            self.drop_steps()
+            self.give_back()
+            self.refund_charges({})
+            if stuck is None:
+                raise EnglishError(
+                    f'This "Try" could clash over "{lost}": something else changed it while the "Try" waited, and '
+                    "the two changes can't both be kept.",
+                    stage="run", recoverable=True, teach="strands",
+                    hint="Wait before making the change, not after it.")
+            raise EnglishError(
+                f'This "Try" could clash over "{stuck}": something else changed it while the "Try" waited, after a '
+                "reaction here had read it, so the result would depend on which went first.",
+                stage="run", recoverable=True, teach="strands",
+                hint='Wait before making the change, or work the value out after the "Try".')
         before = world.noting() if world.reactions else None
         restore, states = world._snapshot(world.globals)
         self.apply(changes)
+        world.heard("committed")
+        begun = None if world.strands is None else world.strands.count
         try:
             world._check_rules(states)
+            for unique in world.unique_rules:
+                world.index_unique_rule(*unique)
             world.remember_changes(states)
+            for key, memory in learned.items():
+                world.past[key] = remembered_too(world.past.get(key), memory)
+            if learned or any(change[0] in DATA_CHANGES for change in changes):
+                world.changed = True
+            later, self.later = self.later, []
+            for start in later:
+                start()
+            if before is not None:
+                world.react(before, self.fired - self.stale.keys(), self.stale)
         except EnglishError:
             restore()
+            self.not_settled()
+            if begun is not None:
+                world.strands.put_back(begun)
+            self.drop_steps()
+            self.give_back()
+            self.refund_charges({})
             raise
-        world.changed = True
-        if before is not None:
-            world.react(before)
+
+
+STRAND_STACKS = ("handler_stacks", "actor_stack", "model_tainted", "allowance_stack", "output_buffer", "depth")
 
 
 class Strand:
@@ -1485,12 +2145,14 @@ class Strand:
         "coro", "order", "since", "wait", "resume", "done", "failure", "hold", "limits",
         "alone", "detached", "owner_id", "handler_stacks", "actor_stack", "model_tainted", "allowance_stack",
         "output_buffer", "supervised_owner", "revision_pins", "revision_fuel",
-        "_page_guarded_route_mount_scope",
+        "_page_guarded_route_mount_scope", "first", "tries", "place", "undoes", "depth",
     )
 
     def __init__(self, coro, order, now, alone, detached=False, owner_id=None,
                  handler_stacks=None, actor_stack=None, model_tainted=False, allowance_stack=None,
-                 output_buffer=None, supervised_owner=False):
+                 output_buffer=None, supervised_owner=False, undoes=False):
+        self.undoes = undoes
+        self.depth = 0
         self.coro = coro
         self.order = order
         self.since = now
@@ -1511,17 +2173,21 @@ class Strand:
         self.supervised_owner = bool(supervised_owner)
         self.revision_pins = {}
         self.revision_fuel = None
+        self.first = None
+        self.tries = []
+        self.place = None
 
 
 class Race:
-    """The strands of "Whichever finishes first"."""
+    """The strands of "Whichever succeeds first"."""
 
-    __slots__ = ("strands", "winner", "failures")
+    __slots__ = ("strands", "winner", "left", "failure")
 
     def __init__(self):
         self.strands = []
         self.winner = None
-        self.failures = []
+        self.left = None  # how the winner left its sentence: Stop, Skip, End the program
+        self.failure = None  # the problem of the strand that failed last
 
 
 class Strands:
@@ -1548,8 +2214,12 @@ class Strands:
         return self.clock if self.simulated else time.monotonic() - self.started
 
     def begin(self, coro, alone=True, detached=False, owner_id=None, output_buffer=None,
-              supervised_owner=False):
+              supervised_owner=False, undoes=False):
+        """`undoes` says that a failure puts back what the strand changed since its last wait, as in a reaction that
+        runs on its own. The strands it waits for do the same."""
         world = self.world
+        if self.current is not None and not alone and self.current.undoes:
+            undoes = True
         if self.current is not None and self.current.supervised_owner:
             supervised_owner = True
             if owner_id is None:
@@ -1563,10 +2233,36 @@ class Strands:
             output_buffer=(self.current.output_buffer if output_buffer is None and self.current is not None
                            else output_buffer),
             supervised_owner=supervised_owner,
+            undoes=undoes,
         )
+        strand.tries = _tries.for_strand(world)
+        strand.place = _running_place.now(world)
+        strand.depth = world.depth
         self.count += 1
         self.strands.append(strand)
+        self.follows([self.current], strand)
+        world.heard("strand_began", strand)
         return strand
+
+    def follows(self, before, after):
+        for script in self.world.scripts.values():
+            for strand in before:
+                script.follows(strand, after)
+
+    def set_off(self, coro, instead_of=None, **given):
+        """Begin work that a sentence sets off and doesn't wait for. If what the sentence did is put back, the work
+        never starts, unless it stands in for a run (`instead_of`) that was set off before."""
+        strand = self.begin(coro, **given)
+        strand.first = strand.order if instead_of is None or instead_of.first is None else instead_of.first
+        if self.world.hold is not None:
+            self.world.hold.steps_done.append((None, strand))
+        return strand
+
+    def put_back(self, count):
+        """Give up the work set off since there had been `count` strands."""
+        for strand in [each for each in self.strands if each.first is not None and each.first >= count]:
+            self.abandon(strand)
+            _named_work.never_started(self.world, strand)
 
     def on_owner_failure(self, owner_id, handler):
         self.failure_handlers[owner_id] = handler
@@ -1621,20 +2317,47 @@ class Strands:
         strand = self.current
         if strand.hold is None:
             strand.hold = self.world.hold = HeldChanges(self.world)
+            self.world.heard("hold_began")
             return strand.hold, None
+        self.world.heard("hold_began")
         return strand.hold, strand.hold.mark()
 
     def hold_end(self, hold, mark, kept):
+        if self.world.hold is not hold:
+            # Given up while it waited: its changes are already set aside, and the world is others' now.
+            if not kept:
+                since = (0, {}) if mark is None else (mark[3], mark[4])
+                if mark is None:
+                    hold.give_back()
+                hold.drop_locals(0 if mark is None else mark[15])
+                hold.drop_steps(since[0])
+                hold.refund_charges(since[1])
+            return
         if mark is not None:
             if not kept:
+                self.world.heard("undoing")
                 hold.rollback(mark)
+                self.world.heard("undone")
+            self.world.heard("hold_kept" if kept else "hold_put_back")
             return
+        hold.take_charges()
         self.current.hold = self.world.hold = None
         if kept:
-            hold.commit()
+            try:
+                hold.commit()
+            except BaseException:
+                hold.drop_locals()
+                raise
         else:
+            hold.drop_locals()
             hold.drop_steps()
+            hold.refund_charges({})
+            self.world.heard("undoing")
             hold.put_outside()
+            self.world.heard("undone")
+            self.world.heard("hold_put_back")
+            hold.give_back()
+            hold.not_settled()
 
     # Going on -------------------------------------------------------------------
 
@@ -1642,11 +2365,13 @@ class Strands:
         wait = strand.wait
         if wait is None:
             return True
-        if any(limit.deadline is not None and limit.deadline <= now for limit in strand.limits):
+        if strand.limits and any(limit.deadline is not None and limit.deadline <= now for limit in strand.limits):
             return True
         kind = wait[0]
         if kind == "time":
-            return wait[1] <= now
+            return _exact.at_most(wait[1], now)
+        if kind == "while":
+            return _exact.at_most(wait[1], now) or not wait[2]()
         if kind == "until":
             return self.holds(strand, wait[1])
         if kind == "join":
@@ -1665,6 +2390,8 @@ class Strands:
         if hold is not None:
             hold.enter()
         try:
+            if hold is not None:
+                hold.keep_up()
             return bool(test())
         except EnglishError as error:
             strand.resume = ("throw", error)
@@ -1700,11 +2427,16 @@ class Strands:
             self.give_up(wait)
         if wait is not None and wait[0] in ("join", "join_any", "race") and how == "send":
             value = wait[1]
+            self.follows([value.winner] if wait[0] == "race" else [child for child in value if child.done], strand)
         strand.wait = strand.resume = None
         self.current = strand
         hold = strand.hold
+        world.heard("strand_resumes")
+        put_all_back = world.snapshot(world.globals) if strand.undoes else None
         if hold is not None:
             hold.enter()
+        world.heard("strand_resumed", strand)
+        saved_depth, world.depth = world.depth, strand.depth
         saved_handlers = world.handler_stacks
         saved_actors = world.actor_stack
         saved_tainted = world.model_tainted
@@ -1719,10 +2451,16 @@ class Strands:
         world.busy = True
         put_back = world.snapshot(world.globals) if strand.supervised_owner else None
         try:
-            if how == "throw":
-                wait = strand.coro.throw(value)
-            else:
-                wait = strand.coro.send(value)
+            with _sandbox.turn(world):
+                if hold is not None and how != "throw":
+                    try:
+                        hold.keep_up()
+                    except EnglishError as error:
+                        how, value = "throw", error
+                if how == "throw":
+                    wait = strand.coro.throw(value)
+                else:
+                    wait = strand.coro.send(value)
         except StopIteration:
             strand.done = True
         except BaseException as error:  # noqa: BLE001 - kept for whoever waits for the strand
@@ -1730,7 +2468,11 @@ class Strands:
             strand.failure = error
             if put_back is not None and isinstance(error, EnglishError) and error.recoverable:
                 put_back()
+            elif put_all_back is not None and strand.hold is None and not isinstance(error, _Signal):
+                put_all_back()
         finally:
+            world.heard("strand_pauses")
+            strand.depth, world.depth = world.depth, saved_depth
             strand.handler_stacks = world.handler_stacks
             strand.actor_stack = world.actor_stack
             strand.model_tainted = world.model_tainted
@@ -1746,6 +2488,8 @@ class Strands:
             self.current = None
             if strand.hold is not None:
                 strand.hold.leave()
+                strand.hold.not_settled()
+            world.heard("strand_paused")
         if strand.done:
             self.strands.remove(strand)
             strand.revision_pins.clear()
@@ -1758,7 +2502,9 @@ class Strands:
                     raise strand.failure
                 elif strand.alone:
                     raise strand.failure
-                if strand.detached:
+                if strand.detached and isinstance(strand.failure, _EndProgram):
+                    world.ended, world.exit_status = True, strand.failure.status
+                elif strand.detached:
                     world.report_async_error(strand.failure)
         else:
             self.paused(strand, wait)
@@ -1785,6 +2531,7 @@ class Strands:
     def abandon(self, strand):
         if strand.done:
             return
+        self.world.heard("strand_abandoned", strand)
         strand.done = True
         strand.revision_pins.clear()
         strand.revision_fuel = None
@@ -1792,7 +2539,46 @@ class Strands:
             self.strands.remove(strand)
         if strand.wait is not None:
             self.give_up(strand.wait)
-        strand.coro.close()
+        try:
+            if inspect.getcoroutinestate(strand.coro) == inspect.CORO_SUSPENDED:
+                self.clean_up(strand)
+        finally:
+            strand.coro.close()
+            self.world.heard("strand_dropped", strand)
+
+    def clean_up(self, strand):
+        """Carry out each "Either way:" that a strand given up at its wait stands in, up to that block's first wait."""
+        world, hold = self.world, strand.hold
+        outer, busy, current = world.hold, world.busy, self.current
+        stacks = {name: getattr(world, name) for name in STRAND_STACKS}
+        world.heard("strand_resumes")
+        if outer is not None and outer is not hold:
+            outer.leave()
+        if hold is not None and hold is not outer:
+            hold.enter()
+        world.heard("strand_resumed", strand)
+        for name in STRAND_STACKS:
+            setattr(world, name, getattr(strand, name))
+        world.hold, world.busy, self.current = hold, True, strand
+        try:
+            self.give_up(strand.coro.throw(GivenUp()))
+        except _EndProgram:
+            raise
+        except (GivenUp, StopIteration, _Signal):
+            pass
+        except EnglishError as error:
+            world.report_async_error(error)
+        finally:
+            world.heard("strand_pauses")
+            if hold is not None and hold is not outer and strand.hold is not None:
+                hold.leave()
+                hold.not_settled()
+            for name, value in stacks.items():
+                setattr(world, name, value)
+            world.hold, world.busy, self.current = outer, busy, current
+            if outer is not None and outer is not hold:
+                outer.enter()
+            world.heard("strand_paused")
 
     def given_up(self, strand):
         """The problem of the outermost limit that has given the strand up, or None."""
@@ -1858,12 +2644,13 @@ class Strands:
     def strands_due(self):
         due = None
         for strand in self.strands:
-            times = [limit.deadline for limit in strand.limits if limit.deadline is not None]
-            if strand.wait is not None and strand.wait[0] == "time":
-                times.append(strand.wait[1])
-            if strand.wait is not None and times:
-                soonest = min(times)
-                due = soonest if due is None else min(due, soonest)
+            if strand.wait is None:
+                continue
+            for limit in strand.limits:
+                if limit.deadline is not None and (due is None or limit.deadline < due):
+                    due = limit.deadline
+            if strand.wait[0] in ("time", "while") and (due is None or _exact.less(strand.wait[1], due)):
+                due = strand.wait[1]
         return due
 
     def next_due(self):
@@ -1901,7 +2688,8 @@ class Strands:
                     self.close()
                     return
                 from ._deadlines import fire_due
-                fire_due(self.world, self.now())
+                with _sandbox.turn(self.world):
+                    fire_due(self.world, self.now())
                 strand = self.ready()
                 if strand is not None:
                     self.go_on(strand)
@@ -1929,7 +2717,8 @@ class Strands:
                     self.close()
                     return
                 from ._deadlines import fire_due
-                fire_due(self.world, self.now())
+                with _sandbox.turn(self.world):
+                    fire_due(self.world, self.now())
                 if until is not None and until.done and self.keeps_going:
                     return
                 strand = self.ready()
@@ -2430,14 +3219,51 @@ def verdict_of(result, choices):
 
 
 def said(value, type_):
-    """A value as "Say" says it; a list as the language writes one ("a list of 3, 8 and 5")."""
+    """A value as it is written for a model or a record of a run; a list as the language writes one
+    ("a list of 3, 8 and 5")."""
     if value is None:
         return "nothing"
     type_ = type_.rstrip("?")
     if type_.startswith("list of "):
         items = [said(item, type_[len("list of "):]) for item in value]
         return "a list of " + join(items) if items else "an empty list"
+    return as_recorded(value, type_)
+
+
+def as_recorded(value, type_):
+    """Recorded answers and replayed runs are found by this text, so inside a record, choice, set or map only a
+    measure keeps its type, though "Say" gives amounts their signs."""
+    if value is None:
+        return "nothing"
+    type_ = type_.rstrip("?")
+    if type_ in getattr(active_currencies(), "bases", {}):
+        type_ = ""
+    if isinstance(value, RecordValue) and not (value.kind == "\0explanation" and "summary" in value._map):
+        held = held_types(value, "")
+        parts = [f"{k} is {_held_as_recorded(v, held.get(k, ''))}" for k, v in value.fields]
+        return f"{value.kind.rpartition(chr(0))[2]} ({', '.join(parts)})"
+    if isinstance(value, TaggedValue) and value.fields:
+        held = held_types(value, "")
+        parts = [f"{k} is {_held_as_recorded(v, held.get(k, ''))}" for k, v in value.fields]
+        return f"{value.tag} ({', '.join(parts)})"
+    if isinstance(value, ESMap):
+        key_type, value_type = map_part_types(type_)
+        parts = [f"{_held_as_recorded(k, key_type)}: {_held_as_recorded(v, value_type)}" for k, v in value.pairs]
+        return "{" + ", ".join(parts) + "}"
+    if isinstance(value, ESSet):
+        item_type = type_.removeprefix("set of ")
+        return ", ".join(_held_as_recorded(item, item_type) for item in value.items)
+    if type(value) is tuple:
+        return str(value)
     return fmt(value, type_)
+
+
+def _held_as_recorded(value, type_):
+    if "\0measure:" not in type_:
+        return as_recorded(value, "")
+    if type_.startswith("list of ") and isinstance(value, tuple):
+        return "(" + ", ".join(_held_as_recorded(item, type_.removeprefix("list of ")) for item in value) + ")"
+    return as_recorded(value, type_)
 
 
 def thing_state(thing, word, fields):
@@ -2450,29 +3276,30 @@ def thing_state(thing, word, fields):
 
 
 def value_state(value, type_="", label=None):
-    """Render any value (record, tagged union, map, set, list, date, scalar) for a model."""
+    """Render any value (record, tagged union, map, set, list, date, scalar) for a model. Recorded answers are found by this
+    text, so amounts in a view, record, set or map stay plain numbers, though "Say" gives them their sign."""
     if value is None:
         return "nothing"
     if isinstance(value, RecordValue):
         heading = label or value.kind
         lines = [heading]
-        lines += [f"{k}: {fmt(v, '')}" for k, v in value.fields]
+        lines += [f"{k}: {as_recorded(v, '')}" for k, v in value.fields]
         return "\n".join(lines)
     if isinstance(value, TaggedValue):
         if not value.fields:
             return f"{label}: {value.tag}" if label else value.tag
         heading = f"{label}: {value.tag}" if label else value.tag
         lines = [heading]
-        lines += [f"{k}: {fmt(v, '')}" for k, v in value.fields]
+        lines += [f"{k}: {as_recorded(v, '')}" for k, v in value.fields]
         return "\n".join(lines)
     if isinstance(value, ESMap):
         if not value.pairs:
             return "an empty map"
-        return "\n".join(f"{fmt(k, '')}: {fmt(v, '')}" for k, v in value.pairs)
+        return "\n".join(f"{as_recorded(k, '')}: {as_recorded(v, '')}" for k, v in value.pairs)
     if isinstance(value, ESSet):
         if not value.items:
             return "an empty set"
-        return ", ".join(fmt(item, "") for item in value.items)
+        return ", ".join(as_recorded(item, "") for item in value.items)
     if isinstance(value, tuple):
         if not value:
             return "an empty list"
@@ -2504,6 +3331,11 @@ def fmt(value, type_):
     if _is_reality_set(value):
         return str(value)
     type_ = type_.rstrip("?")  # "money?" is money that turned out to be there
+    type_ = getattr(active_currencies(), "bases", {}).get(type_, type_)
+    if type_.startswith("\0forecast:"):
+        return value.field("breakdown")
+    if type_.startswith("\0recommendation:"):
+        return value.field("choice") or "nothing"
     if isinstance(value, RealValue):
         return repr(value.value)
     if type_.startswith("interval of "):
@@ -2544,21 +3376,48 @@ def fmt(value, type_):
     if isinstance(value, RecordValue):
         if value.kind == "\0explanation" and "summary" in value._map:
             return str(value._map["summary"])
-        parts = [f"{k} is {fmt(v, '')}" for k, v in value.fields]
+        held = held_types(value, type_)
+        parts = [f"{k} is {fmt(v, held.get(k, ''))}" for k, v in value.fields]
         return f"{value.kind.rpartition(chr(0))[2]} ({', '.join(parts)})"
     if isinstance(value, TaggedValue):
         if not value.fields:
             return value.tag
-        parts = [f"{k} is {fmt(v, '')}" for k, v in value.fields]
+        held = held_types(value, type_)
+        parts = [f"{k} is {fmt(v, held.get(k, ''))}" for k, v in value.fields]
         return f"{value.tag} ({', '.join(parts)})"
     if isinstance(value, ESMap):
-        parts = [f"{fmt(k, '')}: {fmt(v, '')}" for k, v in value.pairs]
+        key_type, value_type = map_part_types(type_)
+        parts = [f"{fmt(k, key_type)}: {fmt(v, value_type)}" for k, v in value.pairs]
         return "{" + ", ".join(parts) + "}"
     if isinstance(value, ESSet):
-        return ", ".join(fmt(item, "") for item in value.items)
+        item_type = type_.removeprefix("set of ")
+        return ", ".join(fmt(item, item_type) for item in value.items)
+    if type(value) is tuple:
+        item_type = type_.removeprefix("list of ")
+        return "(" + ", ".join(fmt(item, item_type) for item in value) + ")"
     if isinstance(value, Thing):
         return value.name
+    if getattr(type(value), "__str__", None) is Fraction.__str__ and (value * 10000).denominator == 1:
+        return _number(value)
     return str(value)
+
+
+def held_types(value, type_):
+    """What type each field of this record or choice holds, so it is said as it is on its own."""
+    known = active_currencies()
+    if isinstance(value, RecordValue):
+        return getattr(known, "records", {}).get(value.kind, {})
+    tag, choices = value.tag.lower(), getattr(known, "choices", {})
+    if tag in choices.get(type_.rstrip("?"), {}):
+        return choices[type_.rstrip("?")][tag]
+    names = {name for name, _ in value.fields}
+    fits = [tags[tag] for tags in choices.values() if tag in tags and names <= tags[tag].keys()]
+    return fits[0] if fits and all(fields == fits[0] for fields in fits) else {}
+
+
+def map_part_types(type_):
+    key, _, value = type_.rstrip("?").removeprefix("map from ").partition("\0to\0")
+    return key, value
 
 
 def scaled(value, places):
@@ -2599,6 +3458,8 @@ def remainder(value, divisor):
     -7 divided by 2 is 1, and of 7 divided by -2 is -1."""
     if divisor == 0:
         raise _problem("I can't divide by zero, so there is no remainder.", teach="zero")
+    if type(value) is Fraction and type(divisor) is Fraction and value._denominator == divisor._denominator == 1:
+        return _exact.whole(value._numerator % divisor._numerator)
     if hasattr(value, "_numerator") and hasattr(divisor, "_numerator"):
         return value - divisor * ((value._numerator * divisor._denominator) // (value._denominator * divisor._numerator))
     return value - divisor * (Fraction(value) / divisor).__floor__()
@@ -3016,6 +3877,9 @@ def _to_json_obj(value, type_="", seen=None, spec=None, defs=None):
             return {"name": value.name, **{k: _to_json_obj(v, seen=active) for k, v in value.fields.items()}}
         finally:
             active.discard(tid)
+    if isinstance(value, _Interval):
+        inner = base[len("interval of "):] if isinstance(base, str) and base.startswith("interval of ") else ""
+        return {"low": _to_json_obj(value.lo, type_=inner), "high": _to_json_obj(value.hi, type_=inner)}
     return str(value)
 
 
@@ -3171,24 +4035,12 @@ def _from_json_typed(obj, spec, defs=None, depth=0):
             return _MISSING_JSON
         pairs = []
         key_spec, val_spec = spec[1], spec[2]
+        seen = set()
         for rk, rv in obj.items():
-            if key_spec[0] == "text":
-                k = rk
-            elif key_spec[0] in ("number", "money", "percent"):
-                try:
-                    k = Fraction(rk)
-                except ValueError:
-                    return _MISSING_JSON
-            elif key_spec[0] == "date":
-                k = parse_date(rk)
-                if k is None:
-                    return _MISSING_JSON
-            elif key_spec[0] == "choice":
-                if rk not in key_spec[1]:
-                    return _MISSING_JSON
-                k = rk
-            else:
+            k = _from_json_key(rk, key_spec, defs, depth + 1)
+            if k is _MISSING_JSON or k in seen:
                 return _MISSING_JSON
+            seen.add(k)
             v = _from_json_typed(rv, val_spec, defs, depth + 1)
             if v is _MISSING_JSON:
                 return _MISSING_JSON
@@ -3198,6 +4050,20 @@ def _from_json_typed(obj, spec, defs=None, depth=0):
 
 
 _MISSING_JSON = object()
+
+
+def _from_json_key(text, spec, defs, depth):
+    """A map's key, which JSON can only hold as text, read as the kind of value the map is keyed by."""
+    kind = spec[0]
+    if kind == "refined":
+        key = _from_json_key(text, spec[1], defs, depth)
+        return key if key is not _MISSING_JSON and spec[2](key) else _MISSING_JSON
+    if kind in ("number", "money", "percent") or kind in active_currencies():
+        try:
+            return Fraction(text)
+        except (ValueError, ZeroDivisionError):
+            pass
+    return _from_json_typed(text, spec, defs, depth)
 
 
 def from_json_text(text, spec, defs=None):

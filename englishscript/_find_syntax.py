@@ -1,10 +1,14 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 import math
 
+from . import _fallbacks as fallbacks_syntax
+from . import _marks
 from . import _policy_syntax as policy_syntax
 from . import _priority_syntax as priority_syntax
 from . import solver as solver_mod
+from ._fixed_counts import count_of, in_a_limit, refuse_moving, what_moves
+from ._reasons import fullest
 from .lexer import EnglishError
 from .runtime import ESMap, ESSet, Env, alive
 
@@ -128,20 +132,23 @@ def _parse_find_guidance(c, lines, i, taint_acc):
     return question, count
 
 
-def _sym_mentions_any(node, slots):
+def _sym_mentions_any(node, slots, in_counts=True):
     if node is None:
         return False
     from .prover import SVar
     if isinstance(node, SVar):
         return node.slot in slots
     if isinstance(node, (tuple, list)):
-        return any(_sym_mentions_any(x, slots) for x in node)
+        return any(_sym_mentions_any(x, slots, in_counts) for x in node)
+    count = count_of(node) if in_counts else None
+    if count is not None and what_moves(count, slots) is not None:
+        return True
     fields = getattr(node, "__dataclass_fields__", None)
     if fields:
         for fn in fields:
             if fn in ("line", "proc", "workout", "op", "type_", "name", "slot", "kind", "prop", "adj", "quant", "domain", "kind_name", "adjs", "var_slot", "eq_prop", "fmt"):
                 continue
-            if _sym_mentions_any(getattr(node, fn), slots):
+            if _sym_mentions_any(getattr(node, fn), slots, in_counts):
                 return True
     return False
 
@@ -157,8 +164,8 @@ def _check_nonlinear_sym(node, slots, s, span, _seen_workouts=None):
     if isinstance(node, SBin):
         _check_nonlinear_sym(node.left, slots, s, span, _seen_workouts)
         _check_nonlinear_sym(node.right, slots, s, span, _seen_workouts)
-        l_has = _sym_mentions_any(node.left, slots)
-        r_has = _sym_mentions_any(node.right, slots)
+        l_has = _sym_mentions_any(node.left, slots, in_counts=False)
+        r_has = _sym_mentions_any(node.right, slots, in_counts=False)
         if node.op == "*" and l_has and r_has:
             s.fail_span(
                 '"Find ... where:" supports linear arithmetic and discrete choices; multiplying two unknown decision values is not supported here.',
@@ -239,8 +246,24 @@ def _check_nonlinear_sym(node, slots, s, span, _seen_workouts=None):
             _check_nonlinear_sym(getattr(node, fn), slots, s, span, _seen_workouts)
 
 
+def linear_shape(node, slots):
+    """Whether a value is a sum of the values being found, each times something that is already known."""
+    from .prover import SAbs, SBin, SCollLen, SConst, SField, SMapGet, SMinMax, SNeg, SRound, SVar, SWorkout
+
+    if isinstance(node, (SVar, SConst)):
+        return True
+    if isinstance(node, SNeg):
+        return linear_shape(node.inner, slots)
+    if isinstance(node, SBin):
+        return node.op in ("+", "-", "*", "/") and linear_shape(node.left, slots) and linear_shape(node.right, slots)
+    known = (SAbs, SCollLen, SField, SMapGet, SMinMax, SRound, SWorkout)
+    return (isinstance(node, known) or count_of(node) is not None) and not _sym_mentions_any(node, slots)
+
+
 def _resolve_sym_val(node, env, c=None):
-    from .prover import SConst, SVar
+    from .prover import SConst, SField, SVar
+    if isinstance(node, SField):
+        return _read_field(node, env, c)
     if isinstance(node, SVar):
         try:
             return True, env.get(node.slot)
@@ -255,11 +278,28 @@ def _resolve_sym_val(node, env, c=None):
     return False, None
 
 
+def _read_field(node, env, c=None):
+    ok, obj = _resolve_sym_val(node.target, env, c)
+    if not ok or obj is None:
+        return False, None
+    if hasattr(obj, "fields") and node.prop in alive(obj).fields:
+        return True, alive(obj).fields[node.prop]
+    if hasattr(obj, "kind") and c is not None:
+        found = c.getter(obj.kind, node.prop)
+        if found is not None:
+            return True, found[1](env.world, alive(obj))
+    elif hasattr(obj, "field"):
+        return True, obj.field(node.prop)
+    return False, None
+
+
 def _eval_const_sym(node, env, c=None):
     from .prover import SAbs, SBin, SCollLen, SConst, SField, SMapGet, SMinMax, SNeg, SRound, SVar, SWorkout
     from .runtime import rounded
     if node is None:
         return None
+    if count_of(node) is not None:
+        return count_of(node).fn(env) if count_of(node).fixed else None
     if isinstance(node, SConst):
         return Fraction(node.value) if isinstance(node.value, (int, Fraction)) and not isinstance(node.value, bool) else None
     if isinstance(node, SVar):
@@ -271,19 +311,9 @@ def _eval_const_sym(node, env, c=None):
             return Fraction(val)
         return None
     if isinstance(node, SField):
-        ok, obj = _resolve_sym_val(node.target, env, c)
-        if ok and obj is not None:
-            val = None
-            if hasattr(obj, "fields") and node.prop in alive(obj).fields:
-                val = alive(obj).fields.get(node.prop)
-            elif hasattr(obj, "kind") and c is not None:
-                found = c.getter(obj.kind, node.prop)
-                if found is not None:
-                    val = found[1](env.world, alive(obj))
-            elif hasattr(obj, "field"):
-                val = obj.field(node.prop)
-            if isinstance(val, (int, Fraction)) and not isinstance(val, bool):
-                return Fraction(val)
+        _, val = _read_field(node, env, c)
+        if isinstance(val, (int, Fraction)) and not isinstance(val, bool):
+            return Fraction(val)
         return None
     if isinstance(node, SCollLen):
         ok, val = _resolve_sym_val(node.target, env, c)
@@ -341,7 +371,8 @@ def _eval_const_sym(node, env, c=None):
                             f'"the {w.name}" works only when {pre_text}.',
                             stage="run", recoverable=True, teach="promise_precondition",
                         )
-                for st in w.body:
+                from ._live_upgrades import steps_in_use
+                for st in steps_in_use(world, w, frame):
                     st(frame)
             except _Answer as ans:
                 res = ans.value
@@ -489,6 +520,89 @@ def _extract_linear_constraints(node, scalar_slots, env, label="", c=None):
     return None
 
 
+def _bounds_of(coeffs, specs):
+    """The least and greatest value of a sum over the declared ranges; None where a range has no end."""
+    least = greatest = Fraction(0)
+    for name, factor in coeffs.items():
+        spec = specs[name]
+        lo, hi = (min(spec.domain), max(spec.domain)) if spec.domain else (spec.lo, spec.hi)
+        if factor < 0:
+            lo, hi = hi, lo
+        least = None if least is None or lo is None else least + factor * lo
+        greatest = None if greatest is None or hi is None else greatest + factor * hi
+    return least, greatest
+
+
+def _distance_from_true(guard, specs):
+    """A sum that is 0 where this guard holds and at least 1 where it doesn't, or None if there is no such sum.
+    A guard that never holds gives False."""
+    whole = {name for name, spec in specs.items() if spec.kind == "int"}
+    if not set(guard.coeffs) <= whole:
+        return None
+    differs = guard.op == "!="
+    tight = solver_mod._tighten_int_constraint(guard.coeffs, "=" if differs else guard.op, guard.rhs, whole)
+    if tight is None:
+        return ({}, Fraction(0)) if differs else False
+    coeffs, op, rhs = tight
+    if not coeffs:
+        holds = solver_mod._check_relation(Fraction(0), "!=" if differs else op, rhs)
+        return ({}, Fraction(0)) if holds else False
+    least, greatest = _bounds_of(coeffs, specs)
+    if least is None or greatest is None:
+        return None
+    outside = rhs < least or rhs > greatest
+    if differs:
+        if outside:
+            return {}, Fraction(0)
+        if rhs == greatest:
+            op, rhs = "<=", rhs - 1
+        elif rhs == least:
+            op, rhs = ">=", rhs + 1
+        else:
+            return None
+    elif op == "=":
+        if outside:
+            return False
+        if rhs not in (least, greatest):
+            return None
+        op = ">=" if rhs == greatest else "<="
+    if op == "<=":
+        if greatest <= rhs:
+            return {}, Fraction(0)
+        if least > rhs:
+            return False
+        return (dict(coeffs), -rhs) if rhs == least else None
+    if least >= rhs:
+        return {}, Fraction(0)
+    if greatest < rhs:
+        return False
+    return ({name: -factor for name, factor in coeffs.items()}, rhs) if rhs == greatest else None
+
+
+def _relaxed(rule, distance, specs):
+    """The linear rules that say `rule` holds where `distance` is 0, and that say nothing where it is 1 or more."""
+    if rule.op == "=":
+        sides = [replace(rule, op="<="), replace(rule, op=">=")]
+        done = [_relaxed(side, distance, specs) for side in sides]
+        return None if None in done else done[0] + done[1]
+    if rule.op not in ("<=", "<", ">=", ">"):
+        return None
+    if rule.op in (">=", ">"):
+        rule = replace(rule, coeffs={name: -factor for name, factor in rule.coeffs.items()},
+                       op="<=" if rule.op == ">=" else "<", rhs=-rule.rhs)
+    _, greatest = _bounds_of(rule.coeffs, specs)
+    if greatest is None:
+        return None
+    room = greatest - rule.rhs + (1 if rule.op == "<" else 0)
+    if room <= 0:
+        return []
+    coeffs = dict(rule.coeffs)
+    for name, factor in distance[0].items():
+        coeffs[name] = coeffs.get(name, Fraction(0)) - room * factor
+    return [replace(rule, coeffs={name: factor for name, factor in coeffs.items() if factor},
+                    rhs=rule.rhs + room * distance[1])]
+
+
 STATIC_SEARCH_STEPS = 20_000
 
 
@@ -513,11 +627,14 @@ def _fixed_before_running(node, slots):
     return False
 
 
+def _plain_rules(entries):
+    """Whether these are only rules, and rules under "When", with nothing to go through."""
+    return all(entry[0] == "cond" or entry[0] == "when" and _plain_rules(entry[2]) for entry in entries)
+
+
 def _statically_feasible_find(var_defs, entries, where_syms, objectives_spec, priority_specs, guidance_spec, solve):
     """Solve a search whose numbers are all written in the program, before it runs."""
-    if guidance_spec is not None or len(entries) != len(where_syms):
-        return False
-    if any(entry[0] != "cond" for entry in entries):
+    if guidance_spec is not None or len(entries) != len(where_syms) or not _plain_rules(entries):
         return False
     slots = {vd.slot for vd in var_defs}
     if any(vd.solver_kind not in ("int", "rat") or vd.domain_fn is not None for vd in var_defs):
@@ -1107,12 +1224,13 @@ def _is_imperative_line(line):
         "now", "ask", "judge", "write", "send", "wait", "stop", "skip", "end",
         "fail", "try", "repeat", "while", "acting", "using", "authorize",
         "revoke", "establish", "release", "draw", "pick", "shuffle", "perform",
-        "remember", "forget", "keep", "whenever", "there", "find",
+        "remember", "forget", "keep", "whenever", "there", "find", "transfer",
     )
 
 
 def _compile_where_lines(c, lines, var_defs, scalar_slots, decision_slots, taint_acc, where_syms):
     from .compiler import Binding, Scope, is_list, is_set, item_type, set_item_type
+    from .prover import SBool, SNot, SQuant
     all_diff_groups = []
     entries = []
     for child_line in lines:
@@ -1125,15 +1243,21 @@ def _compile_where_lines(c, lines, var_defs, scalar_slots, decision_slots, taint
             cs.next()
             cs.next()
             ltoks = []
-            while cs.peek().kind == "WORD" and not cs.at_word("in"):
+            while cs.peek().kind == "WORD" and not cs.at_word("in") and not (ltoks and cs.at_word("among")):
                 ltoks.append(cs.next())
-            if not ltoks or not cs.eat_word("in"):
+            among = ltoks and cs.eat_word("among")
+            if not ltoks or not (among or cs.eat_word("in")):
                 cs.fail('Inside "Find ... where:", write "For each <name> in <list or group>:".', child_line.tokens[0], teach="loop_form")
             lname = " ".join(t.low for t in ltoks)
             c.check_new_name(cs, ltoks, "a variable")
-            if c.scope.find(lname) is not None:
-                cs.fail(f'"{lname}" already means something here.', ltoks[0], teach="taken")
-            src_type, src_fn, src_deps = _parse_finite_source(c, cs, allow_int_range=False)
+            c.name_is_new(cs, lname, ltoks[0], local=True)
+            if among:
+                from .compiler import item_type
+                listed = c.items_among(cs, lname)
+                src_type, src_fn, src_deps = item_type(listed.type), listed.fn, (listed,)
+            else:
+                c.refuse_listed_in(cs, lname)
+                src_type, src_fn, src_deps = _parse_finite_source(c, cs, allow_int_range=False)
             c.end(cs)
             for de in src_deps:
                 taint_acc.append(de)
@@ -1142,12 +1266,19 @@ def _compile_where_lines(c, lines, var_defs, scalar_slots, decision_slots, taint
             loop_scope.names[lname] = lb
             saved_scope = c.scope
             c.scope = loop_scope
+            each_syms = []
             try:
                 sub_entries, sub_ad = _compile_where_lines(
-                    c, child_line.children, var_defs, scalar_slots, decision_slots, taint_acc, []
+                    c, child_line.children, var_defs, scalar_slots, decision_slots, taint_acc, each_syms
                 )
             finally:
                 c.scope = saved_scope
+            if each_syms and len(src_deps) == 1 and src_deps[0].sym is not None and is_list(src_deps[0].type):
+                where_syms.append(SQuant("every", "coll", coll_sym=src_deps[0].sym, var_slot=lb.slot,
+                                         body_cond=SBool("and", tuple(each_syms)), line=child_line))
+            elif each_syms and not src_deps and src_type in c.kinds:
+                where_syms.append(SQuant("every", "kind", kind_name=src_type, var_slot=lb.slot,
+                                         body_cond=SBool("and", tuple(each_syms)), line=child_line))
             all_diff_groups.extend(sub_ad)
             is_dyn_src = any(_sym_mentions_any(de.sym, decision_slots) for de in src_deps)
             entries.append(("foreach_dyn" if is_dyn_src else "foreach", lname, src_fn, sub_entries, child_line))
@@ -1159,15 +1290,26 @@ def _compile_where_lines(c, lines, var_defs, scalar_slots, decision_slots, taint
                 child_line.tokens[0],
                 teach="working_out",
             )
-        c.needs_block(cs, False)
+        guards = cs.at_word("when")
+        if cs.at_word("if") and child_line.terminator == ":":
+            said = child_line.text[child_line.tokens[0].end:child_line.tokens[-1].end].strip()
+            cs.fail('Inside "Find", a limit that holds only sometimes is written "When", not "If".', child_line.tokens[0],
+                    hint=f"Write: When {said}:", teach="sentence_form")
+        c.needs_block(cs, guards)
         cs.toks = _expand_math_products(cs.toks, set(scalar_slots.values()))
-        ad = _try_parse_all_different(c, cs, var_defs)
+        if guards:
+            cs.next()
+            if not child_line.children:
+                cs.fail('After "When <condition>:", list the rules that hold then, indented underneath.',
+                        child_line.tokens[0], teach="sentence_form")
+        ad = None if guards else _try_parse_all_different(c, cs, var_defs)
         if ad is not None:
             all_diff_groups.append(ad)
             continue
 
         saved_effects = len(c.workout.direct_effects) if c.workout is not None else (len(c.verb.direct_effects) if c.verb is not None else 0)
-        cond = c.condition(cs)
+        with in_a_limit(c):
+            cond = c.condition(cs)
         c.end(cs)
         cur_eff = len(c.workout.direct_effects) if c.workout is not None else (len(c.verb.direct_effects) if c.verb is not None else 0)
         if cur_eff != saved_effects or c.asking:
@@ -1177,16 +1319,43 @@ def _compile_where_lines(c, lines, var_defs, scalar_slots, decision_slots, taint
                 teach="working_out",
             )
         _check_nonlinear_sym(cond.sym, decision_slots, cs, cond.span)
+        _check_counts(cs, cond, {vd.slot for vd in var_defs if vd.solver_kind == "rat"}, decision_slots)
         taint_acc.append(cond)
+        if guards:
+            sub_syms = []
+            saved_present = c.present
+            c.present = c.merge_present(saved_present, cond.nt)
+            try:
+                sub_entries, sub_ad = _compile_where_lines(
+                    c, child_line.children, var_defs, scalar_slots, decision_slots, taint_acc, sub_syms
+                )
+            finally:
+                c.present = saved_present
+            c.line = child_line
+            if sub_ad:
+                cs.fail('"are all different" can\'t stand under "When". Compare the values there with "is not" instead.',
+                        child_line.tokens[0], teach="sentence_form")
+            if cond.sym is not None and len(sub_syms) == len(sub_entries):
+                where_syms.append(SBool("or", (SNot(cond.sym), SBool("and", tuple(sub_syms)))))
+            entries.append(("when", cond, sub_entries, child_line))
+            continue
         if cond.sym is not None:
             where_syms.append(cond.sym)
         entries.append(("cond", cond, child_line))
     return entries, all_diff_groups
 
 
-def _parse_objective_expr(c, s, decision_slots, scalar_slots, has_rat, taint_acc):
+def _check_counts(s, value, rat_slots, decision_slots):
+    if _sym_mentions_any(value.sym, rat_slots):
+        refuse_moving(s, value, decision_slots, "a rule or goal over a continuous range needs a count that stays the same",
+                      hint="Count with a value that is already known, or give every value being found a whole-number "
+                           "range, so that each candidate can be tried.")
+
+
+def _parse_objective_expr(c, s, decision_slots, scalar_slots, rat_slots, taint_acc, weighted=False):
     s.toks = _expand_math_products(s.toks, set(scalar_slots.values()))
-    val = c.expr(s)
+    with in_a_limit(c):
+        val = c.expr(s)
     c.end(s)
     c.need(s, val)
     bp = c.base_prim(val.type)
@@ -1197,6 +1366,9 @@ def _parse_objective_expr(c, s, decision_slots, scalar_slots, has_rat, taint_acc
             teach="fit",
         )
     _check_nonlinear_sym(val.sym, decision_slots, s, val.span)
+    if weighted:
+        refuse_moving(s, val, decision_slots, "a weighted goal needs a count that stays the same")
+    _check_counts(s, val, rat_slots, decision_slots)
     taint_acc.append(val)
     return val
 
@@ -1269,6 +1441,12 @@ def _check_strict_on_rat_objective(entries, rat_slots, var_defs, all_diff_groups
             walk(entry[1].sym, entry[2], False)
         elif entry[0] in ("foreach", "foreach_dyn"):
             _check_strict_on_rat_objective(entry[3], rat_slots, (), (), find_line, c)
+        elif entry[0] == "when":
+            _check_strict_on_rat_objective(entry[2], rat_slots, (), (), find_line, c)
+
+
+class _NoExactForm(EnglishError):
+    """A rule under "When" that can be neither said as a linear rule nor checked on whole candidates."""
 
 
 class _LinearOnly(dict):
@@ -1311,7 +1489,7 @@ def _wrap_result_value(vd, raw):
 
 
 def find_chain(c, lines, i):
-    from .compiler import Binding, Scope, may_wait, opt
+    from .compiler import Binding, Expr, Scope, may_wait, opt
     from .prover import SFind
     line = lines[i]
     c.line = line
@@ -1418,7 +1596,7 @@ def find_chain(c, lines, i):
                     _sentence(objective_line).fail(str(exc), objective_line.tokens[0], teach="count")
                 objective_sentence = _sentence(objective_line, expression_tokens)
                 objective = _parse_objective_expr(
-                    c, objective_sentence, decision_slots, scalar_slots, bool(rat_slots), taint_acc,
+                    c, objective_sentence, decision_slots, scalar_slots, rat_slots, taint_acc, weighted=True,
                 )
                 tier.append((direction, weight, objective, objective_line))
             if not tier:
@@ -1447,7 +1625,7 @@ def find_chain(c, lines, i):
             if oline.tokens[0].is_word("maximize", "minimize"):
                 direction = "max" if oline.tokens[0].is_word("maximize") else "min"
                 os.next()
-                oexpr = _parse_objective_expr(c, os, decision_slots, scalar_slots, bool(rat_slots), taint_acc)
+                oexpr = _parse_objective_expr(c, os, decision_slots, scalar_slots, rat_slots, taint_acc)
                 objectives_spec.append((direction, oexpr, oline))
                 i += 1
             else:
@@ -1488,7 +1666,7 @@ def find_chain(c, lines, i):
                     if needs_the:
                         from .compiler import Sentence
                         ps = Sentence(pline, [the_tok] + ps.toks[ps.i:])
-                    pexpr = _parse_objective_expr(c, ps, decision_slots, scalar_slots, bool(rat_slots), taint_acc)
+                    pexpr = _parse_objective_expr(c, ps, decision_slots, scalar_slots, rat_slots, taint_acc)
                     objectives_spec.append((pdir, pexpr, pline))
                 i += 1
             if i < len(lines) and is_find_objective_line(lines[i]):
@@ -1538,6 +1716,7 @@ def find_chain(c, lines, i):
     if (objectives_spec or priority_specs) and rat_slots:
         _check_strict_on_rat_objective(entries, rat_slots, var_defs, all_diff_groups, line, c)
 
+    find_imagined = c.pc_imagined_stack[-1] if c.pc_imagined_stack else _marks.CLEAN
     find_prot = False
     find_pfrom = None
     find_gdeps = set()
@@ -1551,9 +1730,11 @@ def find_chain(c, lines, i):
     for ex in taint_acc:
         if ex is None:
             continue
+        if getattr(ex, "imagined", False):
+            find_imagined |= _marks.Marks(imagined=True, outside=ex.marks.outside)
         if c.is_value_protected(ex):
             find_prot = True
-            find_pfrom = find_pfrom or ex.protected_from or getattr(ex, "text", None)
+            find_pfrom = fullest((find_pfrom, ex.protected_from or getattr(ex, "text", None)))
         find_gdeps.update(getattr(ex, "global_deps", ()))
         find_rdeps.update(getattr(ex, "role_deps", ()))
         find_cdeps.update(getattr(ex, "call_deps", ()))
@@ -1563,14 +1744,19 @@ def find_chain(c, lines, i):
             find_int, find_ifrom, getattr(ex, "integrity", "verified"),
             getattr(ex, "integrity_from", None) or getattr(ex, "text", None),
         )
+    find_meta = Expr("number", lambda _env: None)
+    fallbacks_syntax.propagate_origins(find_meta, *[ex for ex in taint_acc if ex is not None])
+    if find_meta.origin_parts:
+        decision_origin_keys = {f"${slot}" for slot in decision_slots}
+        find_meta.origin_parts = tuple(part for part in find_meta.origin_parts
+                                      if not (isinstance(part, str) and part in decision_origin_keys))
     pc_act, pc_src, pc_ln = policy_syntax.current_pc_protected(c)
     if pc_act:
         find_prot = True
         find_pfrom = find_pfrom or pc_src
     pc_ilvl, pc_isrc, pc_iln = policy_syntax.current_pc_integrity(c)
-    if pc_ilvl == "opinion":
-        find_int = "opinion"
-        find_ifrom = find_ifrom or pc_isrc
+    if pc_ilvl in ("opinion", "self-reported"):
+        find_int, find_ifrom = policy_syntax.min_integrity(find_int, find_ifrom, pc_ilvl, pc_isrc)
     pg, pr, pc = policy_syntax.current_pc_deps(c)
     find_gdeps.update(pg)
     find_rdeps.update(pr)
@@ -1611,20 +1797,24 @@ def find_chain(c, lines, i):
         c.needs_block(ns, True)
         if find_prot:
             policy_syntax.push_pc_protected(c, find_pfrom or "a Find rule", line.number)
-        if find_int == "opinion":
-            policy_syntax.push_pc_integrity(c, "opinion", find_ifrom or "a Find rule", line.number)
+        if find_int in ("opinion", "self-reported"):
+            policy_syntax.push_pc_integrity(c, find_int, find_ifrom or "a Find rule", line.number)
         if fg_fs or fr_fs or fc_fs:
             c.pc_dep_stack.append((fg_fs, fr_fs, fc_fs))
         if fg_fs or fr_fs or fc_fs or ff_fs:
             c.pc_integrity_deps_stack.append((fg_fs, fr_fs, fc_fs, ff_fs))
         if fs_fs:
             c.pc_source_deps_stack.append(fs_fs)
+        if find_imagined:
+            c.pc_imagined_stack.append(find_imagined)
         try:
             none_steps = c.block(nline.children)
         finally:
+            if find_imagined:
+                c.pc_imagined_stack.pop()
             if find_prot:
                 policy_syntax.pop_pc_protected(c)
-            if find_int == "opinion":
+            if find_int in ("opinion", "self-reported"):
                 policy_syntax.pop_pc_integrity(c)
             if fg_fs or fr_fs or fc_fs:
                 c.pc_dep_stack.pop()
@@ -1633,11 +1823,14 @@ def find_chain(c, lines, i):
             if fs_fs:
                 c.pc_source_deps_stack.pop()
         none_leaves = c.leaves(none_steps)
+        if (none_leaves and find_imagined) or getattr(c, "_last_block_pc_exit_imagined", False):
+            c.pc_imagined_stack.append(find_imagined or _marks.IMAGINED)
+            c.pc_exit_imagined = True
         if none_leaves:
             if find_prot and c.pc_exit_protected is None:
                 c.pc_exit_protected = (find_pfrom or "a Find rule", line.number)
-            if find_int == "opinion" and c.pc_exit_integrity is None:
-                c.pc_exit_integrity = ("opinion", find_ifrom or "a Find rule", line.number)
+            if find_int in ("opinion", "self-reported") and c.pc_exit_integrity is None:
+                c.pc_exit_integrity = (find_int, find_ifrom or "a Find rule", line.number)
             if fg_fs or fr_fs or fc_fs:
                 c.pc_exit_deps = (
                     c.pc_exit_deps[0] | fg_fs,
@@ -1692,22 +1885,132 @@ def find_chain(c, lines, i):
         linear_list = list(extra_linear)
         preds = list(extra_preds)
 
-        def _eval_dyn_entries(ent_list, cur_ev):
+        def _eval_dyn_entries(ent_list, cur_ev, groups=None):
             for e in ent_list:
                 if e[0] in ("foreach", "foreach_dyn"):
                     _, ln2, sfn2, sub2, _ = e
                     for el in sfn2(cur_ev):
                         se = Env(cur_ev)
                         se.vars[ln2] = el
-                        if not _eval_dyn_entries(sub2, se):
+                        if not _eval_dyn_entries(sub2, se, groups):
                             return False
+                elif e[0] == "when":
+                    applies = bool(e[1].fn(cur_ev))
+                    if groups is not None:
+                        groups.append({"line": e[3].number, "guard": e[3].text.strip(), "applied": applies})
+                    if applies and not _eval_dyn_entries(e[2], cur_ev, groups):
+                        return False
                 elif e[0] == "cond":
                     if not bool(e[1].fn(cur_ev)):
                         return False
             return True
 
+        by_name = {spec.name: spec for spec in specs}
+
+        def has_groups(ent_list):
+            return any(e[0] == "when" or e[0] in ("foreach", "foreach_dyn") and has_groups(e[3]) for e in ent_list)
+
+        def groups_hold(assignment, groups):
+            """Check the answer against the rules under "When" as they are written, and note which applied."""
+            grouped = [e for e in entries if has_groups([e])]
+            return not grouped or _eval_dyn_entries(grouped, _bind_decision_env(env, var_defs, assignment), groups)
+
+        def reads_continuous(ent_list):
+            for e in ent_list:
+                if e[0] in ("cond", "when") and _sym_mentions_any(e[1].sym, rat_slots):
+                    return True
+                if e[0] == "when" and reads_continuous(e[2]):
+                    return True
+                if e[0] in ("foreach", "foreach_dyn") and reads_continuous(e[3]):
+                    return True
+            return False
+
+        def as_a_check(entry, cur_env, guards):
+            """Check this rule on each whole candidate, because it can't be said as a linear rule."""
+            if has_rat_vars and (reads_continuous([entry]) or any(_sym_mentions_any(guard.sym, rat_slots) for guard, _ in guards)):
+                raise _NoExactForm(
+                    'A rule under "When" that uses a continuous range needs a guard that says a whole number is at the '
+                    'lowest or highest end of its range, such as "When credit is 1:" for a credit between 0 and 1, '
+                    'and a linear rule whose values all have a lowest and a highest value.',
+                    entry[-1], stage="run", recoverable=True, teach="arith",
+                )
+
+            def check(asg):
+                ev = _bind_decision_env(cur_env, var_defs, asg, rat_slots, entry[-1])
+                for guard, guard_env in guards:
+                    if not guard.fn(_bind_decision_env(guard_env, var_defs, asg, rat_slots, entry[-1])):
+                        return True
+                return _eval_dyn_entries([entry], ev)
+
+            preds.append(check)
+
+        def distance_from(guard, cur_env):
+            parts = _extract_linear_constraints(guard.sym, scalar_slots, cur_env, c=c)
+            if parts is None:
+                return None
+            coeffs, const = {}, Fraction(0)
+            for part in parts:
+                found = _distance_from_true(part, by_name)
+                if not found:
+                    return found
+                for name, factor in found[0].items():
+                    coeffs[name] = coeffs.get(name, Fraction(0)) + factor
+                const += found[1]
+            return coeffs, const
+
+        def collect_guarded(ent_list, cur_env, guards, distance):
+            """Add rules that hold only where every one of these guards does: where `distance` is 0, if it is known."""
+            for entry in ent_list:
+                try:
+                    if entry[0] == "foreach":
+                        for elem in tuple(entry[2](cur_env)):
+                            sub_env = Env(cur_env)
+                            sub_env.vars[entry[1]] = elem
+                            collect_guarded(entry[3], sub_env, guards, distance)
+                        continue
+                    if entry[0] == "when":
+                        collect_when(entry, cur_env, guards, distance)
+                        continue
+                    rules = None
+                    if entry[0] == "cond" and distance is not None:
+                        rules = _extract_linear_constraints(
+                            entry[1].sym, scalar_slots, cur_env, label=entry[2].text.strip(), c=c)
+                    relaxed = [_relaxed(rule, distance, by_name) for rule in rules or ()]
+                except _NoExactForm:
+                    raise
+                except EnglishError:
+                    rules = None
+                if rules is None or None in relaxed:
+                    as_a_check(entry, cur_env, guards)
+                else:
+                    linear_list.extend(rule for each in relaxed for rule in each)
+
+        def collect_when(entry, cur_env, guards=(), distance=({}, Fraction(0))):
+            guard = entry[1]
+            if guard.sym is not None and not _sym_mentions_any(guard.sym, decision_slots):
+                if guard.fn(cur_env):
+                    if guards:
+                        collect_guarded(entry[2], cur_env, guards, distance)
+                    else:
+                        collect_entries(entry[2], cur_env)
+                return
+            more = distance_from(guard, cur_env)
+            if more is False:
+                return
+            if more is not None and distance is not None:
+                coeffs = dict(distance[0])
+                for name, factor in more[0].items():
+                    coeffs[name] = coeffs.get(name, Fraction(0)) + factor
+                more = (coeffs, distance[1] + more[1])
+            else:
+                more = None
+            collect_guarded(entry[2], cur_env, (*guards, (guard, cur_env)), more)
+
         def collect_entries(ent_list, cur_env):
             for entry in ent_list:
+                if entry[0] == "when":
+                    collect_when(entry, cur_env)
+                    continue
                 if entry[0] == "foreach":
                     _, lname, sfn, sub_entries, _ = entry
                     for elem in sfn(cur_env):
@@ -1716,19 +2019,11 @@ def find_chain(c, lines, i):
                         collect_entries(sub_entries, sub_env)
                 elif entry[0] == "foreach_dyn":
                     _, lname, sfn, sub_entries, fline = entry
-                    if has_rat_vars:
-                        def _sub_has_rat(el):
-                            for e in el:
-                                if e[0] == "cond" and _sym_mentions_any(e[1].sym, rat_slots):
-                                    return True
-                                if e[0] in ("foreach", "foreach_dyn") and _sub_has_rat(e[3]):
-                                    return True
-                            return False
-                        if _sub_has_rat(sub_entries):
-                            raise EnglishError(
-                                '"Find ... where:" supports only linear rules over continuous ranges.',
-                                fline, stage="run", recoverable=True, teach="arith",
-                            )
+                    if has_rat_vars and reads_continuous(sub_entries):
+                        raise EnglishError(
+                            '"Find ... where:" supports only linear rules over continuous ranges.',
+                            fline, stage="run", recoverable=True, teach="arith",
+                        )
                     captured = cur_env
 
                     def dyn_pred(asg, entry=entry, captured=captured, fline=fline):
@@ -1818,13 +2113,14 @@ def find_chain(c, lines, i):
         else:
             result = solver_mod.solve_model(model, **solve_options)
         if result.status in ("optimal", "feasible"):
-            if not solver_mod.verify_primal(model, result.assignment):
+            groups = []
+            if not solver_mod.verify_primal(model, result.assignment) or not groups_hold(result.assignment, groups):
                 return solver_mod.SolveResult(
                     "invalid", {}, (), result.steps_used, guidance_calls=result.guidance_calls,
                 )
             return solver_mod.SolveResult(
                 result.status, result.assignment, result.objective_values, result.steps_used,
-                primal_verified=True, guidance_calls=result.guidance_calls,
+                primal_verified=True, guidance_calls=result.guidance_calls, groups=tuple(groups),
             )
         return result
 
@@ -1849,7 +2145,8 @@ def find_chain(c, lines, i):
             b.unit = c.unit
         if find_prot or c.type_contains_protected(out_t):
             b.protected = True
-            b.protected_from = find_pfrom or c._protected_reason_for_type(out_t)
+            b.protected_from = c.reason_or_type(find_pfrom, find_prot, out_t)
+        b.marks = b.marks | find_imagined
         b.global_deps = fg_fs
         b.role_deps = fr_fs
         b.call_deps = fc_fs
@@ -1887,6 +2184,7 @@ def find_chain(c, lines, i):
             "line": line.number,
             "search_status": result.status,
             "guidance": guidance,
+            "groups": list(result.groups),
         })
 
     def step(env):
@@ -1913,8 +2211,10 @@ def find_chain(c, lines, i):
                     'This "Find" did not return a verified solution.',
                     line, stage="run", recoverable=True, teach="search_limit",
                 )
+            origin = fallbacks_syntax.origin_of(env, find_meta, True)
             for vd in var_defs:
                 env.vars[vd.slot] = _wrap_result_value(vd, res.assignment[vd.name])
+                fallbacks_syntax.store_origin(env, vd.slot, origin)
             record_solution_certificate(env, res)
             return
         if statically_feasible:
@@ -1922,6 +2222,7 @@ def find_chain(c, lines, i):
                                line, stage="run", recoverable=True, teach="search_limit")
         for vd in var_defs:
             env.vars[vd.slot] = None
+            fallbacks_syntax.store_origin(env, vd.slot, None)
         if none_steps is not None:
             run_block(none_steps, env)
 
@@ -1952,12 +2253,15 @@ def find_chain(c, lines, i):
                         'This "Find" did not return a verified solution.',
                         line, stage="run", recoverable=True, teach="search_limit",
                     )
+                origin = fallbacks_syntax.origin_of(env, find_meta, True)
                 for vd in var_defs:
                     env.vars[vd.slot] = _wrap_result_value(vd, res.assignment[vd.name])
+                    fallbacks_syntax.store_origin(env, vd.slot, origin)
                 record_solution_certificate(env, res)
                 return
             for vd in var_defs:
                 env.vars[vd.slot] = None
+                fallbacks_syntax.store_origin(env, vd.slot, None)
             await carry_out(none_steps, Env(env))
 
         step.waits = waiting

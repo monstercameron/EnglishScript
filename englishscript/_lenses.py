@@ -19,6 +19,27 @@ MOVE = 'Move the two-way sentence above every verb and reaction that changes the
 class Unlinkable(Exception):
     """Why a formula can't be kept in both directions."""
 
+    def __str__(self):
+        return _said(super().__str__())
+
+
+def _said(text):
+    return re.sub(r'\x00\d+', '', text)
+
+
+def _variables(compiler):
+    found = {}
+    for binding in list(compiler.globals.names.values()):
+        seen = compiler.globals.find(binding.name)
+        if seen is not None:
+            found[binding.name] = seen
+    return found
+
+
+def _slot_of(compiler, owner, word):
+    binding = compiler.globals.find(word) if owner is None and word is not None else None
+    return word if binding is None else binding.slot
+
 
 @dataclass(frozen=True)
 class Link:
@@ -268,7 +289,8 @@ def _check_preserved(compiler, owner, name, full, root, preserved):
         terms, offset = expand(compiler, owner, ratio)
         if word != ratio and (owner, ratio) in compiler.links and set(terms) == {root} and not offset:
             continue
-        if word in getattr(compiler.globals, 'names', {}) and compiler.globals.names[word].fixed:
+        held_value = compiler.globals.find(word) if owner is None else None
+        if held_value is not None and held_value.fixed:
             continue
         if (owner, word) in compiler.links and root in expand(compiler, owner, word)[0]:
             raise Unlinkable(f'"{word}" changes with "{root}", so it can\'t be preserved. Its rate can: '
@@ -428,10 +450,10 @@ def _worked_out(compiler, s, target, owner, linked_names):
 
 def _together(compiler, target, steps, changed):
     if target.target[0] == 'field':
-        thing_of, K = target.target[1].fn, target.target[3]
+        thing_of, K, line = target.target[1].fn, target.target[3], compiler.line
 
         def step(env):
-            _write_fields(env, thing_of(env), K, changed, steps)
+            _write_fields(env, thing_of(env), K, changed, steps, line)
         step.focus = thing_of
     else:
         def step(env):
@@ -447,7 +469,7 @@ def _together(compiler, target, steps, changed):
     return compiler.changing(step)
 
 
-def _write_fields(env, thing, K, changed, steps):
+def _write_fields(env, thing, K, changed, steps, line=None):
     world = env.world
     before = [(name, thing.fields[name]) for name in changed]
     world.pairing = True
@@ -458,6 +480,9 @@ def _write_fields(env, thing, K, changed, steps):
             if not rule.fn(world, thing):
                 raise EnglishError(f'That would break a rule: "{rule.text}"', stage='run', recoverable=True,
                                    hint=f"({thing.name}'s {_joined(changed)} change together.)", teach='rule_broken')
+        world.pairing = False
+        if world.formal_assumptions:
+            world.check_formal_assumptions(line)
     except EnglishError:
         for name, old in reversed(before):
             new = thing.fields[name]
@@ -540,7 +565,7 @@ def linked(compiler, owner, name):
 def write_ahead(compiler, s):
     """Is this "Keep <variable> as ...", or "Keep the <kind>'s ... as ..."?"""
     after = 1 + bool(s.peek(1).is_word('the'))
-    variable = compiler.match_words(s, compiler.globals.names, after)
+    variable = compiler.match_words(s, _variables(compiler), after)
     if variable and s.peek(after + variable[1]).is_word('as'):
         return 'variable'
     noun = compiler.match_noun(s, offset=after, singular_only=True) if after == 2 else None
@@ -555,11 +580,12 @@ def keep_variable(compiler, s):
     s.next()
     s.eat_word('the')
     tok = s.peek()
-    name, count = compiler.match_words(s, compiler.globals.names)
+    variables = _variables(compiler)
+    name, count = compiler.match_words(s, variables)
     for _ in range(count):
         s.next()
     s.expect_word('as', teach='keep_form')
-    binding = compiler.globals.names[name]
+    binding = variables[name]
     slot = binding.slot
     if not binding.let:
         s.fail(f'"{binding.name}" never changes, so it can\'t be kept in step.', tok, teach='keep_form')
@@ -576,7 +602,9 @@ def keep_variable(compiler, s):
     except Unlinkable as error:
         s.fail_span(str(error), value.span, teach='keep_form')
     if both is not None:
-        link(compiler, s, tok, None, slot, terms, offset, *both)
+        adjusted, preserved = both
+        link(compiler, s, tok, None, slot, terms, offset, _slot_of(compiler, None, adjusted),
+             tuple(_slot_of(compiler, None, word) for word in preserved))
     else:
         follow(compiler, s, tok, None, slot, terms, offset)
     return start(compiler, s, None, slot, tok)
@@ -649,16 +677,16 @@ def define_change(compiler, s):
         compiler.end(child)
     earlier = compiler.links.get((owner, name))
     if earlier is not None and earlier.adjust is not None:
-        s.fail(f'"{name}" already flows in both directions (line {earlier.line.number}).', tok, teach='kept')
+        s.fail(_said(f'"{name}" already flows in both directions (line {earlier.line.number}).'), tok, teach='kept')
     try:
         adopt(compiler, owner, name)
     except Unlinkable as error:
         s.fail(str(error), tok, teach='keep_form')
     rule = compiler.links.get((owner, name))
     if rule is None:
-        s.fail(f'Say first how "{name}" is worked out, with "Keep ... as ...".', tok, teach='keep_form')
+        s.fail(_said(f'Say first how "{name}" is worked out, with "Keep ... as ...".'), tok, teach='keep_form')
     link(compiler, s, tok, owner, name, dict(rule.terms), rule.offset, adjust,
-         names(preserved[1]) if preserved else ())
+         tuple(_slot_of(compiler, owner, word) for word in names(preserved[1])) if preserved else ())
     return start(compiler, s, owner, name, tok)
 
 
@@ -675,11 +703,12 @@ def _place(compiler, s, subject=None):
                 s.next()
         else:
             s.eat_word('the', 'a', 'an', 'each')
-            variable = compiler.match_words(s, compiler.globals.names)
+            variables = _variables(compiler)
+            variable = compiler.match_words(s, variables)
             if variable and s.peek(variable[1]).kind != 'POS':
                 for _ in range(variable[1]):
                     s.next()
-                return None, compiler.globals.names[variable[0]].slot
+                return None, variables[variable[0]].slot
             noun = compiler.match_noun(s, singular_only=True)
             if noun is None or s.peek(noun[1]).kind != 'POS':
                 s.fail(usage, s.peek(), teach='keep_form')

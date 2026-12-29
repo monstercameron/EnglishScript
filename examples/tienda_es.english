@@ -76,3 +76,15 @@ En todos los casos, ahorro es $10.00.
 Por ejemplo, el precio de Alpha es $8.00.
 Por ejemplo, rondas es 4.
 Por ejemplo, el total de tarifas es $10.00.
+
+# Los límites.
+Ejemplo "Un monto de $1.00 basta y un centavo menos no":
+  Validar $1.00.
+  Validar $0.99.
+  Espere que eso falle porque "monto < $1.00".
+
+Ejemplo "El inventario y el precio pueden ser cero":
+  Fije el inventario de Beta a 0.
+  Fije el precio de Beta a $0.00.
+  Espere que el inventario de Beta sea 0.
+  Espere que el precio de Beta sea $0.00.

@@ -218,7 +218,7 @@ class Things(Base):
     def test_creating_things(self):
         self.refuses(WORLD + "There is a dragon called Puff.", "also needs an age")
         self.refuses(WORLD + "There is a dragon called Puff whose age is $5.", "is a plain number, but $5 is money")
-        self.refuses(WORLD + "There is a dragon called Smaug whose age is 5.", "already means something")
+        self.refuses(WORLD + "There is a dragon called Smaug whose age is 5.", "Smaug is already a dragon")
         self.refuses(WORLD + "There is a wizard called Merlin.", "don't know what a wizard is")
         self.refuses(WORLD + "There is a knight called Poor whose purse is $0 - $1 and whose courage is 1.", "break a rule", stage="run")
 
@@ -701,10 +701,10 @@ class NamedLoops(Base):
         )
         self.assertEqual(run(source), ["3", "1", "3", "X", "Y"])
 
-    def test_lists_are_not_said_or_compared(self):
+    def test_lists_are_not_said_or_compared_with_other_kinds(self):
         self.refuses('Say the words of "a b".', "can't be said")
         self.refuses('Say "{the words of "a b"}".', "")
-        self.refuses('If the words of "a" is the words of "a":\n  Say 1.', "can't be compared")
+        self.refuses('If the words of "a" is 5:\n  Say 1.', "can't compare a list of text with a plain number")
         self.refuses("Let x (list of dogs) be nothing.", 'a list of "dogs"')
         self.refuses("Say the number of items in 5.", "not a list")
 
@@ -2250,7 +2250,9 @@ class ProjectPage(unittest.TestCase):
 
         with zipfile.ZipFile(io.BytesIO((self.docs / "play" / "englishscript.zip").read_bytes())) as archive:
             bundled = {name: archive.read(name) for name in archive.namelist()}
-        self.assertEqual(bundled, dict(self.build.package_files()), "run: python tools/build_site.py")
+        current = dict(self.build.package_files())
+        stale = sorted(name for name in bundled.keys() | current.keys() if bundled.get(name) != current.get(name))
+        self.assertEqual(stale, [], "run: python tools/build_site.py")
         self.assertIn("englishscript/__init__.py", bundled)
 
     def test_the_bundled_examples_are_the_current_examples(self):
@@ -2318,14 +2320,14 @@ class ThePromise(Base):
     def test_a_rule_holds_from_its_sentence_on(self):
         said = []
         with self.assertRaises(EnglishError) as caught:
-            compile_source(WORLD + 'Say "before".\nA dragon\'s age is always at least 100.\nSay "after".').run(said.append)
+            compile_source(WORLD + 'Say "before".\nA dragon\'s age is never less than 100.\nSay "after".').run(said.append)
         self.assertEqual(said, ["before"])
         self.assertEqual(caught.exception.stage, "run")
         self.assertIn("Norbert already breaks this rule", caught.exception.message)
-        self.assertEqual(caught.exception.line.text, "A dragon's age is always at least 100.")
+        self.assertEqual(caught.exception.line.text, "A dragon's age is never less than 100.")
         # Before its sentence, the rule does not hold.
         self.assertEqual(run(WORLD + "Set Norbert's age to 0.\nSay Norbert's age.\nSet Norbert's age to 5.\n"
-                                     "A dragon's age is always at least 1.\nSay 1."), ["0", "1"])
+                                     "A dragon's age is never less than 1.\nSay 1."), ["0", "1"])
 
     def test_a_rule_reads_only_what_cannot_change_behind_its_back(self):
         for source, fragment in (
@@ -3540,6 +3542,17 @@ class GradesGroupsAndOneAnswer(Base):
         self.assertEqual(calls, [("judge", "Angry?"), ("judge", "Hungry?"), ("judge", "Which?")])
         program = compile_source(WORLD + self.LEVELS + self.GROUP)
         self.assertEqual([len(getattr(step, "group", [step])) for step in program.steps][-2:], [3, 1])
+
+    def test_a_group_is_about_one_value_however_it_is_written(self):
+        source = ('To check a dragon:\n'
+                  '  Judge "Angry?" about %s and let the p (percent) be the chance.\n'
+                  '  Judge "Hungry?" about %s and let the q (percent) be the chance.\n'
+                  'Check Smaug.\n')
+        for one, other, together in (("the dragon", "dragon", True), ('"{the dragon\'s age}"', '"{dragon\'s age}"', True),
+                                     ("the dragon", "Smaug", False)):
+            with self.subTest(one=one, other=other):
+                _, calls = self.judged(source % (one, other), 0.5, judges=True)
+                self.assertEqual(len(calls), 1 if together else 2)
 
     def test_what_breaks_a_group(self):
         for source, expected in [

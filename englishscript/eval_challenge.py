@@ -24,7 +24,8 @@ from .compiler import (
     map_types,
     set_item_type,
 )
-from .lexer import EnglishError
+from . import _shown
+from .lexer import EnglishError, sentence_on
 from ._teaching import TeachingConcept, concept_hash as teaching_concept_hash, summarize_failure_categories
 from .runtime import (
     BUILTIN_CURRENCIES,
@@ -2236,7 +2237,7 @@ def _collect_program_goals(compiler, proof_results: list) -> list[dict]:
         if pr.rule_text is not None:
             continue
         ln = getattr(pr.line, "number", 0) or 0
-        line_text = getattr(pr.line, "text", "").strip() if pr.line is not None else ""
+        line_text = sentence_on(pr.line) if pr.line is not None else ""
         text = line_text or pr.message
         _add("promise", text, ln, pr)
 
@@ -2936,6 +2937,7 @@ def challenge_program(
     max_depth: int = 12,
     seed: int = 0,
     red_team_model=None,
+    show_private: bool = False,
 ) -> ChallengeReport:
     if not isinstance(runs, int) or isinstance(runs, bool) or runs < 0:
         raise EnglishError('The challenge run count must be a whole number of at least 0.', stage="run")
@@ -2948,6 +2950,11 @@ def challenge_program(
     compiler.check_conflicts()
     proof_results = compiler.check_promises(steps, linting=True, check_rules=True)
     program = Program(steps, compiler.notes, compiler)
+
+    if not show_private and runs and _shown.holds_private(compiler):
+        raise EnglishError("This program has private information, and a challenge runs its verbs from the program's own "
+                           "values, so what it finds can follow from them.",
+                           hint="Add --show-private to challenge it, or --runs 0 to see only what is proved.", stage="run")
 
     actor_kind = None
     if actor is not None:
@@ -2978,7 +2985,7 @@ def challenge_program(
         if pr.rule_text is not None:
             continue
         ln = getattr(pr.line, "number", 0) or 0
-        line_text = getattr(pr.line, "text", "").strip() if pr.line is not None else ""
+        line_text = sentence_on(pr.line) if pr.line is not None else ""
         label_text = line_text or pr.message
         if pr.status in ("holds", "proved") and not getattr(pr, "uses_real", False) and not getattr(pr, "empirical", False):
             proved_result_keys.add((label_text, ln))

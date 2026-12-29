@@ -377,6 +377,31 @@ class ExampleStmt:
 
 
 @dataclass(frozen=True)
+class NamedExample:
+    title: Text
+    body: tuple[Statement, ...]
+
+
+@dataclass(frozen=True)
+class ExpectValue:
+    left: Expression
+    right: Expression
+    negated: bool = False
+
+
+@dataclass(frozen=True)
+class ExpectSaid:
+    text: Expression
+    contains: bool = False
+    negated: bool = False
+
+
+@dataclass(frozen=True)
+class ExpectFailure:
+    reason: Expression | None = None
+
+
+@dataclass(frozen=True)
 class Property:
     name: str
     type_name: str
@@ -420,7 +445,6 @@ class KindRule:
     property: str
     relation: str
     bound: Expression
-    always: bool = False
 
 
 @dataclass(frozen=True)
@@ -556,7 +580,7 @@ Statement: TypeAlias = (
     | AdjectiveComputedDecl | InstanceDecl | KindRule | VerbDecl | VerbCall
     | WorkOutDecl | ReturnAnswer | WheneverStmt | ChapterShares | UseChapter
     | IfStmt | RepeatStmt | WhileStmt | ForEach | ForEachInList | TryStmt
-    | FailStmt | ControlStmt
+    | FailStmt | ControlStmt | NamedExample | ExpectValue | ExpectSaid | ExpectFailure
 )
 
 

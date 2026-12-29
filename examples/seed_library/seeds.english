@@ -1,0 +1,20 @@
+This chapter shares only gram, kilogram, mass, jar, packet, vigour, musty, waiting and label.
+
+# Seed is weighed. It is kept in jars, and leaves in packets.
+
+A gram is a unit of mass.
+A kilogram is 1,000 grams.
+
+A vigour is one of strong, fair or weak.
+
+A jar has a stock (mass), an age (number) and a sprouting (number).
+A jar's stock is never less than 0 grams.
+A jar's age is never less than 0.
+A jar's sprouting is always between 0 and 10.
+A jar can be musty.
+A jar can be waiting.
+
+A packet is a record with a crop (text), a weight (mass) and a vigour (vigour).
+
+To work out the label (text) of a packet (packet):
+  The answer is "{the packet's crop}, {the packet's weight shown in grams}, {the packet's vigour}".

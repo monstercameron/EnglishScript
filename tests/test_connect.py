@@ -142,8 +142,7 @@ class ConnectCliTests(unittest.TestCase):
         )
         result = self.cli(source, RECEIVER)
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stdout, "")
-        self.assertTrue(result.stderr.strip())
+        self.assertEqual([problem["kind"] for problem in json.loads(result.stdout)], ["error"])
 
     def test_opaque_external_operation_is_refused(self):
         source = PROVIDER.replace("This verb changes nothing.", "This verb may ask a model.")

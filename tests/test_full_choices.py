@@ -1,7 +1,7 @@
+import time
 import unittest
 
-from englishscript import compile_source, prove_source
-from englishscript._full_choices import lower
+from englishscript import EnglishError, compile_source, prove_source
 
 
 class FullChoicesTests(unittest.TestCase):
@@ -23,23 +23,23 @@ In every case, delay is at most 2.
                 self.assertEqual([r.status for r in results], [expected])
 
     def test_finite_enum(self):
-        declarations = "A shade is one of red or blue."
-        source = '''Let shade be red.
+        said = []
+        compile_source('''A shade is one of red or blue.
+Let shade be red.
 Depending on shade in full:
   For red:
     Say "warm".
   For blue:
     Say "cool".
-'''
-        compiled = compile_source(declarations + "\n" + lower(source, declarations + "\n" + source))
-        said = []
-        compiled.run(said.append)
+''').run(said.append)
         self.assertEqual(said, ["warm"])
 
     def test_product_and_grouped_arm(self):
-        declarations = "A payment state is one of pending or settled.\nA delivery mode is one of pickup or shipment."
-        source = '''Let payment state be pending.
-Let delivery mode be pickup.
+        said = []
+        compile_source('''A payment state is one of pending or settled.
+A delivery mode is one of pickup or shipment.
+Let payment state be pending.
+Let delivery mode be shipment.
 Depending on the payment state and the delivery mode, covering every case:
   For pending and pickup or shipment:
     Say "await payment".
@@ -47,55 +47,47 @@ Depending on the payment state and the delivery mode, covering every case:
     Say "prepare pickup".
   For settled and shipment:
     Say "dispatch".
-'''
-        lowered = lower(source, declarations + "\n" + source)
-        self.assertEqual(lowered.count("  For "), 4)
-        compile_source(declarations + "\n" + lowered)
+''').run(said.append)
+        self.assertEqual(said, ["await payment"])
 
     def test_numeric_domain(self):
-        declarations = "A workflow step is a whole number between 1 and 4.\nA workflow has a step (workflow step).\nThere is a workflow called Process whose step is 1."
-        source = '''Depending on Process's step in full:
+        said = []
+        compile_source('''A workflow step is a whole number between 1 and 4.
+A workflow has a step (workflow step).
+There is a workflow called Process whose step is 3.
+Depending on Process's step in full:
   For 1:
     Say "one".
-  For 2 or 3:
+  For 2 through 3:
     Say "middle".
   For 4:
     Say "four".
-'''
-        lowered = lower(source, declarations + "\n" + source)
-        self.assertEqual(lowered.count("For "), 4)
-        compile_source(declarations + "\n" + lowered)
+''').run(said.append)
+        self.assertEqual(said, ["middle"])
 
-    def test_gap_and_overlap_rejected_before_compile(self):
-        declarations = "A shade is one of red or blue."
-        gap = '''Let shade be red.
-Depending on shade in full:
-  For red:
-    Say "warm".
-'''
-        overlap = '''Let shade be red.
-Depending on shade in full:
-  For red or blue:
-    Say "warm".
-  For blue:
-    Say "cool".
-'''
-        for source in (gap, overlap):
-            with self.subTest(source=source):
-                with self.assertRaises(ValueError):
-                    compile_source(lower(source, declarations + "\n" + source))
+    def test_gap_overlap_and_otherwise_are_refused(self):
+        head = "A shade is one of red or blue.\nLet shade be red.\nDepending on shade in full:\n"
+        warm, cool = '  For red:\n    Say "warm".\n', '  For blue:\n    Say "cool".\n'
+        for rows, message in ((warm, "These choices are missing: blue"),
+                              ('  For red or blue:\n    Say "warm".\n' + cool, "earlier case already takes"),
+                              (warm + '  Otherwise:\n    Say "cool".\n', "there is no")):
+            with self.subTest(rows=rows), self.assertRaisesRegex(EnglishError, message):
+                compile_source(head + rows)
 
-    def test_subject_type_must_come_from_declaration(self):
-        source = '''Let shade be red.
-Depending on shade in full:
-  For red:
-    Say "warm".
-  For blue:
-    Say "cool".
-'''
-        with self.assertRaisesRegex(ValueError, "Cannot establish declared finite type"):
-            lower(source, source)
+    def test_values_that_cannot_be_listed_are_refused(self):
+        with self.assertRaisesRegex(EnglishError, "needs values that can all be listed"):
+            compile_source('Let x be "a".\nDepending on x in full:\n  For "a":\n    Say "one".\n')
+        with self.assertRaisesRegex(EnglishError, "These choices are missing: less than 1; more than 1"):
+            compile_source('Let x be 1.\nDepending on x in full:\n  For 1:\n    Say "one".\n')
 
+    def test_many_rows_compile_quickly(self):
+        names = ["s" + "".join(chr(97 + int(digit)) for digit in f"{number:02d}") for number in range(30)]
+        source = (f"A shade is one of {', '.join(names[:-1])} or {names[-1]}.\nLet x be {names[0]}.\n"
+                  "Depending on x and x, covering every case:\n"
+                  + "".join(f"  For {a} and {b}:\n    Say 1.\n" for a in names for b in names))
+        started = time.process_time()
+        compile_source(source)
+        self.assertLess(time.process_time() - started, 30)
 
 if __name__ == "__main__":
     unittest.main()

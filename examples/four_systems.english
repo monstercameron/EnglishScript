@@ -28,3 +28,41 @@ In every case, revised's requested is $450.
 Decide the payout for revised and let payout be the result.
 In every case, payout is at least $0 and payout is at most $500.
 Say "{revised's customer}: approved {payout} of {revised's requested}."
+
+Example "sure enough, at exactly 80%":
+  The judge replies:
+    80%.
+  The model replies:
+    "$320".
+  Decide the payout for intake and let the outcome be the result.
+  For example, the outcome is $320.
+
+Example "not sure enough, at 79%":
+  The judge replies:
+    79%.
+  The model replies:
+    "$320".
+  Decide the payout for intake and let the outcome be the result.
+  For example, the outcome is $0.
+
+Example "a suggestion above the limit":
+  The judge replies:
+    95%.
+  The model replies:
+    "$501".
+  Decide the payout for intake and let the outcome be the result.
+  For example, the outcome is $500.
+
+Example "a suggestion below nothing":
+  The judge replies:
+    95%.
+  The model replies:
+    "-$1".
+  Decide the payout for intake and let the outcome be the result.
+  For example, the outcome is $0.
+
+Example "nobody to judge the claim":
+  The judge replies:
+    No model.
+  Decide the payout for intake and let the outcome be the result.
+  For example, the outcome is $0.

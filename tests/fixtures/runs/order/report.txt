@@ -1,0 +1,15 @@
+The runs differ.
+Observed in one run of each version, not proved: 14 sentences and 13 events in the old run and 14 sentences and 13 events in the new run.
+Both had seed 0 and no recorded answers. Other inputs weren't tried.
+
+The first difference:
+  The old run said "Crew called.".
+    old.english, line 18: Say "Crew called.".
+    inside old.english, line 16: Try:
+  The new run said "Crew called.".
+    new.english, line 17: Say "Crew called.".
+    inside new.english, line 16: Try:
+  Both runs did this, in another order.
+  It can't be taken back.
+
+At the end, everything shown is the same in both runs.

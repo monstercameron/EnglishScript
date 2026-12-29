@@ -21,6 +21,7 @@ void es_add_unique_rule(int kind, int field, const char *text, char type);
 size_t es_noting(esv focus);
 void es_react(size_t mark, int trigger_line);
 void es_settle(int turn_line);
+bool es_unique_clash(esv *message);
 void es_keep_note(esv label);
 void es_keep_change(esv thing, int field, esv value, char type);
 void es_keep_mark(esv thing, int mark, bool on, const char *adj_name);

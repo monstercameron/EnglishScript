@@ -63,6 +63,7 @@ from ..prover import (
     SWhether,
     SWordCount,
     SWorkout,
+    _parts,
     detail_of,
 )
 
@@ -70,6 +71,44 @@ from ..prover import (
 def _refuse(what, line=None):
     from .c_program import refuse
     refuse(what, line)
+
+
+def _differs_in_a_strand(steps, inside=(), called=False, seen=frozenset()):
+    """The first sentence of a strand that the native build would carry out differently: (what it is, its line)."""
+    for step in steps:
+        line = getattr(step, "line", None)
+        if isinstance(step, SFail) and step.kind == "end":
+            return '"End the program." in a sentence done at the same time as others', line
+        if not called and isinstance(step, SReturn):
+            return '"Stop." in a sentence done at the same time as others', line
+        if not called and isinstance(step, SLoopCtrl) and step.loop_id not in inside:
+            return "leaving a loop from a sentence done at the same time as others", line
+        detail = detail_of(step)
+        if isinstance(step, STry) and step.always_steps and detail.get("may_wait") and not detail.get("cleanup"):
+            return '"Either way:" in a sentence done at the same time as others, which can be given up', line
+        parts = _parts(step)
+        if isinstance(step, SOpaque):
+            parts = [part for name in ("steps", "body") if (part := detail.get(name))]
+            if getattr(step, "loop", None) is not None and not parts:
+                parts = [(step.loop,)]
+        loops = inside
+        if isinstance(step, SLoop):
+            loops = (*inside, step.loop_id)
+        elif detail.get("loop_id") is not None:
+            loops = (*inside, detail["loop_id"])
+        for part in parts:
+            if found := _differs_in_a_strand(part, loops, called, seen):
+                return found
+        if isinstance(step, SCall) and id(step.proc) not in seen:
+            body = getattr(step.proc, "sym_body", ())
+            if found := _differs_in_a_strand(body, (), True, seen | {id(step.proc)}):
+                return found
+    return None
+
+
+def _check_strands(steps):
+    if found := _differs_in_a_strand(steps):
+        _refuse(*found)
 
 
 def _quoted(text):
@@ -290,6 +329,8 @@ class Time:
             trimmed = line.text.strip() if line is not None else ""
             self.put(f"es_time_wait_until({fn_name}, {env_ptr}, {self.line_id(line)}, {_quoted(trimmed)});")
             return True
+        if form == "named work":
+            _refuse('work with a name, such as "Meanwhile, as "the lullaby":",', line)
         if form == "meanwhile":
             body = detail["body"]
             env_type, fn_name, free_name, captured = self._emit_strand_body(body, line, by_value=True)
@@ -300,6 +341,7 @@ class Time:
             steps = detail["steps"]
             if not steps:
                 return True
+            _check_strands(steps)
             works_var = self.fresh("works")
             self.put(f"es_strand_work {works_var}[{len(steps)}];")
             for idx, sub in enumerate(steps):
@@ -318,6 +360,8 @@ class Time:
     def _emit_every(self, step, detail, line):
         sec_var = self.now.local()
         self.put(f"es_set(&{sec_var}, {self.value(detail['seconds'], line)});")
+        self.put(f"es_line = {self.line_id(line)};")
+        self.put(f"es_time_check_every({sec_var});")
         loop_id = detail["loop_id"]
         loop_ref = _LoopRef(loop_id)
         tick_key = detail.get("tick_key")
@@ -372,6 +416,7 @@ class Time:
             if parallel_loop(self, loop, line, source):
                 self.put(f"stop_{self.loop_name(loop.loop_id)}: __attribute__((unused));")
                 return True
+        _check_strands((loop,))
         pos_slot = detail.get("position")
         extra_slots = (loop.item_slot,) + ((pos_slot,) if pos_slot is not None else ())
         env_type, fn_name, free_name, captured = self._emit_strand_body(
@@ -457,6 +502,11 @@ class Time:
         cleanup = detail.get("cleanup")
         if cleanup is None:
             _refuse("this kind of Try", line)
+        caught = {name for names in step.caught_names for name in names or step.implicit_failures}
+        nested = self.now is not self.main or any(what == "try" for what, _ in self.now.leaving)
+        if nested and not caught.issuperset(step.implicit_failures):
+            _refuse('a "Try within" or "Try while" inside another Try or a verb, '
+                    'whose own "If that fails:" does not catch its limit', line)
         if not step.always_steps:
             self._emit_time_attempt(step, detail, line, cleanup)
             return True
@@ -489,7 +539,6 @@ class Time:
         while_text = detail.get("while_text") or ""
         may_wait_flag = bool(detail.get("may_wait"))
         max_tries = self.fresh("tries")
-        delay_var = self.now.local() if step.retry_wait_sym is not None else None
         if step.retry_count_sym is not None:
             rc_val = self.now.local()
             self.put(f"es_set(&{rc_val}, {self.value(step.retry_count_sym, line)});")
@@ -502,13 +551,10 @@ class Time:
             self.put(f"int64_t {max_tries} = {rc_val}.u.num;")
         else:
             self.put(f"int64_t {max_tries} = 1;")
-        if delay_var is not None:
-            self.put(f"es_set(&{delay_var}, {self.value(step.retry_wait_sym, line)});")
-            with self.indented(f"if (es_compare({delay_var}, es_int(0)) < 0) {{"):
-                self.put('es_fail(es_words("The wait between attempts cannot be negative."), es_nothing(), ES_T_ROUNDING, true);')
 
         tidx = self.fresh("tidx")
         with self.indented(f"for (int64_t {tidx} = 0; {tidx} < {max_tries}; {tidx}++) {{"):
+            self.number_the_attempt(step, tidx)
             lim_var = self.fresh("lim")
             hold_var = self.fresh("hold")
             use_hold = self.time_shared() and may_wait_flag
@@ -525,6 +571,8 @@ class Time:
                 )
             else:
                 self.put(f"es_limit_t *{lim_var} = NULL;")
+            begins, outside = len(self.now.lines), dict(self._captured_locals())
+            self.written.append(set())
             self.put(f"es_hold_guard {hold_var} = es_time_hold_begin({'true' if use_hold else 'false'});")
             attempt = self.fresh("attempt")
             self.put(f"es_attempt {attempt};")
@@ -537,6 +585,9 @@ class Time:
                 self.now.trying += 1
                 self.put(f"es_time_limit_check({lim_var});")
                 self.statements(step.body, line)
+                changed = self.written.pop()
+                before = [(place, self.now.local()) for slot, place in outside.items()
+                          if use_hold and not cleanup and slot in changed]
                 self.now.trying -= 1
                 self.now.leaving = self.now.leaving[:-1]
                 self.put(f"es_tried(&{attempt});")
@@ -551,6 +602,7 @@ class Time:
                         self.put("break;")
                     with self.indented_again():
                         self.put(f"es_failed(&{cguard});")
+                        self._put_back(before)
                         self.put(f"{commit_fail} = true;")
                 else:
                     self.put("break;")
@@ -559,14 +611,21 @@ class Time:
                 self.put(f"es_time_limit_pop({lim_var});")
                 if use_hold:
                     self.put(f"es_time_hold_end({hold_var}, {'true' if cleanup else 'false'});")
+                    self._put_back(before)
                 self.put("if (es_time_is_abandoned() || !es_now.recoverable) es_raise_now();")
                 self.put(f"if (!es_time_matches_limit({lim_var})) es_raise_now();")
                 self.put(f"{commit_fail} = true;")
+            indent = "    " * self.now.depth
+            self.now.lines[begins:begins] = [f"{indent}es_set(&{kept}, {place});" for place, kept in before]
             with self.indented(f"if ({commit_fail}) {{"):
-                self._emit_retry_or_handle(step, tidx, max_tries, delay_var, line)
+                self._emit_retry_or_handle(step, tidx, max_tries, line)
             self.put(f"(void){lim_var}; (void){hold_var};")
 
-    def _emit_retry_or_handle(self, step, tidx, max_tries, delay_var, line):
+    def _put_back(self, before):
+        for place, kept in before:
+            self.put(f"es_set(&{place}, {kept});")
+
+    def _emit_retry_or_handle(self, step, tidx, max_tries, line):
         msg_var = self.now.local()
         hint_var = self.now.local()
         prob_var = self.fresh("prob")
@@ -574,14 +633,14 @@ class Time:
         self.put(f"es_set(&{hint_var}, es_now.hint);")
         self.put(f"es_problem {prob_var} = es_now;")
         self.put(f"(void){prob_var};")
-        if step.handlers:
-            match_parts = [self.caught(names, prob_var) for names in step.caught_names]
-            any_match = " || ".join(f"({p})" for p in match_parts)
-        else:
-            any_match = "true"
-        with self.indented(f"if ({tidx} + 1 < {max_tries} && ({any_match})) {{"):
-            if delay_var is not None:
-                self.put(f"es_time_wait_delay({delay_var});")
+        with self.indented(f"if ({tidx} + 1 < {max_tries} && {self.worth_another_attempt(step, prob_var)}) {{"):
+            if step.retry_wait_sym is not None:
+                delay = self.now.local()
+                self.put(f"es_set(&{delay}, {self.value(step.retry_wait_sym, line)});")
+                with self.indented(f"if (es_compare({delay}, es_int(0)) < 0) {{"):
+                    self.put('es_fail(es_words("The wait between attempts cannot be negative."), es_nothing(), ES_T_ROUNDING, '
+                             "true);")
+                self.put(f"es_time_wait_delay({delay});")
             self.put("continue;")
         for (_, body), names in zip(step.handlers, step.caught_names):
             with self.indented(f"if ({self.caught(names, prob_var)}) {{", "} else {"):

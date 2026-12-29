@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ._reasons import fullest
 from .runtime import RecordValue, alive, fmt
 
 
@@ -150,6 +151,7 @@ def _read_claim_body(c, s, speaker):
     line = s.line
     value_protected = bool(getattr(value, "protected", False)) or private
     protected_from = getattr(value, "protected_from", None) or (f'{K.word} {prop_name}' if private else None)
+    c.note_lasting_roles(getattr(value, "role_deps", frozenset()))
     if (getattr(value, "protected_from", "") or "").startswith("forgettable field "):
         s.fail_span("A forgettable value cannot be retained in an attributed claim.",
                     value.span, teach="privacy")
@@ -403,19 +405,18 @@ def believes(c, s):
 
 def ensure_account_kind(c, s):
     from .compiler import Kind
-    key = "\0perspectives:account"
+    """The kind of the accounts this file asks for. Each file has its own, as with any word that isn't shared."""
+    key = "\0perspectives:account" + ("" if c.unit is c.main else f":{c.unit.name}")
     if key in c.kinds:
         return key
     collision = c.nouns.clash("account", c.unit)
     if collision is not None:
         s.fail('"account" is already a domain kind; attributed account records use that name.', teach="taken")
     kind = Kind(key, "accounts", None, word="account", is_record=True)
-    kind.unit = c.main
+    kind.unit = c.unit
     kind.fields.update({"speaker": "\0thing", "property": "text", "member kind": "text",
                         "claimed value": "text", "recorded at": "number"})
     kind.private_fields = set()
-    kind.props = {}
-    kind.adjectives = {}
     c.kinds[key] = kind
     c.nouns["account"] = (key, False)
     c.nouns["accounts"] = (key, True)
@@ -466,6 +467,6 @@ def accounts(c, s):
         result.protected_from = f'{kind.word} account'
     _inherit_claim_metadata(c, result, subject.type)
     if result.protected:
-        result.protected_from = result.protected_from or f'{kind.word} account'
+        result.protected_from = fullest((result.protected_from, f'{kind.word} account'))
     c.affects(None, ("beliefs", subject.type))
     return result

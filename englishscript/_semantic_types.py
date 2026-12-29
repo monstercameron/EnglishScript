@@ -463,9 +463,36 @@ def _type_named(compiler, sentence):
     return found[0], refinement
 
 
+def _compose_state(compiler, sentence):
+    from .compiler import project_read, read_image
+
+    compiler.last_state_sym = None
+    if sentence.at_words("the", "image", "in", "the", "file"):
+        for _ in range(5):
+            sentence.next()
+        path_expr = compiler.file_name(sentence)
+        compiler.check_disclosure_sink(sentence, path_expr, "a model")
+        path_fn = path_expr.fn
+        return (lambda env: read_image(project_read(env, path_fn(env)))), bool(path_expr.imagined)
+    value = compiler.expr(sentence)
+    compiler.need(sentence, value)
+    compiler.check_disclosure_sink(sentence, value, "a model")
+    compiler.last_state_sym = value.sym
+    written = compiler.written_state(value.type)
+    if written is not None:
+        value_fn = value.fn
+        return (lambda env: written(value_fn(env))), bool(value.imagined)
+    sentence.fail_span(
+        f"A question is about text, a thing, a record, a choice, a date or a collection, but {value.text} is {compiler.describe(value.type)}.",
+        value.span,
+        hint='To hand over another value, fill it into a text, such as "{the count}".',
+        teach="refinement",
+    )
+
+
 def compose(compiler, sentence):
     """Compose a <type> [about <value>] [where <rules>] and let <name> be the reply."""
-    from . import _fallbacks
+    from . import _fallbacks, _policy_syntax
     from .compiler import MODEL_TRIES, article, ask_model, no_model, shortened
     from .prover import SAsk, SSeq, SUnderstood, SVar
     from .runtime import Env
@@ -474,8 +501,8 @@ def compose(compiler, sentence):
     sentence.next()
     key, refinement = _type_named(compiler, sentence)
     rules = refinement.semantic_rules
-    state = (compiler.state_value(sentence, _COMPOSE, "refinement", sink_name="a model")
-             if sentence.eat_word("about") else None)
+    state, about_imagined = (_compose_state(compiler, sentence)
+                             if sentence.eat_word("about") else (None, False))
     contextual, contextual_text = None, None
     if sentence.eat_word("where"):
         ends = next((index for index in range(sentence.i, len(sentence.toks) - 1)
@@ -486,6 +513,8 @@ def compose(compiler, sentence):
         contextual, _ = _rule_condition(compiler, sentence, contextual_text, refinement.word, key, compiler.scope)
         compiler.check_disclosure_sink(sentence, contextual, "a model constraint")
         sentence.i = ends
+    if state is None and contextual is None:
+        _policy_syntax.check_pc_sink(compiler, sentence, "a model")
     sentence.expect_word("and", hint=_COMPOSE, teach="refinement")
     sentence.expect_word("let", hint=_COMPOSE, teach="refinement")
     name, name_tokens, _, _ = compiler.reply_name(sentence, _COMPOSE, "refinement", type_=key)
@@ -494,6 +523,8 @@ def compose(compiler, sentence):
     compiler.end(sentence)
     slot = compiler.bind_reply(sentence, name, name_tokens, key, "the model's reply", integrity="opinion",
                                integrity_from="a model")
+    if about_imagined or bool(getattr(contextual, "imagined", False)) or bool(compiler.pc_imagined_stack):
+        compiler.scope.names[slot].imagined = True
     compiler.asking = True
     compiler.record_effect("model", sentence.line)
     if rules.soft:

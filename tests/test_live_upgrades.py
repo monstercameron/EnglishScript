@@ -787,10 +787,12 @@ Install higher fee.
             def __init__(self, pins):
                 self.revision_pins = pins
                 self.revision_fuel = None
+                self.place = None
 
         class _FakeStrands:
             def __init__(self, cur):
                 self.current = cur
+                self.count = 0
 
         a1 = world.named["a1"]
         world.strands = _FakeStrands(_FakeStrand({"react balance fee": 1}))
@@ -842,6 +844,7 @@ Say "{r0}|{r1}".
             class _FakeStrands:
                 def __init__(self, cur):
                     self.current = cur
+                    self.count = 0
 
             ch_world.strands = _FakeStrands(_FakeStrand({("chapter", "calc"): 1}))
             self.assertEqual(_active_chapter_data(ch_world, unit).rev_id, 1)

@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from fractions import Fraction
 import inspect
+from types import SimpleNamespace
 
+from . import _private_flow as private_flow
+from ._dependencies import CLOCK, depends_on, recorded
 from .lexer import EnglishError
 from .runtime import Pause, TaggedValue
 
@@ -98,6 +101,7 @@ _STATUS_WORDS = {"current", "stale", "known", "unknown", "disputed"}
 
 
 def _record_clock_read(compiler, line):
+    compiler.flow.read(depends_on(CLOCK))
     compiler.record_read_external(line)
     for effects in getattr(compiler, "recorders", ()):
         if effects.direct_reads_external is None:
@@ -152,7 +156,8 @@ def status_condition(compiler, sentence, left):
     compiler.propagate_privacy(result, left, *(tuple([expected]) if expected is not None else ()))
     from . import _policy_syntax
     _policy_syntax.propagate_integrity(result, left, *(tuple([expected]) if expected is not None else ()))
-    result.sym = (SUnknown("truth", "knowledge status is not a plain fact")
+    result.sym = (recorded(SUnknown("truth", "knowledge status is not a plain fact"), left,
+                           *(() if expected is None else (expected,)))
                   if left.sym is None or compiler.recorders or (expected is not None and expected.sym is None) else
                   _knowledge_check(left.sym, wanted, expected.sym if expected is not None else None,
                                    negated=negated))
@@ -185,7 +190,7 @@ def assumption_condition(compiler, sentence):
     compiler.propagate_privacy(result, fact, expected)
     from . import _policy_syntax
     _policy_syntax.propagate_integrity(result, fact, expected)
-    result.sym = (SUnknown("truth", "an explicit assumption over epistemic state")
+    result.sym = (recorded(SUnknown("truth", "an explicit assumption over epistemic state"), fact, expected)
                   if fact.sym is None or expected.sym is None or compiler.recorders else
                   _knowledge_check(fact.sym, "", expected.sym, assumption=True))
     return result
@@ -197,8 +202,9 @@ def expiry_reaction_ahead(sentence):
 
 
 def _watched_fact(compiler, sentence):
-    """The knowledge a reaction watches: (kind or None, the kind's name for it, each(world)).
-    each(world) gives (owner, value) pairs; the owner of a variable's value is None."""
+    """The knowledge a reaction watches: (kind or None, each(world), source).
+    each(world) gives (owner, value) pairs; the owner of a variable's value is None.
+    source says whether what is known there is private."""
     from .compiler import base, is_known_type
 
     compiler_scope = compiler.scope.visible()
@@ -207,8 +213,13 @@ def _watched_fact(compiler, sentence):
         name, count = match
         for _ in range(count):
             sentence.next()
-        slot = compiler_scope[name].slot
-        return None, lambda world: [(None, world.globals.get(slot))]
+        binding = compiler_scope[name]
+        slot = binding.slot
+        private = compiler.is_value_protected(binding)
+        source = SimpleNamespace(
+            protected=private, protected_from=binding.protected_from if private else None,
+            global_deps=binding.global_deps | {slot}, call_deps=binding.call_deps)
+        return None, lambda world: [(None, world.globals.get(slot))], source
     owner_name = None
     if sentence.eat_word("a", "an"):
         kind = compiler.read_kind(sentence)
@@ -240,7 +251,10 @@ def _watched_fact(compiler, sentence):
             owners = world.things.get(kind.name, ())
         return [(thing, thing.fields.get(field)) for thing in owners if thing is not None and not thing.removed]
 
-    return kind.name, each
+    private = field in kind.private_fields
+    source = SimpleNamespace(protected=private, protected_from=f"{kind.word}'s private {field}" if private else None,
+                             global_deps=frozenset(), call_deps=frozenset())
+    return kind.name, each, source
 
 
 def expiry_reaction(compiler, sentence, start):
@@ -251,7 +265,7 @@ def expiry_reaction(compiler, sentence, start):
     if (compiler.scope is not compiler.globals or compiler.verb is not None or compiler.workout is not None
             or compiler.comp_stack):
         sentence.fail("A knowledge expiry reaction belongs at the top level.", start, teach="top_level")
-    kind, each = _watched_fact(compiler, sentence)
+    kind, each, source = _watched_fact(compiler, sentence)
     for word in ("is", "no", "longer", "current"):
         sentence.expect_word(word, teach="reaction_form")
     compiler.end(sentence)
@@ -262,7 +276,8 @@ def expiry_reaction(compiler, sentence, start):
     outer = compiler.current_reaction_effects
     compiler.current_reaction_effects = effects
     try:
-        with compiler.fresh(verb=Proc("whenever_async", [], sentence.line)), compiler.recording(effects):
+        with (compiler.fresh(verb=Proc("whenever_async", [], sentence.line)), compiler.recording(effects),
+              private_flow.decided_by(compiler, (source,), sentence.line.number)):
             body = compiler.block(sentence.line.children, scope)
     finally:
         compiler.current_reaction_effects = outer

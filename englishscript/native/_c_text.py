@@ -3,12 +3,14 @@ from __future__ import annotations
 from ..compiler import base, item_type
 from .ir import UnsupportedSemanticsError
 
-ORDERABLE = ("number", "money", "percent", "text")
+ORDERABLE = ("number", "money", "percent", "time", "text")
 
 
 def _refuse(what, line=None):
     where = f" on line {line.number}" if getattr(line, "number", None) else ""
-    raise UnsupportedSemanticsError(f"The native build doesn't support {what}{where} yet.")
+    error = UnsupportedSemanticsError(f"The native build doesn't support {what}{where} yet.")
+    error.line = line
+    raise error
 
 
 class Text:
@@ -43,7 +45,9 @@ class Text:
         if kind not in self.kind_ids:
             _refuse("looking up this kind by name", line)
         wanted = self.value(name, line)
-        return self.temporary(f"es_find_by_name({self.kind_ids[kind]}, {wanted})")
+        one = self.text(f'More than one {self.compiler.kinds[kind].word} is called "')
+        return self.temporary(
+            f"es_find_by_name({self.kind_ids[kind]}, {wanted}, {one}, {self.text(self.compiler.TWO_OF_A_NAME)})")
 
     def exact_text_case(self, type_, line, text, upper):
         fn = "es_text_upper" if upper else "es_text_lower"
@@ -74,7 +78,7 @@ class Text:
             _refuse("putting this list in order", line)
         if sym.keys[0][0] is None:
             plain = base(self.compiler.runtime_type(item))
-            if plain not in ORDERABLE:
+            if plain not in ORDERABLE and not self.compiler.is_measure_type(plain):
                 _refuse("putting this list in order", line)
             source = self.value(sym.source, line)
             is_text = "true" if plain == "text" else "false"
@@ -100,7 +104,7 @@ class Text:
             else:
                 _refuse(f"ordering by the property {fname}", line)
             plain = base(self.compiler.runtime_type(ftype))
-            if plain not in ORDERABLE:
+            if plain not in ORDERABLE and not self.compiler.is_measure_type(plain):
                 _refuse(f"ordering by the property {fname}", line)
             specs.append((how, plain == "text", bool(descending)))
         source = self.temporary(self.value(sym.source, line))

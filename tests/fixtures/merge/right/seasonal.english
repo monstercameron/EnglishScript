@@ -1,0 +1,5 @@
+This chapter shares only seasonal price.
+To work out the seasonal price (USD) of a price (USD) with a season (text):
+  If the season is "winter sale":
+    The answer is 70% of the price.
+  The answer is the price.

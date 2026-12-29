@@ -4,7 +4,8 @@ from dataclasses import replace
 from fractions import Fraction
 
 
-FORMS = ("set", "list", "total", "product")
+PICKS = ("largest", "smallest", "average", "median")
+CLAIMED = ("set", "list", "total", "product")
 
 
 def _name_end(s, start):
@@ -31,19 +32,23 @@ def _header(s, start):
 
 
 def ahead(s):
-    return s.at_word("the") and s.peek(1).is_word(*FORMS) and s.peek(2).is_word("of") and bool(_header(s, s.i + 3))
+    return s.at_word("the") and s.peek(1).is_word(*CLAIMED) and s.peek(2).is_word("of") and bool(_header(s, s.i + 3))
+
+
+def pick_ahead(s):
+    return s.at_word(*PICKS) and s.peek(1).is_word("of") and bool(_header(s, s.i + 2))
 
 
 def _source(compiler, s):
     from .compiler import is_list, is_set
-    from .prover import SThingGroup
+    from .prover import SThingGroup, detailed
 
     source = compiler.group_as_list(s)
     if source is None:
         source = compiler.primary(s)
         compiler.need(s, source)
     elif source.sym is None:
-        source.sym = SThingGroup(source.type)
+        source.sym = detailed(SThingGroup(source.type), chosen=not source.whole_kind)
     if not (is_list(source.type) or is_set(source.type)):
         s.fail_span(f"{source.text[:1].upper() + source.text[1:]} is {compiler.describe(source.type)}, "
                     "not a group of things, a list or a set.", source.span, teach="list")
@@ -55,7 +60,8 @@ def _item_scope(compiler, s, tokens, source):
 
     compiler.check_new_name(s, tokens, "an item name")
     name = " ".join(token.low for token in tokens)
-    if compiler.scope.find(name) is not None or name in compiler.names or name in compiler.choice_words:
+    if compiler.scope.find(name) is not None or name in compiler.names or name in compiler.choice_words \
+            or compiler.value_named(name):
         s.fail(f'"{name}" is already in view here; choose another word after "for each".', tokens[0], teach="taken")
     type_ = set_item_type(source.type) if is_set(source.type) else item_type(source.type)
     scope = Scope(compiler.scope)
@@ -89,7 +95,7 @@ def _result_type(compiler, s, form, body):
     if form == "product" and plain not in ("number", "real"):
         s.fail_span(f"Only numbers can be multiplied together, but {body.text} is {compiler.describe(body.type)}.",
                     body.span, teach="arith")
-    if plain not in ("number", "money", "percent", "real") and plain not in compiler.currencies:
+    if plain not in ("number", "money", "percent", "real") and plain not in compiler.currencies and not compiler.is_amount(plain):
         s.fail_span(f"{cap(body.text)} is {compiler.describe(body.type)}, which can't be added up.", body.span, teach="arith")
     return plain
 
@@ -115,12 +121,13 @@ def _gatherer(form, type_):
 
 
 def primary(compiler, s):
-    from .compiler import Env, Expr
+    from .compiler import THE_ITEM, Env, Expr, facts_about
     from ._multiplicity import proves_nonempty
     from .prover import SEachValue, SFilter, SVar
 
     first = s.next()
-    form = s.next().low
+    asked = s.next().low
+    form = "list" if asked in PICKS else asked
     s.next()
     start = s.i
     headers = _header(s, start)
@@ -128,11 +135,25 @@ def primary(compiler, s):
         s.fail('Put the inner "for each" and everything it belongs to in brackets.', s.toks[headers[1]], teach="list")
     s.i = _name_end(s, headers[0] + 2) + 1
     name = s.toks[headers[0] + 2:s.i - 1]
-    source = _source(compiler, s)
+    in_a_block = 'Positions are taken in a "For each" block, such as "For each x at n in nums:".'
+    place = next((token for token in name[1:] if token.is_word("at")), None)
+    if place is not None:
+        s.fail("A value for each item can't use the item's position.", place, hint=in_a_block, teach="working_out")
+    compiler.group_keeps_where = False
+    try:
+        source = _source(compiler, s)
+    finally:
+        compiler.group_keeps_where = True
+    if s.at_words("with", "their", "positions"):
+        s.fail("A value for each item can't use the item's position.", s.peek(), hint=in_a_block, teach="working_out")
+    kind =compiler.kind_listed_in(source)
+    while compiler.that_is_ahead(s, kind):
+        source = compiler.filter_that(s, source, kind)
     scope, binding = _item_scope(compiler, s, name, source)
     saved = compiler.scope, compiler.present, compiler.asking
     compiler.scope, compiler.asking = scope, False
     try:
+        compiler.present = compiler.present | facts_about(source.shown, THE_ITEM, ("var", binding.slot))
         condition = compiler.condition(s) if s.eat_word("where") else None
         end = s.i
         if condition is not None:
@@ -166,4 +187,5 @@ def primary(compiler, s):
         else:
             out.sym = SEachValue(form, source.sym, slot, condition.sym if condition is not None else None,
                                  body.sym, type_, binding.type, s.line)
-    return compiler.stamp(s, out, first.col)
+    out = compiler.stamp(s, out, first.col)
+    return compiler.extreme(s, asked, out) if asked in PICKS else out

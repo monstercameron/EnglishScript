@@ -1,6 +1,5 @@
 import unittest
 
-from englishscript._total_tables import lower
 from englishscript.compiler import compile_source
 from englishscript.lexer import EnglishError
 
@@ -25,16 +24,20 @@ If the first row's prior phase is nothing:
         compile_source(source).run(out=output.append)
         return output
 
-    def test_total_enum_fact_table_lowers_and_runs(self):
-        lowered = lower(self.SOURCE)
-        self.assertIn("A transition row is a record with", lowered)
-        self.assertIn("Choose the answer by the phase:", lowered)
-        self.assertEqual(self.run_source(lowered), ["draft", "Review the draft.", "none"])
+    def test_total_enum_fact_table_runs_with_and_without_the_header(self):
+        for header in ("", "Use structured English.\n"):
+            with self.subTest(header=header):
+                self.assertEqual(self.run_source(header + self.SOURCE), ["draft", "Review the draft.", "none"])
+
+    def test_a_bad_row_is_named_by_its_line(self):
+        with self.assertRaises(EnglishError) as caught:
+            compile_source(self.SOURCE.replace("review gives draft and", "review gives draft or"))
+        self.assertIn("review gives draft or", caught.exception.line.text)
 
     def test_missing_enum_key_is_rejected(self):
         source = self.SOURCE.replace('  released gives review and "Publish the result.".\n', "")
-        with self.assertRaisesRegex(EnglishError, 'missing key.*released'):
-            compile_source(lower(source))
+        with self.assertRaisesRegex(EnglishError, 'no row for released'):
+            compile_source(source)
 
     def test_duplicate_enum_key_is_rejected(self):
         source = self.SOURCE.replace(
@@ -42,14 +45,14 @@ If the first row's prior phase is nothing:
             '  released gives review and "Publish the result.".\n'
             '  review gives draft and "A second review.".\n',
         )
-        with self.assertRaisesRegex(EnglishError, 'lists key "review" more than once'):
-            compile_source(lower(source))
+        with self.assertRaisesRegex(EnglishError, '"review" is listed twice'):
+            compile_source(source)
 
     def test_unknown_enum_key_is_rejected(self):
         source = self.SOURCE.replace('  released gives review and "Publish the result.".\n',
                                      '  archived gives review and "Publish the result.".\n')
-        with self.assertRaisesRegex(EnglishError, 'Unknown key "archived"'):
-            compile_source(lower(source))
+        with self.assertRaisesRegex(EnglishError, '"archived" is not a '):
+            compile_source(source)
 
 
 if __name__ == "__main__":

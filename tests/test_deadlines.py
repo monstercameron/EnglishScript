@@ -63,7 +63,7 @@ There is a party called Alice whose title is "Alice".
 Whenever an obligation becomes overdue:
   Say "overdue".
 Record that Store owes Alice a delivery within 2 seconds and let commitment be the obligation.
-Wait 5 seconds.
+Wait for 5 seconds.
 Say commitment's status.
 '''
         output = []

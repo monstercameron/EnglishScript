@@ -528,10 +528,10 @@ def _runner_for(
 
             return [run_live]
 
-        h_proc.body = make_live_helper()
+        h_proc.body = [step for step in h_proc.body if getattr(step, "declared_charge", False)] + make_live_helper()
 
     currencies = dict(program.compiler.currencies)
-    frozen_body = tuple(owner.body)
+    frozen_body = tuple(step for step in owner.body if not getattr(step, "declared_charge", False))
     frozen_pre_fns = tuple(owner.pre_fns)
     frozen_params = tuple(owner.params)
     frozen_post_fns = _compile_runtime_post_checks(contract, type_prelude)
@@ -1213,7 +1213,7 @@ def _run_guarded_revision(world, slot, slot_id: str, revision: int, arguments, *
         def fallback(inputs):
             return record["invoke"](world, inputs, nested=nested)
 
-        if not is_trial and getattr(world, "_checked_rules_evidence", None):
+        if not is_trial and not world.replaying and getattr(world, "_checked_rules_evidence", None):
             from ._checked_rules import apply
             return apply(world, slot_id, arguments, fallback)
         return fallback(arguments)
@@ -1222,6 +1222,10 @@ def _run_guarded_revision(world, slot, slot_id: str, revision: int, arguments, *
         raise
     except _RevisionRuntimeFailure as failure:
         restore()
+        if strand is not None:
+            strand.revision_pins.pop(slot_id, None)
+        if world.replaying:
+            raise _RevisionRuntimeFailure(f'used "{slot_id}", which {failure.detail}', teach=failure.teach) from None
         if is_trial:
             world.revision_trials.pop(slot_id, None)
             reason = (
@@ -1255,56 +1259,61 @@ def dispatch_revision(world, slot_id: str, arguments: Mapping[str, object], *, n
     if owns_fuel:
         target.revision_fuel = REVISION_STEP_FUEL
     try:
-        trial = world.revision_trials.get(slot_id)
-        if trial is not None and (strand is None or slot_id not in strand.revision_pins):
-            trial.total_calls += 1
-            use_trial = _select_trial_bucket(slot_id, trial, trial.total_calls) < trial.share_percent
-            if use_trial:
-                if strand is not None:
-                    strand.revision_pins[slot_id] = trial.trial_rev
-                restore_base, _ = world._snapshot(world.globals)
-                base_ok = True
-                base_result = None
-                base_sig = None
-                try:
-                    base_result = _run_guarded_revision(
-                        world, slot, slot_id, slot.active_rev, arguments,
-                        nested=nested, strand=None, is_trial=False,
-                    )
-                    base_sig = _state_signature(world)
-                except Exception:
-                    base_ok = False
-                finally:
-                    restore_base()
-                trial_result = _run_guarded_revision(
-                    world, slot, slot_id, trial.trial_rev, arguments,
-                    nested=nested, strand=strand, is_trial=True,
-                )
-                trial_sig = _state_signature(world)
-                trial.trial_calls += 1
-                if base_ok and base_result == trial_result and base_sig == trial_sig:
-                    trial.matches += 1
-                else:
-                    trial.differences += 1
-                return trial_result
-            if strand is not None:
-                strand.revision_pins[slot_id] = slot.active_rev
-            return _run_guarded_revision(
-                world, slot, slot_id, slot.active_rev, arguments,
-                nested=nested, strand=strand, is_trial=False,
-            )
-
-        if strand is None:
-            revision = slot.active_rev
-        else:
-            revision = strand.revision_pins.setdefault(slot_id, slot.active_rev)
-        return _run_guarded_revision(
-            world, slot, slot_id, revision, arguments,
-            nested=nested, strand=strand, is_trial=False,
+        if world.replay_log is None:
+            return _dispatch_slot(world, slot, slot_id, arguments, nested=nested, strand=strand)
+        return world.replay_log.record(
+            world, slot_id, arguments,
+            lambda: _dispatch_slot(world, slot, slot_id, arguments, nested=nested, strand=strand),
         )
     finally:
         if owns_fuel:
             target.revision_fuel = None
+
+
+def _dispatch_slot(world, slot, slot_id: str, arguments, *, nested: bool, strand):
+    trial = None if world.replaying else world.revision_trials.get(slot_id)
+    if trial is not None and (strand is None or slot_id not in strand.revision_pins):
+        trial.total_calls += 1
+        use_trial = _select_trial_bucket(slot_id, trial, trial.total_calls) < trial.share_percent
+        if use_trial:
+            restore_base = world.imagined(world.globals)
+            base_ok = True
+            base_result = None
+            base_sig = None
+            try:
+                base_result = _run_guarded_revision(
+                    world, slot, slot_id, slot.active_rev, arguments,
+                    nested=nested, strand=None, is_trial=False,
+                )
+                base_sig = _state_signature(world)
+            except Exception:
+                base_ok = False
+            finally:
+                restore_base()
+            trial_result = _run_guarded_revision(
+                world, slot, slot_id, trial.trial_rev, arguments,
+                nested=nested, strand=strand, is_trial=True,
+            )
+            trial_sig = _state_signature(world)
+            trial.trial_calls += 1
+            if base_ok and base_result == trial_result and base_sig == trial_sig:
+                trial.matches += 1
+            else:
+                trial.differences += 1
+            return trial_result
+        return _run_guarded_revision(
+            world, slot, slot_id, slot.active_rev, arguments,
+            nested=nested, strand=strand, is_trial=False,
+        )
+
+    if strand is None:
+        revision = slot.active_rev
+    else:
+        revision = strand.revision_pins.setdefault(slot_id, slot.active_rev)
+    return _run_guarded_revision(
+        world, slot, slot_id, revision, arguments,
+        nested=nested, strand=strand, is_trial=False,
+    )
 
 
 def dispatch_compiled_proc(world, proc, frame):
@@ -1318,6 +1327,8 @@ def dispatch_compiled_proc(world, proc, frame):
             recoverable=False,
             teach="promise_broken",
         )
+    if proc.spends_expr is not None:
+        proc.body[0](frame)
     return dispatch_revision(
         world,
         proc.verb,
@@ -1427,5 +1438,7 @@ def prepare_compiled_program(world, compiler) -> None:
     if shapes:
         from .native.jit import enable_world_jit
         enable_world_jit(world, only_if_profitable=True)
+    from ._replay import prepare
+    prepare(world, compiler)
     from . import _live_upgrades
     _live_upgrades.prepare_compiled_program(world, compiler)

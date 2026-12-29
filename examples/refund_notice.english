@@ -1,0 +1,85 @@
+EnglishScript 1.41.
+
+# A notice states only what the refund decision says. A model may pick the
+# opening, from the openings written here, and nothing else.
+
+A refund status is one of owed or sent.
+A notice opening is one of plain or warm.
+A refund has a status (refund status), an amount (money), a payment reference (text, if any), a private margin (money) and an opening (notice opening).
+A notice has a salutation (text) and a statement (text).
+
+A refund's status may never depend on an unconfirmed opinion.
+A refund's amount may never depend on an unconfirmed opinion.
+A refund's payment reference may never depend on an unconfirmed opinion.
+A notice's statement may never depend on an unconfirmed opinion.
+
+To work out the opening words (text) for a choice (notice opening):
+  Choose the answer by the choice:
+    For warm, use "Thank you for your patience.".
+    Otherwise, use "About your refund.".
+
+To work out the sent wording (text) for a sum (money) with a reference (text):
+  The answer is "We sent {the sum}. Reference {the reference}.".
+
+To work out the claim (text) for a refund (refund):
+  The answer depends only on the refund's status, the refund's amount and the refund's payment reference.
+  Depending on the refund's status:
+    For owed:
+      The answer is "You are due {the refund's amount}.".
+    For sent:
+      If the refund's payment reference is nothing:
+        The answer is "Your refund is under review.".
+      The answer is the sent wording for the refund's amount with the refund's payment reference.
+
+To prepare a notice about a refund (refund):
+  Set the notice's salutation to the opening words for the refund's opening.
+  Set the notice's statement to the claim for the refund.
+
+To send a notice about a refund (refund):
+  If the notice's statement is the claim for the refund:
+    Say "{the notice's salutation} {the notice's statement}".
+  Otherwise:
+    Say "Held back: the decision changed after this notice was prepared.".
+
+There is a refund called Parcel whose status is owed, whose amount is $10, whose payment reference is nothing, whose margin is $3 and whose opening is plain.
+There is a notice called Letter whose salutation is "" and whose statement is "".
+
+Try:
+  Ask the model "Which opening suits this customer?" and let choice (notice opening) be the reply.
+  Set Parcel's opening to choice.
+If that fails:
+  Set Parcel's opening to plain.
+
+Prepare Letter about Parcel.
+Send Letter about Parcel.
+For example, Letter's statement is "You are due $10.".
+
+Set Parcel's status to sent.
+Send Letter about Parcel.
+
+Prepare Letter about Parcel.
+Send Letter about Parcel.
+For example, Letter's statement is "Your refund is under review.".
+
+Set Parcel's payment reference to "PAY-7".
+Prepare Letter about Parcel.
+Send Letter about Parcel.
+For example, Letter's statement is "We sent $10. Reference PAY-7.".
+
+Example "each opening has its own words":
+  Set Parcel's opening to warm.
+  Prepare Letter about Parcel.
+  For example, Letter's salutation is "Thank you for your patience.".
+  Set Parcel's opening to plain.
+  Prepare Letter about Parcel.
+  For example, Letter's salutation is "About your refund.".
+
+Example "a notice is held back once the decision has changed":
+  Set Parcel's opening to plain.
+  Set Parcel's status to owed.
+  Prepare Letter about Parcel.
+  Send Letter about Parcel.
+  Expect what is said to be "About your refund. You are due $10.".
+  Set Parcel's amount to $11.
+  Send Letter about Parcel.
+  Expect what is said to contain "Held back: the decision changed after this notice was prepared.".

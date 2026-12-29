@@ -1,7 +1,6 @@
 import unittest
 
 from englishscript import EnglishError, compile_source
-from englishscript._grouped_rows import lower
 
 
 SOURCE = '''
@@ -29,16 +28,27 @@ To work out the courses offered (list of text) by a program (text) at a level (n
 class GroupedRowsTests(unittest.TestCase):
     def test_compiles_and_preserves_order_through_filter_and_projection(self):
         source = SOURCE + '\nLet offered be the courses offered by "Design" at 2.\nSay offered joined with ",".'
-        program = compile_source(lower(source))
+        program = compile_source(source)
         output = []
         program.run(out=output.append)
         self.assertEqual(output, ["Sketching,Color Theory"])
 
     def test_lookup_of_missing_group_fails_with_declared_reason(self):
         source = SOURCE + '\nLet offered be the courses offered by "Music" at 2.\nSay offered joined with ",".'
-        program = compile_source(lower(source))
+        program = compile_source(source)
         with self.assertRaisesRegex(EnglishError, "No schedule for Music"):
             program.run(out=lambda _: None)
+
+    def test_each_row_and_a_bad_row_name_their_lines(self):
+        looped = SOURCE + ('\nTo show a program (text):\n'
+                           '  Let the schedule be the sessions for the program or else fail because "none.".\n'
+                           '  For each session row in the schedule:\n    Say its course.\nShow "History".\n')
+        output = []
+        compile_source(looped).run(out=output.append)
+        self.assertEqual(output, ["Sources", "Archives"])
+        with self.assertRaisesRegex(EnglishError, "This row isn't written as") as caught:
+            compile_source(SOURCE.replace('"Archives" at level 3.', '"Archives" on level 3.'))
+        self.assertIn('"Archives" on level 3.', caught.exception.line.text)
 
     def test_group_size_below_lower_bound_is_rejected(self):
         source = '''
@@ -47,8 +57,8 @@ The records give 2 to 3 records in order for a key (text):
   For "only":
     "One".
 '''
-        with self.assertRaisesRegex(ValueError, "has 1 rows; expected 2 to 3"):
-            lower(source)
+        with self.assertRaisesRegex(EnglishError, "has 1 row, and the heading says 2 to 3"):
+            compile_source(source)
 
     def test_duplicate_group_key_is_rejected(self):
         source = '''
@@ -59,8 +69,8 @@ The records give 1 to 2 records in order for a key (text):
   For "same":
     "Two".
 '''
-        with self.assertRaisesRegex(ValueError, "lists key .* more than once"):
-            lower(source)
+        with self.assertRaisesRegex(EnglishError, '"same" is listed twice'):
+            compile_source(source)
 
     def test_group_size_above_upper_bound_is_rejected(self):
         source = '''
@@ -71,8 +81,8 @@ The records give 1 to 2 records in order for a key (text):
     "Two".
     "Three".
 '''
-        with self.assertRaisesRegex(ValueError, "has 3 rows; expected 1 to 2"):
-            lower(source)
+        with self.assertRaisesRegex(EnglishError, "has 3 rows, and the heading says 1 to 2"):
+            compile_source(source)
 
 
 if __name__ == "__main__":

@@ -29,7 +29,7 @@ The page picks one of eight layouts at random. For a small group, add `?cell=0` 
 | `knockout` | Red battle | Both fighters are knocked out, with and without another fighter waiting. Then find the lines to change for a new limit, which is written in two places. | Whole chapter or decision view |
 
 - Each reader gets one task of each compared pair in each version, so nobody reads the same decision twice. Half of the readers get the tasks in the opposite order.
-- The programs are pinned to revision `097c253`. Both versions of a compared program run, and `python tools/reader_study.py check-fixtures` checks that they do the same and that the answer key is what the programs really do.
+- The programs are pinned to revision `097c253`. Both versions of a compared program run, and `python tools/reader_study.py check-fixtures` checks that they do the same and that the answer key is what the programs really do. The checks run the Notification Bouncer with two retired spellings replaced, in a file that readers aren't shown.
 - An edit is scored by running it: the cases that should change must change, and the others must stay as they were.
 
 ## Decided before any results

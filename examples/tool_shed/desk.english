@@ -1,0 +1,38 @@
+# Lending, and the rule for late tools. The members may change the rule while the shed is open.
+
+This chapter shares only charge, lend and give back.
+Use the tools and board chapters.
+
+To charge for a delay (number) with a worth (money), giving (money):
+  This verb may be rewritten.
+  This verb works only when the delay is at least 0.
+  This verb works only when the worth is at least $0.
+  This verb changes nothing.
+  This verb produces no external effects.
+  This verb never fails.
+  By the end, the answer is at least $0.
+  The answer is $1 * the delay.
+
+A revision called fair fee for charge:
+  The answer is the smaller of ($1 * the delay) and (20% of the worth).
+
+To lend a tool to a member:
+  On the shed:
+    If the tool is out:
+      Say "{The tool} is out already.".
+    Otherwise:
+      Set the tool's borrower to the member.
+      Now the tool is out.
+      Say "{The member} takes {the tool}.".
+
+To give back a tool with a delay (number):
+  This verb works only when the delay is at least 0.
+  Charge for the delay with the tool's worth and let the fee be the result.
+  On the shed:
+    Let the borrower be the tool's borrower.
+    If the borrower is not nothing:
+      Add the fee to the borrower's fees.
+      Set the tool's borrower to nothing.
+      Now the tool is not out.
+      Say "{The borrower} brings {the tool} back {the delay} days late and pays {the fee}.".
+  Pin up "{The name of the tool} is back.".

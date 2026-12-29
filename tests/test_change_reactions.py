@@ -47,7 +47,7 @@ If that fails:
   Say "{the knight} has {its purse}".
 Add $1 to Robin's purse.
 Add $1 to Robin's purse.
-Wait 2 seconds.
+Wait for 2 seconds.
 '''
         output = []
         compile_source(source).run(out=output.append)

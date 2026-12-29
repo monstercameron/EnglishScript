@@ -106,7 +106,7 @@ A look called Theme Button has:
         self.assertIn("dark mode", caught.exception.message.lower())
         self.assertIn("1.97:1", caught.exception.message)
         problems = lint(source)
-        self.assertTrue(any(p.kind == "warning" and p.category == "accessibility" for p in problems))
+        self.assertTrue(any(p.kind == "error" and p.category == "accessibility" for p in problems))
 
     def test_structural_checks_are_presence_and_order_only(self):
         findings = check_structure([

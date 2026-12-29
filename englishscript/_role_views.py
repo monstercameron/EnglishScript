@@ -123,6 +123,13 @@ def _dependency_fields(c, kind, prop_name):
     return prop.field_deps if prop is not None else frozenset()
 
 
+def _same_things(c, spec):
+    """The views of this name that can show a thing this one can: those of this kind, a broader or a narrower one."""
+    return [other for (role, kind), other in c.role_views.items()
+            if role == spec.role.lower() and (kind == spec.kind or c.is_subkind(kind, spec.kind)
+                                              or c.is_subkind(spec.kind, kind))]
+
+
 def _validate_exposure(c, s, spec, prop_name, tok):
     K = c.kinds[spec.kind]
     if prop_name not in K.fields and prop_name not in K.props:
@@ -130,12 +137,23 @@ def _validate_exposure(c, s, spec, prop_name, tok):
                hint=f'{c.describe(spec.kind).capitalize()} has: ' + ", ".join(c.member_list(spec.kind)) + ".",
                teach="unknown_property")
     fields = _dependency_fields(c, spec.kind, prop_name)
-    blocked = next((name for name in spec.never_reveal if name == prop_name or
-                    any(field_name == name for _, field_name in fields)), None)
-    if blocked is not None:
+    forgotten = next((name for kind, name in ((spec.kind, prop_name), *fields)
+                      if kind in c.kinds and name in c.forgettable_fields(kind)), None)
+    if forgotten is not None:
+        said = "is forgettable" if forgotten == prop_name else f'depends on "{forgotten}", which is forgettable'
+        s.fail(f'"{prop_name}" {said}, so a view can\'t show it: a view keeps its own copy, which "Forget" can\'t reach.',
+               tok, teach="privacy")
+    ruled = next(((name, other) for other in _same_things(c, spec) for name in other.never_reveal
+                  if name == prop_name or any(field_name == name for _, field_name in fields)), None)
+    if ruled is not None:
+        blocked, other = ruled
         detail = f'"{prop_name}" depends on "{blocked}".' if blocked != prop_name else f'"{prop_name}" is "{blocked}".'
-        s.fail(f'{_titled(spec.role)} view of {K.word} may never reveal its "{blocked}", and {detail}', tok,
-               teach="privacy")
+        if other.kind != spec.kind:
+            narrow, broad = (other.kind, spec.kind) if c.is_subkind(other.kind, spec.kind) else (spec.kind, other.kind)
+            said = f'The {spec.role} view of {K.word} shows it, and {c.describe(narrow)} is also {c.describe(broad)}.'
+            detail = said if blocked == prop_name else f"{detail} {said}"
+        s.fail(f'{_titled(spec.role)} view of {c.kinds[other.kind].word} may never reveal its "{blocked}", and {detail}',
+               tok, teach="privacy")
 
 
 def stmt_view(c, s):
@@ -195,8 +213,9 @@ def stmt_view(c, s):
         s.fail(f'The {role} view already may never reveal its "{prop}".', s.toks[0], teach="taken")
     spec.never_reveal = (*spec.never_reveal, prop)
     spec.disclosure_lines[prop] = s.line
-    for shown in spec.shows:
-        _validate_exposure(c, s, spec, shown, s.toks[0])
+    for other in _same_things(c, spec):
+        for shown in other.shows:
+            _validate_exposure(c, s, other, shown, s.toks[0])
     return None
 
 

@@ -396,6 +396,8 @@ def statement(compiler, s):
     compiler.affects('set', ('things', 'obligation'))
     compiler.record_atomic_mutation(kind='obligation', is_global=True)
     if not s.at_word('discharge', 'waive', 'escalate'):
+        from ._counterfactual_syntax import record_forbidden_effect
+        record_forbidden_effect(compiler, 'obligation', s.line)
         if s.eat_word('record'):
             s.expect_word('that')
         debtor = compiler.expr(s)
@@ -435,13 +437,16 @@ def statement(compiler, s):
                 binding.slot = compiler.slot(name, compiler.unit)
             compiler.scope.names[binding.slot] = binding
         compiler.end(s)
+        if not compiler.pc_imagined_stack:
+            from ._undo_syntax import cannot_be_taken_back
+            cannot_be_taken_back(compiler, s.line, "makes an obligation")
         for value in (debtor, creditor, subject):
             if value is not None:
                 if not compiler.is_subkind(value.type, '\0thing'):
                     s.fail_span('An obligation party or subject must be a thing.', value.span, teach='fit')
                 if value.protected:
                     s.fail_span('An obligation cannot expose a protected value.', value.span, teach='privacy')
-        compiler.timed = True
+        compiler.timed = compiler.sets_deadlines = True
         def step(env):
             world = env.world
             clock = world.strands.now() if world.strands is not None else 0

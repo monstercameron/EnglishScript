@@ -99,6 +99,7 @@ SPANISH_RULES: dict[str, str] = {
     "library": 'Una biblioteca se usa con "Use the <nombre> library." y su nombre es una sola palabra.',
     "chapter": 'Un capítulo se usa con "Use el capítulo <nombre>." o "Use el capítulo <nombre> del libro <libro>.".',
     "shared": "Un archivo solo puede usar sus propios nombres y los compartidos por los capítulos que importa.",
+    "share_list": "Un capítulo enumera solo nombres que define en su nivel superior, cada uno con un solo significado.",
     "library_fault": "Las oraciones de una biblioteca deben ser válidas, como las del programa.",
     "verb_first": "Cada oración comienza por su verbo o es una definición.",
     "sentence_form": "Cada clase de oración sigue una forma fija, palabra por palabra.",
@@ -275,6 +276,11 @@ SPANISH_KEY_DIAGNOSTICS: dict[str, tuple[str, str]] = {
     "shared": (
         "Este nombre pertenece a un capítulo que no lo comparte.",
         "Añádelo a «Este capítulo comparte solo ...» en ese capítulo.",
+    ),
+    "share_list": (
+        "Este capítulo no puede compartir uno de los nombres de su lista.",
+        "Comparte solo lo que este archivo define en su nivel superior con un único significado. Una propiedad se "
+        "comparte junto con su tipo, así que no va en la lista.",
     ),
     "chapter": (
         "No se pudo encontrar o abrir el capítulo indicado.",
@@ -682,18 +688,18 @@ def render_problem_es(problem, filename: str | None = None) -> str:
 
 
 def spanish_tally(problems) -> str:
-    errors = [p for p in problems if p.kind == "error"]
     cant_tell = [
         p for p in problems
-        if p.kind == "warning" and p.category == "promises" and (
+        if p.category == "promises" and (
             p.message.startswith("I can't tell") or p.message.startswith("No se pudo demostrar")
         )
     ]
-    suggestions = len(problems) - len(errors) - len(cant_tell)
+    errors = [p for p in problems if p.kind == "error" and p not in cant_tell]
+    suggestions = sum(1 for p in problems if p.kind == "warning" and p not in cant_tell)
     if not errors:
         if cant_tell:
             noun = "promesa" if len(cant_tell) == 1 else "promesas"
-            out = f"Sin errores, pero hay {len(cant_tell)} {noun} que no se pudieron demostrar."
+            out = f"Hay {len(cant_tell)} {noun} que no se pudieron demostrar."
         else:
             out = "Nada que corregir: todas las oraciones se leen de una sola manera."
     else:

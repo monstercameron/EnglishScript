@@ -14,7 +14,7 @@ class IRValidationError(ValueError):
 
 
 class UnsupportedSemanticsError(ValueError):
-    pass
+    line = None
 
 
 _I64_MIN = -(1 << 63)
@@ -2816,10 +2816,10 @@ class _Lowerer:
         if call_lid >= 0:
             self.inline_call_lines.append(call_lid)
         try:
-            param_slots = set()
+            param_slots = {}
             for param, val in zip(params, arg_vals):
                 slot = param.name
-                param_slots.add(slot)
+                param_slots.setdefault(slot)
                 resolved_type, ref_iv = self._resolve_numeric_refinement(param.type)
                 if resolved_type != val.type:
                     raise UnsupportedSemanticsError(f"Workout parameter {param.name!r} type mismatch at {span.source}:{span.line}.")
@@ -2915,14 +2915,14 @@ class _Lowerer:
         saved_shadowed_ref = {}
         saved_line = self.current_line
         call_lid = self.problems.line_id(call_line)
-        param_slots = set()
+        param_slots = {}
         self.active_procs.add(id(proc))
         if call_lid >= 0:
             self.inline_call_lines.append(call_lid)
         try:
             for param, val in zip(params, arg_vals):
                 slot = param.name
-                param_slots.add(slot)
+                param_slots.setdefault(slot)
                 if slot in self.values:
                     saved_shadowed[slot] = self.values[slot]
                 if slot in self.slot_intervals:
@@ -3271,13 +3271,19 @@ class _Lowerer:
             self.current_line = own_line
         try:
             self._lower_sym_inner(sym, span, own_span)
+        except UnsupportedSemanticsError as error:
+            if error.line is None:
+                error.line = self.current_line
+            raise
         finally:
             self.current_line = prev_line
 
     def _lower_sym_inner(self, sym, span, own_span):
         from ..compiler import SOutput
-        from ..prover import SAssign, SCall, SCreate, SIf, SLoop, SNoop, SPromise, SRefinementCheck, SReturn, SSeedRandom, SSeq
+        from ..prover import SAssign, SCall, SCreate, SIf, SLoop, SNoop, SPromise, SRefinementCheck, SReturn, SSeedRandom, SSeq, detail_of
 
+        if detail_of(sym).get("sentence") == "transfer":
+            raise UnsupportedSemanticsError(f'"Transfer" is not supported at {own_span.source}:{own_span.line}.')
         if isinstance(sym, SSeq):
             for child in sym.steps:
                 if self.block_terminated:
@@ -4295,7 +4301,9 @@ class _Lowerer:
             line = getattr(step, "line", None)
             span = _span(line, self.source)
             if sym is None:
-                raise UnsupportedSemanticsError(f"Compiled step has no symbolic form at {span.source}:{span.line}.")
+                error = UnsupportedSemanticsError(f"Compiled step has no symbolic form at {span.source}:{span.line}.")
+                error.line = line
+                raise error
             self.current_step_index = index
             self._current_raw_step = step
             self.current_line = line

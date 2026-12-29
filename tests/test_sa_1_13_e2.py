@@ -579,7 +579,7 @@ class TestE2ExplainableProgramming(unittest.TestCase):
     def test_whole_number_recourse_and_currency_local_assignment(self):
         src_strict_lattice = "\n".join([
             "EnglishScript 1.13.",
-            "A count is a whole number that is never negative.",
+            "A count is a whole number that is at least 0.",
             "An order has a count (count).",
             "A decision is one of approved or declined.",
             "To decide an order, giving (decision):",
@@ -595,7 +595,7 @@ class TestE2ExplainableProgramming(unittest.TestCase):
 
         src_whole_nudge = "\n".join([
             "EnglishScript 1.13.",
-            "A count is a whole number that is never negative.",
+            "A count is a whole number that is at least 0.",
             "An order has a count (count).",
             "A decision is one of approved or declined.",
             "To decide an order, giving (decision):",

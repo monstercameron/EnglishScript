@@ -1,11 +1,18 @@
 import unittest
 
 from englishscript import compile_source
-from englishscript._range_rows import lower
 from englishscript.lexer import EnglishError
 
+HEADER = "Use structured English.\n"
 
-class RangeRowLoweringTests(unittest.TestCase):
+
+def said(source):
+    heard = []
+    compile_source(source).run(heard.append)
+    return heard
+
+
+class RangeRowTests(unittest.TestCase):
     def test_unpartitioned_pairs_reject_a_shared_endpoint(self):
         source = '''Use structured English.
 An assignment is a record with a reviewer (text) and a band (closed range of number).
@@ -22,7 +29,7 @@ For every pair called earlier and later in the assignments:
         with self.assertRaises(EnglishError):
             compile_source(source.replace("the later's band", "the later's total"))
 
-    def test_generic_rows_lower_to_records_list_and_index(self):
+    def test_rows_make_a_list_and_an_index_with_or_without_the_header(self):
         source = '''This chapter shares only band.
 A band is a record with:
   A label (text) and an interval (closed range of number).
@@ -30,37 +37,17 @@ The bands are a list of band indexed by label.
 Each entry reads "{label} covers {interval}":
   "small" covers 1 through 3.
   "large" covers 5 through 8.
-Let found be the bands for "small".
+Let found be the bands for "small" or else (a band whose label is "none" and whose interval is (a numeric span whose lower endpoint is 0 and whose upper endpoint is 0)).
 Say found's label.
 Let matching be the bands where its label is "small".
 Say the number of items in matching.
+If 3 is in found's interval:
+  Say "both ends count".
 '''
-        lowered = lower(source)
-        self.assertIn("A numeric span is a record", lowered)
-        self.assertIn("This chapter shares only band.", lowered)
-        self.assertLess(lowered.index("This chapter shares only band."), lowered.index("A numeric span is a record"))
-        self.assertIn("Add stored_bands_1 to rows_bands.", lowered)
-        self.assertIn('Let found be the entry for "small" in indexed_bands.', lowered)
-        self.assertIn('Let matching be rows_bands where its label is "small".', lowered)
-        said = []
-        compile_source(lowered).run(said.append)
-        self.assertEqual(said, ["small", "1"])
-
-    def test_closed_range_membership_includes_both_endpoints(self):
-        source = '''A band is a record with:
-  A label (text) and an interval (closed range of number).
-The bands are a list of band indexed by label.
-Each entry reads "{label} covers {interval}":
-  "only" covers 1 through 3.
-Let chosen be the bands for "only" or else (a band whose label is "none" and whose interval is (a numeric span whose lower endpoint is 0 and whose upper endpoint is 0)).
-If 3 is in chosen's interval:
-  Say "true".
-'''
-        lowered = lower(source)
-        self.assertIn("3 is at most chosen's interval's upper endpoint", lowered)
-        said = []
-        compile_source(lowered).run(said.append)
-        self.assertEqual(said, ["true"])
+        for program in (source, HEADER + source):
+            self.assertEqual(said(program), ["small", "1", "both ends count"])
+        split = source.replace('"large" covers', '"large"\n  covers')
+        self.assertEqual(said(split), ["small", "1", "both ends count"])
 
     def test_range_type_uses_declared_singular_kind_after_prefix_types(self):
         source = '''This chapter shares only rack.
@@ -70,32 +57,12 @@ A rack is a record with:
 The racks are a list of racks indexed by label.
 Each entry reads "{label} spans {band}":
   "upper" spans 4 through 7.
+Say the number of items in (the racks where its label is "upper").
 '''
-        lowered = lower(source)
-        coordinate = lowered.index("A rack coordinate is")
-        span = lowered.index("A rack coordinate span is")
-        record = lowered.index("A rack is a record")
-        self.assertLess(coordinate, span)
-        self.assertLess(span, record)
-        self.assertNotIn("closed range of rack coordinates", lowered)
-        compile_source(lowered)
+        for program in (source, HEADER + source):
+            self.assertEqual(said(program), ["1"])
 
-    def test_pairwise_overlap_is_rejected_before_compilation(self):
-        source = '''An assignment is a record with:
-  An identity (text), a group (text) and a band (closed range of number).
-The assignments are a list of assignment indexed by identity.
-Each entry reads "{identity} in {group} uses {band}":
-  "shift one" in "north" uses 1 through 3.
-  "shift two" in "north" uses 3 through 5.
-For every pair called first assignment and second assignment in assignments:
-  If the first assignment's group is the second assignment's group:
-    Expect the first assignment's band not to overlap the second assignment's band.
-'''
-        with self.assertRaises(EnglishError) as raised:
-            lower(source)
-        self.assertIn("ranges", raised.exception.message)
-
-    def test_disjoint_pairs_lower_to_an_ordinary_compilable_program(self):
+    def test_bad_tables_are_refused_on_the_offending_line(self):
         source = '''An assignment is a record with:
   An identity (text), a group (text) and a band (closed range of number).
 The assignments are a list of assignment indexed by identity.
@@ -107,10 +74,17 @@ For every pair called first assignment and second assignment in assignments:
     Expect the first assignment's band not to overlap the second assignment's band.
 Say "after the pair check".
 '''
-        lowered = lower(source)
-        self.assertNotIn("For every pair", lowered)
-        self.assertIn('Say "after the pair check".', lowered)
-        compile_source(lowered)
+        self.assertEqual(said(source), ["after the pair check"])
+        for old, new, message, line in (
+            ("uses 4 through 5", "uses 3 through 5", "overlap at 3", 7),
+            ("uses 4 through 5", "uses 5 through 4", "starts after it ends", 6),
+            ("uses 4 through 5", "takes 4 through 5", "This row isn't written as", 6),
+            ('"shift two"', '"shift one"', "duplicate keys", 6),
+            ("uses 4 through 5", "uses 4", "first through last", 6),
+        ):
+            with self.subTest(new), self.assertRaisesRegex(EnglishError, message) as raised:
+                compile_source(source.replace(old, new, 1))
+            self.assertEqual(raised.exception.line.number, line)
 
 
 if __name__ == "__main__":

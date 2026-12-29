@@ -157,7 +157,7 @@ class NativeProofFunctionsAndWhileTests(unittest.TestCase):
             "A divisor is a whole number between 1 and 100.\n"
             "A score is a whole number between 0 and 1000.\n"
             "An item has a permanent factor (divisor) and a value (score).\n"
-            "An item's factor is always at least 1.\n"
+            "An item's factor is never less than 1.\n"
             "An item's value is never less than 0.\n"
             "To inspect an item with a bonus (divisor), giving (number):\n"
             "  This verb changes nothing.\n"

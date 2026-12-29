@@ -111,6 +111,7 @@ A row may instead have `some words`, a list of text, which the page shows as its
 **Menus.** The option a person chooses becomes `picked`, and the one that was picked before becomes not picked. Until something is picked, the menu shows its hint.
 
 ```text
+There is a note called Verdict.
 There is a menu called Season whose hint is "Which season?".
 There is an option called Spring whose wording is "Spring" and whose menu is Season.
 There is an option called Autumn whose wording is "Autumn" and whose menu is Season.
@@ -207,7 +208,7 @@ Whenever a card becomes dismissed:
   Remove the card.
 ```
 
-Six of these adjectives are **momentary**: `pressed`, `changed`, `entered`, `reworded`, `dismissed` and `released` last only while the program's answer is being carried out. They do not "become not" afterwards, so a `Whenever ... becomes not pressed:` is never set off by them. If a program says `Now Adder is pressed.` itself, the reaction is set off as if a person had pressed it, and the button stays `pressed` until the next time the page is brought up to date, which is when the program's own sentences end or the next thing a person does has been answered.
+Six of these adjectives are **momentary**: `pressed`, `changed`, `entered`, `reworded`, `dismissed` and `released` last only while the program's answer is being carried out. They do not "become not" afterwards, so a `Whenever ... becomes not pressed:` is never set off by them. If a program says `Now Adder is pressed.` itself, the reaction is set off as if a person had pressed it, and the button stays `pressed` until the next time the page is brought up to date, which is when the program's own sentences end or the next thing a person does has been answered. In an `Example` (section 7.4 of [the reference](SYNTAX.md)) each such sentence is a press of its own, answered before the next sentence, so two `Now Adder is pressed.` are two presses.
 
 For a library adjective that lasts only a moment, a reaction may say `is` instead of `becomes`: `Whenever Keys is pressed:`. The two read the same. You can also answer more than one trigger in one reaction: `Whenever Adder is pressed or Entry is entered:`. A trigger shared by all its alternatives supplies the thing in the reaction, as `Whenever a filter is pressed:` does for every filter.
 
@@ -248,11 +249,13 @@ There is a picture called Seal whose source is "https://example.com/seal.png" an
 
 The label requirement covers fields, editors and menus. The picture requirement accepts a caption or the `decorative` mark. Both check that the information is present. They cannot tell whether a label or caption is useful to a person.
 
-The contrast check evaluates declared text and background colors in the active palette, for light and dark modes and the declared base, hovered, focused and chosen states. It applies WCAG AA or AAA thresholds and skips colors it cannot resolve. It is a focused check of declared looks, not a complete accessibility audit. `--strict-a11y` makes accessibility warnings reported by lint stop the program command:
+The contrast check evaluates declared text and background colors in the active palette, for light and dark modes and the declared base, hovered, focused and chosen states. It applies WCAG AA or AAA thresholds and skips colors it cannot resolve. It is a focused check of declared looks, not a complete accessibility audit.
 
 A look that sets only a text color, or only a background, can be readable in one place and unreadable in another. `--lint` compares it with the page's own colors and gives a warning. When the page runs, each visible element is checked with the colors it inherits from its panels, and a failure is reported as an accessibility warning that names the element. Pictures behind text, filters and outside style sheets are not checked.
 
-```text
+With `--strict-a11y`, an accessibility warning from the linter stops the command:
+
+```bash
 python -m englishscript app.english --strict-a11y
 ```
 
@@ -273,7 +276,7 @@ Whenever Submit becomes pressed:
   Say "Ordered {amount}."
 ```
 
-`Quantity is valid` is worked out from its latest wording. `Quantity's value` reads it again and returns a value of type `(quantity, if any)`. If the text cannot be read or fails the refinement, the result is `nothing`; a button handler must still handle that case, for example with `or else fail`. The property is read-only. Set `wording` to change what the person typed.
+`Quantity is valid` is worked out from its latest wording. `Quantity's value` reads it again and returns a value of type `(quantity, if any)`. If the text cannot be read or fails the refinement, the result is `nothing`; a button handler must still handle that case, for example with `or else fail`. The property is read-only. Set `wording` to change what the person typed. A page built with `--build-web` refuses both; build with `--build-hybrid` or `--build-app`.
 
 The typed accessor needs `expecting` on a statically named field or editor declaration. An anonymous field or one reached only through an alias does not give the compiler enough information to type `.value`; use `wording` there. A page subtype that already declares its own `value` property cannot also use `expecting`, because the two meanings would conflict. Only readable value types are accepted. Browser input types are hints, not validation: the EnglishScript runtime reparses the text and applies the refinement before a handler receives a value. This checkout has no remote form server. Recheck values at a server boundary before storing or using them there.
 

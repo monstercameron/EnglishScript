@@ -54,3 +54,24 @@ If the winner has a mount:
   Say "{the winner} wins, riding {the winner's mount}."
 Otherwise:
   Say "{the winner} wins on foot."
+
+Example "a purse of exactly the fee is enough":
+  Now Kay is not entered.
+  Set Kay's purse to $25.
+  Enter Kay.
+  For example, Kay is entered and Kay's purse is $0.
+  Expect what is said to be "Kay enters with a score of 6.".
+
+Example "a cent short of the fee":
+  Now Kay is not entered.
+  Set Kay's purse to $24.99.
+  Enter Kay.
+  For example, Kay is not entered and Kay's purse is $24.99.
+  Expect what is said to be "Kay cannot pay the fee.".
+
+Example "the first of two equal scores wins":
+  Set Kay's courage to 120.
+  For example, the score of Kay is the score of Gawain.
+  For example, the champion is Gawain.
+  Set Kay's courage to 121.
+  For example, the champion is Kay.

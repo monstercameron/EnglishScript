@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 import re
 
@@ -35,6 +36,9 @@ def _join_names(items):
     return ", ".join(items[:-1]) + f", and {items[-1]}"
 
 
+_walked_fields = {}
+
+
 def _iter_nodes(root, skip_fields=_DEFAULT_SKIP):
     stack = [root]
     seen = set()
@@ -54,9 +58,10 @@ def _iter_nodes(root, skip_fields=_DEFAULT_SKIP):
             continue
         seen.add(ident)
         yield value
-        for name in reversed(tuple(fields)):
-            if name in skip_fields:
-                continue
+        key = type(value), skip_fields
+        if key not in _walked_fields:
+            _walked_fields[key] = tuple(name for name in reversed(tuple(fields)) if name not in skip_fields)
+        for name in _walked_fields[key]:
             stack.append(getattr(value, name))
 
 
@@ -192,24 +197,10 @@ class LinearHandles:
         return kinds
 
     def _all_procs(self):
-        result = []
-        seen = set()
-        for group in self.compiler.procs.values():
-            for shape in (getattr(group, "shapes", ()) or (group,)):
-                if id(shape) not in seen:
-                    seen.add(id(shape))
-                    result.append(shape)
-        return result
+        return self.compiler._all_procs()
 
     def _all_workouts(self):
-        result = []
-        seen = set()
-        for group in getattr(self.compiler, "workouts", {}).values():
-            for shape in (getattr(group, "shapes", ()) or (group,)):
-                if id(shape) not in seen:
-                    seen.add(id(shape))
-                    result.append(shape)
-        return result
+        return self.compiler._all_workouts()
 
     def _mark_consumers(self, procs, linear_types):
         by_line = self.consumers
@@ -292,6 +283,7 @@ class LinearHandles:
         if self.consumers or self.consumers_by_header:
             self._mark_consumers(procs, linear_types)
         if linear_types:
+            from ._examples import beginnings
             main_syms = tuple(getattr(step, "sym", None) for step in steps)
             global_linear = self._global_linear_slots(main_syms, linear_types)
             for proc in procs:
@@ -302,13 +294,16 @@ class LinearHandles:
                     self._check_proc_linear(workout, linear_types, global_linear)
             for _, body_syms, rline in getattr(self.compiler, "reactions_sym", ()):
                 self._check_reaction_linear(body_syms, linear_types, global_linear, rline)
-            self._walk_linear(
-                main_syms,
-                {},
-                linear_types,
-                {"borrowed": set(), "owned": set(), "delegated": set(), "in_proc": False, "global_linear": set()},
-                root=True,
-            )
+            context = {"borrowed": set(), "owned": set(), "delegated": set(), "in_proc": False, "global_linear": set()}
+            after = {tuple(map(id, main_syms)): self._walk_linear(main_syms, {}, linear_types, context, root=True)}
+            for block in self.compiler.examples:
+                for before in beginnings(self.compiler, block, main_syms):
+                    key = tuple(map(id, before))
+                    if key not in after:
+                        after[key] = self._walk_linear(before, {}, linear_types, context, root=True)
+                    self._walk_linear(tuple(getattr(step, "sym", None) for step in block.steps),
+                                      {slot: copy.copy(held) for slot, held in (after[key] or {}).items()},
+                                      linear_types, context, root=True)
         self._validate_removals(procs)
 
     def _global_linear_slots(self, main_syms, linear_types):
@@ -582,10 +577,14 @@ class LinearHandles:
                                 teach="fit",
                             )
                         if in_try and try_outer is not None and slot in try_outer:
+                            tried = context.get("tried", '"Try:"')
+                            why = (f'a later failure would roll back the block after "{slot}" was already used'
+                                   if tried == '"Try:"' else
+                                   f'the block is undone afterwards, and a used value can\'t be made unused')
                             self._fail(
-                                f'The outer single-use value "{slot}" cannot be consumed inside "Try:"{_at_line(line)}, because a later failure would roll back the block after "{slot}" was already used.',
+                                f'"{slot}" can be used only once, so it cannot be consumed inside {tried}{_at_line(line)}: {why}.',
                                 line,
-                                hint=f'Consume "{slot}" after "Try:" succeeds, or create a fresh single-use value inside "Try:".',
+                                hint=f'Consume "{slot}" after the {tried} block, or create a fresh single-use value inside it.',
                                 teach="fit",
                             )
                         state[slot] = _SlotState("consumed", born_line=info.born_line, used_line=line)
@@ -710,10 +709,13 @@ class LinearHandles:
                 self._check_consumed_in(node.body, state, line)
                 self._check_global_linear_ref(node.body, context, line)
                 outer_keys = frozenset(state.keys())
+                was_tried = context.get("tried", '"Try:"')
+                context["tried"] = '"Suppose:"'
                 after = self._walk_linear(
                     node.body, state, linear_types, context,
                     loop=loop, in_try=True, try_outer=outer_keys, early_exits=None, loop_stack=loop_stack,
                 )
+                context["tried"] = was_tried
                 if after is not None:
                     self._require_block_locals(after, outer_keys, '"Suppose:"', line, "counterfactual")
                 continue
@@ -847,7 +849,7 @@ class LinearHandles:
         reason = getattr(node, "reason", "") or ""
         self._check_consumed_in(node, state, line)
         self._check_global_linear_ref(node, context, line)
-        if reason in ('"At the same time"', '"Whichever finishes first"') and strands:
+        if reason in ('"At the same time"', '"Whichever succeeds first"') and strands:
             touched_by = {}
             for strand_node in strands:
                 strand_line = getattr(strand_node, "line", None) or line
@@ -999,16 +1001,18 @@ class LinearHandles:
         return kind is not None and not kind.is_record
 
     def _has_any_remove(self, procs):
-        skip = _DEFAULT_SKIP - {"body", "sym_body"}
-        for proc in procs:
-            if proc.body is None:
-                continue
-            for node in _iter_nodes(self._proc_nodes(proc), skip_fields=skip):
-                if node.__class__.__name__ == "SRemove":
-                    return True
-        return False
+        return any(node.__class__.__name__ == "SRemove" for proc in procs if proc.body is not None
+                   for node in self._every_node(proc))
+
+    def _every_node(self, proc):
+        """What the body of a verb is made of, walked once for all the checks of what it removes."""
+        if id(proc) not in self.walked:
+            skip = _DEFAULT_SKIP - {"body", "sym_body"}
+            self.walked[id(proc)] = tuple(_iter_nodes(self._proc_nodes(proc), skip_fields=skip))
+        return self.walked[id(proc)]
 
     def _validate_removals(self, procs):
+        self.walked = {}
         if not self._has_any_remove(procs):
             return
         may_restore = self._compute_proc_restores(procs)
@@ -1021,12 +1025,11 @@ class LinearHandles:
     def _compute_proc_restores(self, procs):
         may_restore = {id(proc): False for proc in procs}
         callees = {id(proc): set() for proc in procs}
-        skip = _DEFAULT_SKIP - {"body", "sym_body"}
         for proc in procs:
             if proc.body is None:
                 continue
             pid = id(proc)
-            for node in _iter_nodes(self._proc_nodes(proc), skip_fields=skip):
+            for node in self._every_node(proc):
                 cls = node.__class__.__name__
                 if cls in ("SSnapshotRestore", "SUndoStep", "SPatchApply", "SIndirectCall"):
                     may_restore[pid] = True
@@ -1045,7 +1048,6 @@ class LinearHandles:
 
     def _compute_uses_alive(self, procs):
         uses = {id(proc): set() for proc in procs}
-        skip = _DEFAULT_SKIP - {"body", "sym_body"}
         direct_call_edges = {id(proc): [] for proc in procs}
         for proc in procs:
             if proc.body is None:
@@ -1054,7 +1056,7 @@ class LinearHandles:
             param_idx = {param.name: idx for idx, param in enumerate(proc.params) if self._is_entity_kind(param.type)}
             if not param_idx:
                 continue
-            for node in _iter_nodes(self._proc_nodes(proc), skip_fields=skip):
+            for node in self._every_node(proc):
                 cls = node.__class__.__name__
                 if cls in ("SField", "SAdj", "SIsKind", "SSetAdj", "SRemove"):
                     target = getattr(node, "target", None)

@@ -68,7 +68,7 @@ class TestRoleProjectedViews(unittest.TestCase):
     def test_a_view_may_show_confidential_and_derived_properties(self):
         output = []
         compile_source(self.accountant + "Say books.\n").run(output.append)
-        self.assertEqual(output, ["accountant view of order (total is 80, cost is 50, profit is 30)"])
+        self.assertEqual(output, ["accountant view of order (total is $80, cost is $50, profit is $30)"])
 
     def test_confidential_properties_stay_confidential_inside_a_view(self):
         for sent in ("books", "books's cost", "books's profit"):

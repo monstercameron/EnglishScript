@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from fractions import Fraction
 
+from ._dependencies import SPENDING, depends_on
 from .lexer import EnglishError
 
 
@@ -95,56 +96,153 @@ def _fraction(value):
 
 
 def _declared_spend(steps):
-    from .prover import SCall, SIf, SLoop, SSeq, STry, SConst
+    from .prover import SCall, SIf, SIndirectCall, SLoop, SSeq, STry, SConst, detail_of
 
-    def walk(items, active=()):
+    def walk(items, active):
         total = Fraction(0)
         found = False
         for item in items:
-            if item is None:
-                continue
-            if isinstance(item, SSeq):
-                amount, present = walk(item.steps, active)
-                total += amount
-                found = found or present
-            elif isinstance(item, SCall):
-                expression = getattr(item.proc, "spends_expr", None)
-                if expression is not None:
-                    found = True
-                    if not expression.literal:
-                        raise ValueError("A spending allowance needs an exact fixed charge; this charge depends on a runtime value.")
-                    amount = _fraction(expression.fn(None))
-                    if amount < 0:
-                        raise ValueError("A declared charge cannot be negative.")
-                    total += amount
-                if item.proc in active:
-                    raise ValueError("A spending allowance cannot prove a charge through recursion.")
-                nested, present = walk(getattr(item.proc, "sym_body", ()), active + (item.proc,))
-                total += nested
-                found = found or present
-            elif isinstance(item, SLoop):
-                amount, present = walk(item.body, active)
-                found = found or present
-                if not present:
-                    continue
-                if item.kind != "repeat" or not isinstance(item.count_expr, SConst):
-                    raise ValueError("A spending allowance cannot prove a charge inside a dynamic loop.")
-                count = _fraction(item.count_expr.value)
-                if count.denominator != 1 or count < 0:
-                    raise ValueError("A spending allowance needs a fixed whole-number repetition count.")
-                total += amount * int(count)
-            elif isinstance(item, (SIf, STry)):
-                branches = []
-                if isinstance(item, SIf):
-                    branches = [body for _, body in item.branches] + [item.else_steps]
-                else:
-                    branches = [item.body, item.always_steps] + [body for _, body in item.handlers]
-                branch_results = [walk(body, active) for body in branches]
-                if any(present for _, present in branch_results):
-                    raise ValueError("A spending allowance cannot prove charges across a conditional or recovery path.")
+            amount, present = one(item, active)
+            total += amount
+            found = found or present
         return total, found
 
-    return walk(steps)
+    def certain(choices):
+        return (min(amount for amount, _ in choices), all(present for _, present in choices)) \
+            if choices else (Fraction(0), False)
+
+    def verb(proc, active):
+        if any(proc is running for running in active):
+            return Fraction(0), False
+        total, found = walk(getattr(proc, "sym_body", ()), active + (proc,))
+        expression = getattr(proc, "spends_expr", None)
+        if expression is not None and expression.literal:
+            total += max(Fraction(0), _fraction(expression.fn(None)))
+            found = True
+        return total, found
+
+    def one(item, active):
+        if isinstance(item, SSeq):
+            return walk(item.steps, active)
+        if isinstance(item, SCall):
+            return verb(item.proc, active)
+        if isinstance(item, SIndirectCall):
+            return certain([verb(target, active) for target in detail_of(item).get("targets", ())])
+        if isinstance(item, SLoop) and item.kind == "repeat" and isinstance(item.count_expr, SConst):
+            amount, present = walk(item.body, active)
+            count = max(0, int(_fraction(item.count_expr.value)))
+            return amount * count, present and count > 0
+        if isinstance(item, SIf):
+            return certain([walk(body, active) for body in [body for _, body in item.branches] + [item.else_steps]])
+        if isinstance(item, STry):
+            return walk(item.always_steps, active)
+        return Fraction(0), False
+
+    return walk(steps, ())
+
+
+def keep_public(c, s, amount):
+    """What remains of an allowance can be read, and shows in which charge fails, so no private amount goes into it."""
+    if amount.protected:
+        s.fail_span(f"A charge or a limit can't come from private data ({amount.protected_from or amount.text}), "
+                    "because anyone can read what remains of an allowance, or see which later charge fails.",
+                    amount.span, hint="Charge an amount worked out from public data.", teach="privacy")
+    c.record_store_role_deps("what remains of an allowance", s.line, amount.role_deps)
+    if amount.global_deps or amount.call_deps:
+        c.privacy_global_sinks.append(("store", s.line, amount.span, "what remains of an allowance",
+                                       amount.global_deps, amount.call_deps))
+
+
+def charged_body(c, proc):
+    """The verb's body, led by its declared charge so that every way of running it pays."""
+    if proc.spends_expr is None:
+        return proc.body
+    from .prover import SNoop
+
+    in_usd = c.base_prim(proc.spends_type) in {"money", "USD"}
+
+    def step(env):
+        charge(env, proc, in_usd)
+
+    step.sym = SNoop()
+    step.line = getattr(proc.body[0], "line", proc.line) if proc.body else proc.line
+    step.declared_charge = True
+    return [step, *proc.body]
+
+
+def charge(env, proc, in_usd):
+    world = env.world
+    if not world.allowance_stack:
+        return
+    if not in_usd:
+        raise _exhausted(f'"{proc.verb}" spends {proc.spends_type}, which an allowance in USD cannot cover.', proc.line)
+    cost = proc.spends_expr.fn(env)
+    if cost < 0:
+        raise _exhausted(f'"{proc.verb}" declares a charge below $0.', proc.line)
+    for key in reserve_cost(
+        world, cost, line=proc.line,
+        message=lambda cost, left: f'"{proc.verb}" spends {_money(cost)}, but only {_money(left)} remains in its allowance.',
+    ):
+        record_charge(world, "allowance", key, _fraction(cost), cannot_be_undone(proc))
+
+
+def cannot_be_undone(proc):
+    """Whether what the verb does reaches outside the program, so that its charge stays when the rest is put back."""
+    from .compiler import outside_effects
+
+    return bool(outside_effects(getattr(proc, "actual_effects", None) or {})) \
+        or getattr(proc, "actual_asks_user", None) is not None
+
+
+def record_charge(world, what, key, amount, stays):
+    """Note a declared charge already taken from an allowance or a delegated limit, so that it can be given back."""
+    entry = (what, key, stays)
+    world.charges[entry] = world.charges.get(entry, 0) + amount
+
+
+def charged_since(world, mark):
+    return {entry: total - mark.get(entry, 0) for entry, total in world.charges.items() if total != mark.get(entry, 0)}
+
+
+def _take(world, what, key, amount):
+    if what == "allowance":
+        spent = world.external_spend.get(key, Fraction(0)) + amount
+        if spent:
+            world.external_spend[key] = spent
+        else:
+            world.external_spend.pop(key, None)
+        return
+    for grant in world.authorizations:
+        if grant["number"] == key:
+            grant["remaining"] -= amount
+
+
+def refund(world, amounts):
+    for (what, key, stays), amount in amounts.items():
+        _take(world, what, key, -amount)
+        record_charge(world, what, key, -amount, stays)
+
+
+def put_back_charges(world, mark):
+    """After the world is put back as it was at `mark`: give back the charges made since, except those that stay."""
+    for entry in {**mark, **world.charges}:
+        what, key, stays = entry
+        since = world.charges.get(entry, 0) - mark.get(entry, 0)
+        if not stays:
+            if what == "allowance":
+                _take(world, what, key, -since)
+            world.charges[entry] = mark.get(entry, 0)
+        elif what == "grant":
+            _take(world, what, key, since)
+
+
+def forget_charges(world, mark):
+    """After a simulated run has been put back: what stays in a real failure never happened in this one."""
+    for entry in {**mark, **world.charges}:
+        what, key, stays = entry
+        if stays:
+            _take(world, what, key, mark.get(entry, 0) - world.charges.get(entry, 0))
+            world.charges[entry] = mark.get(entry, 0)
 
 
 def init_allowance_state(c):
@@ -215,6 +313,11 @@ def statement(c, s):
         for _ in range(count):
             s.next()
     c.end(s)
+    from ._private_flow import note_failable
+    note_failable(c, (limit_expr,))
+    if not limit_expr.literal:
+        c.flow.may_fail()
+        c.dependencies.rests_on(SPENDING, limit_expr.marks.deps, s.line)
     literal_limit = Fraction(limit_expr.fn(None)) if limit_expr.literal else None
     if literal_limit is not None and literal_limit < 0:
         s.fail_span("An allowance limit cannot be less than $0.", limit_expr.span, teach="fit")
@@ -233,18 +336,17 @@ def statement(c, s):
             teach="promise_form",
         )
     line = s.line
+    from .compiler import Effects
     c.allowance_compile_stack.append(literal_limit)
     try:
-        body = c.block(line.children)
+        with c.recording(Effects(of_rounds=True)) as inside:
+            body = c.block(line.children)
     finally:
         c.allowance_compile_stack.pop()
-    try:
-        spend_bound, has_declared_spend = _declared_spend(
-            tuple(getattr(sentence, "sym", None) for sentence in body)
-        )
-    except ValueError:
-        spend_bound, has_declared_spend = None, False
-    if has_declared_spend and spend_bound is not None:
+    if inside.called_procs or {"model", "judge", "web"} & set(inside.direct_effects):
+        keep_public(c, s, limit_expr)
+    spend_bound, has_declared_spend = _declared_spend(tuple(getattr(sentence, "sym", None) for sentence in body))
+    if has_declared_spend:
         if literal_limit is None:
             s.fail("A spending allowance needs a fixed limit to check its cumulative charge.", s.peek(), teach="promise_unknown")
         if spend_bound > literal_limit:
@@ -326,6 +428,7 @@ def remaining_allowance(c, s, name):
     expr.text = f"{allowance.title}'s remaining allowance"
     from .prover import SAllowanceAmount
     expr.sym = SAllowanceAmount(expr.text, allowance.limit)
+    c.flow.read(depends_on(SPENDING))
     return c.stamp(s, expr, start)
 
 
@@ -350,6 +453,7 @@ def total_spending(c, s, found):
     expr = Expr("money", lambda env: spent_from(env.world, allowance))
     expr.text = f"the total spending from {allowance.title}"
     expr.sym = SAllowanceAmount(expr.text, allowance.limit, PROVIDER_LIMITS)
+    c.flow.read(depends_on(SPENDING))
     return c.stamp(s, expr, start)
 
 

@@ -119,7 +119,7 @@ A look called Plain Button has:
 # What there is.
 
 A cargo is one of fish, timber, medicine or coal.
-A count is a whole number that is never less than 0.
+A count is a whole number that is at least 0.
 A depth is a number between 0 and 20.
 A ship stage is one of waiting, moored or gone.
 A ship stage begins as waiting.

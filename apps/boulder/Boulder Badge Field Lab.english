@@ -4,7 +4,7 @@ A move can be quick.
 A move is strong when its power is at least 40.
 The rating of a move is its power * 2.
 A trainer's purse is never less than $0.
-A move's power is always at least 0.
+A move's power is never less than 0.
 A stance is one of attack, guard or switch.
 For a stance, guard means "Stay in and defend."
 There is a trainer called Red whose purse is $250.
@@ -35,7 +35,7 @@ For example 6 < 7.
 For example 8 > 7.
 For example 6 <= 6.
 For example 7 >= 7.
-For example 6 is not greater than 7.
+For example 6 is at most 7.
 For example 7 is more than 6.
 For example 6 is less than 7.
 For example 6 is at most 7.
@@ -53,7 +53,7 @@ For example Red's partner is nothing.
 For example Red's partner or else "none" is "none".
 For example Brock's partner or else "none" is "Onix".
 For example the rating of Scratch is 80.
-For example the number of all strong moves of Red is 1.
+For example the number of strong moves of Red is 1.
 For example the number of Brock's moves whose power is 15 and whose owner is Brock is 1.
 For example the total power of moves is 55.
 For example (the trainer called "Red") or else Brock is Red.

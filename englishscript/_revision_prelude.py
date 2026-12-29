@@ -89,6 +89,10 @@ def _check_reactions(compiler, proc):
         _refuse('A rewritable verb cannot change values that a "Whenever" or "Keep" sentence follows.')
     if any(reacting in {target[1] for target in proc.changes_only} for reacting, _ in compiler.reaction_effects):
         _refuse('A rewritable verb cannot change values that a "Whenever" or "Keep" sentence follows.')
+    changed = {(target[1], target[2]) for target in proc.changes_only}
+    if any(changed & set(adjective.field_deps)
+           for _, _, adjectives in compiler.reaction_integrity_records for adjective in adjectives):
+        _refuse('A rewritable verb cannot change values that a "Whenever" or "Keep" sentence follows.')
 
 
 def _shape(kind):
@@ -286,7 +290,8 @@ def helper_prelude_for(compiler, proc, candidate_source: str | None = None, *, a
         lines[id(type_.line)] = type_.line
     if any(getattr(line, "unit", None) not in (None, compiler.main) for line in lines.values()):
         _refuse("The kinds a rewritable verb changes have to be described in the entry program.")
-    type_prelude = "\n".join(_block_text(line) for line in sorted(lines.values(), key=lambda line: line.number))
+    amounts = [f"{article(name).capitalize()} is a whole number of {unit}." for name, unit in compiler.amounts.items()]
+    type_prelude = "\n".join(amounts + [_block_text(line) for line in sorted(lines.values(), key=lambda line: line.number)])
     if kinds and (proc.changes_only or any(helper.changes_only for helper in helpers)):
         alone = compile_source(type_prelude + "\n").compiler
         for name, kind in kinds.items():

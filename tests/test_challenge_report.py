@@ -13,7 +13,7 @@ from englishscript.eval_challenge import (
 
 
 CHECK_THEN_CHANGE = '''An account has a balance (USD).
-An account's balance is always at least $0.
+An account's balance is never less than $0.
 There is an account called Wallet whose balance is $10.
 To withdraw an amount (USD) from an account:
   This verb works only when the amount is at least $1.
@@ -31,7 +31,7 @@ class ChallengeReportTests(unittest.TestCase):
 
     def test_proved_immune_and_survived_goals_are_separate_and_preconditions_hold(self):
         source = '''A box has a size (number).
-A box's size is always at least 0.
+A box's size is never less than 0.
 There is a box called B1 whose size is 5.
 To work out the double (number) of a x (number):
   This value works only when x is at least 1.
@@ -40,22 +40,22 @@ To work out the double (number) of a x (number):
 To grow a b (box) by a n (number):
   This verb works only when n is at least 0.
   Set b's size to b's size + n.
-To work out the square (number) of a x (number):
+To work out the curve (number) of a x (number):
   By the end, the answer is at least 0.
-  The answer is x * x.
+  The answer is x * x * x * x - x * x + 1.
 '''
         report = challenge_program(source, runs=15, max_depth=3, seed=2)
         self.assertEqual(report.exploits, [])
         immune_texts = {goal["text"] for goal in report.immune_goals}
         survived_texts = {goal["text"] for goal in report.survived_goals}
-        self.assertIn("A box's size is always at least 0.", immune_texts)
+        self.assertIn("A box's size is never less than 0.", immune_texts)
         self.assertIn("By the end, the answer is at least 2.", immune_texts)
         self.assertIn("By the end, the answer is at least 0.", survived_texts)
         self.assertTrue(immune_texts.isdisjoint(survived_texts))
 
     def test_a_written_case_can_be_replayed_from_the_command_line(self):
         seq_source = '''A box has a size (number).
-A box's size is always at least 0.
+A box's size is never less than 0.
 There is a box called B1 whose size is 5.
 To shrink a b (box) by a n (number):
   Set b's size to b's size - n.
@@ -87,7 +87,7 @@ To shrink a b (box) by a n (number):
 
     def test_red_team_ignores_precondition_violations_and_shrinks_real_attacks(self):
         source = '''A box has a size (number).
-A box's size is always at least 0.
+A box's size is never less than 0.
 There is a box called B1 whose size is 5.
 To grow a b (box) by a n (number):
   This verb works only when n is at least 0.
@@ -129,7 +129,7 @@ To shrink a b (box) by a n (number):
         source = '''A customer has a label (text).
 A manager is a kind of customer.
 A box has a size (number).
-A box's size is always at least 0.
+A box's size is never less than 0.
 There is a box called B1 whose size is 5.
 To shrink a b (box) by a n (number):
   Set b's size to b's size - n.

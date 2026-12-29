@@ -925,13 +925,22 @@ esv es_text_as_number(esv text) {
     return negative ? es_negative(value) : value;
 }
 
-esv es_find_by_name(int kind, esv name) {
+esv es_find_by_name(int kind, esv name, esv one, esv hint) {
     esv wanted = es_text_lower(name);
+    esv found = es_nothing();
+    bool seen = false;
     for (size_t at = 0; at < es_groups[kind].count; at++) {
         esv thing = es_groups[kind].items[at];
-        if (es_equal(es_text_lower(es_thing_of(thing)->name), wanted)) return thing;
+        if (es_equal(es_text_lower(es_thing_of(thing)->name), wanted)) {
+            if (seen) {
+                esv parts[] = {one, name, es_words("\".")};
+                es_fail(es_join(parts, 3), hint, ES_T_FAIL, true);
+            }
+            found = thing;
+            seen = true;
+        }
     }
-    return es_nothing();
+    return found;
 }
 
 static void merge_sort(size_t *order, size_t *scratch, size_t count,

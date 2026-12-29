@@ -1,0 +1,3 @@
+A patient has a private stay (time) and a private dose (number) and a private illness (text).
+There is a patient called Ann whose stay is 2 seconds and whose dose is 3 and whose illness is "flu".
+Ask the model "Summarize {Ann}" and let r (text) be the reply.

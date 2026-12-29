@@ -2,7 +2,7 @@
 
 A product has a price (money) and a stock (number).
 A product's price is never less than $0.00.
-A product's stock is always at least 0.
+A product's stock is never less than 0.
 
 There is a product called Alpha whose price is $6.00 and whose stock is 3.
 There is a product called Beta whose price is $14.00 and whose stock is 1.
@@ -61,7 +61,7 @@ Either way:
   Say "Cierre Intente".
 
 For each product:
-  If the product's stock is greater than 0:
+  If the product's stock is more than 0:
     Say "{the product}: {the product's price} ({the product's stock})".
   Otherwise:
     Say "{the product}: agotado".
@@ -74,3 +74,15 @@ In every case, savings is $10.00.
 For example, Alpha's price is $8.00.
 For example, rounds is 4.
 For example, the total of fees is $10.00.
+
+# The edges.
+Example "Un monto de $1.00 basta y un centavo menos no":
+  Check $1.00.
+  Check $0.99.
+  Expect that to fail because "monto < $1.00".
+
+Example "El inventario y el precio pueden ser cero":
+  Set Beta's stock to 0.
+  Set Beta's price to $0.00.
+  Expect Beta's stock to be 0.
+  Expect Beta's price to be $0.00.

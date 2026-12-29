@@ -1016,6 +1016,9 @@ def _attach_inproc_jit_to_revision(
     record = slot.revisions[rev_id]
     implementation = record["implementation"]
     effective_prelude = record.get("type_prelude", type_prelude)
+    if world.sandboxed:
+        return JITStatus(name=slot_id, revision=rev_id, native=False, mode="interpreter",
+                         reason="A program run by the sandbox is not compiled to machine code.")
     state = _world_jit_state(world)
     with state.lock:
         already_wrapped = state.wrapped_invokers.get((slot_id, rev_id))

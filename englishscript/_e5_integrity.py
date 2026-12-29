@@ -1,29 +1,31 @@
 from __future__ import annotations
 
 from .lexer import EnglishError
+from ._order import ProgramOrder
 from ._policy_syntax import _collect_reachable_procs
 
 
-def _callables(c):
-    found = {}
-    for value in (*c.workouts.values(), *c._all_procs(), *getattr(c, "provider_workouts", ())):
-        found[id(value)] = value
-    for value in getattr(c, "provider_procs", ()):
-        found[id(value)] = value
-    return found
-
-
 def _find_opinion(c, owner, deps, callables):
+    in_order = c.program_order
     globals_, roles, calls, fields = deps
-    for slot in globals_:
+    for slot in in_order(globals_):
         item = c.opinion_globals.get(slot)
         if item is not None:
             return item[0]
-    for key in fields:
+    for key in in_order(fields):
         item = c.opinion_fields.get(key)
         if item is not None:
             return item[0]
-    for cid in calls:
+    for cid in in_order(calls):
+        if isinstance(cid, tuple) and len(cid) == 3 and cid[0] in ("contract", "contract-workout"):
+            members = "verbs" if cid[0] == "contract" else "workouts"
+            found = _find_opinion(c, owner, (frozenset(), frozenset(), tuple(
+                id(getattr(provider, members)[cid[2]]) for (_, kind), provider in c.providers.items()
+                if kind == cid[1] and cid[2] in getattr(provider, members)
+            ), frozenset()), callables)
+            if found is not None:
+                return found
+            continue
         if isinstance(cid, tuple) and len(cid) == 2 and cid[0] == "explain":
             cid = cid[1]
         target = callables.get(cid)
@@ -31,11 +33,11 @@ def _find_opinion(c, owner, deps, callables):
             continue
         if getattr(target, "returns_integrity", "verified") == "opinion":
             return getattr(target, "returns_integrity_from", None) or getattr(target, "verb", "an opinion")
-        for slot in getattr(target, "result_global_deps", ()):
+        for slot in in_order(getattr(target, "result_global_deps", ())):
             item = c.opinion_globals.get(slot)
             if item is not None:
                 return item[0]
-        for key in getattr(target, "result_field_deps", ()):
+        for key in in_order(getattr(target, "result_field_deps", ())):
             item = c.opinion_fields.get(key)
             if item is not None:
                 return item[0]
@@ -57,12 +59,11 @@ def _resolve_role_writes(c, callables):
             seen = {(id(owner), key, frozenset(roles)) for owner, key, roles, _ in writes}
             for owner, key, roles, line in writes:
                 for caller, arguments in incoming.get(id(owner), ()):
-                    for role in roles:
-                        arg = arguments.get(role)
-                        if arg is None:
+                    for role, arg in arguments.items():
+                        if role not in roles:
                             continue
                         source = _arg_opinion(c, caller, arg, callables)
-                        if source is not None and key not in opinions:
+                        if source is not None and not (opinions.has(key) if opinions is c.opinion_fields else key in opinions):
                             opinions[key] = (source, line)
                             if opinions is c.opinion_fields:
                                 c.opinion_mutated_kinds.setdefault(key[0], (source, line))
@@ -143,7 +144,11 @@ def _propagate_failure_opinions(c, callables):
 
 
 def try_call_opinion(c, call_sites):
-    callables = _callables(c)
+    if not c.e5_failure_deps:
+        return next(((getattr(callee, "verb", "a helper"), line.number if line else 0)
+                     for _, callee, _, line, _ in call_sites if getattr(callee, "may_fail_from_opinion", False)), None)
+    c.program_order = ProgramOrder(c)
+    callables = c.callables_by_id()
     failure_roles = {}
     failure_sources = {}
     for owner, deps, line in getattr(c, "e5_failure_deps", ()):
@@ -175,9 +180,8 @@ def try_call_opinion(c, call_sites):
             return source
         if getattr(callee, "may_fail_from_opinion", False):
             return (getattr(callee, "verb", "a helper"), call_line.number if call_line else 0)
-        for pname in failure_roles.get(id(callee), ()):
-            arg = arg_info.get(pname)
-            if arg is None:
+        for pname, arg in arg_info.items():
+            if pname not in failure_roles.get(id(callee), ()):
                 continue
             source_name = _arg_opinion(c, caller, arg, callables)
             if source_name is not None:
@@ -475,7 +479,7 @@ def _propagate_evidence_facts(c, callables):
 
 
 def check_integrity_graph(c, linting=False):
-    callables = _callables(c)
+    callables = c.callables_by_id()
     _propagate_evidence_facts(c, callables)
     errors = _check_opaque_performs(c, callables)
     errors.extend(_check_pc_calls(c, callables))

@@ -44,17 +44,17 @@ def _origin_owner(env, slot):
 
 
 def store_origin(env, slot, origin):
-    owner = _origin_owner(env, slot)
-    key = ("method", slot)
-    if origin is None:
-        owner.provenance.pop(key, None)
-    else:
-        owner.provenance[key] = origin
+    known = _origin_owner(env, slot).provenance
+    if origin is not None:
+        known[("method", slot)] = origin
         env.world.has_origins = True
+    elif known:
+        known.pop(("method", slot), None)
 
 
 def lookup_origin(env, slot):
-    return _origin_owner(env, slot).provenance.get(("method", slot))
+    known = _origin_owner(env, slot).provenance
+    return known.get(("method", slot)) if known else None
 
 
 def origin_of(env, expr, value=...):
@@ -63,6 +63,9 @@ def origin_of(env, expr, value=...):
         return None
     if expr.method_origin_slot is not None:
         return lookup_origin(env, expr.method_origin_slot)
+    if not env.world.has_origins and all(
+            part != "exact_read" if type(part) is str else part.asks_kind is None for part in expr.origin_parts):
+        return expr.method_origin
     found = {_part_origin(env, part) for part in expr.origin_parts}
     if "model_inferred" in found:
         return "model_inferred"
@@ -159,12 +162,16 @@ def origin_sym(expr):
     return SMethodOrigin(parts=parts, optional=is_opt(expr.type)) if parts else untraced_sym()
 
 
-def _compile_line(compiler, text, original=None):
-    """Compile `text` in the place of the `original` sentence, with the block under it."""
-    line = read_source(text, unit=compiler.unit)[0] if original is None else _in_place(compiler, text, original)
-    if line.terminator == ":":
-        return line, compiler.if_chain([line], 0)[1]
-    return line, compiler.statement(line)
+def _compile_line(compiler, text, original):
+    """Compile `text` in the place of the `original` sentence, with the block under it. A message shows the original."""
+    line = _in_place(compiler, text, original)
+    try:
+        step = compiler.if_chain([line], 0)[1] if line.terminator == ":" else compiler.statement(line)
+    except EnglishError as error:
+        if error.line is line:
+            error.line, error.col, error.width = original, original.indent, max(1, len(original.text.strip()))
+        raise
+    return line, step
 
 
 def _in_place(compiler, text, original):
@@ -291,9 +298,9 @@ def interpret(compiler, sentence):
     optional_type = opt(target_type)
     if action.lower() == "set":
         binding = compiler.scope.find(target_name)
-        if binding is None:
+        if binding is None and "'s " not in target_name:
             sentence.fail(f'There is no value called "{target_name}" to set.', teach="unknown_variable")
-        if not compiler.fits(optional_type, binding.type):
+        if binding is not None and not compiler.fits(optional_type, binding.type):
             sentence.fail(
                 f'Interpreting this as {compiler.describe(target_type)} may give nothing, but "{target_name}" '
                 f'is {compiler.describe(binding.type)}.', teach="fit",
@@ -309,10 +316,18 @@ def interpret(compiler, sentence):
         f'the {ask_name} ({target_text}, if any) be the reply.'
     )
     old_line = compiler.line
-    ask_line, ask_step = _compile_line(compiler, ask_text)
+    ask_line, ask_step = _compile_line(compiler, ask_text, sentence.line)
     compiler.line = old_line
     if action.lower() == "set":
-        set_line, set_step = _compile_line(compiler, f"Set {target_name} to {temporary}.")
+        try:
+            set_line, set_step = _compile_line(compiler, f"Set {name} to {temporary}.", sentence.line)
+        except EnglishError as error:
+            if temporary not in error.message.lower():
+                raise
+            compiler.line = old_line
+            sentence.fail(f'Interpreting this as {compiler.describe(target_type)} may give nothing, so "{name}" '
+                          'cannot hold it.', hint='Use "and let ... be the result", then check it for nothing.',
+                          teach="fit")
         compiler.line = old_line
 
         return _both(ask_step, set_step)
@@ -354,11 +369,11 @@ def confirm(compiler, sentence):
     confirmation_name = f"confirmation{compiler.uid()}"
     prompt = f'Ask "Do you confirm this value: {{{name}}}? Answer yes or no." and let the {confirmation_name} (yes or no) be the reply.'
     old_line = compiler.line
-    _, step = _compile_line(compiler, prompt)
+    _, step = _compile_line(compiler, prompt, sentence.line)
     compiler.line = old_line
     clear_step = None
     if is_opt(binding.type) and not binding.fixed:
-        _, clear_step = _compile_line(compiler, f"Set {name} to nothing.")
+        _, clear_step = _compile_line(compiler, f"Set {name} to nothing.", sentence.line)
         compiler.line = old_line
     if not binding.fixed:
         compiler.affects("set", ("var", binding), binding)

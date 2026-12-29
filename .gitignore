@@ -1,6 +1,7 @@
 .env
 __pycache__
 todo.txt
+candle_rock.log
 gpu_triangle.png
 .claude/launch.json
 .venv/

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from ._dependencies import recorded
 from ._policy_syntax import current_pc_deps, current_pc_protected
+from ._reasons import fullest
 from .lexer import EnglishError
 from .runtime import Env, Pause
 
@@ -10,11 +12,12 @@ GIVING_BLOCKS = ("if", "otherwise", "for", "while", "repeat")
 
 class PullStream:
     def __init__(self, proc, frame, world):
+        from ._live_upgrades import steps_in_use
         from .compiler import carry_out
 
         self.frame = frame
         self.world = world
-        self.work = carry_out(proc.body, frame)
+        self.work = carry_out(steps_in_use(world, proc, frame), frame)
         self.values = 0
         self.closed = False
 
@@ -117,7 +120,7 @@ def give(compiler, sentence):
     chosen, choice, _ = current_pc_protected(compiler)
     choice_globals, _, choice_calls = current_pc_deps(compiler)
     proc.generator_protected = getattr(proc, "generator_protected", False) or value.protected or chosen
-    proc.generator_protected_from = getattr(proc, "generator_protected_from", None) or value.protected_from or choice
+    proc.generator_protected_from = fullest((getattr(proc, "generator_protected_from", None), value.protected_from, choice))
     proc.generator_global_deps = (frozenset(getattr(proc, "generator_global_deps", ())) | value.global_deps
                                   | choice_globals)
     proc.generator_call_deps = frozenset(getattr(proc, "generator_call_deps", ())) | value.call_deps | choice_calls
@@ -130,7 +133,8 @@ def give(compiler, sentence):
         await Pause(("give", value.fn(env)))
 
     step.waits = waiting
-    step.sym = SOpaque("a pull generator yield", sentence.line)
+    step.sym = recorded(SOpaque("a pull generator yield", sentence.line), value)
+    compiler.flow.wrote(("answer", proc.summary))
     return step
 
 
@@ -207,8 +211,8 @@ def source(compiler, sentence):
     stream.text = f'the stream from "{proc.verb}"'
     stream.span = (sentence.toks[0].col, sentence.toks[-2].end)
     stream.protected = bool(getattr(proc, "generator_protected", False) or any(v.protected for v in args.values()))
-    stream.protected_from = getattr(proc, "generator_protected_from", None) or next(
-        (v.protected_from for v in args.values() if v.protected), None)
+    stream.protected_from = fullest((getattr(proc, "generator_protected_from", None),
+                                     *(v.protected_from for v in args.values() if v.protected)))
     stream.integrity = "unverified"
     stream.integrity_from = f'the pull generator "{proc.verb}"'
     stream.global_deps = frozenset(getattr(proc, "generator_global_deps", ())) | frozenset().union(
@@ -218,7 +222,10 @@ def source(compiler, sentence):
     stream.role_deps = frozenset().union(*(value.role_deps for value in args.values()))
     stream.field_deps = frozenset().union(*(value.field_deps for value in args.values()))
     stream.source_deps = frozenset().union(*(value.source_deps for value in args.values()))
-    stream.sym = SOpaque(f'a pull generator "{proc.verb}"', sentence.line)
+    compiler.note_given_verbs(proc, args, sentence.line)
+    compiler.note_call(proc, args.items(), sentence.line)
+    compiler.note_use(proc)
+    stream.sym = recorded(SOpaque(f'a pull generator "{proc.verb}"', sentence.line), *args.values())
     return stream
 
 
@@ -241,7 +248,7 @@ def finish_check(compiler, sentence, proc):
         return
     if compiler._last_block_pc_exit is not None:
         proc.generator_protected = True
-        proc.generator_protected_from = proc.generator_protected_from or compiler._last_block_pc_exit[0]
+        proc.generator_protected_from = fullest((proc.generator_protected_from, compiler._last_block_pc_exit[0]))
     if not getattr(proc, "generator_yields", 0):
         sentence.fail(f'"{proc.verb.capitalize()}" must give at least one value.',
                       sentence.peek(), teach="loop_form")

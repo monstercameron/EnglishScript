@@ -1,0 +1,74 @@
+A crop is one of tomato, basil or cactus.
+A bed has a crop (crop), a moisture (number) and a waterings (number).
+A bed can be open.
+
+A bed's moisture is never less than 0.
+A bed's moisture is never more than 100.
+
+The thirsts give a lowest (number) and a dose (number) for a plant (crop):
+  tomato gives 40 and 30.
+  basil gives 50 and 20.
+  cactus gives 10 and 10.
+
+A bed is dry when its moisture is less than the lowest of the thirsts for its crop.
+
+Let the tank be 200.
+Let the passes be 0.
+Let the alarms be an empty list of text.
+
+To water a bed:
+  This verb works only when the bed is open.
+  Let dose be the dose of the thirsts for the bed's crop.
+  If the tank is less than dose:
+    Fail because "the tank is low".
+  Let room be 100 minus the bed's moisture.
+  Let poured be the smaller of dose and room.
+  Add poured to the bed's moisture.
+  Subtract poured from the tank.
+  Add 1 to the bed's waterings.
+  Say "Watered {the bed's name}: {the bed's moisture}."
+
+To dry out the house:
+  For each bed:
+    Let lost be the smaller of 15 and the bed's moisture.
+    Subtract lost from the bed's moisture.
+
+Whenever a bed becomes dry:
+  Add "{the bed's name} is dry" to the alarms.
+
+There is an open bed called North whose crop is tomato and whose moisture is 60 and whose waterings is 0.
+There is an open bed called South whose crop is basil and whose moisture is 55 and whose waterings is 0.
+There is a bed called East whose crop is cactus and whose moisture is 12 and whose waterings is 0.
+
+Every 1 second until the passes is at least 3:
+  Dry out the house.
+  For each dry bed:
+    If the bed is open:
+      Try:
+        Water the bed.
+      If that fails:
+        Say "Could not water {the bed's name}: {the problem}"
+  Add 1 to the passes.
+
+To advise on a bed, giving (text):
+  Try:
+    Ask the model "Say in one line how to care for this crop." about the bed's crop and let the tip (text) be the reply.
+    The answer is the tip.
+  If that fails:
+    The answer is "No advice today.".
+
+For each alarm in the alarms:
+  Say alarm.
+Say "Tank: {the tank}."
+
+Example "advice is passed on":
+  The model replies:
+    "Keep it warm.".
+  Advise on North and let the tip be the result.
+  Expect the tip to be "Keep it warm.".
+
+Example "no model, no advice":
+  The model replies:
+    A timeout.
+  Advise on North and let the tip be the result.
+  Expect the tip to be "No advice today.".

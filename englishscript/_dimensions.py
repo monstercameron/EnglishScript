@@ -8,23 +8,24 @@ from .lexer import EnglishError
 
 
 _EXACT_NUMBER = r"-?[\d,]+(?:\.\d+)?(?:/\d+)?"
+_UNIT_NAME = r"[a-z]+(?:\s+(?!(?:is|when|whose|may)\b)[a-z]+)*?"
 _BASE_UNIT = re.compile(
-    r"(?im)^\s*(?:a|an)\s+([a-z][a-z ]*?)(?:\s+\(plural\s+([a-z][a-z ]*)\))?\s+is a unit of ([a-z][a-z ]*)\.\s*$"
+    rf"(?im)^\s*(?:a|an)\s+({_UNIT_NAME})(?:\s+\(plural\s+([a-z][a-z ]*)\))?\s+is a unit of ([a-z][a-z ]*)\.\s*$"
 )
 _AFFINE_BASE_UNIT = re.compile(
-    r"(?im)^\s*(?:a|an)\s+([a-z][a-z ]*?)(?:\s+\(plural\s+([a-z][a-z ]*)\))?\s+is an affine unit of ([a-z][a-z ]*)\.\s*$"
+    rf"(?im)^\s*(?:a|an)\s+({_UNIT_NAME})(?:\s+\(plural\s+([a-z][a-z ]*)\))?\s+is an affine unit of ([a-z][a-z ]*)\.\s*$"
 )
 _AFFINE_DERIVED_UNIT = re.compile(
-    rf"(?im)^\s*(?:a|an)\s+([a-z][a-z ]*?)(?:\s+\(plural\s+([a-z][a-z ]*)\))?\s+is\s+({_EXACT_NUMBER})\s+([a-z][a-z ]*)\s+with zero at\s+({_EXACT_NUMBER})\s+([a-z][a-z ]*)\.\s*$"
+    rf"(?im)^\s*(?:a|an)\s+({_UNIT_NAME})(?:\s+\(plural\s+([a-z][a-z ]*)\))?\s+is\s+({_EXACT_NUMBER})\s+([a-z][a-z ]*)\s+with zero at\s+({_EXACT_NUMBER})\s+([a-z][a-z ]*)\.\s*$"
 )
 _DERIVED_UNIT = re.compile(
-    r"(?im)^\s*(?:a|an)\s+([a-z][a-z ]*?)(?:\s+\(plural\s+([a-z][a-z ]*)\))?\s+is\s+([\d,]+(?:\.\d+)?)\s+([a-z][a-z ]*)\.\s*$"
+    rf"(?im)^\s*(?:a|an)\s+({_UNIT_NAME})(?:\s+\(plural\s+([a-z][a-z ]*)\))?\s+is\s+([\d,]+(?:\.\d+)?)\s+([a-z][a-z ]*)\.\s*$"
 )
 _COMPOUND = re.compile(
-    r"(?im)^\s*(?:a|an)\s+([a-z][a-z ]*?)\s+is\s+(?:a\s+)?([a-z][a-z ]*?)\s+per\s+([a-z][a-z ]*(?:\s+per\s+[a-z][a-z ]*)*)\.\s*$"
+    rf"(?im)^\s*(?:a|an)\s+({_UNIT_NAME})\s+is\s+(?:a\s+)?([a-z][a-z ]*?)\s+per\s+([a-z][a-z ]*(?:\s+per\s+[a-z][a-z ]*)*)\.\s*$"
 )
-_POWER = re.compile(r"(?im)^\s*(?:a|an)\s+([a-z][a-z ]*?)\s+is\s+(?:a\s+)?(square|cubic)\s+([a-z][a-z ]*)\.\s*$")
-_PRODUCT = re.compile(r"(?im)^\s*(?:a|an)\s+([a-z][a-z ]*?)\s+is\s+([a-z][a-z ]*?)\s+\*\s+([a-z][a-z ]*?)\.\s*$")
+_POWER = re.compile(rf"(?im)^\s*(?:a|an)\s+({_UNIT_NAME})\s+is\s+(?:a\s+)?(square|cubic)\s+([a-z][a-z ]*)\.\s*$")
+_PRODUCT = re.compile(rf"(?im)^\s*(?:a|an)\s+({_UNIT_NAME})\s+is\s+([a-z][a-z ]*?)\s+\*\s+([a-z][a-z ]*?)\.\s*$")
 
 
 @dataclass(frozen=True)
@@ -117,7 +118,8 @@ class Dimensions:
         self._read(declarations)
 
     def _add_unit(self, name, plural, dimensions, scale, offset=Fraction(0), affine=False):
-        name, plural = _key(name), _key(plural or name + "s")
+        from .compiler import pluralize
+        name, plural = _key(name), _key(plural or pluralize(name))
         if scale <= 0:
             raise EnglishError("A unit scale must be greater than 0.")
         unit = Unit(name, plural, dimensions, scale, offset, affine)
@@ -213,12 +215,13 @@ class Dimensions:
                                                             _BASE_UNIT, _DERIVED_UNIT, _COMPOUND, _POWER, _PRODUCT))
 
     @staticmethod
-    def declared_name(line):
+    def declared_names(line):
         for pattern in (_AFFINE_BASE_UNIT, _AFFINE_DERIVED_UNIT, _BASE_UNIT, _DERIVED_UNIT, _COMPOUND, _POWER, _PRODUCT):
             match = pattern.fullmatch(line)
             if match:
-                return _key(match.group(1))
-        return None
+                measured = pattern in (_AFFINE_BASE_UNIT, _BASE_UNIT)
+                return {_key(match.group(1))} | ({_key(match.group(3))} if measured else set())
+        return set()
 
     def _measure(self, name, affine=False):
         name = _key(name)

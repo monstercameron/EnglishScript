@@ -77,11 +77,11 @@ class PublicSupervisionGroupTests(unittest.IsolatedAsyncioTestCase):
         source = '''Supervise workers with up to 1 restart in 10 seconds, waiting 1 second between attempts, restarting only the failed worker:
   Worker "feed":
     Say "feed".
-    Wait 2 seconds.
+    Wait for 2 seconds.
   Worker "router" depending on "feed":
     Say "router".
-    Wait 2 seconds.
-Wait 3 seconds.
+    Wait for 2 seconds.
+Wait for 3 seconds.
 Say "done".
 '''
         output = []
@@ -94,12 +94,12 @@ Say "done".
         source = '''Supervise workers with up to 1 restart in 10 seconds, waiting 1 second between attempts, restarting every worker together:
   Worker "feed":
     Say "feed".
-    Wait 1 second.
-    Wait -1 seconds.
+    Wait for 1 second.
+    Wait for -1 seconds.
   Worker "router" depending on "feed":
     Say "router".
-    Wait 5 seconds.
-Wait 4 seconds.
+    Wait for 5 seconds.
+Wait for 4 seconds.
 Say "done".
 '''
         output = []
@@ -114,15 +114,15 @@ Say "done".
         source = '''Supervise workers with up to 1 restart in 10 seconds, waiting 1 second between attempts, restarting the failed worker and every worker depending on it:
   Worker "feed":
     Say "feed".
-    Wait 1 second.
-    Wait -1 seconds.
+    Wait for 1 second.
+    Wait for -1 seconds.
   Worker "router" depending on "feed":
     Say "router".
-    Wait 5 seconds.
+    Wait for 5 seconds.
   Worker "audit":
     Say "audit".
-    Wait 5 seconds.
-Wait 4 seconds.
+    Wait for 5 seconds.
+Wait for 4 seconds.
 Say "done".
 '''
         output = []

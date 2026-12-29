@@ -115,7 +115,7 @@ A look called Tile has:
 # What there is.
 
 A load is a number between 0 and 40.
-A cost is money that is never less than $0.
+A cost is money that is at least $0.
 A label is text that is never empty.
 
 A trip stage is one of planning, walking or home.
@@ -252,7 +252,7 @@ Whenever Pack is pressed or Entry is entered:
 
 Whenever Take Back is pressed:
   Subtract 1 from changes.
-  Undo the step called "change {changes}".
+  Undo "change {changes}".
   Report "Taken back.".
 
 Whenever Plan Food is pressed:

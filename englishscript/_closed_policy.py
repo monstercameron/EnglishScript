@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from . import _policy_syntax as policy_syntax
+from ._reasons import fullest
 from .lexer import EnglishError
 from .prover import SBool, SFail, SIf, SNot, SReturn, Verifier, _CantTell
 
@@ -61,10 +62,12 @@ def _line_number(line):
     return getattr(line, "number", line) or 0
 
 
-def _fail(message, line=None, *, hint=None, stage="compile", recoverable=False):
-    raise EnglishError(message, line if hasattr(line, "text") else None, hint=hint, stage=stage, recoverable=recoverable,
-                       teach="forbidden_policy" if stage == "run" else "policy",
-                       problem="forbidden policy action" if stage == "run" else None)
+def _fail(message, line=None, *, hint=None, stage="compile", recoverable=False, as_written=False):
+    error = EnglishError(message, line if hasattr(line, "text") else None, hint=hint, stage=stage,
+                         recoverable=recoverable, teach="forbidden_policy" if stage == "run" else "policy",
+                         problem="forbidden policy action" if stage == "run" else None)
+    error.as_written = as_written
+    raise error
 
 
 def _check_pure_effects(effects, params, line):
@@ -120,9 +123,10 @@ def _track_policy_expression(c, expr):
     )
     if protected:
         workout.returns_protected = True
-        workout.returns_protected_from = workout.returns_protected_from or (
-            getattr(expr, "protected_from", None) or getattr(expr, "text", "private policy input")
-        )
+        workout.returns_protected_from = fullest((
+            workout.returns_protected_from,
+            getattr(expr, "protected_from", None) or getattr(expr, "text", "private policy input"),
+        ))
     workout.result_depends_on_roles.update(getattr(expr, "role_deps", ()) or ())
     workout.result_global_deps.update(getattr(expr, "global_deps", ()) or ())
     workout.result_call_deps.update(getattr(expr, "call_deps", ()) or ())
@@ -134,6 +138,31 @@ def _track_policy_expression(c, expr):
     )
     workout.returns_integrity = integrity
     workout.returns_integrity_from = source
+
+
+def inherit_marks(workout, base):
+    """A Policy that follows another reads all that the other reads, so it carries the same marks."""
+    for name in ("returns_protected", "returns_protected_from", "returns_integrity", "returns_integrity_from",
+                 "explain_protected", "explain_protected_from", "protected_oracle", "may_fail_from_opinion",
+                 "fails_on_private"):
+        if hasattr(base, name):
+            setattr(workout, name, getattr(base, name))
+    for name in ("disclosed_roles", "disclosed_role_info", "stored_roles", "stored_role_info", "kept_roles", "opinion_roles",
+                 "opinion_role_info", "unverified_roles", "unverified_role_info", "result_field_deps",
+                 "result_depends_on_roles", "result_global_deps", "result_call_deps", "explain_global_deps",
+                 "explain_call_deps", "oracle_global_deps", "oracle_role_deps", "oracle_call_deps", "read_sources"):
+        if hasattr(base, name):
+            setattr(workout, name, getattr(base, name).copy())
+    workout.called_workouts = list(base.called_workouts)
+
+
+def _refuses_openly(c, s, line, cond):
+    """Being refused says that the condition held, as "Fail because" under it would."""
+    counts = c._push_case_guard(cond, line.number)
+    try:
+        policy_syntax.check_pc_sink(c, s, "a failure")
+    finally:
+        c._pop_case_guard(counts)
 
 
 def _record_policy_event(context, policy, rule, outcome):
@@ -281,7 +310,7 @@ def run_policy(policy, context):
             if not rule.reason:
                 _fail(refused, rule.line, stage="run", recoverable=True)
             _fail(rule.reason if rule.reason[-1] in ".!?" else f"{rule.reason}.", rule.line, hint=refused,
-                  stage="run", recoverable=True)
+                  stage="run", recoverable=True, as_written=True)
     for tier in (OVERRIDE, CONDITION, DEFAULT):
         for rule in by_tier[tier]:
             if _evaluate(rule, context):
@@ -355,6 +384,7 @@ def _parse_rule(c, line, workout):
         condition_tokens = tokens[2:because_idx]
         cond = _condition(c, line, condition_tokens)
         _track_policy_expression(c, cond)
+        _refuses_openly(c, s, line, cond)
         reason = ""
         if because_idx < len(tokens):
             reason_tokens = tokens[because_idx + 1:]
@@ -439,15 +469,21 @@ def stmt_policy(c, s):
     c.declare("value", name, s.line, (name_toks[0].col, name_toks[-1].end - name_toks[0].col),
               lambda: workout.used, type_=type_, roles=[(param.prep, param.name, param.type) for param in params])
     policy = ClosedPolicy(name, type_, tuple(params), line=s.line, effects=workout)
+    summary, records = workout.summary, c.dependencies
+    records.takes(summary, name, params, scope)
     saved_scope = c.scope
     c.scope = scope
     try:
         with c.fresh(workout=workout), c.recording(workout.effects):
             for child in s.line.children:
                 c.line = child
-                rule = _parse_rule(c, child, workout)
+                with c.flow.aside() as read:
+                    rule = _parse_rule(c, child, workout)
                 if rule is not None:
                     policy.rules.append(rule)
+                    records.rests_on(("answer", summary), read.marks.deps, child)
+                    if rule.tier == REFUSAL or read.may_fail:
+                        records.refused(summary, read, child)
     finally:
         c.scope = saved_scope
     validate_policy(policy, Verifier(c))

@@ -161,6 +161,13 @@ def _find_smuggled_head(text: str) -> str | None:
     return None
 
 
+class RewriteRefusal(str):
+    def __new__(cls, error):
+        said = super().__new__(cls, error.message)
+        said.error = error
+        return said
+
+
 def _indent_body(body_text: str, spaces: int = 2) -> list[str]:
     dedented = textwrap.dedent(body_text).strip("\r\n")
     prefix = " " * spaces
@@ -773,7 +780,7 @@ def verify_candidate_rewrite(
     try:
         results, _proved_rules, compiler = prove_source(program_source)
     except EnglishError as err:
-        return None, err.message
+        return None, RewriteRefusal(err)
 
     if is_workout:
         owner = compiler.workouts.get(lookup_key)
@@ -1152,7 +1159,7 @@ def _check_kind_rules_implication(old_comp, new_comp) -> list[str]:
                         continue
                     for br in branches:
                         try:
-                            sat, _ = br.check_sat()
+                            sat = br.can_hold()
                         except _CantTell:
                             nxt.append(br)
                             continue
@@ -1271,7 +1278,7 @@ def _check_refinements_implication(old_comp, new_comp) -> list[str]:
                 new_cond = new_ref.sym_fn(v_sym)
                 if new_cond is not None and not isinstance(new_cond, SUnknown):
                     try:
-                        states = [b for b in new_verifier._split_cond(new_cond, True, st0) if b.check_sat()[0]]
+                        states = [b for b in new_verifier._split_cond(new_cond, True, st0) if b.can_hold()]
                     except _CantTell:
                         states = [st0]
             old_cond = old_ref.sym_fn(v_sym)

@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from fractions import Fraction
 
+from ._reasons import fullest
 from .lexer import EnglishError
 from .runtime import Env, RecordValue, Thing, fmt
 from . import solver as es_solver
@@ -65,8 +66,9 @@ def store_provenance(world, env, slot, frame):
 
 
 def clear_provenance(world, env, slot):
-    owner = _resolve_owner_env(env, slot)
-    owner.provenance.pop(slot, None)
+    known = _resolve_owner_env(env, slot).provenance
+    if known:
+        known.pop(slot, None)
 
 
 def lookup_provenance(world, env, slot):
@@ -1112,7 +1114,7 @@ def _parse_explain_binding(c, s, stop_words):
             (toks[0].col, toks[-1].end),
             teach="unknown",
         )
-    b.reads += 1
+    c.read_binding(b)
     return b, " ".join(t.text for t in toks), (toks[0].col, toks[-1].end)
 
 
@@ -1196,7 +1198,7 @@ def _parse_explanation_output_clause(c, s):
             s.expect_word(w, teach="sentence_form")
         c.end(s)
         slot = c.bind_reply(s, lname, ltoks, EXPLANATION_KIND, "the explanation")
-        b = c.scope.names[lname]
+        b = c.scope.names[slot]
         b.let = True
         return "let", slot, b, None, None
     if s.eat_word("set"):
@@ -1314,7 +1316,7 @@ def stmt_explain(c, s):
         cdeps.add(("explain", id(orig_obj)))
         if getattr(orig_obj, "returns_protected", False) or getattr(orig_obj, "explain_protected", False):
             prot = True
-            prot_from = prot_from or getattr(orig_obj, "explain_protected_from", None) or getattr(orig_obj, "returns_protected_from", None) or bdisp
+            prot_from = fullest((prot_from, getattr(orig_obj, "explain_protected_from", None) or getattr(orig_obj, "returns_protected_from", None))) or bdisp
         gdeps.update(getattr(orig_obj, "result_global_deps", ()))
         gdeps.update(getattr(orig_obj, "explain_global_deps", ()))
         cdeps.update(getattr(orig_obj, "result_call_deps", ()))
@@ -1324,7 +1326,7 @@ def stmt_explain(c, s):
         for p_prot, p_pfrom, p_rdeps, p_gdeps, p_cdeps, p_int, p_ifrom, p_fdeps in arg_prot_info.values():
             if p_prot:
                 prot = True
-                prot_from = prot_from or p_pfrom
+                prot_from = fullest((prot_from, p_pfrom))
             rdeps.update(p_rdeps)
             gdeps.update(p_gdeps)
             cdeps.update(p_cdeps)
@@ -1341,7 +1343,7 @@ def stmt_explain(c, s):
         if extra_expr is not None:
             if c.is_value_protected(extra_expr) or extra_expr.protected:
                 prot = True
-                prot_from = prot_from or extra_expr.protected_from or extra_expr.text
+                prot_from = fullest((prot_from, extra_expr.protected_from or extra_expr.text))
             rdeps.update(extra_expr.role_deps)
             gdeps.update(extra_expr.global_deps)
             cdeps.update(extra_expr.call_deps)
@@ -1351,7 +1353,7 @@ def stmt_explain(c, s):
     for tinfo in target_meta:
         if tinfo[2]:
             prot = True
-            prot_from = prot_from or tinfo[3]
+            prot_from = fullest((prot_from, tinfo[3]))
         rdeps.update(tinfo[4])
         gdeps.update(tinfo[5])
         cdeps.update(tinfo[6])
@@ -1407,7 +1409,7 @@ def stmt_explain(c, s):
             c.record_atomic_mutation(is_global=True)
         if prot:
             out_binding.protected = True
-            out_binding.protected_from = out_binding.protected_from or prot_from or bdisp
+            out_binding.protected_from = fullest((out_binding.protected_from, prot_from)) or bdisp
         out_binding.role_deps = out_binding.role_deps | frozenset(rdeps)
         out_binding.global_deps = out_binding.global_deps | frozenset(gdeps)
         out_binding.call_deps = out_binding.call_deps | frozenset(cdeps)
@@ -1419,11 +1421,10 @@ def stmt_explain(c, s):
             policy_syntax.record_opinion_write(c, "global", out_binding.slot, out_binding.integrity_from or bdisp, s.line.number)
     elif out_target is not None and out_target.target[0] == "field":
         _, fname, K = out_target.target[1], out_target.target[2], out_target.target[3]
-        if c.structured:
-            writer_kinds = tuple(c.kinds[k] for k in c.ancestors(K.name) if k in c.kinds)
-            c.structured.writer_guard.authorize(
-                writer_kinds, fname, c.unit, c.verb, out_target.text, out_target.span, s.fail_span
-            )
+        writer_kinds = tuple(c.kinds[k] for k in c.ancestors(K.name) if k in c.kinds)
+        c.writer_guard.authorize(
+            writer_kinds, fname, c.unit, c.verb, out_target.text, out_target.span, s.fail_span
+        )
         fkey = (K.name, fname)
         is_priv_f = fname in K.private_fields or c.type_contains_protected(out_target.declared)
         policy_syntax.check_pc_mutation(c, s, is_priv_f, out_target.text, span=out_target.span)
@@ -1597,7 +1598,7 @@ def propagate_explain_flags(c):
         for orig in origins:
             if getattr(orig, "explain_protected", False) or getattr(orig, "returns_protected", False):
                 out_b.protected = True
-                out_b.protected_from = out_b.protected_from or getattr(orig, "explain_protected_from", None) or getattr(orig, "returns_protected_from", None) or bdisp
+                out_b.protected_from = fullest((out_b.protected_from, getattr(orig, "explain_protected_from", None) or getattr(orig, "returns_protected_from", None))) or bdisp
             if getattr(orig, "explain_global_deps", None):
                 out_b.global_deps = out_b.global_deps | frozenset(orig.explain_global_deps)
             if getattr(orig, "explain_call_deps", None):

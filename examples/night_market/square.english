@@ -1,0 +1,69 @@
+# The square: who stands where, and what a gust of wind sets going.
+
+A trade is one of soup, candles, honey or books.
+A place is one of arcade or riverside.
+
+A stall has a trade (trade), a place (place) and a frontage (number).
+A stall also has a banner (text), a till (money) and some votes (number).
+A stall starts with some votes of 0.
+A stall can be lit.
+A stall can be waiting.
+A stall's till is never less than $0.
+A stall's frontage is always more than 0.
+
+There is a lit stall called Copper Pot whose trade is soup, whose place is riverside, whose frontage is 4,
+  whose banner is "Soup till the stars come out" and whose till is $50.
+There is a lit stall called Bright Moth whose trade is candles, whose place is arcade, whose frontage is 2,
+  whose banner is "Mind the moths" and whose till is $40.
+There is a lit stall called Honey Cart whose trade is honey, whose place is riverside, whose frontage is 3,
+  whose banner is "Slow bees, slow honey" and whose till is $30.
+There is a lit stall called Paper Boat whose trade is books, whose place is arcade, whose frontage is 6,
+  whose banner is "Every book has sailed" and whose till is $20.
+
+# Every stall shuts in its own way.
+
+To bank the stove at a stall:
+  Say "{The stall} banks its stove.".
+
+To count the wicks at a stall:
+  Say "{The stall} counts its wicks.".
+
+To cover the shelves at a stall:
+  Say "{The stall} covers its shelves.".
+
+A chore has a stall (stall) and a job (verb taking (stall)).
+There is a chore called Stove whose stall is Copper Pot and whose job is the verb bank the stove.
+There is a chore called Wicks whose stall is Bright Moth and whose job is the verb count the wicks.
+There is a chore called Jars whose stall is Honey Cart and whose job is the verb cover the shelves.
+There is a chore called Shelves whose stall is Paper Boat and whose job is the verb cover the shelves.
+
+# The band plays by the light of the stalls.
+
+A band is a kind of thing.
+A band can be playing.
+A stall is dark when it is not lit.
+A band is squinting when the number of dark stalls is at least 2.
+There is a playing band called Tin Whistles.
+
+Whenever a stall becomes not lit:
+  Now the stall is waiting.
+
+Whenever a stall becomes lit:
+  Now the stall is not waiting.
+
+Whenever a band becomes squinting:
+  Now the band is not playing.
+
+Whenever a band becomes not squinting:
+  Now the band is playing.
+
+Whenever a band becomes not playing:
+  Say "The {the band} stop playing: they can't read the notes.".
+
+Whenever a band becomes playing:
+  Say "The {the band} strike up again.".
+
+To gust through a place (place):
+  For each lit stall whose place is the place:
+    Say "The lantern at {the stall} blows out.".
+    Now the stall is not lit.

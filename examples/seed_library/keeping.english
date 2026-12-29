@@ -1,0 +1,23 @@
+This chapter shares only hope and grade.
+Use the seeds chapter.
+
+# How many seeds in ten will come up? The library has never agreed how to tell.
+# The calendar takes two off for each year in the jar. The damp cloth counts what sprouted on it last week.
+
+It is undecided how to work out the hope (number) for a jar:
+  By the end, the answer is at least 0 and at most 10.
+  By the calendar:
+    Let the years lost (number) be 2 * the jar's age.
+    The answer is the larger of 0 and (10 - the years lost).
+  By the damp cloth, use the jar's sprouting.
+Until decided, if they disagree:
+  Now the jar is waiting.
+  Say "The calendar and the damp cloth disagree about {the jar}, so it waits for the Monday meeting.".
+
+To grade a jar, giving (vigour):
+  If the hope for the jar is at least 8:
+    The answer is strong.
+  Otherwise if the hope for the jar is at least 4 and less than 8:
+    The answer is fair.
+  Otherwise:
+    The answer is weak.

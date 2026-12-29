@@ -265,6 +265,7 @@ def _reject_reality_action_effects(compiler, eff, line, saw_protected):
 
 
 def _compile_executable_actions(compiler, lines, index, line, sentence, name, names, reality_binding):
+    from . import _private_flow as private_flow
     from ._counterfactual_syntax import asks_a_model, imagined_block
     from .compiler import Effects, LIST, Scope, Sentence
 
@@ -277,6 +278,7 @@ def _compile_executable_actions(compiler, lines, index, line, sentence, name, na
 
     saved_present = compiler.present
     action_defs = []
+    search = private_flow.search(compiler, line, "one of the executable actions")
     block_safe_checks = []
     labels = set()
     query_integrity = reality_binding.integrity
@@ -329,7 +331,8 @@ def _compile_executable_actions(compiler, lines, index, line, sentence, name, na
             compiler.try_saw_protected_stack.append(None)
             compiler.try_saw_opinion_stack.append(None)
             try:
-                body = tuple(compiler.block(child.children, Scope(compiler.scope)))
+                with private_flow.trying(compiler, search):
+                    body = tuple(compiler.block(child.children, Scope(compiler.scope)))
             finally:
                 compiler.trying -= 1
                 bp = compiler.try_saw_protected_stack.pop()
@@ -381,6 +384,7 @@ def _compile_executable_actions(compiler, lines, index, line, sentence, name, na
         field_deps=reality_binding.field_deps,
     )
     out_slot = compiler.slot(name, compiler.unit) if compiler.scope is compiler.globals else name
+    private_flow.choice(search, (compiler.scope.find(name),))
 
     def combined(env):
         bind_step(env)

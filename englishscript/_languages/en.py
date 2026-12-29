@@ -38,6 +38,9 @@ from .ir import (
     EmptyMap,
     EmptySet,
     ExampleStmt,
+    ExpectFailure,
+    ExpectSaid,
+    ExpectValue,
     Expression,
     FailStmt,
     FieldRead,
@@ -70,6 +73,7 @@ from .ir import (
     Membership,
     Money,
     Name,
+    NamedExample,
     Negate,
     PriorValue,
     ProblemText,
@@ -112,7 +116,7 @@ _OPERATOR_SYMBOLS = {"+": "+", "-": "-", "*": "*", "/": "/"}
 _EN_COMPARATORS = {
     "==": "is",
     "!=": "is not",
-    ">": "is greater than",
+    ">": "is more than",
     "<": "is less than",
     ">=": "is at least",
     "<=": "is at most",
@@ -261,7 +265,7 @@ class EnglishParser(BaseParser):
                 allow_list_literal=self._allows_collection_literal(expected),
             )
             if self.type_of(value) != expected:
-                self.fail(f"field '{canon_field}' requires {expected}", f"el campo '{canon_field}' requiere {expected}", teach_key="fit")
+                self.fail(f"field '{canon_field}' requires {expected}", f"el campo '{canon_field}' requiere {expected}", teach_key="fit", at=value)
             values[field_key] = value
             ordered.append((canon_field, value))
             if self.token.kind != "and":
@@ -309,6 +313,7 @@ class EnglishParser(BaseParser):
             self.fail(
                 f"the fallback value after 'or else' must be {elem_type}",
                 f"el valor alternativo debe ser {elem_type}",
+                at=fallback,
                 teach_key="fit",
             )
         return fallback
@@ -401,7 +406,7 @@ class EnglishParser(BaseParser):
             index_expr = self.expression(primary_only=True, allow_unparenthesized_record=False)
             if self.token.kind == "of":
                 if self.type_of(index_expr) != "number":
-                    self.fail("list index must be a number", "el índice de la lista debe ser un número", teach_key="fit")
+                    self.fail("list index must be a number", "el índice de la lista debe ser un número", teach_key="fit", at=index_expr)
                 self.i += 1
                 target = self.expression(primary_only=True, allow_unparenthesized_record=False)
                 elem = self._check_list_target(target)
@@ -500,7 +505,7 @@ class EnglishParser(BaseParser):
             target = self.expression(primary_only=True, allow_unparenthesized_record=False)
             key_t, val_t = self._check_map_target(target)
             if self.type_of(key_expr) != key_t:
-                self.fail(f"map key must be {key_t}", f"la clave del mapa debe ser {key_t}", teach_key="fit")
+                self.fail(f"map key must be {key_t}", f"la clave del mapa debe ser {key_t}", teach_key="fit", at=key_expr)
             fallback = self._parse_or_else(val_t)
             return self.mark(MapGet(key_expr, target, fallback), tok)
         if self.is_word_text("keys") and self.peek().kind == "of":
@@ -565,6 +570,7 @@ class EnglishParser(BaseParser):
                     self.fail(
                         f"worked-out value requires a {param_type}",
                         f"el cálculo requiere un valor de tipo {param_type}",
+                        at=argument,
                         teach_key="fit",
                     )
                 extra_args: list[tuple[str, Expression]] = []
@@ -582,6 +588,7 @@ class EnglishParser(BaseParser):
                         self.fail(
                             f"worked-out value '{canon_work}' received an argument of the wrong type",
                             f"el cálculo '{canon_work}' recibió un argumento de tipo incorrecto",
+                            at=arg,
                             teach_key="fit",
                         )
                     extra_args.append((role.preposition, arg))
@@ -648,6 +655,14 @@ class EnglishParser(BaseParser):
         if self.token.kind == "not":
             self.i += 1
             return "!="
+        return self._comparator_words(left)
+
+    is_kinds = ("is",)
+
+    def _comparator_starts(self, offset: int) -> bool:
+        return self.peek(offset).kind in ("greater", "more", "less", "at")
+
+    def _comparator_words(self, left: Expression) -> str:
         if self.token.kind in ("greater", "more"):
             self.i += 1
             self.take("than", "expected 'than' after 'greater' or 'more'", "se esperaba 'que'", teach_key="comparison")
@@ -760,10 +775,8 @@ class EnglishParser(BaseParser):
             self.fail(f"kind '{canon_kind}' has no field '{prop}'", f"el tipo '{canon_kind}' no tiene el campo '{prop}'", teach_key="unknown_property")
         canon_prop, expected = fields[prop_key]
         self.take("is", "expected 'is never' or 'is always'", "se esperaba 'nunca es' o 'siempre es'", teach_key="rule_form")
-        always = False
         if self.token.kind == "always":
             self.i += 1
-            always = True
             self.take("at", "expected 'at least' or 'at most' after 'always'", "se esperaba 'al menos' o 'como máximo'", teach_key="rule_form")
             if self.token.kind == "least":
                 self.i += 1
@@ -789,8 +802,8 @@ class EnglishParser(BaseParser):
         if not is_constant_expr(bound):
             self.fail("kind rule bound must be a constant value", "el límite de una regla debe ser constante", teach_key="rule_reads")
         if expected not in ("number", "money", "date") or self.type_of(bound) != expected:
-            self.fail(f"kind rule bound must be {expected}", f"el límite de la regla debe ser {expected}", teach_key="fit")
-        return self.mark(KindRule(canon_kind, canon_prop, relation, bound, always), start_tok)
+            self.fail(f"kind rule bound must be {expected}", f"el límite de la regla debe ser {expected}", teach_key="fit", at=bound)
+        return self.mark(KindRule(canon_kind, canon_prop, relation, bound), start_tok)
 
     def _finish_set_field(self, start_tok: Token, owner: str, prop: str) -> SetField:
         canon_owner, canon_prop, expected, mutable, _is_loop = self._resolve_field(owner, prop)
@@ -803,7 +816,7 @@ class EnglishParser(BaseParser):
         self.take("to", "expected 'to' before the new value", "se esperaba 'a' antes del nuevo valor", teach_key="linking_word")
         value = self.expression(allow_list_literal=self._allows_collection_literal(expected))
         if self.type_of(value) != expected:
-            self.fail(f"field '{canon_prop}' requires {expected}", f"el campo '{canon_prop}' requiere {expected}", teach_key="fit")
+            self.fail(f"field '{canon_prop}' requires {expected}", f"el campo '{canon_prop}' requiere {expected}", teach_key="fit", at=value)
         return self.mark(SetField(canon_owner, canon_prop, value), start_tok)
 
     def _parse_verb_roles(self, *, require_leading_prep: bool = False) -> tuple[VerbRole, ...]:
@@ -827,7 +840,7 @@ class EnglishParser(BaseParser):
             self.take("a", "expected 'a' or 'an' before the parameter", "se esperaba 'un' o 'una' antes del parámetro", teach_key="article")
             param = self.name()
             param_key = key_of(param)
-            if param_key in self.names or param_key in used_names or param_key in self.worked_out or param_key in self.kind_plurals:
+            if param_key in self.names or param_key in used_names or param_key in self.instances or param_key in self.worked_out or param_key in self.kind_plurals:
                 self.fail(f"parameter '{param}' is already defined", f"el parámetro '{param}' ya está definido", teach_key="taken")
             self.take("(", "expected a parameter type", "se esperaba un tipo de parámetro", teach_key="verb_form")
             param_type = self.declared_type()
@@ -1011,6 +1024,7 @@ class EnglishParser(BaseParser):
                     self.fail(
                         f"the answer must be {self.workout_return_type}",
                         f"la respuesta debe ser de tipo {self.workout_return_type}",
+                        at=val,
                         teach_key="fit",
                     )
                 return self.mark(ReturnAnswer(val), start_tok)
@@ -1119,9 +1133,11 @@ class EnglishParser(BaseParser):
             self.i += 1
             self.take("each", "expected 'each' after 'For'", "se esperaba 'cada' después de 'Para'", teach_key="loop_form")
             first_word = self.name()
-            if self.token.kind == "in":
+            among = self.is_word_text("among")
+            if among or self.token.kind == "in":
                 self.i += 1
-                target = self.expression()
+                start = self.token
+                target = self.mark(ListLiteral(self._parse_collection_items()), start) if among else self.expression()
                 _, elem_type = self._check_collection_target(target)
                 item_key = key_of(first_word)
                 if item_key in self.names or item_key in self.kinds or item_key in self.records or item_key in self.instances:
@@ -1177,7 +1193,10 @@ class EnglishParser(BaseParser):
             count = self.expression()
             if self.type_of(count) != "number":
                 self.fail("'Repeat' requires a number of times", "'Repita' requiere un número de veces", teach_key="count")
-            self.take_word_text("times", "expected 'times' after the repeat count", "se esperaba 'veces'", teach_key="loop_form")
+            if count == Integer(1) and self.is_word_text("time"):
+                self.i += 1
+            else:
+                self.take_word_text("times", "expected 'times' after the repeat count", "se esperaba 'veces'", teach_key="loop_form")
             colon = self.take(":", "expected ':' after 'Repeat <n> times'", "se esperaba ':'", teach_key="colon")
             self.loop_depth += 1
             try:
@@ -1216,6 +1235,7 @@ class EnglishParser(BaseParser):
                     "un bloque 'Intente:' debe ir seguido de 'Si eso falla:'",
                     teach_key="try",
                 )
+            fails_tok = self.token
             self.i += 3
             fail_colon = self.take(":", "expected ':' after 'If that fails'", "se esperaba ':'", teach_key="colon")
             prev_try = self.in_try_handler
@@ -1225,12 +1245,14 @@ class EnglishParser(BaseParser):
             finally:
                 self.in_try_handler = prev_try
             always_body: tuple[Statement, ...] = ()
+            always_tok = self.token
             if self.is_word_text("either") and self.is_word_text("way", offset=1) and self.token.indent == header_indent:
                 self.i += 2
                 always_colon = self.take(":", "expected ':' after 'Either way'", "se esperaba ':'", teach_key="colon")
                 _, _, always_body = self._parse_block(header_indent, always_colon.line)
             self.consumed_terminator = True
-            return self.mark(TryStmt(try_body, fail_body, always_body), start_tok)
+            made = self.mark(TryStmt(try_body, fail_body, always_body), start_tok)
+            return self.mark_part(self.mark_part(made, "fails", fails_tok), "always", always_tok)
 
         if self.token.kind == "fail":
             self.i += 1
@@ -1266,7 +1288,7 @@ class EnglishParser(BaseParser):
             target = self.expression()
             _, elem = self._check_collection_target(target, require_mutable=True)
             if self.type_of(item) != elem:
-                self.fail(f"cannot add {self.type_of(item)} to a collection of {elem}", "el elemento no coincide con el tipo de la colección", teach_key="fit")
+                self.fail(f"cannot add {self.type_of(item)} to a collection of {elem}", "el elemento no coincide con el tipo de la colección", teach_key="fit", at=item)
             return self.mark(ListAdd(item, target), start_tok)
 
         if self.token.kind == "remove":
@@ -1278,14 +1300,14 @@ class EnglishParser(BaseParser):
                 target = self.expression()
                 key_t, _val_t = self._check_map_target(target, require_mutable=True)
                 if self.type_of(key_expr) != key_t:
-                    self.fail(f"map key must be {key_t}", f"la clave del mapa debe ser {key_t}", teach_key="fit")
+                    self.fail(f"map key must be {key_t}", f"la clave del mapa debe ser {key_t}", teach_key="fit", at=key_expr)
                 return self.mark(MapRemoveEntry(key_expr, target), start_tok)
             item = self.expression()
             self.take("from", "expected 'from' after the item to remove", "se esperaba 'de'", teach_key="linking_word")
             target = self.expression()
             _, elem = self._check_collection_target(target, require_mutable=True)
             if self.type_of(item) != elem:
-                self.fail(f"cannot remove {self.type_of(item)} from a collection of {elem}", "el elemento no coincide con el tipo de la colección", teach_key="fit")
+                self.fail(f"cannot remove {self.type_of(item)} from a collection of {elem}", "el elemento no coincide con el tipo de la colección", teach_key="fit", at=item)
             return self.mark(ListRemove(item, target), start_tok)
 
         if self.token.kind == "if":
@@ -1295,12 +1317,13 @@ class EnglishParser(BaseParser):
             colon = self.take(":", "expected ':' after condition", "se esperaba ':' después de la condición", teach_key="colon")
             _, _, then_body = self._parse_block(header_indent, colon.line)
             else_body: tuple[Statement, ...] = ()
+            else_tok = self.token
             if self.token.kind == "otherwise" and self.token.indent == header_indent:
                 self.i += 1
                 else_colon = self.take(":", "expected ':' after 'Otherwise'", "se esperaba ':' después de 'Si no'", teach_key="colon")
                 _, _, else_body = self._parse_block(header_indent, else_colon.line)
             self.consumed_terminator = True
-            return self.mark(IfStmt(cond, then_body, else_body), start_tok)
+            return self.mark_part(self.mark(IfStmt(cond, then_body, else_body), start_tok), "otherwise", else_tok)
 
         if self.token.kind == "to":
             return self._parse_to_declaration(start_tok, in_block, header_indent)
@@ -1308,6 +1331,7 @@ class EnglishParser(BaseParser):
         if self.token.kind == "let":
             self.i += 1
             name = self.name()
+            self.one_word_name(name)
             key = key_of(name)
             if key in self.names:
                 self.fail(f"variable '{name}' is already defined", f"la variable '{name}' ya está definida", teach_key="taken")
@@ -1323,7 +1347,7 @@ class EnglishParser(BaseParser):
             self.take("be", "expected 'be'", "se esperaba 'igual a'", teach_key="let_form")
             value = self.expression(allow_list_literal=self._allows_collection_literal(value_type))
             if self.type_of(value) != value_type:
-                self.fail("the value does not match the declared type", "el valor no coincide con el tipo declarado", teach_key="fit")
+                self.fail("the value does not match the declared type", "el valor no coincide con el tipo declarado", teach_key="fit", at=value)
             self.names[key] = name
             self.variable_types[key] = value_type
             if not in_block:
@@ -1339,11 +1363,11 @@ class EnglishParser(BaseParser):
                 target = self.expression(primary_only=True, allow_unparenthesized_record=False)
                 key_t, val_t = self._check_map_target(target, require_mutable=True)
                 if self.type_of(key_expr) != key_t:
-                    self.fail(f"map key must be {key_t}", f"la clave del mapa debe ser {key_t}", teach_key="fit")
+                    self.fail(f"map key must be {key_t}", f"la clave del mapa debe ser {key_t}", teach_key="fit", at=key_expr)
                 self.take("to", "expected 'to' before the entry value", "se esperaba 'a'", teach_key="linking_word")
                 val = self.expression(allow_list_literal=self._allows_collection_literal(val_t))
                 if self.type_of(val) != val_t:
-                    self.fail(f"map entry requires {val_t}", f"el valor de la entrada requiere {val_t}", teach_key="fit")
+                    self.fail(f"map entry requires {val_t}", f"el valor de la entrada requiere {val_t}", teach_key="fit", at=val)
                 return self.mark(MapSetEntry(key_expr, target, val), start_tok)
             if self.is_word_text("item") and key_of("item") not in self.names:
                 saved = self.i
@@ -1351,14 +1375,14 @@ class EnglishParser(BaseParser):
                 idx_expr = self.expression(primary_only=True, allow_unparenthesized_record=False)
                 if self.token.kind == "of":
                     if self.type_of(idx_expr) != "number":
-                        self.fail("list index must be a number", "el índice de la lista debe ser un número", teach_key="fit")
+                        self.fail("list index must be a number", "el índice de la lista debe ser un número", teach_key="fit", at=idx_expr)
                     self.i += 1
                     target = self.expression(primary_only=True, allow_unparenthesized_record=False)
                     elem = self._check_list_target(target, require_mutable=True)
                     self.take("to", "expected 'to' before the new value", "se esperaba 'a'", teach_key="linking_word")
                     val = self.expression()
                     if self.type_of(val) != elem:
-                        self.fail(f"list item requires {elem}", f"el elemento requiere {elem}", teach_key="fit")
+                        self.fail(f"list item requires {elem}", f"el elemento requiere {elem}", teach_key="fit", at=val)
                     return self.mark(ListSetItem(idx_expr, target, val), start_tok)
                 self.i = saved
             if self.token.kind == "the":
@@ -1383,7 +1407,7 @@ class EnglishParser(BaseParser):
             expected = self.variable_types[key]
             value = self.expression(allow_list_literal=self._allows_collection_literal(expected))
             if self.type_of(value) != expected:
-                self.fail("the value does not match the declared type", "el valor no coincide con el tipo declarado", teach_key="fit")
+                self.fail("the value does not match the declared type", "el valor no coincide con el tipo declarado", teach_key="fit", at=value)
             return self.mark(SetVar(self.names[key], value), start_tok)
 
         if self.token.kind == "say":
@@ -1441,10 +1465,42 @@ class EnglishParser(BaseParser):
                     self.fail(
                         f"verb '{canon_verb}' received an argument of the wrong type",
                         f"el verbo '{canon_verb}' recibió un argumento de tipo incorrecto",
+                        at=arg,
                         teach_key="fit",
                     )
                 args.append((prep, arg))
             return self.mark(VerbCall(canon_verb, tuple(args)), start_tok)
+
+        if self.is_word_text("example"):
+            return self._parse_named_example(start_tok, in_block)
+
+        if self.is_word_text("expect"):
+            self.i += 1
+            if self.is_word_text("that") and self.peek().kind == "to" and self.peek(2).kind == "fail":
+                self._require_example()
+                self.i += 3
+                reason = None
+                if self.token.kind == "because":
+                    self.i += 1
+                    reason = self._expected_text()
+                return self.mark(ExpectFailure(reason), start_tok)
+            said = self.is_word_text("what") and self.peek().kind == "is" and self.is_word_text("said", offset=2)
+            if said:
+                self._require_example()
+                self.i += 3
+            else:
+                left = self.expression()
+            negated = self.token.kind == "not"
+            if negated:
+                self.i += 1
+            self.take("to", "expected 'to be' after what is expected", "se esperaba 'sea'", teach_key="example")
+            if said and self.is_word_text("contain"):
+                self.i += 1
+                return self.mark(ExpectSaid(self._expected_text(), True, negated), start_tok)
+            self.take("be", "expected 'to be' after what is expected", "se esperaba 'sea'", teach_key="example")
+            if said:
+                return self.mark(ExpectSaid(self._expected_text(), False, negated), start_tok)
+            return self._expected_value(left, negated, start_tok)
 
         self.fail(
             "expected Let, Say, or an assertion; a declared verb call must name a declared verb",
@@ -1482,7 +1538,7 @@ class EnglishParser(BaseParser):
             extra_roles = self._parse_verb_roles(require_leading_prep=True)
             colon = self.take(":", "expected ':' before the answer", "se esperaba ':' antes de la respuesta", teach_key="colon")
             pkey = key_of(parameter)
-            if pkey in self.names or any(key_of(r.name) == pkey for r in extra_roles):
+            if pkey in self.names or pkey in self.instances or any(key_of(r.name) == pkey for r in extra_roles):
                 self.fail(f"parameter '{parameter}' is already defined", f"el parámetro '{parameter}' ya está definido", teach_key="taken")
             self.names[pkey] = parameter
             self.variable_types[pkey] = parameter_type
@@ -1501,7 +1557,7 @@ class EnglishParser(BaseParser):
                     self.take("is", "expected 'The answer is'", "se esperaba 'La respuesta es'", teach_key="workout_form")
                     answer = self.expression(allow_list_literal=self._allows_collection_literal(return_type))
                     if self.type_of(answer) != return_type:
-                        self.fail(f"the answer must be {return_type}", f"la respuesta debe ser {return_type}", teach_key="fit")
+                        self.fail(f"the answer must be {return_type}", f"la respuesta debe ser {return_type}", teach_key="fit", at=answer)
                     self.take(".", "expected '.' after the answer", "se esperaba '.' después de la respuesta", teach_key="period")
                     promises: tuple[VerbPromise, ...] = ()
                     body: tuple[Statement, ...] = ()
@@ -1658,6 +1714,9 @@ class _EnglishPrinter:
 
     def span_of(self, node, fallback: SourceSpan | None = None) -> SourceSpan | None:
         return self.spans.get(id(node), fallback)
+
+    def span_of_part(self, node, part: str, fallback: SourceSpan | None = None) -> SourceSpan | None:
+        return self.spans.get((id(node), part), fallback)
 
     def emit(self, text: str, span: SourceSpan | None = None):
         if self.emitter is not None:
@@ -2085,6 +2144,33 @@ class _EnglishPrinter:
             self.emit_condition(stmt.condition, loop_kinds, sp)
             self.emit(".\n", sp)
             return
+        if isinstance(stmt, NamedExample):
+            self.emit(f"{pad}Example ", sp)
+            self.emit_expr(stmt.title, 0, loop_kinds, sp)
+            self.emit(":\n", sp)
+            for inner in stmt.body:
+                self.emit_statement(inner, indent + 2, loop_kinds)
+            return
+        if isinstance(stmt, ExpectValue):
+            self.emit(f"{pad}Expect ", sp)
+            self.emit_expr(stmt.left, 0, loop_kinds, sp)
+            self.emit(" not to be " if stmt.negated else " to be ", sp)
+            self.emit_expr(stmt.right, 0, loop_kinds, sp)
+            self.emit(".\n", sp)
+            return
+        if isinstance(stmt, ExpectSaid):
+            wanted = "to contain" if stmt.contains else "to be"
+            self.emit(f"{pad}Expect what is said {'not ' if stmt.negated else ''}{wanted} ", sp)
+            self.emit_expr(stmt.text, 0, loop_kinds, sp)
+            self.emit(".\n", sp)
+            return
+        if isinstance(stmt, ExpectFailure):
+            self.emit(f"{pad}Expect that to fail", sp)
+            if stmt.reason is not None:
+                self.emit(" because ", sp)
+                self.emit_expr(stmt.reason, 0, loop_kinds, sp)
+            self.emit(".\n", sp)
+            return
         if isinstance(stmt, KindDecl):
             shown = self.show(stmt.name)
             art = en_article(shown, capitalized=True)
@@ -2120,10 +2206,7 @@ class _EnglishPrinter:
             kshown = self.show(stmt.kind)
             pshown = self.show(stmt.property)
             art = en_article(kshown, capitalized=True)
-            if stmt.always:
-                rel = "always at least" if stmt.relation == "at_least" else "always at most"
-            else:
-                rel = "never less than" if stmt.relation == "at_least" else "never more than"
+            rel = "never less than" if stmt.relation == "at_least" else "never more than"
             self.emit(f"{pad}{art} {kshown}'s {pshown} is {rel} ", sp)
             self.emit_expr(stmt.bound, 0, loop_kinds, sp)
             self.emit(".\n", sp)
@@ -2135,18 +2218,18 @@ class _EnglishPrinter:
             for inner in stmt.then_body:
                 self.emit_statement(inner, indent + 2, loop_kinds)
             if stmt.else_body:
-                self.emit(f"{pad}Otherwise:\n", sp)
+                self.emit(f"{pad}Otherwise:\n", self.span_of_part(stmt, "otherwise", sp))
                 for inner in stmt.else_body:
                     self.emit_statement(inner, indent + 2, loop_kinds)
             return
         if isinstance(stmt, RepeatStmt):
             self.emit(f"{pad}Repeat ", sp)
             self.emit_expr(stmt.count, 0, loop_kinds, sp)
-            self.emit(" times:\n", sp)
+            self.emit(" time:\n" if stmt.count == Integer(1) else " times:\n", sp)
             for inv in stmt.invariants:
-                self.emit(f"{' ' * (indent + 2)}Each time round, ", self.span_of(inv, sp))
+                self.emit(f"{' ' * (indent + 2)}Each time round, ", self.span_of_part(inv, "line", sp))
                 self.emit_condition(inv, loop_kinds, sp)
-                self.emit(".\n", self.span_of(inv, sp))
+                self.emit(".\n", self.span_of_part(inv, "line", sp))
             for inner in stmt.body:
                 self.emit_statement(inner, indent + 2, loop_kinds)
             return
@@ -2155,9 +2238,9 @@ class _EnglishPrinter:
             self.emit_condition(stmt.condition, loop_kinds, sp)
             self.emit(":\n", sp)
             for inv in stmt.invariants:
-                self.emit(f"{' ' * (indent + 2)}Each time round, ", self.span_of(inv, sp))
+                self.emit(f"{' ' * (indent + 2)}Each time round, ", self.span_of_part(inv, "line", sp))
                 self.emit_condition(inv, loop_kinds, sp)
-                self.emit(".\n", self.span_of(inv, sp))
+                self.emit(".\n", self.span_of_part(inv, "line", sp))
             for inner in stmt.body:
                 self.emit_statement(inner, indent + 2, loop_kinds)
             return
@@ -2168,20 +2251,27 @@ class _EnglishPrinter:
             else:
                 self.emit(f"{pad}For each {self.show(stmt.kind)}:\n", sp)
             for inv in stmt.invariants:
-                self.emit(f"{' ' * (indent + 2)}Each time round, ", self.span_of(inv, sp))
+                self.emit(f"{' ' * (indent + 2)}Each time round, ", self.span_of_part(inv, "line", sp))
                 self.emit_condition(inv, inner_loops, sp)
-                self.emit(".\n", self.span_of(inv, sp))
+                self.emit(".\n", self.span_of_part(inv, "line", sp))
             for inner in stmt.body:
                 self.emit_statement(inner, indent + 2, inner_loops)
             return
         if isinstance(stmt, ForEachInList):
-            self.emit(f"{pad}For each {self.show(stmt.item_name)} in ", sp)
-            self.emit_expr(stmt.target, 0, loop_kinds, sp, with_article_for_var=self.native)
+            if isinstance(stmt.target, ListLiteral):
+                self.emit(f"{pad}For each {self.show(stmt.item_name)} among ", sp)
+                for idx, item in enumerate(stmt.target.items):
+                    if idx > 0:
+                        self.emit(" and " if idx == len(stmt.target.items) - 1 else ", ", sp)
+                    self.emit_expr(item, 0, loop_kinds, sp)
+            else:
+                self.emit(f"{pad}For each {self.show(stmt.item_name)} in ", sp)
+                self.emit_expr(stmt.target, 0, loop_kinds, sp, with_article_for_var=self.native)
             self.emit(":\n", sp)
             for inv in stmt.invariants:
-                self.emit(f"{' ' * (indent + 2)}Each time round, ", self.span_of(inv, sp))
+                self.emit(f"{' ' * (indent + 2)}Each time round, ", self.span_of_part(inv, "line", sp))
                 self.emit_condition(inv, loop_kinds, sp)
-                self.emit(".\n", self.span_of(inv, sp))
+                self.emit(".\n", self.span_of_part(inv, "line", sp))
             for inner in stmt.body:
                 self.emit_statement(inner, indent + 2, loop_kinds)
             return
@@ -2189,11 +2279,11 @@ class _EnglishPrinter:
             self.emit(f"{pad}Try:\n", sp)
             for inner in stmt.try_body:
                 self.emit_statement(inner, indent + 2, loop_kinds)
-            self.emit(f"{pad}If that fails:\n", sp)
+            self.emit(f"{pad}If that fails:\n", self.span_of_part(stmt, "fails", sp))
             for inner in stmt.fail_body:
                 self.emit_statement(inner, indent + 2, loop_kinds)
             if stmt.always_body:
-                self.emit(f"{pad}Either way:\n", sp)
+                self.emit(f"{pad}Either way:\n", self.span_of_part(stmt, "always", sp))
                 for inner in stmt.always_body:
                     self.emit_statement(inner, indent + 2, loop_kinds)
             return
@@ -2274,8 +2364,10 @@ def lower_to_english(
     spans: dict[int, SourceSpan] | None = None,
     original_source: str = "",
     language: str = "en",
+    tokens: tuple = (),
+    glossary=None,
 ) -> tuple[str, LanguageSourceMap]:
-    emitter = MappedEmitter(original_source, language)
+    emitter = MappedEmitter(original_source, language, tokens, glossary)
     printer = _EnglishPrinter({}, native=True, fill_ins=True, spans=spans, emitter=emitter)
     for stmt in program.statements:
         printer.emit_statement(stmt)

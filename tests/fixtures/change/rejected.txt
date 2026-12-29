@@ -1,0 +1,26 @@
+Rejected.
+Compared with the earlier version pinned to sha256:PIN.
+
+Not kept (3):
+  Keep everything else the same.
+    change file, line 1: counterexample. With the customer's membership 0, the purchase $1 and the fee $1, the old version gives $0 and the new one gives $0.05.
+  "the delivery fee" stays the same.
+    every change, line 11: counterexample. With the purchase $0, the old version gives $5 and the new one gives $6.
+  For example, the refund for Ann from $100 with $20 is $80.
+    earlier version, line 14: checked statically. The new version doesn't have this example. If the change makes it wrong, the change file has to say that it no longer applies.
+
+Kept (7):
+  "the refund" answers exactly the inputs it answered before.
+    every change, line 1: proved. For every input.
+  If the customer's membership is at least 3, the answer is the smaller of the purchase and (the old answer + 5% of the purchase).
+    change file, line 2: proved. For every input both versions answer.
+  This value works only when the purchase is at least $0 and the fee is at least $0 and the fee is at most the purchase.
+    earlier version, line 7: checked statically.
+  By the end, the answer is at most the purchase.
+    earlier version, line 8: proved.
+  A customer's membership is never less than 0.
+    earlier version, line 2: proved.
+  Every other sentence stays the same (3).
+    every change: checked statically. The same sentences in the same order.
+  No new outside service is used.
+    every change: checked statically.

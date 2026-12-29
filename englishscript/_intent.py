@@ -284,11 +284,15 @@ def placeholder(compiler, sentence, proc):
         sentence.next()
     compiler.end(sentence)
     if proc is None:
-        sentence.fail("Only a verb can wait for its steps to be written.", sentence.toks[0], teach="intent")
+        sentence.fail("Only a verb or a worked-out value can wait for its steps to be written.", sentence.toks[0],
+                      teach="intent")
     if proc.body is None and proc.unfinished_line is not None:
-        sentence.fail("This verb already says its steps are still to be written.", sentence.toks[0], teach="intent")
+        sentence.fail("This already says its steps are still to be written.", sentence.toks[0], teach="intent")
     proc.unfinished_line = sentence.line
     compiler.unfinished.append(proc)
+    if proc is compiler.verb:
+        for key, how in compiler._rewritable_frame_changes(proc):
+            compiler.affects(how, key)
 
     def step(env):
         raise unfinished_error(proc)
@@ -297,17 +301,38 @@ def placeholder(compiler, sentence, proc):
     return step
 
 
+def called_name(owner):
+    return owner.verb if hasattr(owner, "verb") else f"the {owner.name}"
+
+
+def target_name(owner):
+    return owner.verb if hasattr(owner, "verb") else owner.name
+
+
 def unfinished_error(proc):
+    said = called_name(proc)
     return EnglishError(
-        f'"{proc.verb.capitalize()}" has no steps yet, so this program cannot run.', proc.unfinished_line,
-        hint=f'Write its steps, or propose them with --synthesize FILE --target "{proc.verb}".', teach="intent")
+        f'"{said[:1].upper() + said[1:]}" has no steps yet, so this program cannot run.', proc.unfinished_line,
+        hint=f'Write its steps, or propose them with --synthesize FILE --target "{target_name(proc)}". '
+             "To check the rest meanwhile, use --check --partial.",
+        teach="intent")
 
 
 def unfinished_results(compiler):
     from .prover import ProofResult
 
-    return [ProofResult("unknown", proc.unfinished_line, f'"{proc.verb.capitalize()}" has no steps yet, so nothing about it is proved.',
-                        teach="intent") for proc in compiler.unfinished]
+    return [ProofResult("unknown", proc.unfinished_line,
+                        f'"{called_name(proc)[:1].upper() + called_name(proc)[1:]}" has no steps yet, so nothing '
+                        "about it is proved.", teach="intent") for proc in compiler.unfinished]
+
+
+def _values(compiler):
+    return {value.name: value for _, value in compiler.workouts.every()}
+
+
+def _value_named(compiler, key):
+    values = _values(compiler)
+    return values.get(key) or values.get(key.removeprefix("the "))
 
 
 def _shapes(compiler):
@@ -348,15 +373,19 @@ def finish(compiler):
     for key, intent in compiler.intents.items():
         found = [proc for proc in _shapes(compiler) if proc.verb == key]
         own = [proc for proc in found if proc.unit is intent.line.unit]
-        if not own and key not in compiler.procs:
+        value = None if found else _value_named(compiler, key)
+        if value is not None:
+            found = [value]
+        elif not own and key not in compiler.procs:
             raise EnglishError(f'"The purpose of {key}" needs a verb called "{key}".', intent.line, teach="intent")
         compiler.intents[key] = replace(intent, success_conditions=tuple(
             IntentSuccessCondition(key, condition, line)
             for shape in own or found for condition, line in shape.post_clauses))
     for proc in compiler.unfinished:
-        if proc.verb not in compiler.intents and not proc.post_clauses:
-            raise EnglishError(f'"{proc.verb.capitalize()}" has no purpose to satisfy.', proc.unfinished_line,
-                               hint=f'Say "The purpose of {proc.verb} is to ...".', teach="intent")
+        named = target_name(proc)
+        if named not in compiler.intents and f"the {named}" not in compiler.intents and not proc.post_clauses:
+            raise EnglishError(f'"{called_name(proc).capitalize()}" has no purpose to satisfy.', proc.unfinished_line,
+                               hint=f'Say "The purpose of {named} is to ...".', teach="intent")
 
 
 def _body_span(source, proc, main_unit):
@@ -425,13 +454,14 @@ def _goal_lines(proc):
     """The promises and review notes that came from the verb's goals, for a proposer to read."""
     taught = {id(line) for line in proc.line.children}
     clauses = [line for _, line in (*proc.post_clauses, *proc.fail_clauses) if id(line) not in taught]
-    return [_line_text(line) for line in clauses] + [f"A person will check this: {note}." for note, _ in proc.review_notes]
+    notes = getattr(proc, "review_notes", ())
+    return [_line_text(line) for line in clauses] + [f"A person will check this: {note}." for note, _ in notes]
 
 
 def _contract_shape(proc):
     return (
         tuple((param.name, param.type, param.prep, param.by_kind) for param in proc.params),
-        proc.return_type,
+        getattr(proc, "return_type", None) or getattr(proc, "type", None),
         _clauses_text(getattr(proc, "pre_clauses", ())),
         _clauses_text(getattr(proc, "post_clauses", ())),
         _clauses_text(getattr(proc, "fail_clauses", ())),
@@ -452,7 +482,7 @@ def _eligibility_reason(proc):
         return "The target has no success postcondition; refusing a vacuous check."
     if proc.never_fails_line is None:
         return "The target must promise that it never fails, so success proofs cannot be vacuous."
-    if proc.changes_line is None or proc.no_external_line is None:
+    if hasattr(proc, "verb") and (proc.changes_line is None or proc.no_external_line is None):
         return "The target needs explicit state and external effect bounds before synthesis can be checked."
     return None
 
@@ -461,7 +491,7 @@ def _target_context(source, compiler, intent, proc):
     lines, header_index, body_index, _, indent = _body_span(source, proc, compiler.main)
     contracts = [line for line in proc.line.children if line.number < body_index + 1]
     return {
-        "target": proc.verb,
+        "target": target_name(proc),
         "purpose": intent.purpose,
         "signature": lines[header_index].strip(),
         "contracts": [_line_text(line) for line in contracts] + _goal_lines(proc),
@@ -478,10 +508,9 @@ def synthesize_candidate(intent_source, target, proposer, *, folder=None, name=N
 
     try:
         original = compile_source(intent_source, folder=folder, name=name, unfinished=True)
-        intent = original.compiler.intents.get(_target_key(target))
+        intent, proc = _intended(original.compiler, target)
         if intent is None:
             return CandidateCheck(False, intent_source, (), (f'The source has no compiled purpose for "{target}".',))
-        proc = original.compiler.procs.get(intent.target)
         if proc is None:
             return CandidateCheck(False, intent_source, (), (f'The intended verb "{intent.target}" is missing.',))
         eligibility = _eligibility_reason(proc)
@@ -510,15 +539,23 @@ def _target_key(target):
     return " ".join(str(target).casefold().split())
 
 
+def _intended(compiler, target):
+    """(the purpose, the verb or worked-out value it is about), either of them None when missing."""
+    key = _target_key(target)
+    intent = compiler.intents.get(key) or compiler.intents.get(f"the {key}")
+    if intent is None:
+        return None, None
+    return intent, compiler.procs.get(intent.target) or _value_named(compiler, intent.target)
+
+
 def verify_candidate(intent_source, candidate_body, target, *, folder=None, name=None):
     from .compiler import _collect_owner_line_map, compile_source, prove_source
 
     try:
         original = compile_source(intent_source, folder=folder, name=name, unfinished=True)
-        intent = original.compiler.intents.get(_target_key(target))
+        intent, proc = _intended(original.compiler, target)
         if intent is None:
             return CandidateCheck(False, intent_source, (), (f'The source has no compiled purpose for "{target}".',))
-        proc = original.compiler.procs.get(intent.target)
         if proc is None:
             return CandidateCheck(False, intent_source, (), (f'The intended verb "{intent.target}" is missing.',))
         eligibility = _eligibility_reason(proc)
@@ -530,9 +567,14 @@ def verify_candidate(intent_source, candidate_body, target, *, folder=None, name
             return CandidateCheck(False, intent_source, (), ("A candidate body may not add assumptions or contract clauses.",))
         waiting = proc.unfinished_line is not None
         candidate_source = _replace_body(intent_source, proc, candidate_body, original.compiler.main)
-        compiled_candidate = compile_source(candidate_source, folder=folder, name=name)
-        candidate_proc = compiled_candidate.compiler.procs.get(intent.target)
+        compiled_candidate = compile_source(candidate_source, folder=folder, name=name, unfinished=True)
+        candidate_proc = _intended(compiled_candidate.compiler, target)[1]
         candidate_shapes = getattr(candidate_proc, "shapes", None) or [candidate_proc]
+        if candidate_proc is not None and candidate_proc.unfinished_line is not None:
+            return CandidateCheck(False, intent_source, (), ("The candidate still leaves the steps unwritten.",))
+        if candidate_proc is not None and not hasattr(candidate_proc, "verb") and (
+                candidate_proc.asks or candidate_proc.direct_effects or candidate_proc.actual_effects):
+            return CandidateCheck(False, intent_source, (), ("The candidate added an outside effect.",))
         if candidate_proc is None or len(candidate_shapes) != 1:
             return CandidateCheck(False, intent_source, (), ("The candidate changed the target verb shape.",))
         if _contract_shape(proc) != _contract_shape(candidate_proc):
@@ -544,9 +586,9 @@ def verify_candidate(intent_source, candidate_body, target, *, folder=None, name
 
     def owned_results(all_results, proof_compiler):
         owner_by_line = _collect_owner_line_map(proof_compiler)
-        proof_proc = proof_compiler.procs.get(intent.target)
+        proof_proc = _intended(proof_compiler, target)[1]
         proof_shapes = getattr(proof_proc, "shapes", None) or ([proof_proc] if proof_proc is not None else [])
-        owner_keys = {f"proc:{id(shape)}" for shape in proof_shapes}
+        owner_keys = {f"{'proc' if hasattr(shape, 'verb') else 'workout'}:{id(shape)}" for shape in proof_shapes}
         return tuple(result for result in all_results if result.line is not None
                      and owner_by_line.get(id(result.line)) in owner_keys)
 

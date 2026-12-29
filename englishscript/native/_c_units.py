@@ -48,6 +48,7 @@ class Units:
         return None
 
     def other_tables(self):
+        held = self.held_tables()
         slots = self._currency_slots()
         entries = []
         for code, _ in sorted(slots.items(), key=lambda pair: pair[1]):
@@ -56,7 +57,8 @@ class Units:
             c_symbol = "NULL" if not symbol else _quoted(symbol)
             entries.append(f"    {{{_quoted(code)}, {c_symbol}, {decimals}, {'true' if blank else 'false'}}},")
         entries.append("    {0}")
-        return ["const es_currency es_currencies[] = {", *entries, "};", f"const int es_currency_count = {len(slots)};"]
+        return ["const es_currency es_currencies[] = {", *entries, "};", f"const int es_currency_count = {len(slots)};",
+                *held]
 
     def other_first_values(self):
         if not self._currency_slots():
@@ -86,11 +88,11 @@ class Units:
     def exact_date_from_text(self, type_, line, text):
         return self.temporary(f"es_date_parse({self.value(text, line)})")
 
-    def exact_shown_in(self, type_, line, value, offset, scale, label):
+    def exact_shown_in(self, type_, line, value, offset, scale, label, one):
         shown = self.value(value, line)
         off = self.constant(Fraction(offset), "number", line)
         scl = self.constant(Fraction(scale), "number", line)
-        return self.temporary(f"es_shown_in({shown}, {off}, {scl}, {self.text(label)})")
+        return self.temporary(f"es_shown_in({shown}, {off}, {scl}, {self.text(label)}, {self.text(one)})")
 
     def exact_shown_per(self, type_, line, value, scale, currency, label):
         shown = self.value(value, line)

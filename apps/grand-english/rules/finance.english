@@ -93,7 +93,7 @@ To prepare the statement:
   Let protected funds be the booked total for reserved from ledger.
   Let before tax be turnover - expenses - monthly depreciation - monthly interest.
   Let tax be $0.
-  If before tax is greater than $0:
+  If before tax is more than $0:
     Set tax to (20% of before tax) rounded to the nearest $0.01.
   Let profit be before tax - tax.
   Let closing be initial cash + profit + monthly depreciation + collected taxes - loan repayments - capital purchases.

@@ -384,8 +384,8 @@ def compile_semantic_let(compiler, sentence):
                 condition_text = body[:pivot].strip().rstrip(".")
                 limit_text = body[pivot + len(marker):-len(suffix)].strip()
                 private_reference = next(
-                    (field for field in compiler.kinds[kind].private_fields
-                     if re.search(r"(?<!\w)" + re.escape(field) + r"(?!\w)", condition_text, re.IGNORECASE)),
+                    (field for field in compiler.kinds[kind].fields
+                     if field in compiler.kinds[kind].private_fields and re.search(r"(?<!\w)" + re.escape(field) + r"(?!\w)", condition_text, re.IGNORECASE)),
                     None,
                 )
                 if private_reference is not None:
@@ -486,7 +486,7 @@ def compile_semantic_let(compiler, sentence):
         policy_syntax.record_opinion_write(compiler, "global", result_binding.slot, out, s.line)
     policy_syntax.mark_binding_from_pc(compiler, result_binding)
     policy_syntax.mark_binding_integrity_from_pc(compiler, result_binding)
-    compiler.scope.names[name] = result_binding
+    compiler.scope.names[result_binding.slot] = result_binding
     slot_out = result_binding.slot
     compiler.declare("variable", name, s.line, (name_tokens[0].col, name_tokens[-1].end - name_tokens[0].col),
                       lambda: result_binding.reads > 0, type_=result_type)

@@ -6,6 +6,7 @@ from .lexer import EnglishError
 
 
 HEADING = re.compile(r'^(Chapter|Section) ([A-Za-z][\w -]*)\.$')
+VERSION_HEADER = re.compile(r'^EnglishScript \d+\.\d+(?:\.\d+)?\.$')
 
 
 @dataclass
@@ -41,7 +42,7 @@ class Outline:
         }
 
 
-def _normalized(name):
+def normalized(name):
     return ' '.join(name.replace('_', ' ').replace('-', ' ').split()).casefold()
 
 
@@ -109,14 +110,14 @@ def read_outline(source, path=None):
             if kind == 'Chapter':
                 if chapter is not None or seen_content:
                     raise EnglishError(f'Chapter heading must come first on line {number}.')
-                if path is not None and _normalized(name) != _normalized(Path(path).stem):
+                if path is not None and normalized(name) != normalized(Path(path).stem):
                     raise EnglishError(f'Chapter {name} does not match the filename on line {number}.')
                 chapter = name
             else:
                 seen_content = True
-                if _normalized(name) in names:
+                if normalized(name) in names:
                     raise EnglishError(f'Duplicate section {name} on line {number}.')
-                names.add(_normalized(name))
+                names.add(normalized(name))
                 if sections:
                     sections[-1].end_line = number - 1
                 sections.append(Section(name, stripped, number, len(lines)))
@@ -126,8 +127,11 @@ def read_outline(source, path=None):
             output[number - 1] = ending
             continue
         if stripped == 'Use structured English.':
-            if seen_content:
+            if seen_content and not (len(paragraphs) == 1 and paragraphs[0].heading.startswith('This chapter shares ')):
                 raise EnglishError(f'Use structured English must come before content on line {number}.')
+            current = None
+            continue
+        if not seen_content and VERSION_HEADER.match(stripped):
             current = None
             continue
         if not visible[:1].isspace():

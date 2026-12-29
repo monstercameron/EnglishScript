@@ -31,6 +31,8 @@ from .ir import (
     EmptyList,
     EmptyMap,
     EmptySet,
+    ExpectFailure,
+    ExpectValue,
     Expression,
     FieldRead,
     HasAdjective,
@@ -50,6 +52,7 @@ from .ir import (
     Membership,
     Money,
     Name,
+    NamedExample,
     Negate,
     PriorValue,
     ProblemText,
@@ -144,6 +147,7 @@ class BaseParser:
         self.in_workout: bool = False
         self.workout_return_type: str | None = None
         self.in_try_handler: bool = False
+        self.in_example: bool = False
         self.in_verb_by_end: bool = False
         self.in_workout_by_end: bool = False
         self.noun_grammar: dict[str, tuple[str, str]] = {}
@@ -152,7 +156,11 @@ class BaseParser:
         self.depth = 0
         self.operation_count = 0
         self.statement_count = 0
-        self.spans: dict[int, SourceSpan] = {}
+        self.spans: dict[int | tuple[int, str], SourceSpan] = {}
+        self.opened_by: dict[int, Token] = {}
+        self.marked: list = []
+        self.filled_tokens: list[Token] = []
+        self.last_on_line = {token.line: token for token in self.tokens if token.kind != "end"}
 
     @property
     def token(self) -> Token:
@@ -166,7 +174,17 @@ class BaseParser:
         return self.tokens[self.i - 1] if self.i > 0 else self.tokens[0]
 
     def mark(self, node, start_tok: Token, end_tok: Token | None = None):
-        self.spans[id(node)] = span_for_tokens(start_tok, end_tok or self.prev_token())
+        end = end_tok or self.prev_token()
+        if end.line != start_tok.line:
+            end = self.last_on_line.get(start_tok.line, start_tok)
+        self.spans[id(node)] = span_for_tokens(start_tok, end)
+        self.opened_by[id(node)] = start_tok
+        self.marked.append(node)
+        return node
+
+    def mark_part(self, node, part: str, start_tok: Token):
+        end = self.last_on_line.get(start_tok.line, start_tok)
+        self.spans[id(node), part] = span_for_tokens(start_tok, end)
         return node
 
     def fail(
@@ -178,8 +196,12 @@ class BaseParser:
         hint_en: str = "",
         hint_es: str = "",
         teach_key: str = "sentence_form",
+        at=None,
     ):
         tok = self.token if token is None else token
+        width = tok.width
+        if at is not None and id(at) in self.spans:
+            tok, width = self.opened_by[id(at)], self.spans[id(at)].width
         msg = spanish if self.language == "es" else english
         hint = hint_es if self.language == "es" else hint_en
         raise ControlledLanguageError(
@@ -188,13 +210,17 @@ class BaseParser:
             msg,
             line=tok.line,
             column=tok.column,
-            width=tok.width,
+            width=width,
             hint=hint,
             teach_key=teach_key,
         )
 
     def take(self, kind: str, english: str, spanish: str, *, teach_key: str = "sentence_form") -> Token:
         if self.token.kind != kind:
+            if kind == ":" and self.token.kind == ",":
+                english += ". A sentence can't follow a comma in Spanish: end the line with ':' and put it on the next line"
+                spanish += (". En español una oración no puede ir después de una coma: termine la línea con ':' "
+                            "y escríbala en la línea siguiente")
             self.fail(english, spanish, teach_key=teach_key)
         token = self.token
         self.i += 1
@@ -212,6 +238,15 @@ class BaseParser:
         tok = self.token
         self.i += 1
         return tok
+
+    def one_word_name(self, name: str) -> None:
+        if self.token.kind == "word":
+            said = f"{name} {self.token.value}"
+            self.fail(
+                f"a name is one word, but '{said}' is two",
+                f"un nombre es una sola palabra, pero '{said}' son dos",
+                teach_key="names",
+            )
 
     def name(self) -> str:
         if self.token.kind != "word":
@@ -508,6 +543,9 @@ class BaseParser:
                 teach_key="fill_in",
             )
         self.spans.update(sub.spans)
+        self.opened_by.update(sub.opened_by)
+        self.marked.extend(sub.marked)
+        self.filled_tokens.extend(sub.tokens[:-1])
         return expr
 
     def type_of(self, expression: Expression) -> str:
@@ -673,7 +711,7 @@ class BaseParser:
 
     def condition(self) -> Condition:
         start_tok = self.token
-        left = self._atomic_condition()
+        left = last = self._atomic_condition()
         op = None
         while self.token.kind in ("and", "or"):
             current = self.token.kind
@@ -685,9 +723,38 @@ class BaseParser:
                 )
             op = current
             self.i += 1
-            right = self._atomic_condition()
-            left = self.mark(Logical(current, left, right), start_tok)
+            last = self._continued_comparison(last) or self._atomic_condition()
+            left = self.mark(Logical(current, left, last), start_tok)
         return left
+
+    def _continued_comparison(self, previous: Condition) -> Condition | None:
+        if not isinstance(previous, Comparison):
+            return None
+        if previous.operator == "==" and self.token.kind in ("integer", "decimal", "money", "text"):
+            if self.peek().kind in (":", ".", "end"):
+                value = self.token.value
+                self.fail(
+                    f"say the subject again before '{value}': a whole comparison follows 'and' or 'or'",
+                    f"repita el sujeto antes de '{value}': después de 'y' u 'o' va una comparación completa",
+                    teach_key="comparison",
+                )
+        if previous.operator not in (">", "<", ">=", "<="):
+            return None
+        start_tok = self.token
+        if self._comparator_starts(0):
+            operator = self._comparator_words(previous.left)
+        elif self.token.kind in self.is_kinds and self._comparator_starts(1):
+            operator = self._parse_comparator(previous.left)
+        else:
+            return None
+        right = self.expression()
+        if self.type_of(right) != self.type_of(previous.left):
+            self.fail(
+                "a comparison requires values of the same type",
+                "una comparación requiere valores del mismo tipo",
+                teach_key="compare_kinds",
+            )
+        return self.mark(Comparison(operator, previous.left, right), start_tok)
 
     def _atomic_condition(self) -> Condition:
         start_tok = self.token
@@ -723,6 +790,12 @@ class BaseParser:
             self.i += 1
             return
         prev_tok = self.prev_token()
+        if self.token.kind in ("and", "or") and self.peek().kind != "end" and self._comparator_starts(1):
+            self.fail(
+                "a rule takes one comparison: write each bound as a rule of its own",
+                "una regla lleva una sola comparación: escriba cada límite como una regla propia",
+                teach_key="comparison",
+            )
         if (
             self.fill_ins
             and isinstance(stmt, Say)
@@ -809,11 +882,21 @@ class BaseParser:
                     self.take(".", "expected '.' after promise", "se esperaba '.' después de la promesa", teach_key="period")
                     continue
                 if allow_invariants and not body and self._invariant_ahead():
+                    opening = self.token
                     invariants.append(self._parse_invariant())
+                    self.mark_part(invariants[-1], "line", opening)
                     self.take(".", "expected '.' after loop invariant", "se esperaba '.' después del invariante del bucle", teach_key="period")
                     continue
                 self._count_statement()
+                opening = self.token
                 stmt = self.statement(in_block=True)
+                if isinstance(stmt, ExpectFailure) and not body:
+                    self.fail(
+                        "this needs the sentence that should fail just above it",
+                        "falta la oración que debe fallar justo encima",
+                        token=opening,
+                        teach_key="example",
+                    )
                 body.append(stmt)
                 self._expect_statement_terminator(stmt, allow_eof=False)
         finally:
@@ -826,6 +909,53 @@ class BaseParser:
                 teach_key="empty_block",
             )
         return tuple(promises), tuple(invariants), tuple(body)
+
+    def _parse_named_example(self, start_tok: Token, in_block: bool) -> NamedExample:
+        if in_block:
+            self.fail("an example belongs at the top level", "un ejemplo con nombre va en el nivel superior", teach_key="top_level")
+        self._ensure_line_start(start_tok)
+        self.i += 1
+        title_tok = self.take("text", "expected the example's name in quotes", "se esperaba el nombre del ejemplo entre comillas", teach_key="example")
+        title = self._parse_text_literal(title_tok)
+        if not isinstance(title, Text) or not title.value.strip() or "{" in title.value or "}" in title.value:
+            self.fail(
+                "an example's name is plain text, with no fill-ins",
+                "el nombre de un ejemplo es texto simple, sin sustituciones",
+                token=title_tok,
+                teach_key="example",
+            )
+        colon = self.take(":", "expected ':' after the example's name", "se esperaba ':' después del nombre del ejemplo", teach_key="colon")
+        self.in_example = True
+        try:
+            _, _, body = self._parse_block(start_tok.indent, colon.line)
+        finally:
+            self.in_example = False
+        self.consumed_terminator = True
+        return self.mark(NamedExample(title, body), start_tok)
+
+    def _require_example(self):
+        if not self.in_example:
+            self.fail(
+                "this expectation belongs in a named example",
+                "esta expectativa va dentro de un bloque 'Ejemplo \"...\":'",
+                teach_key="example",
+            )
+
+    def _expected_text(self) -> Expression:
+        text = self.expression()
+        if self.type_of(text) != "text":
+            self.fail("expected text here", "se esperaba texto aquí", teach_key="text_only")
+        return text
+
+    def _expected_value(self, left: Expression, negated: bool, start_tok: Token) -> ExpectValue:
+        right = self.expression()
+        if self.type_of(left) != self.type_of(right):
+            self.fail(
+                "a comparison requires values of the same type",
+                "una comparación requiere valores del mismo tipo",
+                teach_key="compare_kinds",
+            )
+        return self.mark(ExpectValue(left, right, negated), start_tok)
 
     def _check_list_target(self, target: Expression, *, require_mutable: bool = False) -> str:
         target_type = self.type_of(target)
@@ -999,6 +1129,7 @@ class BaseParser:
             had_header=self.had_header,
             learned_grammar=dict(self.noun_grammar),
             exports=self._export_symbols(),
+            tokens=(*self.tokens, *self.filled_tokens),
         )
 
     def _parse_primary(self, *, allow_unparenthesized_record: bool, allow_list_literal: bool, leading_es_el: bool) -> Expression:

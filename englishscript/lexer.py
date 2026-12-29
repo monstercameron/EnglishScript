@@ -8,7 +8,10 @@ what the words mean.
 from __future__ import annotations
 
 import re
+from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from fractions import Fraction
 
 
@@ -69,6 +72,10 @@ RULES = {
     "otherwise": ("layout", '"Otherwise" comes straight after an "If" block, at the same indent as the "If".', "8.1"),
     "try": ("layout", 'A "Try:" block is followed straight away by an "If that fails:" block, at the same indent.', "8.5"),
     "shares_first": ("layout", '"This chapter shares ..." is the first sentence of its file.', "9.6"),
+    "chosen": ("layout", "A sentence that settles a choice on purpose may not contradict a rule.", "8.7"),
+    "undecided": ("layout", 'An undecided question is asked by its own words, as the whole condition of an "If".', "8.7"),
+    "held": ("layout", "While a question is open, a sentence that needs its answer waits, and is done again once "
+                       "it is decided.", "8.7"),
     # Vocabulary
     "unknown": ("vocabulary", "A name is introduced by an earlier sentence before it is used.", "3"),
     "unknown_kind": ("vocabulary", 'A kind is described with "A ... has ..." before it is used.', "4.1"),
@@ -99,6 +106,7 @@ RULES = {
                               '<book> book.", and its name is made of plain words.', "9.6"),
     "shared": ("vocabulary", "A file can say only its own names and those shared by the chapters and libraries "
                              "it uses.", "9.6"),
+    "share_list": ("vocabulary", "A chapter lists only names it defines at its top level, each with one meaning.", "9.6"),
     "library_fault": ("vocabulary", "A library's own sentences have to be readable, like a program's.", "9.4"),
     # Grammar
     "verb_first": ("grammar", "A sentence begins with its verb, or is a definition.", "11"),
@@ -122,8 +130,8 @@ RULES = {
                                'where the kind is described: "A person (plural people) has ..."', "4.1"),
     "kind_form":("grammar", 'A kind is described as "A <kind> has a <property> (<type>) and a <property> '
                              '(<type>)."', "4.1"),
-    "some_plural": ("grammar", '"some" is the article of a property with a plural name or a list: "some moves (list '
-                               'of text)"; a property with a singular name takes "a" or "an".', "4.1"),
+    "some_plural": ("grammar", '"some" is the article of a property with a plural name, a list or an amount: "some '
+                               'moves (list of text)", "some loot (number)"; another property takes "a" or "an".', "4.1"),
     "starts_form": ("grammar", 'Starting values are given as "A <kind> starts with a <property> of <value> and a '
                                '<property> of <value>.", each value written out, once.', "4.2"),
     "thing_form": ("grammar", 'A thing is made as "There is a <kind> called <Name> whose <property> is '
@@ -172,6 +180,8 @@ RULES = {
     "nothing_checks": ("meaning", "Only a value that may be nothing needs checking for nothing.", "2"),
     "one_loop": ("meaning", '"Stop repeating" and "Skip" need exactly one loop around them to leave.', "8.4"),
     "place": ("meaning", "Some sentences belong inside a particular block, and mean nothing anywhere else.", "8.4"),
+    "undo_step": ("meaning", 'A step holds only what "Undo" can put back, or what a "To compensate for" sentence '
+                             'answers.', "8.6"),
     "answer_place": ("meaning", '"The answer is ..." is said only inside a "To work out ...:" block.', "9.3"),
     "answer_paths": ("meaning", 'Every way through a "To work out" block ends with "The answer is ...".', "9.3"),
     "working_out": ("meaning", "Working something out only works it out: it does not say, make, change or "
@@ -184,12 +194,13 @@ RULES = {
     # Kinds of value
     "arith": ("kinds", "Arithmetic needs values that go together: money with money, and plain numbers with plain "
                        "numbers or money.", "5.3"),
-    "compare_kinds": ("kinds", "Only values of the same kind can be compared, and only numbers, money and "
-                               "percentages can be more or less than each other.", "6"),
+    "compare_kinds": ("kinds", "Only values of the same kind can be compared, and only numbers, money, "
+                               "percentages, times, dates and measures can be more or less than each other.", "6"),
     "fit": ("kinds", "A property, variable, role or answer holds only the kind of value it was described with.", "2"),
     "text_only": ("kinds", "Text is worked on only as text: a number or money is not text.", "5.6"),
     "list": ("kinds", "A list holds values of one kind, numbered from 1. It is written out only as the whole value "
-                      'of "Let", "Set", a "whose" part or "The answer is", and cannot yet be said or compared.', "2"),
+                      'of "Let", "Set", "For each ... in", a "whose" part or "The answer is", and cannot yet be said or '
+                      "compared.", "2"),
     "percent": ("kinds", "A percentage is taken of a number or of money.", "5.4"),
     "props_of": ("kinds", "Only a thing has properties and adjectives.", "5.2"),
     "yes_no_property": ("kinds", "A yes-or-no fact about a thing is an adjective, not a property.", "4.3"),
@@ -222,7 +233,16 @@ RULES = {
     # While running
     "rule_broken": ("running", 'A change that would break a "never" or "always" rule is refused, and the program '
                                'stops unless a "Try" catches it.', "4.5"),
-    "example": ("running", 'A "For example" sentence has to hold when it is reached.', "7.4"),
+    "example": ("running", 'A "For example" or "Expect" sentence has to hold when it is reached.', "7.4"),
+    "example_block": ("grammar", 'Inside an Example, "The model replies:", "The judge replies:" and "The person '
+                                 'replies:" list one reply on each line, and "Report" puts a figure in the test '
+                                 'report.', "7.4"),
+    "expected_failure": ("grammar", '"Expect that to fail." stands in an Example, straight after the sentence that '
+                                    'should fail.', "7.4"),
+    "expected_words": ("grammar", '"What is said" is what an Example has said since its first sentence, one line for '
+                                  'each time something is said.', "7.4"),
+    "case_file": ("running", "A file of cases is a JSON list of rows, and each row gives every value the example asks "
+                             "for, written as a value of its kind.", "7.4"),
     "zero": ("running", "Nothing can be divided by zero.", "5.3"),
     "choices_form": ("grammar", 'A set of choices is written "A mood is one of sleepy, grumpy or content.": the '
                                 'choices separated by commas, with "or" before the last.', "4.6"),
@@ -283,8 +303,8 @@ RULES = {
                                "program's.", "7.8"),
     "keep_rounds": ("running", "Kept values are kept in step at the end of each turn, and must settle within ten "
                                "rounds.", "9.5"),
-    "kept": ("meaning", 'A value made with "Keep" is kept in step by its own sentence, and is not changed in any '
-                        "other way.", "9.5"),
+    "kept": ("meaning", 'A value made with "Keep" is kept in step by its own sentence, is not changed in any '
+                        "other way, and is worked out again when the turn ends.", "9.5"),
     "keep_form": ("grammar", "A value is kept with \"Keep each <kind>'s <property> as ...\", \"Keep <thing>'s "
                              "<property> as ...\" or \"Keep each <kind> <adjective> when ...\".", "9.5"),
     "verb_shapes": ("vocabulary", "A verb may have several shapes only if they differ in their linking words: which "
@@ -309,15 +329,17 @@ RULES = {
                             "and a number as a choice; and anything but a list as text.", "5.9"),
     "time": ("kinds", 'A length of time is a number written out with "second", "seconds", "minute", "minutes", '
                       '"hour" or "hours" after it.', "12.1"),
-    "wait_form": ("grammar", 'A wait is written "Wait <time>." or "Wait until <condition>.", and a timer "Every '
-                             '<time> until <condition>:".', "12.2"),
-    "strands": ("meaning", 'Strands started with "At the same time" or "Whichever finishes first" may not change what '
+    "wait_form": ("grammar", 'A wait is written "Wait for <time>." or "Wait until <condition>.", and a timer '
+                             '"Every <time> until <condition>:".', "12.2"),
+    "strands": ("meaning", 'Strands started with "At the same time" or "Whichever succeeds first" may not change what '
                            "another of them reads or changes, and each keeps its own variables.", "12.7"),
     "strand_place": ("meaning", '"Meanwhile", "At the same time" and the waits belong where time may pass: not in "To '
                                 'work out", a reaction, or, for "Meanwhile", a "Try" block.', "12.4"),
     "try_within": ("grammar", 'A Try with a limit is written "Try within <time>:", "Try while <condition>:" or "Try '
                               'within <time> while <condition>:".', "8.5"),
     "timeout": ("running", 'A "Try within" is given up at its wait when its time is up.', "8.5"),
+    "place_values": ("meaning", "Each place carries out its own sentences. Values can be sent from one to another; "
+                                "things, maps and verbs can't.", "18"),
     "network_outage": ("running", "A crossing to another place could not be completed because of a network outage.", "18"),
     "interruption": ("running", 'A "Try while" is given up at its wait once its condition no longer holds.', "8.5"),
     "stuck": ("running", "Every strand that waits for a condition needs something left that could make it hold.",
@@ -337,6 +359,10 @@ RULES = {
     "promise_broken": ("promises", "A promise holds for every answer a judge, a model or a person could give, and "
                                    "for every value a verb is given.", "15.1"),
     "promise_unknown": ("promises", "A promise must be provable from what the program says.", "15.1"),
+    "pin": ("evidence", "A change is judged against the version that was reviewed, so that version has to match its pin.",
+            "18.9"),
+    "merge": ("running", "Changes that don't go together by themselves are combined by a person, and then the combined "
+                         "version is checked.", "18.9"),
     "promise_changes": ("promises", 'A verb with "This verb changes only" may change only the targets it lists, '
                                     "including through verbs it uses and reactions it sets off.", "15.2"),
     "promise_precondition": ("promises", 'Every use of a verb or worked-out value that has "works only when" must '
@@ -361,6 +387,7 @@ RULES = {
     "exhausted_allowance": ("running", "An action cannot spend more than its active allowance allows.", "15"),
     "missing_solution": ("running", "A search succeeds only when values exist that satisfy every rule.", "15"),
     "search_limit": ("running", "A search stops when it reaches its step or branch limit.", "15"),
+    "rewind": ("meaning", 'The world is put back from a snapshot only in a program without "Whenever" or "Keep".', "18.12"),
     "broken_assumption": ("running", "A formal assumption must hold when declared and whenever values it mentions change.", "15"),
     "forbidden_policy": ("running", "A policy refuses any case matched by a Refuse rule.", "15"),
     "unmet_quality": ("running", "A composed value must meet its quality threshold within its attempts.", "7.8"),
@@ -395,7 +422,7 @@ PROBLEM_NAMES = ("broken rule", "division by zero", "missing file", "refused rem
                  "unauthorized action", "ungrounded extraction", "exhausted allowance", "missing solution",
                  "search limit", "broken assumption", "forbidden policy action", "unmet quality goal",
                  "ambiguous obligation", "missing obligation", "scan limit", "model budget",
-                 "unbounded optimization", "patch conflict")
+                 "unbounded optimization", "patch conflict", "open question")
 PROBLEMS_SET_ASIDE = ()
 
 
@@ -444,12 +471,91 @@ def mark(category, where, sentence, col, width, message, hint, rule, see, fixed,
     out += ["", "  " + message]
     if hint:
         out.extend("  " + h for h in hint.split("\n"))
-    if fixed is not None and correction is None and fixed.strip() not in (hint or ""):
+    if fixed is not None and correction is None and fixed.strip() not in (hint or "") \
+            and fixed.strip() != (sentence or "").strip():
         out.append("  Write: " + fixed.strip())
     out.extend("  " + note for note in notes)
     if rule:
         out.append("  " + rule_line(rule, see))
     return "\n".join(out)
+
+
+def as_written(said):
+    """A name as its author wrote it, without the mark that keeps one file's private name apart from another's."""
+    return re.sub("\0[0-9]*", "", said) if said else said
+
+
+def own_words(said, unit):
+    """What the author would call each name that the compiler made for a longer sentence of this file."""
+    stand_ins = getattr(unit, "stand_ins", None)
+    if not said or not stand_ins:
+        return said
+    names = "|".join(map(re.escape, sorted(stand_ins, key=len, reverse=True)))
+
+    def own(found):
+        name = stand_ins[found[1].lower()]
+        return name[:1].upper() + name[1:] if found[0][0].isupper() else name
+
+    return re.sub(rf"(?:\bthe )?\b({names})\b", own, said, flags=re.IGNORECASE)
+
+
+def sentence_on(line):
+    """The sentence on this line as its author wrote it, also when the compiler reads other sentences in its place."""
+    text = line.text.strip()
+    whole = line.original_at(None)
+    row = line.source_map.line_text(whole.line) if whole is not None else None
+    if row is None and (line.split or line.rewritten):
+        rows = [segment[1] for segment in line.segments] or [line.raw or line.text]
+        row = " ".join(_strip_comment(each).strip() for each in rows)
+    return (row or "").strip() or own_words(text, line.unit)
+
+
+def mark_rewritten(lines, written, read):
+    """Note the lines that were read from another sentence than the one written there."""
+    before, after = written.splitlines(), read.splitlines()
+    if written == read or len(before) != len(after):
+        return
+    waiting = list(lines)
+    while waiting:
+        line = waiting.pop()
+        waiting += line.children
+        if line.source_map is None and 0 < line.number <= len(before) and before[line.number - 1] != after[line.number - 1]:
+            line.raw, line.rewritten, line.segments = before[line.number - 1], True, []
+
+
+def _where_in(row, text, col, width):
+    """(col, width) in the written line `row` of what stands at `col` in `text`, the sentence
+    the compiler read in its place; or None where the words were not written there."""
+    part = text[col:col + max(1, width or 1)].strip()
+    if not part:
+        return None
+    read = list(re.finditer(r"\w+", text))
+    written = list(re.finditer(r"\w+", row))
+    first = next((k for k, word in enumerate(read) if word.start() <= col < word.end()), None)
+    if first is not None:
+        matcher = SequenceMatcher(None, [word[0].lower() for word in read], [word[0].lower() for word in written],
+                                  autojunk=False)
+        last = max(k for k, word in enumerate(read) if word.start() < col + max(1, width or 1))
+        for block in matcher.get_matching_blocks():
+            if block.size > 1 and block.a <= first < block.a + block.size:
+                at = written[block.b + first - block.a]
+                end = written[block.b + min(last, block.a + block.size - 1) - block.a]
+                return at.start(), end.end() - at.start()
+    found = list(re.finditer(rf"(?<!\w){re.escape(part)}(?!\w)", row, re.IGNORECASE))
+    return (found[0].start(), len(found[0][0])) if len(found) == 1 else None
+
+
+@contextmanager
+def first_of_two():
+    """Marks an error of the first of two programs that a tool reads."""
+    try:
+        yield
+    except EnglishError as error:
+        error.in_first = True
+        raise
+
+
+rendered = None
 
 
 class EnglishError(Exception):
@@ -464,6 +570,7 @@ class EnglishError(Exception):
 
     def __init__(self, message, line=None, col=None, width=1, hint=None, stage="compile", recoverable=False,
                  teach=None, fix=None, category=None, problem=None, own=None):
+        message, hint = as_written(message), as_written(hint)
         super().__init__(message)
         self.problem = problem  # the kind of problem, for "the problem is a ...", when not told by `teach`
         self.own = own
@@ -479,6 +586,25 @@ class EnglishError(Exception):
         self.trace = []
         self.fix_text = fix
         self.teach(teach or classify(message, stage), category)
+
+    @property
+    def message(self):
+        return own_words(self._message, getattr(getattr(self, "line", None), "unit", None))
+
+    @message.setter
+    def message(self, said):
+        self._message = said
+
+    @property
+    def hint(self):
+        return own_words(self._hint, getattr(getattr(self, "line", None), "unit", None))
+
+    @hint.setter
+    def hint(self, said):
+        self._hint = said
+
+    def __str__(self):
+        return self.message
 
     @property
     def kind(self):
@@ -501,18 +627,31 @@ class EnglishError(Exception):
         if found is None:
             return None
         line, text = found if isinstance(found, tuple) else (self.line, found)
-        if line is None:
-            return None
-        if line.source_map is None:
-            number = line.number
-        else:
-            origin = line.original_at(0, len(line.text))
-            if origin is None or origin.synthetic:
-                return None
-            number = origin.line
-        return {"line": number, "text": text}
+        return line.corrected(text) if line is not None else None
+
+    def _placed(self):
+        if self.line is None:
+            return None, None, self.col, self.width
+        if self.line.source_map is None:
+            return self.line.physical_at(self.col, self.width)
+        original = self.line.marked_at(self.col, self.width)
+        if original is None:
+            return None, None, None, 1
+        return original.line, self.line.source_map.line_text(original.line), original.column, original.width
+
+    def as_dict(self):
+        line, sentence, col, width = self._placed()
+        chapter = chapter_of(self.line)
+        file = chapter.file if chapter is not None else None
+        if self.line is not None and self.line.library:
+            file = f"the {self.line.library} library"
+        return {"line": line, "col": col, "width": width, "kind": "error", "message": self.message, "hint": self.hint,
+                "sentence": sentence, "file": file, "category": self.category, "rule": self.rule, "see": self.see,
+                "fix": self.fix}
 
     def render(self, filename=None, location=True):
+        if rendered is not None:
+            rendered.append((self, filename))
         lang = (
             getattr(self, "language", None)
             or getattr(getattr(self.line, "source_map", None), "language", None)
@@ -522,19 +661,9 @@ class EnglishError(Exception):
             from ._languages import render_english_error_es
             return render_english_error_es(self, filename=filename, location=location)
         chapter = chapter_of(self.line)
-        where, sentence = None, None
-        col, width = self.col, self.width
+        where = None
+        line_number, sentence, col, width = self._placed()
         if self.line is not None:
-            if self.line.source_map is None:
-                line_number, sentence, col, width = self.line.physical_at(self.col, self.width)
-            else:
-                original = self.line.original_at(self.col, self.width)
-                if original is not None:
-                    line_number = original.line
-                    sentence = self.line.source_map.line_text(original.line)
-                    col, width = original.column, original.width
-                else:
-                    line_number, sentence, col, width = None, None, None, 1
             if line_number is not None:
                 where = f"line {line_number}"
                 if self.line.library:
@@ -543,13 +672,13 @@ class EnglishError(Exception):
                     where = f"{chapter.file}, {where}"
                 elif filename:
                     where = f"{filename}, {where}"
-        notes = [f"(while doing {place(caller)}: {caller.text.strip()})" for caller in self.trace]
+        notes = [f"(while doing {place(caller)}: {sentence_on(caller)})" for caller in self.trace]
         if chapter is not None and chapter.used_at is not None:
             used = chapter.used_at
             notes.append(f"({chapter.title[:1].upper() + chapter.title[1:]} is used at "
-                         f"{place(used, filename)}: {used.text.strip()})")
+                         f"{place(used, filename)}: {sentence_on(used)})")
         fix = self.fix
-        fixed = fix["text"] if fix is not None and self.line is not None and fix["line"] == self.line.number \
+        fixed = fix["text"] if fix is not None and self.line is not None and fix["line"] == line_number \
             and not isinstance(self.fix_text, tuple) else None
         return mark(self.category, where if location else None, sentence, col, width, self.message,
                     self.hint, self.rule, self.see, fixed, notes=notes)
@@ -627,19 +756,39 @@ class Line:
     # Only when the linter reads a program with problems in its layout:
     broken: bool = False  # its words couldn't be read, so it is not compiled
     carried: bool = False  # carried over by "behaves like" from the description of another kind
+    thing_row: tuple = None  # for a row of a table of things, what its heading says
     unfinished: bool = False  # it had no period or colon
     stray: bool = False  # sentences are indented under it, but it doesn't open a block
     raw: str = None  # the line as written, comment included, for corrections
     after: object = field(default=None, repr=False)
     question: bool = False
     end_number: int = 0
+    depth: int = None  # how far in it stands when it was indented with tabs, in spaces
     segments: list = field(default_factory=list, repr=False)
     source_map: object = field(default=None, repr=False)
     source_offsets: list = field(default_factory=list, repr=False)
     math_symbols: bool = False
+    split: bool = False  # half of a written line that stands as a head and its block; columns are as written
+    rewritten: bool = False  # `text` stands for the other sentence that `raw` holds
+
+    def written_row(self):
+        """The line as the person wrote it, with its indent, where `text` is only part of it or stands for it."""
+        return (self.raw if self.raw is not None else self.text) if self.split or self.rewritten else self.text
+
+    def sentence_col(self, col):
+        """`col`, or where this sentence's words begin when `col` is the indent of a body that follows a comma."""
+        if self.split and col == self.indent and self.tokens and self.tokens[0].col > col:
+            return self.tokens[0].col
+        return col
 
     def physical_at(self, col, width=1):
+        col = self.sentence_col(col)
         default_text = self.raw if self.raw is not None else self.text
+        if self.rewritten:
+            found = None if col is None else _where_in(default_text, self.text, col, width)
+            whole = len(default_text) - len(default_text.lstrip())
+            at, wide = found or (whole, max(1, len(_strip_comment(default_text).rstrip()) - whole))
+            return self.number, default_text, at, wide
         if not self.segments or col is None:
             return self.number, default_text, col, width
         for phys_num, phys_raw, j_start, j_end, phys_indent in self.segments:
@@ -650,6 +799,43 @@ class Line:
         phys_num, phys_raw, j_start, j_end, phys_indent = self.segments[-1]
         phys_col = min(len(phys_raw), phys_indent + max(0, col - j_start))
         return phys_num, phys_raw, phys_col, max(1, width or 1)
+
+    def corrected(self, new):
+        """{"line": number, "text": the line its author wrote with this correction made}, or None when a
+        front end rewrote the sentence and the words to change were not all written there."""
+        if self.source_map is None:
+            return {"line": self.number, "text": new}
+        if getattr(self.source_map, "language", None):
+            whole = self.original_at(0, len(self.text))
+            return {"line": whole.line, "text": new} if whole is not None and not whole.synthetic else None
+        old = self.raw if self.raw is not None else self.text
+        shared = min(len(old), len(new))
+        start = next((k for k in range(shared) if old[k] != new[k]), shared)
+        kept = next((k for k in range(shared - start) if old[-k - 1] != new[-k - 1]), shared - start)
+        end = len(old) - kept
+        if self.segments or end == start == 0:
+            return None
+        origin = self.original_at(start, end - start) if end > start else self.original_at(start - 1)
+        row = self.source_map.line_text(origin.line) if origin is not None and not origin.synthetic else None
+        if row is None:
+            return None
+        at = origin.column if end > start else origin.column + 1
+        return {"line": origin.line, "text": row[:at] + new[start:len(new) - kept] + row[at + end - start:]}
+
+    def marked_at(self, col, width=1):
+        """original_at for the mark of a problem: words that were not in the text as written are
+        marked at the nearest of their line that were."""
+        found = self.original_at(col, width)
+        if found is not None and found.synthetic and col is not None:
+            row = self.source_map.line_text(found.line)
+            at = None if row is None else _where_in(row, self.text, col, width)
+            if at is not None:
+                return type(found)(found.line, at[0], at[1], True)
+        if found is not None or self.source_map is None or col is None:
+            return found
+        places = [self.original_at(at) for at in range(len(self.source_offsets))]
+        written = [(abs(at - col), at) for at, place in enumerate(places) if place is not None and not place.synthetic]
+        return places[min(written)[1]] if written else self.original_at(None)
 
     def original_at(self, col, width=1):
         if self.source_map is None:
@@ -667,7 +853,10 @@ class Line:
         if col < 0:
             return None
         if col >= len(self.source_offsets):
-            return self.source_map.locate(len(self.source_map.text), 0)
+            last = self.original_at(len(self.source_offsets) - 1) if self.source_offsets else None
+            if last is None or last.synthetic:
+                return last
+            return type(last)(last.line, last.column + last.width, 0)
         offsets = self.source_offsets[col:min(len(self.source_offsets), col + max(1, width))]
         if not offsets or offsets[0] is None:
             return None
@@ -709,7 +898,7 @@ _BODY_SENTENCE_SINGLE = frozenset({
     "propose", "release", "establish", "authorize", "revoke", "explain",
     "recognize", "extract", "assess", "compare", "rank", "adapt",
     "interpret", "confirm", "verify", "install", "restore", "compose",
-    "discharge", "waive", "escalate", "request", "save", "maximize", "minimize", "carry",
+    "discharge", "waive", "escalate", "request", "save", "maximize", "minimize", "carry", "transfer",
 })
 
 _BODY_SENTENCE_PAIR = frozenset({
@@ -812,6 +1001,8 @@ def _can_continue_onto(joined, base_indent, nxt_text, nxt_blank, nxt_tab):
     if joined.endswith("?") and joined.lstrip().split()[0].lower() in QUESTION_WORDS:
         return False
     unclosed_paren = _paren_depth(joined) > 0
+    if joined.endswith((" has", " starts with", " is a record with")) and nxt_text.lstrip().startswith(("A ", "An ")):
+        return False
     if not unclosed_paren and (joined.endswith('"') or _is_block_opener_start(joined)):
         stripped_nxt = nxt_text.lstrip()
         if _looks_like_body_sentence(nxt_text):
@@ -853,6 +1044,10 @@ CONTRACTIONS = {
 def swap(line, start, end, new):
     """The line as written, with its characters from `start` to `end` replaced by `new`."""
     text = line.raw if getattr(line, "raw", None) is not None else line.text
+    if getattr(line, "split", False) and line.sentence_col(start) != start:
+        start = line.sentence_col(start)
+        if text[start:start + 1].islower() and "'" not in new.split(" ", 1)[0]:
+            new = new[:1].lower() + new[1:]
     return text[:start] + new + text[end:]
 
 
@@ -873,11 +1068,57 @@ def _contraction(text, pos):
     return start, end, word, full
 
 
+def _lone_quote(text, pos, line, end):
+    """The problem of a quote with no partner: a text that never ends, or one that never began."""
+    if pos > 0 and not text[pos - 1].isspace() and text[pos - 1] != "(" and (
+            pos + 1 >= len(text) or not text[pos + 1].isalnum()):
+        return EnglishError("This quotation has no opening quote.", line, pos, 1,
+                            'A text starts with a " too, where its words begin.', teach="quotes")
+    body, fix = text.rstrip(), None
+    whole = len(text[:pos].split()) == 1
+    if end == len(text) and "#" not in body[pos:] and len(body) > pos + 1 and (body[-1] not in ".:," or whole):
+        fix = swap(line, 0, len(body), body + '"')
+    return EnglishError("This quotation has no closing quote.", line, pos, 1,
+                        'A text ends with a second ", where its words end.', teach="quotes", fix=fix)
+
+
+PAIRS = {"[": "]", "{": "}", "<": ">"}
+TYPE_IN_BRACKETS = re.compile(r"[\[{<]\s*((?:number|money|text|percent|date|time|yes or no|(?:list|set) of [a-z ]+)(?:, if any)?)\s*[\]}>]")
+
+
+def _other_brackets(text, pos):
+    """The hint for "[...]" or "{...}" written where round brackets belong, or None."""
+    close = text.find(PAIRS[text[pos]], pos + 1)
+    inside = text[pos + 1:close].strip() if close > pos else ""
+    if not inside or any(ch in inside for ch in '"[]{}<>()'):
+        return None
+    before = text[:pos].split()
+    if pos > 0 and text[pos - 1].isalnum():
+        if inside.isdigit():
+            return f'An item of a list is found by its place: "the first of {before[-1]}", or "item 2 of {before[-1]}".'
+        return (f'What a map holds is found by its key: "the entry for {inside} in the {before[-1]}".\n'
+                f'An item of a list is found by its place: "the first of {before[-1]}", or "item 2 of {before[-1]}".')
+    if "," in inside or before and before[-1].lower() in ("be", "to", "is", "=") and text[close + 1:].strip() in ("", "."):
+        items = [item.strip() for item in inside.split(",") if item.strip()]
+        listed = " and ".join(filter(None, (", ".join(items[:-1]), items[-1])))
+        return f'A list is written out in words: "a list of {listed}".'
+    return f'EnglishScript has round brackets only: write "({inside})".'
+
+
 def _symbol_advice(text, pos, line):
     """(message, hint, rule, start, width, fix) for a character EnglishScript doesn't
     use, often borrowed from another programming language."""
     ch, nxt = text[pos], text[pos + 1:pos + 2]
     at_end = not text[pos + 1:].strip()
+    if ch != "'" and '"' in text[pos:] and text.count('"') % 2:
+        lone = _lone_quote(text, text.rindex('"'), line, len(text))
+        if "opening" in lone.message:
+            return lone.message, lone.hint, "quotes", lone.col, 1, None
+    if ch == "$" and nxt == "-":
+        digits = re.match(r"\$-([\d,]*\d(?:\.\d+)?)?", text[pos:])
+        amount = digits[1] or "1"
+        return ('The minus of an amount of money is written before the "$".', f'Write "-${amount}".', "marks", pos,
+                len(digits[0]), swap(line, pos, pos + len(digits[0]), f"-${amount}") if digits[1] else None)
     if ch == "!" and nxt == "=":
         return ('EnglishScript doesn\'t use "!=".',
                 'To test that two values differ, write "is not": "If the count is not 3:".', "symbols", pos, 2, None)
@@ -898,6 +1139,23 @@ def _symbol_advice(text, pos, line):
     if ch == ";":
         return ('EnglishScript doesn\'t use ";".', "Write one sentence per line, and end each with a period.",
                 "semicolon", pos, 1, None)
+    if ch == "{" and "∈" in text[pos:].split("}")[0]:
+        return (
+            'The math form in braces, such as {x * 2 for x ∈ scores}, needs EnglishScript 1.25. or later.',
+            'Write "EnglishScript 1.25." on the first line of the file.',
+            "sentence_form", pos, 1, None,
+        )
+    if ch == "{" and re.match(r'\{\s*"[^"]*"\s*:', text[pos:]):
+        return ('EnglishScript doesn\'t use "{" outside quotes.',
+                'A lookup by key is a map, made empty and then filled: Let the totals be an empty map from text to '
+                'number.\nThen: Set the entry for "eggs" in the totals to 2.', "marks", pos, 1, None)
+    if ch in PAIRS:
+        hint = _other_brackets(text, pos)
+        if hint:
+            typed = TYPE_IN_BRACKETS.match(text, pos)
+            fix = swap(line, pos, typed.end(), f"({typed[1]})") if typed else None
+            where = " outside quotes" if ch == "{" else " for brackets" if ch == "<" else ""
+            return f'EnglishScript doesn\'t use "{ch}"{where}.', hint, "marks", pos, typed.end() - pos if typed else 1, fix
     if ch in "{}":
         return (
             f'EnglishScript doesn\'t use "{ch}" outside quotes.',
@@ -970,16 +1228,14 @@ def tokenize(text, line, start, end, partial=None, *, math_symbols=False):
                 pos += 1
                 continue
             if text[pos] == '"':
-                body = text.rstrip()
-                fix = swap(line, 0, len(body), body + '"') if end == len(text) else None
-                raise EnglishError("This quotation has no closing quote.", line, pos, 1,
-                                   'A text ends with a second ", where its words end.', teach="quotes", fix=fix)
+                raise _lone_quote(text, pos, line, end)
             message, hint, rule, at, width, fix = _symbol_advice(text, pos, line)
             raise EnglishError(message, line, at, width, hint, teach=rule, fix=fix)
         kind, raw = m.lastgroup, m.group()
         if math_symbols and raw == "Σ" and re.match(r"\s*(?:\(|[^\W\d_]\w*\s+∈)", text[m.end():end]):
             kind = "MATH"
-        if not math_symbols and (kind in ("MATH", "MATH_DOMAIN", "DEGREE") or raw in ("[", "]")):
+        if not math_symbols and (kind in ("MATH", "MATH_DOMAIN", "DEGREE") or raw in ("[", "]")
+                                 or raw == "<" and TYPE_IN_BRACKETS.match(text, pos)):
             message, hint, rule, at, width, fix = _symbol_advice(text, pos, line)
             raise EnglishError(message, line, at, width, hint, teach=rule, fix=fix)
         if kind in ("NUMBER", "MONEY", "PERCENT") and "," in raw and raw.lstrip("$€£¥").startswith("0"):
@@ -1043,6 +1299,10 @@ def _straight_apostrophes(line):
     return "".join(chars)
 
 
+_QUOTED_TEXT = re.compile(r'"(?:[^"\n]|"")*"')
+_SET_BUILDER = re.compile(r"\{[^{}\n]*∈")
+
+
 def read_source(source, library=None, problems=None, unit=None, source_map=None, math_symbols=None,
                 inherited_version=None):
     """Source text -> top-level Lines, each with its indented children.
@@ -1065,6 +1325,13 @@ def read_source(source, library=None, problems=None, unit=None, source_map=None,
     # Curly quotes are read as straight ones; a correction (EnglishError.fix) is made to the line
     # as written, so `raw` keeps them. Each is one character for one, so the columns agree.
     # Inside a quoted text, a curly apostrophe stays as it was written.
+    if source_map is None and _SET_BUILDER.search(_QUOTED_TEXT.sub('""', source)):
+        from . import _comprehensions, _equations
+        symbols = bool(math_symbols or getattr(inherited_version, "math_symbols", False))
+        equations = _equations.lower_with_map(source, math_symbols=symbols)
+        source_map = _comprehensions.lower_with_map(equations or source, math_symbols=symbols) or equations
+        if source_map is not None:
+            source = source_map.text
     as_written = source.splitlines()
     if math_symbols is None:
         header = None
@@ -1152,8 +1419,9 @@ def read_source(source, library=None, problems=None, unit=None, source_map=None,
             lines[-1].after = line
         lines.append(line)
         if "\t" in text[:indent]:
-            report(EnglishError("This line is indented with a tab.", line, 0, indent,
-                                "Indent it with spaces instead.", teach="tabs"))
+            line.depth = _tab_depth(line, written)
+            report(EnglishError("This line is indented with a tab.", line, 0, indent, "Indent it with spaces instead.",
+                                teach="tabs", fix=None if joined_any else swap(line, 0, indent, " " * line.depth)))
             line.broken = True
         words = text.split()
         if text.endswith("?") and words[0].lower() in QUESTION_WORDS:
@@ -1171,6 +1439,8 @@ def read_source(source, library=None, problems=None, unit=None, source_map=None,
             line.tokens = tokens
             k += 1
             continue
+        if len(tokens) > 2 and tokens[0].is_word("otherwise") and tokens[1].is_punct(",") and tokens[2].is_word("if"):
+            del tokens[1]
         if _two_sentences(line, tokens, report):
             line.broken = True
             line.terminator = ":" if text.endswith(":") else "."
@@ -1257,46 +1527,81 @@ def _raise(error):
     raise error
 
 
+def _tab_depth(line, written):
+    """The spaces that the tabs in front of a line stand for: each is one step of the file's own blocks."""
+    gap = line.text[:line.indent]
+    steps = [_indent_of(entry[2]) for entry in written if entry[2][:1] == " "]
+    return gap.count("\t") * min(steps, default=2) + gap.count(" ")
+
+
+def _depth(line):
+    return line.indent if line.depth is None else line.depth
+
+
+def _moved(line, depth):
+    """The line with its indent changed, or None for a sentence that goes on over several lines."""
+    return None if line.segments else swap(line, 0, line.indent, " " * depth)
+
+
 def _nest(lines, report=_raise):
     root = []
     stack = [(0, root)]  # (indent, the list sentences at that indent go into)
     prev = None
+    steps = Counter(_depth(b) - _depth(a) for a, b in zip(lines, lines[1:]) if _depth(b) > _depth(a))
+    step = max(steps, key=steps.get, default=2)
     for line in lines:
+        depth = _depth(line)
         if prev is None:
-            if line.indent:
+            if depth:
                 report(EnglishError("The first sentence of a file starts at the left edge, with no spaces "
-                                    "in front of it.", line, 0, line.indent, teach="indent"))
-                stack = [(line.indent, root)]
-        elif line.indent > prev.indent:
-            if prev.terminator != ":":
+                                    "in front of it.", line, 0, line.indent, teach="indent", fix=_moved(line, 0)))
+                stack = [(depth, root)]
+        elif depth > _depth(prev):
+            if prev.terminator != ":" and not _answers(prev, line):
+                alone = line.after is None or _depth(line.after) <= _depth(prev)
                 report(EnglishError(
                     "This line is indented, but the sentence above it does not open a block.",
                     line, 0, line.indent,
                     hint="If it belongs to the sentence above, end that sentence with a colon.\n"
                          "If not, take away the spaces in front of this line.",
-                    teach="stray_indent",
+                    teach="stray_indent", fix=_moved(line, _depth(prev)) if alone and not _line_is_opener(prev) else None,
                 ))
                 prev.stray = True  # its "block" is never compiled
-            stack.append((line.indent, prev.children))
+            stack.append((depth, prev.children))
         else:
-            while len(stack) > 1 and stack[-1][0] > line.indent:
-                stack.pop()
-            if stack[-1][0] != line.indent:
+            levels = sorted({level for level, _ in stack}, key=lambda level: abs(level - depth))
+            popped = None
+            while len(stack) > 1 and stack[-1][0] > depth:
+                popped = stack.pop()
+            if popped and len(popped[1]) == 1 and popped[0] - stack[-1][0] != step == depth - stack[-1][0]:
+                first = popped[1][0]
+                report(EnglishError(
+                    "This line does not line up with the sentences after it.", first, 0, max(1, first.indent),
+                    "Start it in the same column as the sentences of the block it belongs to.",
+                    teach="indent", fix=_moved(first, depth)))
+                stack.append((depth, popped[1]))
+            elif stack[-1][0] != depth:
+                near = len(levels) < 2 or abs(levels[0] - depth) < abs(levels[1] - depth)
                 report(EnglishError(
                     "This line does not line up with any sentence above it.",
                     line, 0, max(1, line.indent),
                     "Start it in the same column as the sentences of the block it belongs to.",
-                    teach="indent",
+                    teach="indent", fix=_moved(line, levels[0]) if near else None,
                 ))
-                if line.indent < stack[0][0]:
-                    stack[0] = (line.indent, root)
+                if depth < stack[0][0]:
+                    stack[0] = (depth, root)
                 else:  # treat this indent as one more level of the same block
-                    stack.append((line.indent, stack[-1][1]))
+                    stack.append((depth, stack[-1][1]))
         stack[-1][1].append(line)
         prev = line
-    steps = [b.indent - a.indent for a, b in zip(lines, lines[1:]) if b.indent > a.indent]
     _check_blocks(root, report, min(steps) if steps else 2)
     return root
+
+
+def _answers(question, line):
+    """Is `line` the "Answer with" that opens the block under a "Who ...?" question?"""
+    return (question.question and question.tokens[0].is_word("who") and len(line.tokens) > 1
+            and line.tokens[0].is_word("answer") and line.tokens[1].is_word("with"))
 
 
 def _line_is_opener(line):
@@ -1308,7 +1613,9 @@ def _line_is_opener(line):
         return True
     if len(toks) > 1 and (first.low, toks[1].low) in _BLOCK_OPENER_PAIR:
         return True
-    if first.is_word("prefer") and len(toks) == 2:
+    if first.is_word("when") or first.is_word("prefer") and len(toks) == 2:
+        return True
+    if first.is_word("there") and len(toks) > 2 and toks[1].is_word("are"):
         return True
     if first.is_word("at") and len(toks) >= 2 and toks[1].kind == "STRING":
         return True

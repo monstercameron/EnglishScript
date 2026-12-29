@@ -1,0 +1,79 @@
+# How often do customers buy again after each remedy for a late delivery?
+# These are rates seen in two groups. They do not show what a remedy causes.
+
+An order has a permanent remedy (text) and a permanent sent day (date) and a permanent entry day (date) and a private message (text).
+A purchase has a permanent source (order) and a permanent day (date) and a permanent value (money) and a permanent entry day (date).
+A contact has a permanent source (order) and a permanent day (date) and a permanent entry day (date).
+
+There is an order called Alder whose remedy is "express" and whose sent day is the date "2025-01-06" and whose entry day is the date "2025-01-06" and whose message is "Where is it?".
+There is an order called Birch whose remedy is "express" and whose sent day is the date "2025-01-13" and whose entry day is the date "2025-01-13" and whose message is "Late again.".
+There is an order called Cedar whose remedy is "express" and whose sent day is the date "2025-01-20" and whose entry day is the date "2025-01-20" and whose message is "Thanks.".
+There is an order called Elm whose remedy is "standard" and whose sent day is the date "2025-01-07" and whose entry day is the date "2025-01-07" and whose message is "Still waiting.".
+There is an order called Fir whose remedy is "standard" and whose sent day is the date "2025-01-14" and whose entry day is the date "2025-01-14" and whose message is "Please hurry.".
+There is an order called Gum whose remedy is "standard" and whose sent day is the date "2025-01-21" and whose entry day is the date "2025-01-21" and whose message is "Fine.".
+There is an order called Holly whose remedy is "standard" and whose sent day is the date "2025-05-28" and whose entry day is the date "2025-05-28" and whose message is "Too soon to tell.".
+
+There is a purchase called Lamp whose source is Alder and whose day is the date "2025-02-02" and whose value is $60 and whose entry day is the date "2025-02-02".
+There is a purchase called Kettle whose source is Birch and whose day is the date "2025-03-01" and whose value is $40 and whose entry day is the date "2025-03-02".
+There is a purchase called Rug whose source is Elm and whose day is the date "2025-02-10" and whose value is $45 and whose entry day is the date "2025-02-10".
+
+There is a contact called Question whose source is Birch and whose day is the date "2025-01-15" and whose entry day is the date "2025-01-15".
+There is a contact called Reminder whose source is Birch and whose day is the date "2025-01-17" and whose entry day is the date "2025-01-17".
+There is a contact called Complaint whose source is Elm and whose day is the date "2025-01-09" and whose entry day is the date "2025-01-09".
+
+Let the review date be the date "2025-06-01".
+
+To report a return rate (estimate) with a contact rate (estimate):
+  Say "  {the return rate's matched} of {the return rate's cases} bought again, {the return rate's waiting} still inside 90 days."
+  Say "  {the contact rate's matched} of {the contact rate's cases} got in touch, {the contact rate's waiting} still inside 7 days."
+
+To describe a returning value (estimate):
+  If the returning value's mean is nothing:
+    Say "  No mean purchase yet: {the returning value's reason}."
+  Otherwise:
+    Say "  Those who bought again spent {the returning value's mean} on average."
+
+Let the express return rate be an estimate, as known on the review date:
+  Follow each order whose remedy is "express" for 90 days from its sent day, entered on its entry day.
+  Look for purchases whose source is the order, dated by their day and entered on their entry day.
+  The records are complete through the review date.
+  Require at least 3 cases.
+
+Let the express contact rate be an estimate, as known on the review date:
+  Follow each order whose remedy is "express" for 7 days from its sent day, entered on its entry day.
+  Look for contacts whose source is the order, dated by their day and entered on their entry day.
+  The records are complete through the review date.
+  Require at least 3 cases.
+
+Let the express value be an estimate, as known on the review date:
+  Follow each order whose remedy is "express" for 90 days from its sent day, entered on its entry day.
+  Look for purchases whose source is the order, dated by their day and entered on their entry day.
+  Average the value of those purchases for each order that has one.
+  The records are complete through the review date.
+  Require at least 2 cases.
+
+Let the standard return rate be an estimate, as known on the review date:
+  Follow each order whose remedy is "standard" for 90 days from its sent day, entered on its entry day.
+  Look for purchases whose source is the order, dated by their day and entered on their entry day.
+  The records are complete through the review date.
+  Require at least 3 cases.
+
+Let the standard contact rate be an estimate, as known on the review date:
+  Follow each order whose remedy is "standard" for 7 days from its sent day, entered on its entry day.
+  Look for contacts whose source is the order, dated by their day and entered on their entry day.
+  The records are complete through the review date.
+  Require at least 3 cases.
+
+Let the standard value be an estimate, as known on the review date:
+  Follow each order whose remedy is "standard" for 90 days from its sent day, entered on its entry day.
+  Look for purchases whose source is the order, dated by their day and entered on their entry day.
+  Average the value of those purchases for each order that has one.
+  The records are complete through the review date.
+  Require at least 2 cases.
+
+Say "Express:".
+Report the express return rate with the express contact rate.
+Describe the express value.
+Say "Standard:".
+Report the standard return rate with the standard contact rate.
+Describe the standard value.

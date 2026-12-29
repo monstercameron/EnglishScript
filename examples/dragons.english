@@ -89,4 +89,53 @@ For each dragon:
 Say a blank line.
 Say "Ancient dragons: {the number of ancient dragons} of {the number of dragons}."
 Say "Treasures worth more than $1,000: {the number of treasures whose worth is more than $1,000}."
-Say "All the treasure in the world: {the total worth of all treasures}."
+Say "All the treasure in the world: {the total worth of treasures}."
+
+# --- The edges of the words --------------------------------------------------
+
+Example "a dragon is ancient at 500":
+  Set Norbert's age to 499.
+  For example, Norbert is not ancient.
+  Add 1 to Norbert's age.
+  For example, Norbert is ancient.
+
+Example "a hoard of $1,000 is not poor":
+  Give Goblet to Smaug.
+  Set Teaspoon's worth to $999.99.
+  For example, Norbert is poor.
+  Set Teaspoon's worth to $1,000.
+  For example, Norbert is not poor.
+
+Example "a courage of 5 is not enough":
+  Set Robin's courage to 5.
+  For example, Robin is not brave.
+  Send Robin against Smaug.
+  Expect what is said to be "Robin takes one look at Smaug and goes home.".
+  Set Robin's courage to 6.
+  For example, Robin is brave.
+
+Example "a knight can leave the last coin, but no more":
+  Give Goblet to Smaug.
+  Set Robin's courage to 6.
+  Set Robin's purse to $1.
+  Send Robin against Norbert.
+  For example, Robin's purse is $0.
+  Expect what is said to contain "Robin feels sorry for Norbert and leaves a coin.".
+  Send Robin against Norbert.
+  Expect that to fail because of a broken rule.
+
+Example "the tax is a tenth of the hoard":
+  Give Goblet to Smaug.
+  Set Goblet's worth to $3,000.
+  Set Arkenstone's worth to $9,000.
+  Set Gawain's purse to $0.
+  Send Gawain against Smaug.
+  For example, Gawain's purse is $1,200 and the hoard of Smaug is $10,800.
+  Expect what is said to be "Goblet changes claws: Norbert to Smaug.{new line}Gawain collects $1,200 in tax from Smaug.".
+
+Example "a treasure can lose all its worth, but no more":
+  Set Teaspoon's worth to $40.
+  Subtract $40 from Teaspoon's worth.
+  For example, Teaspoon's worth is $0.
+  Subtract $0.01 from Teaspoon's worth.
+  Expect that to fail because of a broken rule.

@@ -30,18 +30,47 @@ You need Clang or Zig. `pip install ziglang` is enough. The program can be a `.e
 - `If`, `Repeat`, `While`, `For each`, `Try` (with retries and everything it puts back), and `Suppose:` (without returning a value);
 - `Whenever` and `Keep` (one-way);
 - questions to the person at the keyboard;
-- `Wait`, `Wait until`, `Every`, `Meanwhile`, `At the same time`, `Whichever finishes first`, `Try within` and `Try while`, on the real clock;
+- `Wait`, `Wait until`, `Every`, `Meanwhile`, `At the same time`, `Whichever succeeds first`, `Try within` and `Try while`, on the real clock;
 - libraries written in English, seeded randomness from the random library, and the parts of the system and dynamics libraries that only work something out.
 
 `For each ... at the same time:` runs on several cores when the compiler can prove that the result stays the same and there is enough work. `ES_WORKERS=1` in the environment turns that off. `ES_SIMULATED_TIME=1` lets a program that waits run through without waiting, which helps when you test it.
 
 ## What it refuses
 
-Programs written in Spanish, questions to a model, judges, the page and tensors libraries, reading and writing files, the web, randomness without a seed, supervised workers, live upgrades, two-way linked values, undoing named steps, effect providers, allowances, permissions, assumptions, lifecycles, history rules, threshold reactions and values that expire. The message names the first one it finds:
+Programs written in Spanish, questions to a model, judges, the page and tensors libraries, reading and writing files, the web, randomness without a seed, supervised workers, work with a name (`Meanwhile, as "the lullaby":`), live upgrades, two-way linked values, undoing named steps, undecided questions, effect providers, allowances, permissions, assumptions, lifecycles, history rules, threshold reactions and values that expire. The message names the first one it finds:
 
 ```
 Native build error: The native build doesn't support asking a model on line 3 yet.
 ```
+
+It also refuses a few shapes of work done at the same time, where the executable would differ from the interpreter:
+
+- a sentence that leaves, such as `Stop.`, `The answer is ...` or `End the program.`, in work done at the same time;
+- an `Either way:` in such work that can be given up;
+- a time limit inside another `Try`, or in a verb, that its own `Try` doesn't handle;
+- a waiting `Try` or a race that sets off a `Whenever`, while other work may set off the same one.
+
+For example:
+
+```
+Native build error: The native build doesn't support "Stop." in a sentence done at the same time as others on line 3 yet.
+```
+
+In a program with private information, the words of a failure leave out values, as they do in the interpreter. Only the plain C11 build does this, so such a program is refused with `--backend llvm` or `lean`, `--workers`, `--emit-object` or `--report-perf`.
+
+## Checking before a build
+
+```bash
+python -m englishscript targets program.english --for interpreter,c11,llvm,web,static
+```
+
+This says which targets the source fits, and names each sentence that stops one, with the sentence that uses its chapter. It uses the same translation as the builds, and builds, runs and downloads nothing. It exits with 1 if a target is blocked, and `--json` gives the same report as data.
+
+- A missing C compiler is reported separately from a sentence that a target can't take.
+- A target without a check, such as `wasm`, is `unknown`.
+- With `--target TRIPLE` it still checks only the source. It never says that a program ran on that machine.
+- After a blocked sentence it sets that sentence and what depends on it aside and looks further. It says when others may still be hidden.
+- What a page shows is known only by running the program, so the build still checks it for private and hidden text.
 
 ## Building for another system
 

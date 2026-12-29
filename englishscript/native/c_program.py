@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
+from .. import _shown
 from .._positions import SItemAt, SPositions
 from ..compiler import (CALL_LIMIT, LOOP_LIMIT, PROBLEM, PROBLEM_ERROR, SOutput, base, is_list, is_map, is_opt, is_set,
                         item_type, map_types, set_item_type)
@@ -30,7 +31,7 @@ from ._parallel_loops import parallel_loop
 from .ir import UnsupportedSemanticsError
 
 TEACHINGS = ("rule_broken", "zero", "count", "missing_item", "removed", "depth", "loop_limit", "answer_paths", "fail",
-             "rounding", "example", "keep_rounds", "time", "timeout", "interruption", "stuck")
+             "rounding", "example", "keep_rounds", "time", "timeout", "interruption", "stuck", "strands")
 SHOWN_AS = {"number": "n", "money": "m", "percent": "p", "truth": "b", "yes or no": "b", "text": "t"}
 CONDITIONS = (SCmp, SBetween, SBool, SNot, SIn, SInColl, SIsNone, SIsKind, SIsWhole, SAdj, SQuant, STextTest, SPositions)
 TEXT_TESTS = {"contains": "c", "starts with": "s", "ends with": "e"}
@@ -47,7 +48,9 @@ class CProgramBuild:
 
 def refuse(what, line=None):
     where = f" on line {line.number}" if getattr(line, "number", None) else ""
-    raise UnsupportedSemanticsError(f"The native build doesn't support {what}{where} yet.")
+    error = UnsupportedSemanticsError(f"The native build doesn't support {what}{where} yet.")
+    error.line = line
+    raise error
 
 
 def quoted(text):
@@ -55,6 +58,10 @@ def quoted(text):
     for byte in str(text).encode("utf-8"):
         out.append(chr(byte) if 32 <= byte < 127 and chr(byte) not in '"\\?' else f"\\{byte:03o}")
     return '"' + "".join(out) + '"'
+
+
+def byte_string(letters):
+    return '"' + "".join(f"\\{ord(letter):03o}" for letter in letters) + '"'
 
 
 def identifier(text):
@@ -136,6 +143,7 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
         self.problems = {}
         self.done = {}
         self.functions = []
+        self.written = []
         self.declarations = []
         self.now = None
 
@@ -173,18 +181,30 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
 
     def generate(self):
         self.survey()
-        self.now = main = Function({})
+        self.check_held_reactions()
+        self.now = self.main = main = Function({})
         for step in self.program.steps:
             self.top_statement(getattr(step, "sym", None), getattr(step, "line", None))
         body = self.function_text("static void program(void)", main, -1, False, "es_leave(&f);")
         if self.has_time():
             entry = ["static void program_timed(void) { es_time_run(program); }", "",
                      "int main(int argc, char **argv) {", "    es_libraries_args(argc, argv);",
-                     *self.first_values(), "    return es_start(program_timed);", "}", ""]
+                     *self.keep_private(), *self.first_values(), "    return es_start(program_timed);", "}", ""]
         else:
             entry = ["int main(int argc, char **argv) {", "    es_libraries_args(argc, argv);",
-                     *self.first_values(), "    return es_start(program);", "}", ""]
+                     *self.keep_private(), *self.first_values(), "    return es_start(program);", "}", ""]
         return "\n".join([*self.tables(), *self.declarations, "", *self.functions, *body, "", *entry])
+
+    def keep_private(self):
+        if not _shown.holds_private(self.compiler):
+            return []
+        sentences, names = _shown.program_words(self.compiler)
+        listed = "\n".join(["", *sorted(sentences), ""])
+        said = {}
+        for number, open_to_all in self.compiler.said_sites:
+            said[number] = said.get(number, True) and open_to_all()
+        lines = "".join(f" {number} " for number, every in sorted(said.items()) if every)
+        return [f"    es_keep_private({quoted(listed)}, {quoted(names)});", f"    es_said_lines({quoted(lines)});"]
 
     def survey(self):
         compiler = self.compiler
@@ -201,6 +221,9 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
                            ("allowances", "allowances")):
             if getattr(compiler, name, None) and not any(name in part.supports for part in CProgram.__bases__):
                 refuse(what)
+        for question in getattr(getattr(compiler, "undecided", None), "questions", ()):
+            if not question.decided:
+                refuse("undecided questions", question.line)
         if getattr(compiler, "timed", False) and not any("timed" in part.supports for part in CProgram.__bases__) and not getattr(compiler, "parallel_safety_checks", ()):
             refuse("time")
         for name in ("amounts", "forgettable_fields", "expiring_fields"):
@@ -218,8 +241,11 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
             for adjective in kind.adjectives.values():
                 if adjective.stored:
                     self.marks.setdefault(adjective.mark, len(self.marks))
+        for _, effects in compiler.reaction_effects:
+            if effects.only_first:
+                self.marks.setdefault(("first", id(effects.line)), len(self.marks))
         if len(self.marks) > MARK_LIMIT:
-            refuse(f"more than {MARK_LIMIT} stored adjectives")
+            refuse(f'more than {MARK_LIMIT} stored adjectives and reactions with "only the first time"')
         if max((len(kind.fields) for kind in self.kinds), default=0) > 120:
             refuse("a kind with more than 120 properties")
         self.ruled_fields = set()
@@ -255,16 +281,87 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
 
     def shown_as(self, type_, line=None):
         plain = self.need_type(type_, line)
+        record = plain in self.kind_ids and not self.is_thing(plain)
+        shape = self.shape(plain)
+        if not shape:
+            what = f"a {self.compiler.kinds[plain].word}" if record else self.compiler.describe(plain)
+            refuse(f"showing {what}", line)
+        if record:
+            return "u"
+        if len(shape) == 1:
+            return shape if shape.isascii() else f"\\{ord(shape):03o}"
+        shapes = self.composite_shapes()
+        if shape not in shapes and len(shapes) == 31:
+            refuse("showing more than 31 sorts of list, set and map", line)
+        return f"\\{shapes.setdefault(shape, len(shapes) + 1):03o}"
+
+    def composite_shapes(self):
+        return self.__dict__.setdefault("_composite_shapes", {})
+
+    def shape(self, type_, inside=()):
+        """How a value of this type is shown: a letter for what it is, after a letter for each list, set or map
+        it is held in. None where the built program can't show it."""
+        plain = self.compiler.runtime_type(type_).rstrip("?")
         if plain in SHOWN_AS:
             return SHOWN_AS[plain]
-        if plain in self.compiler.choice_sets or plain == "nothing" or self.is_thing(plain):
+        if is_list(plain) or is_set(plain):
+            item = self.shape(item_type(plain) if is_list(plain) else set_item_type(plain), inside)
+            return item and ("L" if is_list(plain) else "S") + item
+        if is_map(plain):
+            parts = [self.shape(part, inside) for part in map_types(plain)]
+            return "P" + "".join(parts) if all(parts) else None
+        if plain == "nothing" or self.is_thing(plain):
             return "t"
-        if plain in self.kind_ids:
-            for inner in self.compiler.kinds[plain].fields.values():
-                if not (base(inner) in SHOWN_AS or base(inner) in self.compiler.choice_sets or self.is_thing(inner)):
-                    refuse(f"showing a {self.compiler.kinds[plain].word}", line)
-            return "u"
-        return self.other_type(plain) or refuse(f"showing a {plain}", line)
+        if plain in self.compiler.choice_sets or plain in self.kind_ids:
+            number = plain in self.compiler.choice_sets and self.set_number(plain)
+            code = "C" + chr(number) if number else "t"
+            if plain in inside:
+                return code
+            fields = [held for _, owner, _, held in self.held() if owner == plain]
+            return code if all(self.shape(held, (*inside, plain)) for held in fields) else None
+        letter = self.other_type(plain)
+        return chr(0x80 + self._currency_slots()[plain]) if letter and plain in self.compiler.currencies else letter
+
+    def held(self):
+        """Each field of a record or choice: the word such a value begins with, its type, the field, what it holds."""
+        for kind in self.compiler.kinds.values():
+            if kind.is_record:
+                for field, type_ in kind.fields.items():
+                    yield kind.name, kind.name, field, self.compiler.runtime_type(type_)
+        for name, choices in self.compiler.choice_sets.items():
+            for tag, fields in choices.payloads.items():
+                word = (choices.displays or choices.choices)[choices.choices.index(tag)]
+                for field, type_ in fields.items():
+                    yield word, name, field, self.compiler.runtime_type(type_)
+
+    def shared_fields(self):
+        """The fields that values beginning with one word hold as different types."""
+        types = {}
+        for word, _, field, type_ in self.held():
+            types.setdefault((word, field), set()).add(type_)
+        return {place for place, held in types.items() if len(held) > 1}
+
+    def set_number(self, name):
+        """The number a choice set goes by where its tags alone don't say how to show it, and otherwise 0."""
+        shared = self.shared_fields()
+        if not any(owner == name and (word, field) in shared for word, owner, field, _ in self.held()):
+            return 0
+        number = list(self.compiler.choice_sets).index(name) + 1
+        return number if number < 255 else refuse(f"showing {self.compiler.describe(name)}")
+
+    def held_tables(self):
+        shared, entries = self.shared_fields(), {}
+        for word, owner, field, type_ in self.held():
+            shape = self.shape(type_)
+            if not shape or shape in ("t", "n", "b"):
+                continue
+            number = 0
+            if (word, field) in shared:
+                number = self.set_number(owner) if owner in self.compiler.choice_sets else 255
+            entries[f"    {{{quoted(word)}, {quoted(field)}, {number}, {byte_string(shape)}}},"] = None
+        shapes = [f"    {byte_string(shape)}," for shape in self.composite_shapes()]
+        return ["const es_held_field es_held_fields[] = {", *entries, "    {0}", "};",
+                "const char *const es_shapes[] = {", *shapes, "    0", "};"]
 
     def line_id(self, line):
         if line is None:
@@ -306,6 +403,8 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
             self.put(f"es_write(&{self.place(slot, line)}, {value});")
             return
         place = self.make_local(slot) if new else self.place(slot, line)
+        for written in self.written:
+            written.add(slot)
         self.put(f"es_{'write_local' if self.now.trying else 'set'}(&{place}, {value});")
 
     def constant(self, value, type_, line=None):
@@ -663,6 +762,8 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
         kind = item_type(sym.type_)
         if kind not in self.kind_ids:
             refuse("this group", line)
+        if detail_of(sym).get("chosen"):
+            refuse('"for each" over only some of a kind, inside a value', line)
         return self.temporary(f"es_group_list({self.kind_ids[kind]})")
 
     def value_SRecord(self, sym, line):
@@ -1027,6 +1128,10 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
         if step.slot is not None:
             self.store(step.slot, thing, line, new=True)
 
+    def statement_SPaired(self, step, line):
+        refuse('"Transfer"' if detail_of(step).get("sentence") == "transfer" else
+               "a change to values that are kept in both directions", line)
+
     def statement_SRemove(self, step, line):
         if detail_of(step).get("everything_inside", True):
             self.remove_everything_inside(step, line)
@@ -1311,6 +1416,14 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
             for _ in step.handlers:
                 self.put("}")
 
+    def worth_another_attempt(self, step, problem="es_now"):
+        if not step.handlers:
+            return "true"
+        again = "false"
+        for names, ends in reversed(tuple(zip(step.caught_names, detail_of(step)["final"]))):
+            again = f"(({self.caught(names, problem)}) ? {'false' if ends else 'true'} : {again})"
+        return again
+
     def caught(self, names, problem="es_now"):
         if names is None:
             return "true"
@@ -1331,7 +1444,10 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
         if detail.get("said") is None:
             refuse("this kind of failure", line)
         said, problem = self.value(detail["said"], line), detail.get("problem")
-        if problem is None:
+        if detail.get("written"):
+            kind, own = ("NULL", -1) if problem is None else (quoted(problem[0]), self.problem_id(problem[1]))
+            self.put(f"es_fail_written({said}, {kind}, {own});")
+        elif problem is None:
             self.put(f"es_fail({said}, es_nothing(), ES_T_FAIL, true);")
         else:
             self.put(f"es_fail_as({said}, {quoted(problem[0])}, {self.problem_id(problem[1])});")

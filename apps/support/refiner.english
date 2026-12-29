@@ -66,7 +66,7 @@ To defend a line (text) with a reason (text):
 
 To test a fresh line (text) for a former line (text), giving (yes or no):
   Add 1 to the draft count.
-  Wait 1 millisecond.
+  Wait for 1 millisecond.
   Let the draft be the amended wording of the best draft with the fresh line for the former line.
   Rehearse the draft and let the output be the result.
   Let the outcome be the shift report of the output.

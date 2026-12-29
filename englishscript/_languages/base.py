@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import re
 from typing import Mapping
 
 from .._source_map import SourceMap, SourceSpan
@@ -71,6 +72,7 @@ class ParseResult:
     had_header: bool
     learned_grammar: dict[str, tuple[str, str]]
     exports: dict | None = None
+    tokens: tuple[Token, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -102,10 +104,10 @@ class LanguageSourceMap(SourceMap):
                 origin = self.positions[offset - 1]
                 return SourceSpan(origin.line, origin.column + origin.width, 0, origin.synthetic) if origin else None
             return SourceSpan(1, 0, 0)
-        selected = [
-            origin for origin in self.positions[offset:min(len(self.positions), offset + width)]
-            if origin is not None
-        ]
+        end = min(len(self.positions), offset + width)
+        there = [k for k in range(offset, end) if self.positions[k] is not None]
+        selected = [self.positions[k] for k in there if not self.text[k].isspace()] \
+            or [self.positions[k] for k in there]
         if not selected:
             return None
         first = selected[0]
@@ -114,28 +116,49 @@ class LanguageSourceMap(SourceMap):
         end_col = max(origin.column + origin.width for origin in same_line)
         return SourceSpan(first.line, start_col, max(1, end_col - start_col), True)
 
+    def locate_whole(self, offset: int, width: int = 1):
+        """The author's words for exactly this run, or None when they stand for more of the sentence than it."""
+        found = self.locate(offset, width)
+        if found is None or width <= 0:
+            return None
+        end = offset + width
+        first = self.text.rfind("\n", 0, offset) + 1
+        last = self.text.find("\n", offset)
+        last = len(self.text) if last < 0 else last
+        article = re.search(r"\b(?:the|an?) +\Z", self.text[first:offset], re.IGNORECASE)
+        spared = first + article.start() if article else offset
+        for k in (*range(first, spared), *range(end, last)):
+            origin = self.positions[k]
+            if origin is not None and not self.text[k].isspace() and origin.line == found.line \
+                    and found.column <= origin.column \
+                    and origin.column + origin.width <= found.column + found.width:
+                return None
+        return found
+
 
 class MappedEmitter:
     """Builds canonical English text alongside an exact LanguageSourceMap."""
 
-    def __init__(self, original: str, language: str):
+    def __init__(self, original: str, language: str, tokens: tuple[Token, ...] = (), glossary=None):
         self.original = original
         self.language = language
-        self._chunks: list[str] = []
-        self._positions: list[SourceSpan | None] = []
+        self.tokens = tokens
+        self.glossary = glossary
+        self._chunks: list[tuple[str, SourceSpan | None]] = []
 
     def write(self, text: str, span: SourceSpan | None = None):
-        if not text:
-            return
-        self._chunks.append(text)
-        self._positions.extend([span] * len(text))
+        if text:
+            self._chunks.append((text, span))
 
     def newline(self, span: SourceSpan | None = None):
         self.write("\n", span)
 
     def build(self) -> tuple[str, LanguageSourceMap]:
-        text = "".join(self._chunks)
-        return text, LanguageSourceMap(text, self.original, tuple(self._positions), self.language)
+        from .places import settle
+
+        text = "".join(chunk for chunk, _span in self._chunks)
+        positions = settle(self._chunks, self.tokens, self.language, self.glossary)
+        return text, LanguageSourceMap(text, self.original, tuple(positions), self.language)
 
 
 def detect_language(source: str) -> str | None:

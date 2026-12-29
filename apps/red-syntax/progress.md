@@ -24,7 +24,7 @@ stateDiagram-v2
     boulder_badge --> received_tm : Finish the fifth prize passage
 ```
 
-The last milestone leaves the game running. [The campaign test](test_campaign.py#L187) tries all 81 ordered pairs against the actual `Advance` action. It checks eight permitted changes and 73 refusals, compares the arrows above with the changes that succeeded, then builds a lifecycle from those changes.
+The last milestone leaves the game running. [The campaign test](test_campaign.py#L244) tries all 81 ordered pairs against the actual `Advance` action. It checks eight permitted changes and 73 refusals, compares the arrows above with the changes that succeeded, then builds a lifecycle from those changes.
 
 System 3 checks all 36 ways a journey might return to an earlier milestone. None is reachable in that graph. Following the arrows from the start reaches TM34 in eight **stage changes**. With a search limit of seven, the checker reports `unknown`. A player can spend any number of turns between stage changes.
 
@@ -68,7 +68,7 @@ Each number counts the inputs up to and including the first arrival at that mile
 
 ## A review question
 
-**If a player pauses during the prize announcement, what have they earned?** [Award the prize](adventure/story.english#L159-L186) gives the badge as the cash award begins. It gives TM34 after the fifth speech. The original game split these changes across the [victory rule](../../docs/red/story.english#L159-L165) and the [dialogue rule](../../docs/red/story.english#L102-L111).
+**If a player pauses during the prize announcement, what have they earned?** [Award the prize](adventure/story.english#L159-L186) gives the badge as the cash award begins. It gives TM34 after the fifth speech. The original game split these changes across the [victory rule](../../docs/red/story.english#L162-L170) and the [dialogue rule](../../docs/red/story.english#L103-L112).
 
 **Does losing to the rival halt the story?** [Resolve the battle outcome](adventure/story.english#L223-L242) advances the errand for either outcome in the lab. It then handles winning and losing separately. A later battle against the route rival cannot advance the errand.
 
@@ -76,7 +76,7 @@ All three recordings leave ten inputs between those changes. The handover depend
 
 ## Where the simplification stops
 
-The town map is optional. All three routes reached the end without it. [Daisy’s gift](../../docs/red/story.english#L255-L262) can take place after obtaining the Pokédex, independently of the badge. Keep the map as a separate discovery.
+The town map is optional. All three routes reached the end without it. [Daisy’s gift](../../docs/red/story.english#L260-L265) can take place after obtaining the Pokédex, independently of the badge. Keep the map as a separate discovery.
 
 If a future rule lets someone trade away TM34, split **has received TM34** from **currently carries TM34**. The first remains a milestone. The second becomes a question for the inventory.
 

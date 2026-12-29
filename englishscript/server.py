@@ -55,13 +55,14 @@ from urllib.parse import quote, urlparse
 from urllib.request import url2pathname
 
 from . import rename as renaming
+from .lexer import RULES, EnglishError
 from ._math_notation import MATH_GLOSSES
 
 REFERENCE = "https://monstercameron.github.io/EnglishScript/reference.html"
 
 # JSON-RPC and LSP error codes.
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INTERNAL_ERROR = -32700, -32600, -32601, -32603
-NOT_INITIALIZED, REQUEST_FAILED = -32002, -32803
+NOT_INITIALIZED, REQUEST_FAILED, CONTENT_MODIFIED = -32002, -32803, -32801
 
 
 class Refused(Exception):
@@ -193,8 +194,11 @@ class Document:
         self.text = Text(text)
         self.path = path_of(uri)
         self.problems = None  # the linter's problems, as dicts, once asked for
+        self.later = {}  # id of a problem in `problems` -> the later errors it may cause
         self.notes = None  # {line number: [how it was read]}; None until asked for, False if they can't be had
         self.program = None  # (rename.Reading of the text, the chapters and libraries it uses), once asked for
+        self.repairs = {}
+        self.coloured = None
 
     @property
     def folder(self):
@@ -291,10 +295,19 @@ _PLACEHOLDER = re.compile(r"\$\{\d+:((?:[^}\\]|\\.)*)\}|\$\{\d+\}|\$\d+")
 
 # Completion item kinds and symbol kinds of the protocol, for each sort of name.
 ITEM_KIND = {"kind": 7, "plural": 7, "property": 10, "adjective": 20, "thing": 21, "verb": 2, "value": 3,
-             "variable": 6, "role": 6, "loop": 6, "choices": 13, "choice": 20}
+             "variable": 6, "role": 6, "loop": 6, "choices": 13, "choice": 20, "table": 6, "scale": 13,
+             "unit": 11, "unit plural": 11, "measure": 11, "concept": 14, "calculation": 3}
 SNIPPET = 15
+EDITOR_SECONDS = 3.0
+LOOP_OR_PROMISE = re.compile(r"\s*(while|repeat|for each|every|in every case|by the end)\b", re.IGNORECASE)
+REPAIR_SECONDS = 5.0
+RESERVED_RULE = RULES["reserved"][1]
+CALCULATING = {"let", "set", "add", "subtract", "multiply", "divide", "if", "otherwise", "#"}
+WHAT_KIND = {"plural of a kind": "plural", "worked-out property": "value", "worked-out value": "value",
+             "set of choices": "choices"}
 SYMBOL_KIND = {"kind": 5, "property": 7, "adjective": 17, "thing": 19, "verb": 6, "value": 12, "variable": 13,
-               "reaction": 24, "choices": 10, "choice": 22}
+               "reaction": 24, "choices": 10, "choice": 22, "table": 23, "scale": 10,
+               "unit": 14, "measure": 26, "concept": 14, "calculation": 12}
 
 
 def heading(category):
@@ -371,6 +384,8 @@ class Server:
         self.log = log or (lambda text: print(text, file=sys.stderr, flush=True))
         self.documents = {}
         self.client = {}  # the editor's capabilities
+        self.checked_completion = False
+        self.workspace = None
         self.initialized = False
         self.shut_down = False
         self.exit_code = None  # set by "exit": the loop then stops
@@ -386,6 +401,23 @@ class Server:
             "textDocument/prepareRename": self.prepare_rename,
             "textDocument/rename": self.rename,
             "textDocument/formatting": self.formatting,
+            "englishscript/doctor": self.doctor,
+            "englishscript/targets": self.build_targets,
+            "englishscript/help": self.task_help,
+            "englishscript/newProject": self.new_project,
+            "englishscript/groupedProblems": self.grouped_problems,
+            "englishscript/explainProof": self.explain_proof,
+            "englishscript/suggestLoopPromises": self.suggest_loop_promises,
+            "englishscript/extractVerb": self.extract_verb,
+            "englishscript/readAt": self.read_at,
+            "englishscript/context": self.context_of,
+            "englishscript/tryVerb": self.try_verb,
+            "englishscript/draftExample": self.draft_example,
+            "englishscript/repairName": self.repair_name,
+            "englishscript/scopeAt": self.scope_at,
+            "englishscript/continueAt": self.continue_at,
+            "textDocument/semanticTokens/full": self.semantic_tokens,
+            "textDocument/signatureHelp": self.signature_help,
         }
         self.notifications = {
             "initialized": lambda params: None,
@@ -464,22 +496,37 @@ class Server:
 
     def initialize(self, params):
         self.client = params.get("capabilities") or {}
+        options = params.get("initializationOptions")
+        self.checked_completion = isinstance(options, dict) and options.get("checkedCompletion") is True
+        folders = params.get("workspaceFolders") or []
+        root = folders[0].get("uri") if folders and isinstance(folders[0], dict) else params.get("rootUri")
+        self.workspace = path_of(root) if root else None
         self.initialized = True
         info = {"name": "englishscript"}
         version = getattr(sys.modules.get("englishscript"), "__version__", None)
         if isinstance(version, str):
             info["version"] = version
+        from ._editor_phrases import MODIFIERS, TYPES
+        more = {}
+        if isinstance(self.supports("textDocument", "semanticTokens"), dict):
+            more["semanticTokensProvider"] = {"legend": {"tokenTypes": list(TYPES), "tokenModifiers": list(MODIFIERS)},
+                                              "full": True}
+        if isinstance(self.supports("textDocument", "signatureHelp"), dict):
+            more["signatureHelpProvider"] = {"triggerCharacters": [" "], "retriggerCharacters": [" ", "."]}
         return {
             "capabilities": {
+                **more,
                 "positionEncoding": "utf-16",
                 "textDocumentSync": {"openClose": True, "change": 1, "save": {"includeText": False}},
-                "codeActionProvider": {"codeActionKinds": ["quickfix", "source.fixAll.englishscript"]},
+                "codeActionProvider": {"codeActionKinds": ["quickfix", "refactor.extract", "source.fixAll.englishscript"]},
                 "hoverProvider": True,
                 "completionProvider": {},
                 "documentSymbolProvider": True,
                 "definitionProvider": True,
                 "renameProvider": {"prepareProvider": True},
                 "documentFormattingProvider": True,
+                "experimental": {"englishscriptDoctor": True, "englishscriptHelp": True,
+                                 "englishscriptNewProject": True},
             },
             "serverInfo": info,
         }
@@ -490,6 +537,72 @@ class Server:
 
     def exit(self, params):
         self.exit_code = 0 if self.shut_down else 1
+
+    def doctor(self, params):
+        """What `python -m englishscript doctor` reports, seen from the editor, and how an imported report differs."""
+        from . import _doctor
+        doc = self.document(params)
+        named = params.get("path") if isinstance(params, dict) else None
+        other = params.get("report") if isinstance(params, dict) else None
+        target = Path(named) if isinstance(named, str) else doc.path if doc is not None else None
+        root = _doctor.root_of(other)
+        if target is None and root is not None and self.workspace is not None:
+            inside = Path(os.path.realpath(root)).is_relative_to(os.path.realpath(self.workspace))
+            target = Path(root) if inside else None
+        target = target or self.workspace
+        if target is None:
+            raise Refused(REQUEST_FAILED, "Open a folder or a file first, or name a path.")
+        report = _doctor.diagnose(target, self.open_text)
+        report["workspace_root"] = _doctor.shareable(str(self.workspace)) if self.workspace is not None else None
+        if other is not None:
+            try:
+                report["mismatches"] = _doctor.shareable(_doctor.mismatches(report, other))
+            except ValueError as error:
+                raise Refused(REQUEST_FAILED, str(error)) from None
+        return report
+
+    def build_targets(self, params):
+        """What `python -m englishscript targets` finds, for the text in the editor. It builds and runs nothing."""
+        from . import _targets
+        doc = self.document(params)
+        named = params.get("path") if isinstance(params.get("path"), str) else None
+        path = Path(named) if named else doc.path if doc is not None else self.workspace
+        if path is None:
+            raise Refused(REQUEST_FAILED, "Open a folder or a file first, or name a path.")
+        targets = params.get("targets") or _targets.USUAL
+        if not isinstance(targets, (list, tuple)) or not all(isinstance(target, str) for target in targets):
+            raise Refused(REQUEST_FAILED, 'Give "targets" as a list of names.')
+        try:
+            return _targets.check(path, tuple(dict.fromkeys(targets)), ai_proxy=params.get("aiProxy"), read=self.open_text)
+        except (OSError, ValueError) as error:
+            raise Refused(REQUEST_FAILED, str(error)) from None
+
+    def task_help(self, params):
+        """What `python -m englishscript help` finds for a task, for the file or project in view."""
+        from . import _task_help
+        doc = self.document(params)
+        path = params.get("path") if isinstance(params.get("path"), str) else doc.path if doc is not None else None
+        try:
+            return _task_help.search(str(params.get("query", "")), path, self.open_text)
+        except (_task_help.HelpError, OSError) as error:
+            raise Refused(REQUEST_FAILED, str(error)) from None
+
+    def new_project(self, params):
+        """Create, or only preview, a starter project inside the open folder, and say where to edit first."""
+        from . import _starter
+        if self.workspace is None:
+            raise Refused(REQUEST_FAILED, "Open a folder first.")
+        try:
+            made = _starter.create(str(params.get("folder", "")), str(params.get("example", "minimal")),
+                                   params.get("preview") is not False, self.workspace)
+        except (_starter.StarterError, OSError) as error:
+            raise Refused(REQUEST_FAILED, str(error)) from None
+        for key in ("first_edit", "test"):
+            place = made[key]
+            spot = {"line": place["line"] - 1, "character": 0}
+            made[key] = {**place, "location": {"uri": (Path(made["folder"]) / place["path"]).as_uri(),
+                                               "range": {"start": spot, "end": spot}}}
+        return made
 
     # Documents --------------------------------------------------------------
 
@@ -514,6 +627,10 @@ class Server:
                 continue
             uses_chapters = any(use.what == "chapter" for use in self.reading(other).uses)
             other.problems = other.notes = other.program = None
+            other.repairs = {}
+            if other.coloured is not None and uses_chapters:
+                self.recolour()
+            other.coloured = None
             if publish and uses_chapters:
                 self.publish(other)
 
@@ -543,6 +660,8 @@ class Server:
         # A chapter that is not open is read from the disk, so a save may change what any file's problems are.
         for other in list(self.documents.values()):
             other.problems = other.notes = other.program = None
+            other.repairs = {}
+            other.coloured = None
             self.publish(other)
 
     def did_close(self, params):
@@ -588,6 +707,8 @@ class Server:
                 for entry in notes or []:
                     doc.notes.setdefault(entry[0], []).append(str(entry[1]))
             doc.problems = [as_dict(problem) for problem in found]
+            doc.later = {id(kept): problem.later for kept, problem in zip(doc.problems, found)
+                         if getattr(problem, "later", None)}
         except Exception as error:  # noqa: BLE001 - the compiler may be half-written; say so and carry on
             self.log("englishscript server: the linter failed:\n" + traceback.format_exc())
             doc.notes = False
@@ -691,7 +812,293 @@ class Server:
             found["code"] = f"section {problem['see']}"
         if link:
             found["codeDescription"] = {"href": link}
+        later = doc.later.get(id(problem), ())
+        if later and self.supports("textDocument", "publishDiagnostics", "relatedInformation") is True:
+            found["relatedInformation"] = [
+                {"location": {"uri": doc.uri, "range": text.range(line - 1, col or 0, (col or 0) + width)},
+                 "message": f"This may come from line {number + 1}: {message}"}
+                for line, col, width, message in later]
         return found
+
+    def current(self, params):
+        """The open document a request names. One about an earlier version of it is refused."""
+        doc = self.document(params)
+        if doc is None:
+            raise Refused(REQUEST_FAILED, "That file is not open.")
+        version = params["textDocument"].get("version")
+        if version is not None and version != doc.version:
+            raise Refused(CONTENT_MODIFIED, "The file has changed since this was asked.")
+        return doc
+
+    def grouped_problems(self, params):
+        """The problems under the sentences they may come from, each certain correction with its preview."""
+        from ._diagnosis import PREVIEW_SECONDS, add_previews, group
+        doc = self.current(params)
+        source = doc.text.text
+        report = group(source, doc.folder, doc.name, self.open_text)
+        if params.get("previews", True):
+            add_previews(report, source, doc.folder, doc.name, self.open_text,
+                         min(PREVIEW_SECONDS, float(params.get("seconds", EDITOR_SECONDS))))
+        return {**report, "documentVersion": doc.version}
+
+    def explain_proof(self, params):
+        """What `--prove --explain-proof LINE` says about one promise of the open text. The line counts from 1."""
+        from ._proof_explain import explain_proof
+        doc = self.current(params)
+        try:
+            report = explain_proof(doc.text.text, params.get("line"), doc.folder, doc.name, self.open_text)
+        except EnglishError as error:
+            raise Refused(REQUEST_FAILED, str(error)) from None
+        return {**report, "documentVersion": doc.version}
+
+    def suggest_loop_promises(self, params):
+        """What `--suggest-invariants` says about the loops of the open text, with an edit for each suggestion."""
+        from ._loop_suggestions import suggest_loop_promises
+        doc = self.current(params)
+        try:
+            report = suggest_loop_promises(doc.text.text, doc.folder, doc.name, self.open_text)
+        except EnglishError as error:
+            raise Refused(REQUEST_FAILED, str(error)) from None
+        newline = "\r\n" if "\r\n" in doc.text.text else "\n"
+        for one in report["suggestions"]:
+            edits = [{"range": {"start": {"line": added["after_line"], "character": 0},
+                                "end": {"line": added["after_line"], "character": 0}},
+                      "newText": added["text"] + newline} for added in one["add"]]
+            if self.supports("workspace", "workspaceEdit", "documentChanges") is True:
+                one["edit"] = {"documentChanges": [{"textDocument": {"uri": doc.uri, "version": doc.version}, "edits": edits}]}
+            else:
+                one["edit"] = {"changes": {doc.uri: edits}}
+        return {**report, "documentVersion": doc.version}
+
+    def loop_promise_actions(self, doc, params, first, last):
+        """Checked "Each time round" sentences for the loop or promise at the cursor, when the person asks for actions."""
+        if (params.get("context") or {}).get("triggerKind") == 2 or not any(
+                LOOP_OR_PROMISE.match(text) for text in doc.text.lines[first:last + 1]):
+            return []
+        try:
+            report = self.suggest_loop_promises({"textDocument": {"uri": doc.uri}})
+        except Refused:
+            return []
+        actions = []
+        for one in report["suggestions"]:
+            places = {claim["line"] for claim in one["settles"]} | {added["loop"]["line"] for added in one["add"]}
+            if any(first < number <= last + 1 for number in places):
+                said = " ".join(added["sentence"] for added in one["add"])
+                actions.append({"title": f"Add “{said}”", "kind": "quickfix", "edit": one["edit"]})
+        return actions
+
+    def extract_verb(self, params):
+        """The selected sentences as a verb of their own, with one edit for the editor to apply once the person agrees."""
+        from .extract import ExtractRefused, extract
+        doc = self.current(params)
+        first, last = self.selected_lines(params["range"])
+        roles = params.get("roles")
+        try:
+            report = extract(doc.text.text, first + 1, last + 1, params.get("verb") or None,
+                             roles if isinstance(roles, dict) else None, doc.folder, doc.name, self.open_text)
+        except ExtractRefused as refused:
+            return {**refused.as_dict(), "documentVersion": doc.version, "edit": None}
+        place = report["edit"]
+        edits = [{"range": {"start": {"line": place["first"] - 1, "character": 0},
+                            "end": doc.text.range(place["last"] - 1, 0, len(doc.text.lines[place["last"] - 1]))["end"]},
+                  "newText": place["text"]}]
+        if self.supports("workspace", "workspaceEdit", "documentChanges") is True:
+            edit = {"documentChanges": [{"textDocument": {"uri": doc.uri, "version": doc.version}, "edits": edits}]}
+        else:
+            edit = {"changes": {doc.uri: edits}}
+        return {**report, "documentVersion": doc.version, "edit": edit}
+
+    @staticmethod
+    def selected_lines(asked):
+        first, last = asked["start"]["line"], asked["end"]["line"]
+        return first, last - 1 if last > first and asked["end"]["character"] == 0 else last
+
+    def try_verb(self, params):
+        """What `try-verb` says for the text in the editor. Answers belong to `documentVersion` and `source_sha256` only."""
+        from ._try_verb import CannotTry, attempt
+        doc = self.current(params)
+        try:
+            report = attempt(doc.text.text, str(params.get("verb", "")), params.get("inputs"), folder=doc.folder,
+                             name=doc.name, read=self.open_text)
+        except (CannotTry, EnglishError) as error:
+            raise Refused(REQUEST_FAILED, str(error)) from None
+        before = params.get("source_sha256")
+        return {**report, "documentVersion": doc.version, "earlier_answers_are_stale":
+                before is not None and before != report["source_sha256"]}
+
+    def draft_example(self, params):
+        """One tried row as an example to review. It gives an edit for the editor to apply once the person agrees."""
+        from ._cases import Unsupported, pin
+        from ._try_verb import CannotTry, draft
+        doc = self.current(params)
+        text = doc.text.text
+        if params.get("source_sha256") != pin(text):
+            raise Refused(CONTENT_MODIFIED, "The program has changed since this row was tried. Try it again first.")
+        try:
+            kept = draft(text, str(params.get("verb", "")), params.get("input"), expected=params.get("expected"),
+                         title=params.get("title"), folder=doc.folder, name=doc.name, read=self.open_text)
+        except (CannotTry, Unsupported, EnglishError) as error:
+            raise Refused(REQUEST_FAILED, str(error)) from None
+        after = kept.pop("after")
+        start = len(text.rstrip())
+        edits = [{"range": {"start": doc.text.position(start), "end": doc.text.position(len(text))}, "newText": after[start:]}]
+        if self.supports("workspace", "workspaceEdit", "documentChanges") is True:
+            edit = {"documentChanges": [{"textDocument": {"uri": doc.uri, "version": doc.version}, "edits": edits}]}
+        else:
+            edit = {"changes": {doc.uri: edits}}
+        return {**kept, "documentVersion": doc.version, "edit": edit}
+
+    def with_ranges(self, doc, found):
+        """`found` with the protocol's range beside every place in this document."""
+        if isinstance(found, list):
+            return [self.with_ranges(doc, item) for item in found]
+        if not isinstance(found, dict):
+            return found
+        out = {key: self.with_ranges(doc, value) for key, value in found.items()}
+        if (all(isinstance(found.get(key), int) for key in ("line", "column", "width"))
+                and not found.get("file") and not found.get("library")):
+            start = found["column"] - 1
+            out["range"] = doc.text.range(found["line"] - 1, start, start + found["width"])
+        return out
+
+    def read_at(self, params):
+        """How the sentence at a position was read, from the text as it stands in the editor."""
+        from ._reading import read_at
+        doc = self.current(params)
+        number, col = doc.text.where(doc.text.offset(params["position"]))
+        found = read_at(doc.text.text, number + 1, col + 1, doc.folder, doc.name, self.open_text)
+        return {**self.with_ranges(doc, found), "documentVersion": doc.version}
+
+    def context_of(self, params):
+        """What a declaration reads, changes, calls and sets off: the answer `--context` gives. It is named by
+        "name", or else is the one whose block holds "position"."""
+        from ._context import DEPTH, context
+        doc = self.current(params)
+        asked, line = params.get("name"), None
+        if asked is None:
+            line = doc.text.where(doc.text.offset(params["position"]))[0] + 1
+        try:
+            found = context(doc.text.text, asked, doc.folder, doc.name, self.open_text,
+                            params.get("direction", "both"), params.get("depth", DEPTH), line=line)
+        except (EnglishError, ValueError) as error:
+            raise Refused(REQUEST_FAILED, str(error)) from None
+        return {**found, "documentVersion": doc.version}
+
+    def scope_at(self, params):
+        """What may be named, what is known and what is refused at a position, from the text in the editor."""
+        import time
+
+        from ._scope_at import scope_at
+        doc = self.current(params)
+        number, col = doc.text.where(doc.text.offset(params["position"]))
+        found = scope_at(doc.text.text, number + 1, col + 1, doc.folder, doc.name, self.open_text,
+                         time.monotonic() + REPAIR_SECONDS)
+        return {**self.with_ranges(doc, found), "documentVersion": doc.version}
+
+    def continue_at(self, params):
+        """What may be written next at a position: the answer `--continue-at` gives, for the text in the editor."""
+        from ._completion import complete
+        doc = self.current(params)
+        number, col = doc.text.where(doc.text.offset(params["position"]))
+        found = complete(doc.text.text, number + 1, col + 1, folder=doc.folder, name=doc.name, read=self.open_text,
+                         seconds=EDITOR_SECONDS)
+        span = doc.text.range(number, found["replace"]["start"] - 1, found["replace"]["end"] - 1)
+        return {**found, "range": span, "documentVersion": doc.version}
+
+    def recolour(self):
+        """Ask the editor to fetch the colours again, once for each change that may alter them."""
+        if self.supports("workspace", "semanticTokens", "refreshSupport") is True:
+            self.asked = getattr(self, "asked", 0) + 1
+            if not any(message.get("method") == "workspace/semanticTokens/refresh" for message in self.outbox):
+                self.outbox.append({"jsonrpc": "2.0", "id": f"recolour-{self.asked}",
+                                    "method": "workspace/semanticTokens/refresh"})
+
+    def semantic_tokens(self, params):
+        """The phrases of the whole document by what they mean, kept until it or a file it uses changes."""
+        from ._editor_phrases import encoded, tokens
+        doc = self.current(params)
+        if doc.coloured is None:
+            def measure(line, column):
+                return utf16_length(doc.text.lines[line][:column])
+            doc.coloured = encoded(tokens(doc.text.text, doc.folder, doc.name, self.open_text), measure)
+        return {"data": doc.coloured}
+
+    def signature_help(self, params):
+        """The verb being written, with the role the cursor is in, or None when nothing certain can be said."""
+        import time
+
+        from ._editor_phrases import signatures
+        from ._diagnosis import OutOfTime
+        doc = self.current(params)
+        number, col = doc.text.where(doc.text.offset(params["position"]))
+        try:
+            found = signatures(doc.text.text, number + 1, col + 1, doc.folder, doc.name, self.open_text,
+                               time.monotonic() + EDITOR_SECONDS)
+        except OutOfTime:
+            return None
+        if not found:
+            return None
+        about = ("textDocument", "signatureHelp", "signatureInformation")
+        offsets = self.supports(*about, "parameterInformation", "labelOffsetSupport") is True
+        formats = self.supports(*about, "documentationFormat")
+        markdown = isinstance(formats, list) and "markdown" in formats
+
+        def told(declared):
+            if declared is None or declared["line"] is None:
+                return f"From the {declared['library']} library." if declared and declared["library"] else ""
+            where = f"{declared['file']}, line {declared['line']}" if declared["file"] else f"line {declared['line']}"
+            uri = doc.uri
+            if declared["file"] and doc.folder is not None:
+                uri = self.uri_of(doc, Path(doc.folder, declared["file"]))
+            return f"[{escape_markdown(where)}]({uri}#L{declared['line']})" if markdown else where
+
+        shown = []
+        for item in found:
+            parts = []
+            for param in item["parameters"]:
+                before = item["label"][:param["start"]]
+                start = utf16_length(before)
+                parts.append({"label": [start, start + utf16_length(param["label"])] if offsets else param["label"],
+                              "documentation": self._contents(
+                                  f"{param['name']}: {param['type']}. Declared in {told(param['declaration'])}", markdown)})
+            now = item["parameters"][item["active"]] if item["active"] is not None else None
+            text = f"Now: {now['label']}. " if now else ""
+            entry = {"label": item["label"], "parameters": parts,
+                     "documentation": self._contents(f"{text}Defined in {told(item['declaration'])}", markdown)}
+            if item["active"] is not None:
+                entry["activeParameter"] = item["active"]
+            shown.append(entry)
+        answer = {"signatures": shown, "activeSignature": 0}
+        if found[0]["active"] is not None:
+            answer["activeParameter"] = found[0]["active"]
+        return answer
+
+    def name_repair(self, doc, number, new=None):
+        """The checked plan for the refused name declared on a line (from 0), kept for this version of the text."""
+        from ._name_repair import plan_repair
+        key = (doc.version, doc.text.text, number, new)
+        if key not in doc.repairs:
+            doc.repairs = {old: plan for old, plan in doc.repairs.items() if old[:2] == key[:2]}
+            doc.repairs[key] = plan_repair(doc.text.text, number + 1, new, doc.folder, doc.name, self.open_text,
+                                           REPAIR_SECONDS)
+        return doc.repairs[key]
+
+    def repair_edit(self, doc, plan):
+        """The edit of a plan that is ready, bound to this version of the document where the editor can say so."""
+        if plan["status"] != "ready":
+            return None
+        edits = [{"range": doc.text.range(item["line"] - 1, item["column"] - 1, item["column"] - 1 + item["width"]),
+                  "newText": item["new"]} for item in plan["edits"]]
+        if self.supports("workspace", "workspaceEdit", "documentChanges") is True:
+            return {"documentChanges": [{"textDocument": {"uri": doc.uri, "version": doc.version}, "edits": edits}]}
+        return {"changes": {doc.uri: edits}}
+
+    def repair_name(self, params):
+        """A preview of another name for a refused one. It changes nothing."""
+        doc = self.current(params)
+        number, _ = doc.text.where(doc.text.offset(params["position"]))
+        plan = self.name_repair(doc, number, params.get("newName") or None)
+        return {**plan, "documentVersion": doc.version, "edit": self.repair_edit(doc, plan)}
 
     # Quick fixes ------------------------------------------------------------
 
@@ -729,6 +1136,31 @@ class Server:
                         "isPreferred": True,
                         "edit": {"changes": {doc.uri: [edit]}},
                     })
+            for diagnostic, problem in self.diagnostics(doc):
+                line = diagnostic["range"]["start"]["line"]
+                if problem.get("rule") != RESERVED_RULE or not first <= line <= last or problem.get("file"):
+                    continue
+                plan = self.name_repair(doc, line)
+                edit = self.repair_edit(doc, plan)
+                if edit is not None:
+                    count = len(plan["edits"])
+                    actions.append({
+                        "title": f"Try the name “{plan['candidate']}” instead ({count} "
+                                 f"{'place' if count == 1 else 'places'})",
+                        "kind": "quickfix",
+                        "diagnostics": [diagnostic],
+                        "isPreferred": False,
+                        "edit": edit,
+                    })
+            actions += self.loop_promise_actions(doc, params, first, last)
+        if asked and asked["start"] != asked["end"] and wanted("refactor.extract"):
+            begin, end = self.selected_lines(asked)
+            chosen = [text.split() for text in doc.text.lines[begin:end + 1] if text.strip()]
+            if chosen and all(words[0].lower() in CALCULATING for words in chosen):
+                found = self.extract_verb({"textDocument": {"uri": doc.uri}, "range": asked})
+                if found["edit"] is not None:
+                    actions.append({"title": f"Extract the verb “{found['verb']}”", "kind": "refactor.extract",
+                                    "edit": found["edit"]})
         if len(fixable) >= 2:
             lines, edits = set(), []
             for _, _, edit in fixable:  # one correction for each line; the rest are offered when this is done
@@ -929,7 +1361,7 @@ class Server:
                 parents[owner].setdefault("children", []).append(found)
                 continue
             if name.what in ("kind", "choices"):
-                parents[(name.words[0], name.what == "choices")] = found
+                parents[(" ".join(name.words), name.what == "choices")] = found
             symbols.append((name.line, name.start, found))
         for number, sentence in reading.reactions:
             line = reading.lines[number]
@@ -940,12 +1372,13 @@ class Server:
     # Suggestions ------------------------------------------------------------
 
     def math_notation_at(self, doc, number, col):
+        from ._completion import context as cursor_context
         line = doc.text.line(number)
         if not self.math_symbols_enabled(doc, number):
             return None
         for match in re.finditer(r"<=>|<=|>=|!=|=>|\\[A-Za-z]+|[∀∃∈∉≤≥≠⇒⇔∧∨¬⊆·]", line):
             if (match.start() <= col < match.end()
-                    and self.context(line[:match.start()]) in ("code", "fill")):
+                    and cursor_context(line[:match.start()]) in ("code", "fill")):
                 written = match.group()
                 detail = MATH_GLOSSES.get(written)
                 if detail is not None:
@@ -958,33 +1391,6 @@ class Server:
         lines = read_source(doc.text.text, problems=[])
         return any(line.number <= number + 1 <= line.end_number and line.math_symbols for line in lines)
 
-    @staticmethod
-    def context(prefix):
-        """Where the cursor is, given the line up to it: "code", "comment", "text" (in quotes) or "fill"."""
-        text = prefix.translate(renaming._STRAIGHT)
-        state, i = "code", 0
-        while i < len(text):
-            ch = text[i]
-            if state == "code":
-                if ch == "#":
-                    return "comment"
-                if ch == '"':
-                    state = "text"
-            elif state == "text":
-                if text[i:i + 2] in ('""', "{{", "}}"):
-                    i += 2
-                    continue
-                if ch == '"':
-                    state = "code"
-                elif ch == "{":
-                    state = "fill"
-            elif ch == "}":
-                state = "text"
-            elif ch == '"':
-                state = "code"
-            i += 1
-        return state
-
     def completion(self, params):
         doc = self.document(params)
         if doc is None:
@@ -992,7 +1398,8 @@ class Server:
         offset = doc.text.offset(params["position"])
         number, col = doc.text.where(offset)
         prefix = doc.text.line(number)[:col]
-        context = self.context(prefix)
+        from ._completion import context as cursor_context
+        context = cursor_context(prefix)
         if context in ("comment", "text"):
             return []
         math_prefix = re.search(r"\\[A-Za-z]*$", prefix)
@@ -1012,6 +1419,8 @@ class Server:
         written = prefix.lstrip()
         if context == "code" and re.fullmatch(r"(?:[^\W\d_]\w*)?", written):  # nothing yet, or one word begun
             return self.sentence_starts(doc, number, col, len(prefix) - len(written))
+        if self.checked_completion:
+            return self.checked_items(doc, number, col)
         return self.name_items(doc, number, prefix, context)
 
     def sentence_starts(self, doc, number, col, indent):
@@ -1042,6 +1451,19 @@ class Server:
                     parts.append((f"{preposition} " if preposition else "") + f"${{{k}:{role}}}")
                     plain.append((f"{preposition} " if preposition else "") + "…")
                 add(" ".join(plain) + ".", " ".join(parts) + ".", ITEM_KIND["verb"], describe(name), 0, verb)
+        return items
+
+    def checked_items(self, doc, number, col):
+        """The words and names that may be written here, each checked by the core `--continue-at` uses."""
+        from ._completion import complete
+        found = complete(doc.text.text, number + 1, col + 1, folder=doc.folder, name=doc.name, read=self.read_file,
+                         seconds=EDITOR_SECONDS, kinds=("name", "word"))
+        items = []
+        for entry in found["suggestions"]:
+            what = WHAT_KIND.get(entry.get("what"), entry.get("what"))
+            span = doc.text.range(number, entry["replace"]["start"] - 1, col)
+            items.append({"label": entry["text"], "kind": ITEM_KIND.get(what, 14), "detail": entry["lines"][0].strip(),
+                          "sortText": f"{len(items):03}", "textEdit": {"range": span, "newText": entry["insert"]}})
         return items
 
     def name_items(self, doc, number, prefix, context):
@@ -1107,11 +1529,24 @@ class Server:
         chosen = local or [n for n in here if n.top] or here
         return found, number, chosen
 
+    def refused_name(self, doc, params):
+        """Where the refused name under the cursor is declared, or None."""
+        from ._name_repair import refused_name
+        number, col = doc.text.where(doc.text.offset(params["position"]))
+        if not any(p.get("rule") == RESERVED_RULE and d["range"]["start"]["line"] == number for d, p in self.diagnostics(doc)):
+            return None
+        found, _ = refused_name(doc.text.text, number + 1, doc.folder, doc.name, self.open_text)
+        at = found and found["at"]
+        return at if at and at["column"] - 1 <= col <= at["column"] - 1 + at["width"] else None
+
     def prepare_rename(self, params):
         doc = self.document(params)
         target = self.rename_target(doc, params) if doc is not None else None
         if target is None:
-            return None
+            at = self.refused_name(doc, params) if doc is not None else None
+            return None if at is None else {
+                "range": doc.text.range(at["line"] - 1, at["column"] - 1, at["column"] - 1 + at["width"]),
+                "placeholder": at["text"]}
         found, _, chosen = target
         placeholder = found.text if chosen[0].words == found.words else chosen[0].text
         return {"range": doc.text.range(found.line, found.start, found.end), "placeholder": placeholder}
@@ -1122,7 +1557,13 @@ class Server:
             raise Refused(REQUEST_FAILED, "That file is not open.")
         target = self.rename_target(doc, params)
         if target is None:
-            raise Refused(REQUEST_FAILED, "There is no name defined in this file at that place.")
+            at = self.refused_name(doc, params)
+            if at is None:
+                raise Refused(REQUEST_FAILED, "There is no name defined in this file at that place.")
+            plan = self.name_repair(doc, at["line"] - 1, str(params.get("newName", "")).strip() or None)
+            if plan["status"] != "ready":
+                raise Refused(REQUEST_FAILED, str(plan["reason"]))
+            return self.repair_edit(doc, plan)
         found, number, chosen = target
         senses = {"verb" if n.what == "verb" else "name" for n in chosen}
         only = ("verb" if found.verb else "name") if len(senses) > 1 else None
@@ -1131,12 +1572,18 @@ class Server:
             root = self.reading(doc).root(number)
             within = (root, self.reading(doc).lines[root].last)
         try:
-            edits = renaming.plan(doc.text.text, chosen[0].text, str(params.get("newName", "")), doc.folder,
-                                  doc.name, only=only, within=within, read=self.read_file)
+            planned = renaming.plan_all(doc.text.text, chosen[0].text, str(params.get("newName", "")), doc.folder,
+                                        doc.name, only=only, within=within, read=self.read_file)
         except renaming.RenameRefused as refused:
             raise Refused(REQUEST_FAILED, str(refused)) from None
-        changes = [{"range": doc.text.range(e.line, e.start, e.end), "newText": e.text} for e in edits]
-        return {"changes": {doc.uri: changes}}
+        changes = {}
+        for path, source, edits in planned:
+            text = doc.text if path is None else Text(source)
+            uri = doc.uri if path is None else next(
+                (other.uri for other in self.documents.values()
+                 if other.path is not None and same_file(other.path, path)), path.resolve().as_uri())
+            changes[uri] = [{"range": text.range(e.line, e.start, e.end), "newText": e.text} for e in edits]
+        return {"changes": changes}
 
     def formatting(self, params):
         doc = self.document(params)
@@ -1219,10 +1666,14 @@ def serve(server, reader, writer):
     return server.exit_code if server.exit_code is not None else 1
 
 
-def main(argv=None):
+def command(argv):
+    return main(argv, "python -m englishscript language-server")
+
+
+def main(argv=None, prog="python -m englishscript.server"):
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] in ("-h", "--help"):
-        print("python -m englishscript.server\n\n"
+        print(f"{prog}\n\n"
               "A language server for EnglishScript. An editor starts it and speaks the Language Server\n"
               "Protocol to it over standard input and output. See docs/EDITORS.md.")
         return 0

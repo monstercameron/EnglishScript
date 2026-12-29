@@ -395,7 +395,7 @@ class Wave1TierSTests(unittest.TestCase):
             "Use the page library.\n"
             'There is a button called Go whose label is "Go".\n'
             "Whenever Go becomes pressed:\n"
-            "  Wait 1 second.\n"
+            "  Wait for 1 second.\n"
         )
         with self.assertRaises(EnglishError):
             build_web_app(wait_app)

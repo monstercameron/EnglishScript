@@ -80,7 +80,7 @@ A fighter has a purse (money), a score (number), a bonus rate (percent), a rank 
 A fighter can be active.
 A fighter can be weary.
 A fighter's purse is never less than $0.
-A fighter's score is always at most 100.
+A fighter's score is never more than 100.
 
 To reward a fighter (fighter) with a prize (money) for a flag (yes or no), giving (money):
     If the flag is yes:
@@ -144,8 +144,8 @@ Say High's balance.
 Say Low's balance.
 Say High's count.
 Say Low's count.
-Say the total balance of all vaults.
-Say the total count of all vaults.
+Say the total balance of vaults.
+Say the total count of vaults.
 
 Let first_part be 1 divided by 3.
 Let second_part be 2 divided by 3.
@@ -164,9 +164,9 @@ Say pct_money.
         source = """
 An order has an amount (money) and a qty (number).
 An order can be shipped.
-Say the number of all orders.
+Say the number of orders.
 Say the number of shipped orders.
-Say the total amount of all orders.
+Say the total amount of orders.
 Say the total qty of shipped orders.
 For each order:
     Say the order's amount.
@@ -196,7 +196,7 @@ Repeat 2500 times:
         Set acc's balance to $92233720368547758.00.
     Add 1 to i.
 
-Say the number of all accounts.
+Say the number of accounts.
 Say the number of active accounts.
 Say the total balance of active accounts.
 
@@ -263,13 +263,13 @@ For each token:
     If the token's value is 10:
         Remove Second.
 Say visited.
-Say the number of all tokens.
+Say the number of tokens.
 
 Let Fresh be a new token whose value is 99.
 Now Fresh is live.
 Say Fresh's value.
 Say the number of live tokens.
-Say the total value of all tokens.
+Say the total value of tokens.
 
 Try:
     Say Second's value.
@@ -322,7 +322,7 @@ Try:
         Say "inner rolled back".
     Say A1's count.
     Say A1's balance.
-    Say the number of all jars.
+    Say the number of jars.
     Let zero be 0.
     Let boom be 1 divided by zero.
     Say boom.
@@ -331,11 +331,11 @@ If that fails:
 Either way:
     Say outer_var.
 
-Say the number of all jars.
+Say the number of jars.
 Say the number of sealed jars.
 Say A1's balance.
 Say B1's balance.
-Say the total balance of all jars.
+Say the total balance of jars.
 """
         self.assert_matches_interpreter(
             source,
@@ -373,9 +373,9 @@ Now Smaug is ancient.
 Heal Arthur by 5.
 Heal Smaug by 10.
 
-Say the number of all creatures.
+Say the number of creatures.
 Say the number of awake creatures.
-Say the total health of all creatures.
+Say the total health of creatures.
 Say the total gold of awake creatures.
 Say the number of armored knights.
 Say the total hoard of ancient dragons.
@@ -552,7 +552,7 @@ Say Arthur's health.
                     "A creature has an age (number).\n"
                     "A creature's age is never less than 0.\n"
                     "There is a creature called Ember whose age is 5.\n"
-                    "Say the number of all creatures.\n"
+                    "Say the number of creatures.\n"
                     "Subtract 10 from Ember's age.\n"
                 ),
             ),
@@ -561,8 +561,8 @@ Say Arthur's health.
                 (
                     "A dragon has an age (number).\n"
                     "There is a dragon called Norbert whose age is 1.\n"
-                    "Say the number of all dragons.\n"
-                    "A dragon's age is always at least 100.\n"
+                    "Say the number of dragons.\n"
+                    "A dragon's age is never less than 100.\n"
                 ),
             ),
             (
@@ -573,7 +573,7 @@ Say Arthur's health.
                     "To charge a knight (knight) by a fee (money):\n"
                     "    Subtract the fee from the knight's purse.\n"
                     "There is a knight called Gawain whose purse is $5.\n"
-                    "Say the total purse of all knights.\n"
+                    "Say the total purse of knights.\n"
                     "Charge Gawain by $10.\n"
                 ),
             ),
@@ -594,7 +594,7 @@ Say Arthur's health.
                 (
                     "A box has a count (number).\n"
                     "A box's count is never less than 0.\n"
-                    "Say the number of all boxes.\n"
+                    "Say the number of boxes.\n"
                     "There is a box called Bad whose count is -3.\n"
                 ),
             ),
@@ -603,7 +603,7 @@ Say Arthur's health.
                 (
                     "A box has a count (number).\n"
                     "There is a box called B whose count is 10.\n"
-                    "Say the number of all boxes.\n"
+                    "Say the number of boxes.\n"
                     "Let z be 0.\n"
                     "Say B's count divided by z.\n"
                 ),
@@ -616,7 +616,7 @@ Say Arthur's health.
                     "There is a token called Second whose value is 2.\n"
                     "Remove Second.\n"
                     "Let Fresh be a new token whose value is 9.\n"
-                    "Say the number of all tokens.\n"
+                    "Say the number of tokens.\n"
                     "Say Second's value.\n"
                 ),
             ),
@@ -627,7 +627,7 @@ Say Arthur's health.
                     "A squire has a lord (knight).\n"
                     "There is a knight called Arthur whose rank is 1 and whose mentor is nothing.\n"
                     "There is a squire called Robin whose lord is Arthur.\n"
-                    "Say the number of all knights.\n"
+                    "Say the number of knights.\n"
                     "Remove Arthur.\n"
                 ),
             ),
@@ -859,7 +859,7 @@ Now Gawain is bold.
 There is a knight called Robin whose purse is $20 and whose courage is 4.
 For each bold knight:
     Add $5 to the knight's purse.
-Say the total purse of all knights.
+Say the total purse of knights.
 Say the number of bold knights whose purse is at least $15.
 """
         py_rc, py_out, _ = _run_interpreter(source)

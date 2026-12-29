@@ -106,12 +106,12 @@
  },
  {
   "want": "Slice text and inspect characters",
-  "sentences": "Let greeting be letters 1 to 5 of \"Hello, world\".\nLet code be the character code of \"A\".\nIf \"9\" is a digit and \" \" is a space:\n  Say \"{greeting} ({code}).\"",
+  "sentences": "Let greeting be the first 5 letters of \"Hello, world\".\nLet code be the character code of \"A\".\nIf \"9\" is a digit and \" \" is a space:\n  Say \"{greeting} ({code}).\"",
   "note": "Also: split by, trimmed, the position of ... in ..., the character for, numerator, denominator, and greatest common divisor."
  },
  {
   "want": "Constrain a value type (1.0)",
-  "sentences": "A discount is a percent between 0% and 100%.\nA quantity is a whole number that is never negative.\nLet deal cut (discount) be 15%.\nSay \"{deal cut} off.\"",
+  "sentences": "A discount is a percent between 0% and 100%.\nA quantity is a whole number that is at least 0.\nLet deal cut (discount) be 15%.\nSay \"{deal cut} off.\"",
   "note": "Checked at compile time, runtime, JSON, and Ask the model, and assumed automatically by System 3."
  },
  {

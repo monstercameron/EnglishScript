@@ -1,0 +1,25 @@
+# Bess sees to every lot that has been called, as soon as the hammer has fallen.
+
+This chapter shares only inquire after the porter.
+Use the lots chapter.
+
+A porter has some errands (list of text).
+A porter lives on the auction house.
+There is a porter called Bess.
+
+Whenever a lot becomes sold:
+  Add "wrap {the lot}" to Bess's errands.
+
+Whenever a lot becomes withdrawn:
+  Add "give {the lot} back" to Bess's errands.
+
+To inquire after the porter:
+  Let the news be "Bess is out of reach".
+  On the telephone:
+    Try:
+      On the auction house:
+        Let the errands be Bess's errands joined with ", then ".
+        Set the news to "Bess still has to {the errands}".
+    If that fails because of a network outage:
+      Set the news to "Bess is out of reach".
+  Say "{the news}.".

@@ -13,6 +13,7 @@ void es_time_init(esv *globals, size_t global_count, bool shared) {
 }
 void es_time_run(void (*program)(void)) { program(); }
 void es_time_wait(esv seconds) { (void)seconds; }
+void es_time_check_every(esv seconds) { (void)seconds; }
 void es_time_wait_delay(esv seconds) { (void)seconds; }
 void es_time_wait_until(bool (*cond)(void *env), void *env, int line, const char *line_text) {
     (void)cond;
@@ -70,6 +71,8 @@ bool es_time_is_abandoned(void) { return false; }
 bool es_time_shared(void) { return false; }
 
 #else
+
+#include "es_program_reactions.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -252,17 +255,21 @@ typedef struct {
 typedef struct es_hold {
     world_snap_t snap;
     bool has_snap;
+    bool changed_before;
     bool entered;
     change_list_t kept;
     hold_add_t *adds;
     size_t add_count;
     size_t add_cap;
+    size_t add_floor;
+    const char *lost;
     esv **sets;
     size_t set_count;
     size_t set_cap;
     hold_mark_t *marks;
     size_t mark_count;
     size_t mark_cap;
+    struct es_hold *parent;
 } es_hold_t;
 
 typedef struct {
@@ -298,6 +305,7 @@ typedef struct {
     es_strand_t **strands;
     size_t count;
     es_strand_t *winner;
+    es_strand_t *failed_last;
 } es_race_t;
 
 struct es_strand {
@@ -496,23 +504,41 @@ static void hold_mark_set(es_hold_t *h, esv *place) {
     h->sets[h->set_count++] = place;
 }
 
-static hold_add_t *hold_find_add(es_hold_t *h, esv *place) {
-    for (size_t i = 0; i < h->add_count; i++)
+static hold_add_t *hold_find_add(es_hold_t *h, esv *place, size_t from) {
+    for (size_t i = from; i < h->add_count; i++)
         if (h->adds[i].place == place) return &h->adds[i];
     return NULL;
 }
 
+static void hold_journal(es_hold_t *h, esv *place, esv delta) {
+    hold_add_t *a = hold_find_add(h, place, h->add_floor);
+    if (a) {
+        es_set(&a->delta, es_add(a->delta, delta));
+        return;
+    }
+    if (h->add_count == h->add_cap) {
+        h->add_cap = h->add_cap ? h->add_cap * 2 : 16;
+        h->adds = (hold_add_t *)xrealloc(h->adds, h->add_cap * sizeof *h->adds);
+    }
+    h->adds[h->add_count].place = place;
+    h->adds[h->add_count].delta = es_hold(delta);
+    h->add_count++;
+}
+
 static bool hold_is_pure_add(es_hold_t *h, esv *place, esv old_val, esv new_val, esv *out_delta) {
     if (hold_is_set(h, place)) return false;
-    hold_add_t *a = hold_find_add(h, place);
+    hold_add_t *a = hold_find_add(h, place, 0);
     if (!a) {
         hold_mark_set(h, place);
         return false;
     }
     if (is_numeric(old_val) && is_numeric(new_val) && is_numeric(a->delta)) {
+        esv sum = a->delta;
+        for (hold_add_t *more = a + 1; more < h->adds + h->add_count; more++)
+            if (more->place == place) sum = es_add(sum, more->delta);
         esv diff = es_subtract(new_val, old_val);
-        if (es_equal(diff, a->delta)) {
-            *out_delta = a->delta;
+        if (es_equal(diff, sum)) {
+            *out_delta = sum;
             return true;
         }
     }
@@ -630,6 +656,7 @@ static es_hold_t *hold_create(void) {
     snap_take(&h->snap);
     h->has_snap = true;
     h->entered = true;
+    h->changed_before = es_changed;
     return h;
 }
 
@@ -656,11 +683,43 @@ static void hold_leave(es_hold_t *h) {
     change_list_clear(&h->kept);
     h->kept = hold_diff(h);
     snap_restore(&h->snap);
+    es_changed = h->changed_before;
+    hold_leave(h->parent);
+}
+
+static bool is_collection(esv value) {
+    return value.tag == ES_LIST || value.tag == ES_SET || value.tag == ES_MAP;
+}
+
+static const char *field_word(uint32_t kind, int place) {
+    for (int field = 0; field < es_field_count; field++)
+        if (es_kind_fields[kind][field] == place) return es_field_names[field];
+    return "";
+}
+
+static const char *hold_lost(const es_hold_t *h) {
+    for (size_t c = 0; c < h->kept.count; c++) {
+        const change_t *change = &h->kept.items[c];
+        if (!is_collection(change->val)) continue;
+        if (change->kind == CHG_GLOBAL_SET && !same_esv(g_globals[change->index], h->snap.globals[change->index]))
+            return "";
+        if (change->kind != CHG_FIELD_SET) continue;
+        for (size_t i = 0; i < h->snap.thing_count; i++) {
+            const thing_snap_t *ts = &h->snap.things[i];
+            if (ts->thing == es_thing_of(change->thing)
+                && !same_esv(ts->thing->fields[change->index], ts->fields[change->index]))
+                return field_word(change->thing.u.object->kind, change->index);
+        }
+    }
+    return NULL;
 }
 
 static void hold_enter(es_hold_t *h) {
     if (!h || h->entered) return;
+    hold_enter(h->parent);
+    if (!h->lost) h->lost = hold_lost(h);
     h->entered = true;
+    h->changed_before = es_changed;
     if (h->has_snap) snap_free(&h->snap);
     snap_take(&h->snap);
     h->has_snap = true;
@@ -728,6 +787,7 @@ static void hold_commit(es_hold_t *h) {
             int broken = es_kind_rules[k](tv);
             if (broken >= 0) {
                 snap_restore(&rb);
+                es_changed = h->changed_before;
                 snap_free(&rb);
                 change_list_clear(&changes);
                 hold_destroy(h);
@@ -736,6 +796,16 @@ static void hold_commit(es_hold_t *h) {
             }
         }
     }
+    esv clash;
+    if (es_unique_clash(&clash)) {
+        snap_restore(&rb);
+        es_changed = h->changed_before;
+        snap_free(&rb);
+        change_list_clear(&changes);
+        hold_destroy(h);
+        es_fail(clash, es_nothing(), ES_T_RULE, true);
+    }
+    es_changed = h->changed_before || changes.count > 0;
     snap_free(&rb);
     change_list_clear(&changes);
     hold_destroy(h);
@@ -743,8 +813,29 @@ static void hold_commit(es_hold_t *h) {
 
 static void hold_discard(es_hold_t *h) {
     if (!h) return;
-    if (h->entered) snap_restore(&h->snap);
+    if (h->entered) {
+        snap_restore(&h->snap);
+        es_changed = h->changed_before;
+    }
     hold_destroy(h);
+}
+
+static void hold_drop(es_hold_t *h) {
+    if (!h) return;
+    es_hold_t *parent = h->entered ? h->parent : NULL;
+    hold_discard(h);
+    hold_leave(parent);
+}
+
+static void hold_merge(es_hold_t *h) {
+    es_hold_t *parent = h->parent;
+    change_list_t changes = hold_diff(h);
+    change_list_clear(&changes);
+    for (size_t i = 0; i < h->add_count; i++)
+        if (!hold_is_set(h, h->adds[i].place)) hold_journal(parent, h->adds[i].place, h->adds[i].delta);
+    for (size_t i = 0; i < h->set_count; i++) hold_mark_set(parent, h->sets[i]);
+    hold_destroy(h);
+    hold_leave(parent);
 }
 
 static void limit_retain(es_limit_t *l) {
@@ -902,7 +993,7 @@ static void trigger_abandon_unwind(void) {
     es_problem p;
     memset(&p, 0, sizeof p);
     p.line = es_line;
-    p.teach = ES_T_FAIL;
+    p.teach = ES_T_STRANDS;
     p.own = -1;
     p.problem = "";
     p.recoverable = false;
@@ -1029,6 +1120,7 @@ static bool eval_cond_in_strand(es_strand_t *s, bool (*cond)(void *env), void *e
     bool ok = true;
     bool res = false;
     if (!setjmp(guard.place)) {
+        if (with_hold && s->hold && es_hook_keep) es_hook_keep();
         res = cond(env);
         es_tried(&guard);
     } else {
@@ -1043,6 +1135,45 @@ static bool eval_cond_in_strand(es_strand_t *s, bool (*cond)(void *env), void *e
     es_strand_load(&saved_ctx);
     *out_result = res;
     return ok;
+}
+
+static bool keep_first(void *env) {
+    (void)env;
+    es_hook_keep();
+    return true;
+}
+
+static _Noreturn void stop_with(es_problem err);
+
+static _Noreturn void stop_for_lost(const char *name) {
+    es_problem p;
+    memset(&p, 0, sizeof p);
+    p.line = -1;
+    p.teach = ES_T_STRANDS;
+    p.own = -1;
+    p.problem = es_teachings[ES_T_STRANDS].kind;
+    esv parts[] = {es_words("A \"Try\" that waited changed "), es_words(*name ? "\"" : "a variable"), es_words(name),
+                   es_words(*name ? "\"" : ""), es_words(" while something else changed it too. A built program can't keep "
+                            "both changes to a list, a set or a map yet.")};
+    p.message = es_hold(es_join(parts, 5));
+    p.hint = es_hold(es_words("Run it with \"python -m englishscript\", or make the change after the wait."));
+    stop_with(p);
+}
+
+static void enter_hold(es_strand_t *s) {
+    if (!s->hold) return;
+    hold_enter(s->hold);
+    for (es_hold_t *h = s->hold; h; h = h->parent)
+        if (h->lost && !s->abandoned) stop_for_lost(h->lost);
+    if (s->has_pending_error || s->abandoned || !es_hook_keep) return;
+    es_problem err;
+    bool looked = false;
+    bool moved = es_changed;
+    if (!eval_cond_in_strand(s, keep_first, NULL, false, &looked, &err)) {
+        s->has_pending_error = true;
+        s->pending_error = err;
+    }
+    es_changed = moved;
 }
 
 static bool strand_can_go(es_strand_t *s, double now) {
@@ -1218,7 +1349,24 @@ static void report_stuck(void) {
     es_raise(&p, es_words("Nothing is left that could change anything, and every strand is waiting."), hint);
 }
 
+static void follow_attempt(es_attempt *attempt, int step) {
+    es_hold_t *h = g_current ? g_current->hold : NULL;
+    if (step == ES_TRY_BEGUN) {
+        attempt->hold = h;
+        if (!h) return;
+        attempt->hold_adds = h->add_count;
+        attempt->hold_floor = h->add_floor;
+        h->add_floor = h->add_count;
+        return;
+    }
+    if (!h || attempt->hold != h) return;
+    h->add_floor = attempt->hold_floor;
+    if (step == ES_TRY_FAILED && !attempt->keeps)
+        while (h->add_count > attempt->hold_adds) es_let_go(h->adds[--h->add_count].delta);
+}
+
 void es_time_init(esv *globals, size_t global_count, bool shared) {
+    es_hook_hold = follow_attempt;
     g_globals = globals;
     g_global_count = global_count;
     g_shared = shared;
@@ -1241,6 +1389,36 @@ bool es_time_is_abandoned(void) {
 static void main_strand_trampoline(void *raw) {
     void (*program)(void) = (void (*)(void))raw;
     program();
+}
+
+static _Noreturn void stop_with(es_problem err) {
+    esv msg = err.message;
+    esv hint = err.hint;
+    abandon_all_other_locked(NULL);
+    g_running = false;
+    tmutex_unlock(&g_lock);
+    tcond_destroy(&g_sched_wake);
+    tmutex_destroy(&g_lock);
+    es_keep(es_pool_count, msg);
+    es_let_go(msg);
+    es_keep(es_pool_count, hint);
+    es_let_go(hint);
+    es_raise(&err, msg, hint);
+}
+
+static void settle_or_stop(void) {
+    es_attempt guard;
+    es_try(&guard, true);
+    if (!setjmp(guard.place)) {
+        es_hook_settle();
+        es_tried(&guard);
+        return;
+    }
+    es_failed(&guard);
+    es_problem err = es_now;
+    es_hold(err.message);
+    es_hold(err.hint);
+    stop_with(err);
 }
 
 void es_time_run(void (*program)(void)) {
@@ -1266,7 +1444,7 @@ void es_time_run(void (*program)(void)) {
             }
             if (s->has_pending_error) give_up_wait_locked(s);
             s->wait_kind = ES_WAIT_NONE;
-            if (s->hold) hold_enter(s->hold);
+            enter_hold(s);
             run_strand_step_locked(s, true);
             if (s->done) {
                 s->refs++;
@@ -1274,23 +1452,14 @@ void es_time_run(void (*program)(void)) {
                 strand_remove_from_live(s);
                 if (s->failed && s->alone) {
                     es_problem err = s->failure;
-                    esv msg = es_hold(err.message);
-                    esv hint = es_hold(err.hint);
+                    es_hold(err.message);
+                    es_hold(err.hint);
                     strand_release(s);
-                    abandon_all_other_locked(NULL);
-                    g_running = false;
-                    tmutex_unlock(&g_lock);
-                    tcond_destroy(&g_sched_wake);
-                    tmutex_destroy(&g_lock);
-                    es_keep(es_pool_count, msg);
-                    es_let_go(msg);
-                    es_keep(es_pool_count, hint);
-                    es_let_go(hint);
-                    es_raise(&err, msg, hint);
+                    stop_with(err);
                 }
                 strand_release(s);
             }
-            if (es_hook_settle) es_hook_settle();
+            if (es_hook_settle) settle_or_stop();
             continue;
         }
         double due = 0.0;
@@ -1318,12 +1487,19 @@ void es_time_run(void (*program)(void)) {
 
 void es_time_wait(esv seconds) {
     if (es_compare(seconds, es_int(0)) < 0) {
-        esv parts[] = {es_words("I can't wait "), es_show(seconds, 'T'), es_words(".")};
+        esv parts[] = {es_words("I can't wait for "), es_show(seconds, 'T'), es_words(".")};
         es_fail(es_join(parts, 3), es_nothing(), ES_T_TIME, true);
     }
     double len = esv_to_double(seconds);
     g_current->wait_deadline = clock_now() + len;
     pause_self(ES_WAIT_TIME);
+}
+
+void es_time_check_every(esv seconds) {
+    if (es_compare(seconds, es_int(0)) <= 0) {
+        esv parts[] = {es_words("\"Every\" needs a time longer than 0 seconds, not "), es_show(seconds, 'T'), es_words(".")};
+        es_fail(es_join(parts, 3), es_nothing(), ES_T_TIME, true);
+    }
 }
 
 void es_time_wait_delay(esv seconds) {
@@ -1338,6 +1514,7 @@ void es_time_wait_delay(esv seconds) {
 }
 
 void es_time_wait_until(bool (*cond)(void *env), void *env, int line, const char *line_text) {
+    if (es_hook_keep) es_hook_keep();
     if (cond(env)) return;
     g_current->wait_cond = cond;
     g_current->wait_cond_env = env;
@@ -1530,17 +1707,20 @@ static void racer_fn(void *raw) {
         es_hold_t *h = self->hold;
         self->hold = NULL;
         re->owned_hold = NULL;
-        if (h) hold_discard(h);
+        re->race->failed_last = self;
+        hold_drop(h);
         es_raise_now();
     }
     es_hold_t *h = self->hold;
     self->hold = NULL;
     re->owned_hold = NULL;
     if (re->race->winner != NULL) {
-        if (h) hold_discard(h);
+        hold_drop(h);
         return;
     }
-    if (h) hold_commit(h);
+    re->race->failed_last = self;
+    if (h && h->parent) hold_merge(h);
+    else if (h) hold_commit(h);
     re->race->winner = self;
     for (size_t i = 0; i < re->race->count; i++) {
         if (re->race->strands[i] != self) strand_abandon_locked(re->race->strands[i]);
@@ -1559,6 +1739,7 @@ void es_time_race(const es_strand_work *works, size_t count) {
         re->work = works[i];
         es_hold_t *rh = hold_create();
         hold_leave(rh);
+        rh->parent = self->hold;
         re->owned_hold = rh;
         race->strands[i] = strand_begin_locked(racer_fn, racer_free, re, false, rh, self->out_buf,
                                                self->limits, self->limit_count);
@@ -1583,7 +1764,7 @@ void es_time_race(const es_strand_work *works, size_t count) {
     }
     self->wait_race = NULL;
     if (race->winner == NULL) {
-        es_strand_t *last = race->strands[count - 1];
+        es_strand_t *last = race->failed_last;
         es_problem err = last->failure;
         esv msg = es_hold(err.message);
         esv hint = es_hold(err.hint);
@@ -1675,30 +1856,21 @@ void es_time_hold_end(es_hold_guard guard, bool kept) {
     if (!guard.active || !g_current) return;
     es_strand_t *self = g_current;
     es_hold_t *h = (es_hold_t *)guard.hold;
+    bool given_up = self->abandoned || !h->entered;
     if (guard.mark != (size_t)-1) {
-        hold_pop_mark(h, guard.mark, kept);
+        hold_pop_mark(h, guard.mark, kept || given_up);
         return;
     }
     self->hold = NULL;
-    if (kept) hold_commit(h);
+    if (given_up) hold_destroy(h);
+    else if (kept) hold_commit(h);
     else hold_discard(h);
 }
 
 void es_time_note_add(esv *place, esv delta) {
     if (!g_current || !g_current->hold) return;
     es_hold_t *h = g_current->hold;
-    hold_add_t *a = hold_find_add(h, place);
-    if (a) {
-        es_set(&a->delta, es_add(a->delta, delta));
-    } else {
-        if (h->add_count == h->add_cap) {
-            h->add_cap = h->add_cap ? h->add_cap * 2 : 16;
-            h->adds = (hold_add_t *)xrealloc(h->adds, h->add_cap * sizeof *h->adds);
-        }
-        h->adds[h->add_count].place = place;
-        h->adds[h->add_count].delta = es_hold(delta);
-        h->add_count++;
-    }
+    hold_journal(h, place, delta);
 }
 
 #endif

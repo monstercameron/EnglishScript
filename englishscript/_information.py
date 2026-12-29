@@ -259,14 +259,15 @@ class _SearchLimit(Exception):
 
 
 def reserve_information_cost(world, cost, line=None):
-    from ._allowance import reserve_cost
+    from ._allowance import record_charge, reserve_cost
     cost = _exact(cost, "Investigation cost")
     if cost < 0:
         raise InformationError("Investigation cost cannot be negative.")
     try:
-        reserve_cost(world, cost, line=line, require_active=True,
-                     message=lambda _cost, _left: "The investigation exceeds the remaining allowance.",
-                     missing_message="Carrying out an investigation needs an active allowance.")
+        for key in reserve_cost(world, cost, line=line, require_active=True,
+                                message=lambda _cost, _left: "The investigation exceeds the remaining allowance.",
+                                missing_message="Carrying out an investigation needs an active allowance."):
+            record_charge(world, "allowance", key, cost, True)
     except ValueError as error:
         raise InformationError(str(error)) from None
     return cost

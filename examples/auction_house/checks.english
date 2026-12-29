@@ -1,0 +1,69 @@
+# Checks for the auction house. Each example starts with these two lots and an empty box.
+
+Use the lots, bidders, telephones, rostrum and porter chapters.
+
+There is a lot called Clock whose story is "It ticks" and whose reserve is $100.
+There is a lot called Kite whose story is "It has flown" and whose reserve is $10.
+
+Example "The highest bid wins, and nobody hears the others":
+  Offer $110 for "Clock" with 1.
+  Offer $130 for "Clock" with 2.
+  Offer $120 for "Clock" with 3.
+  Knock down "Clock".
+  Expect Clock's buyer to be 2.
+  Expect Clock's price to be $130.
+  Expect what is said not to contain "120".
+  Expect what is said not to contain "110".
+
+Example "Of two equal bids, the first wins":
+  Offer $110 for "Clock" with 4.
+  Offer $110 for "Clock" with 5.
+  Knock down "Clock".
+  Expect Clock's buyer to be 4.
+
+Example "A bid under the reserve doesn't count":
+  Offer $99 for "Clock" with 1.
+  Knock down "Clock".
+  Expect Clock to be withdrawn.
+  Expect Clock's buyer to be nothing.
+
+Example "A bid for one lot is no bid for another":
+  Offer $200 for "Clock" with 1.
+  Knock down "Kite".
+  Expect Kite to be withdrawn.
+
+Example "A sold lot can't be withdrawn":
+  Offer $200 for "Clock" with 1.
+  Knock down "Clock".
+  Now Clock is withdrawn.
+  Expect that to fail.
+
+Example "Only the first caller gets a lot that is left over":
+  Snap up "Kite" with 8.
+  Snap up "Kite" with 9.
+  Expect Kite's buyer to be 8.
+  Expect what is said to contain "Paddle 9, Kite: somebody was quicker.".
+
+Example "Nothing can be offered for a lot that isn't there":
+  Offer $5 for "Spoon" with 1.
+  Expect what is said to be "Paddle 1, Spoon: there is no such lot.".
+
+Example "The till always holds what the sold lots brought in":
+  Offer $110 for "Clock" with 1.
+  Knock down "Clock".
+  Offer $15 for "Kite" with 2.
+  Knock down "Kite".
+  Expect House Till's sum to be $125.
+
+Example "The porter hears of every lot that is called":
+  Offer $110 for "Clock" with 1.
+  Knock down "Clock".
+  Knock down "Kite".
+  Inquire after the porter.
+  Expect what is said to contain "wrap Clock, then give Kite back".
+
+Example "A forgotten address is forgotten on the parcel too":
+  Offer $110 for "Clock" with 12.
+  Knock down "Clock".
+  Strike Ines off the books.
+  Expect the last erasure report to contain "field: 2".
