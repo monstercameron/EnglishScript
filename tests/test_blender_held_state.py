@@ -32,7 +32,7 @@ BODIES = {
     "values": ["Add 5 to Gauge's reading.", "Now Gauge is lit.", "Add 1 to picks."],
     "uniqueness": ['Set T1\'s code to "A3".'],
     "made": ['Let extra be a new ticket whose code is "B1".', 'Let other be a new dial whose reading is 3 and whose level is 0.'],
-    "undo": ['Undo the step called "first".'],
+    "undo": ['Undo "first".'],
     "step": ['Do as a step called "second":', "  Add 1 to Gauge's reading."],
     "grant": ["Authorize Helper on behalf of Alice to purchase up to $50 until tomorrow."],
     "belief": ["According to Alice, Gauge is lit."],
@@ -53,7 +53,7 @@ def tried(body):
 
 def raced(body):
     return ("To change things:\n" + indented(body or ['Say "".']) + "  Wait 5 seconds.\n"
-            "Whichever finishes first:\n  Change things.\n  Wait 1 second.\n")
+            "Whichever succeeds first:\n  Change things.\n  Wait 1 second.\n")
 
 
 def supposed(body):

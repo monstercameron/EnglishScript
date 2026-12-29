@@ -1305,7 +1305,11 @@ def rename(source, old, new, folder=None, name=None, only=None, within=None, rea
 
 # ------------------------------------------------------------ command line
 
-def main(argv=None):
+def command(argv):
+    return main(argv, "python -m englishscript rename")
+
+
+def main(argv=None, prog="python -m englishscript.rename"):
     import argparse
 
     for stream in (sys.stdout, sys.stderr):
@@ -1314,7 +1318,7 @@ def main(argv=None):
         except (AttributeError, ValueError):
             pass
     parser = argparse.ArgumentParser(
-        prog="python -m englishscript.rename",
+        prog=prog,
         description="Rename a name throughout an EnglishScript program. The result is checked by the "
                     "compiler; if it reads any worse than before, nothing is changed.",
     )
@@ -1324,6 +1328,7 @@ def main(argv=None):
     parser.add_argument("--write", action="store_true", help="rewrite the file instead of printing the new text")
     parser.add_argument("--only", choices=("verb", "name"),
                         help="for a word that is both a verb and a name: which of the two to rename")
+    parser.add_argument("--json", action="store_true", help="say a refusal as data")
     args = parser.parse_args(argv)
     path = Path(args.file)
     try:

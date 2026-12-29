@@ -65,13 +65,13 @@ class StrandProofs(unittest.TestCase):
                                        "  Pour 1 from Red.\nSay Red's level.\n"), ["0"] if "Mean" in other else ["8"])
 
     def test_the_work_that_goes_on_alongside_is_checked_too(self):
-        for block in ("Meanwhile:", "Whichever finishes first:"):
+        for block in ("Meanwhile:", "Whichever succeeds first:"):
             source = PROMPT + f"To spill:\n  {block}\n    Pour 1 from Red.\nSpill.\n"
             self.assertIn("Pour works only when", self.refusal(source))
             self.assertEqual(self.said(source.replace("Pour 1 from Red.", "If Red's level is more than 5:\n      Pour 1 from Red.")), [])
 
     def test_the_first_to_finish(self):
-        source = POTS + '''Whichever finishes first:
+        source = POTS + '''Whichever succeeds first:
   Set Blue's level to 3.
   Set Blue's level to 1.
 In every case, Blue's level is at least 1 and Blue's level is at most 3.

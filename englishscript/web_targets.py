@@ -63,7 +63,7 @@ _AUTHORITY_RE = re.compile(
     re.IGNORECASE,
 )
 _TIMED_RE = re.compile(
-    r"^\s*(?:Wait\b|Meanwhile\s*:|At\s+the\s+same\s+time\s*:|Whichever\s+finishes\s+first\s*:|Every\b.+:|"
+    r"^\s*(?:Wait\b|Meanwhile\s*:|At\s+the\s+same\s+time\s*:|Whichever\s+succeeds\s+first\s*:|Every\b.+:|"
     r"For\s+each\b.+\bat\s+the\s+same\s+time\s*:|Try\b.+\b(?:within|waiting)\b.+:)",
     re.IGNORECASE,
 )
@@ -73,7 +73,7 @@ _TIMED_OPAQUE_REASONS = frozenset({
     '"At the same time"',
     '"For each ... at the same time"',
     '"Every"',
-    '"Whichever finishes first"',
+    '"Whichever succeeds first"',
 })
 
 
@@ -1229,7 +1229,7 @@ def web_app_blockers(program, texts: list[tuple[str, str]], ai_proxy: str | None
         or ((getattr(compiler, "timed", False) or getattr(compiler, "strands_started", False)) and not has_ai and not only_place_waits)
     ):
         yield EnglishError(
-            'Timed and concurrent blocks ("Wait", "Meanwhile", "Whichever finishes first", "At the same time", or "Every") are not supported in --build-web. Use --build-hybrid or --build-app instead.',
+            'Timed and concurrent blocks ("Wait", "Meanwhile", "Whichever succeeds first", "At the same time", or "Every") are not supported in --build-web. Use --build-hybrid or --build-app instead.',
             _sentence_line(program, texts, _TIMED_RE),
             stage="compile",
         )
@@ -2461,6 +2461,9 @@ def _refuse_what_a_page_would_drop(compiler):
             _fail_unsupported_web(
                 f"A page built with --build-web runs a \"Whenever\" only when a person presses, changes or enters "
                 f"something, so this one would never run. Write what it does in the answer to that. {other}", line)
+        if getattr(effects, "only_first", False):
+            _fail_unsupported_web(
+                f'A page built with --build-web can\'t remember "only the first time" yet. {other}', line)
         if kind not in kinds and thing not in named:
             _fail_unsupported_web(
                 f"A page built with --build-web can't run this \"Whenever\" yet: it has to name one thing or one kind, "
@@ -4113,7 +4116,7 @@ def build_hybrid_site(
     if any_interactive:
         files["es-runtime.zip"] = app_builder.build_runtime_zip()
         try:
-            chapters = _hybrid_payload_chapters(app_builder._collect_chapters(program, folder))
+            chapters = _hybrid_payload_chapters(app_builder._collect_chapters(program, folder, source))
             payload_name = _hybrid_payload_name(name)
             allowed_hosts = _hybrid_allowed_hosts(allow_hosts)
         except ValueError as exc:

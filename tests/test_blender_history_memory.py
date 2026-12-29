@@ -65,11 +65,11 @@ class ATryThatWaits(Refusals):
         self.assertEqual(said, ["failed", "15"])
 
     def test_a_race_winner_is_remembered(self):
-        self.refused(ORDER + ONCE + "Meanwhile:\n  Wait 2 seconds.\nWhichever finishes first:\n  Now First is shipped.\n"
+        self.refused(ORDER + ONCE + "Meanwhile:\n  Wait 2 seconds.\nWhichever succeeds first:\n  Now First is shipped.\n"
                      "  Now First is not shipped.\n  Wait 3 seconds.\nNow First is cancelled.\n")
 
     def test_valid_adds_one_at_a_time_are_kept(self):
-        for block in ("Whichever finishes first:\n  File both.\n  Wait 3 seconds.\n",
+        for block in ("Whichever succeeds first:\n  File both.\n  Wait 3 seconds.\n",
                       tried("File both.", "Wait 1 second."),
                       tried("Try:", "  File both.", "  Wait 1 second.", "If that fails:", '  Say "inner".')):
             with self.subTest(block=block):

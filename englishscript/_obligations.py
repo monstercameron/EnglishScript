@@ -396,6 +396,8 @@ def statement(compiler, s):
     compiler.affects('set', ('things', 'obligation'))
     compiler.record_atomic_mutation(kind='obligation', is_global=True)
     if not s.at_word('discharge', 'waive', 'escalate'):
+        from ._counterfactual_syntax import record_forbidden_effect
+        record_forbidden_effect(compiler, 'obligation', s.line)
         if s.eat_word('record'):
             s.expect_word('that')
         debtor = compiler.expr(s)

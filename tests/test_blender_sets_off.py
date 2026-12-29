@@ -118,7 +118,7 @@ class StrandsClashOnlyOverWhatCanBeSetOff(unittest.TestCase):
   Add the stall to the errands.
 To help a stall by a count (number):
   {change}
-Whichever finishes first:
+Whichever succeeds first:
   Help Ann by 1.
   Help Ann by 2.
 Say the number of items in the errands.

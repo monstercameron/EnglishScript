@@ -30,7 +30,7 @@ WORLD = frozenset((
     "globals", "group_loop_specs", "has_detached_work", "has_keeps_or_settled", "keep_and_settled_changes",
     "keepers_sym", "kept_sym", "settled_effects", "kind_lifecycles", "kinds", "lifecycles", "linked_kind_fields", "marks_made", "names",
     "nonlocal_reactions", "reaction_effects", "reactions_sym", "refinements", "settled_sym", "show_private", "ui_promises",
-    "undo_compensators", "undo_written", "unique_rules", "works_alongside",
+    "undo_compensators", "undo_written", "unique_rules", "works_alongside", "world_hides",
 ))
 ASKED = frozenset(("ancestors", "base_prim", "is_subkind", "refinement_ancestors", "set_off_by_program",
                    "sets_off", "with_reactions", "_proc_mutates_world"))

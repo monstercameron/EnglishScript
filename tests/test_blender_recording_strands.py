@@ -25,7 +25,7 @@ Meanwhile:
   Wait 1 second.
   Say "Nib sees {Grub's loot}".
   Add 1 to Nib's loot.
-Whichever finishes first:
+Whichever succeeds first:
   Try:
     Add 100 to Nib's loot.
     Wait 5 seconds.

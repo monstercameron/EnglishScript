@@ -22,7 +22,7 @@ To compensate for touching a note (text):
   Say the json of note.
 Do as a step called "s":
   Touch Ada's secret.
-Undo the step called "s".
+Undo "s".
 '''
         self.assert_refused(source, "private", "touch", "json")
 
@@ -39,7 +39,7 @@ To compensate for touching a msg (text):
   Set Banner's wording to msg.
 Do as a step called "s":
   Touch Ada's secret.
-Undo the step called "s".
+Undo "s".
 Say Banner's wording.
 '''
         self.assert_refused(source, "private", "touch", "banner")
@@ -70,7 +70,7 @@ To compensate for touching a m (text):
   Leak m.
 Do as a step called "s":
   Touch Ada's secret.
-Undo the step called "s".
+Undo "s".
 '''
         self.assert_refused(helper_source, "private", "touch", "note", "json")
 
@@ -85,7 +85,7 @@ To compensate for touching a m (text):
   Set E1's wording to m.
 Do as a step called "s":
   Touch Ada's secret.
-Undo the step called "s".
+Undo "s".
 '''
         self.assert_refused(public_field_store, "private", "touch", "entry's wording")
 
@@ -99,7 +99,7 @@ To compensate for touching a m (text):
   Set stash to m.
 Do as a step called "s":
   Touch Ada's secret.
-Undo the step called "s".
+Undo "s".
 Say the json of stash.
 '''
         self.assert_refused(global_stash_source, "private", "json")
@@ -114,7 +114,7 @@ To compensate for touching a note (text):
   Say the json of note.
 Do as a step called "s":
   Touch Ada's title.
-Undo the step called "s".
+Undo "s".
 '''
         out = []
         run_source(non_private_source, out=out.append)
@@ -131,7 +131,7 @@ To compensate for touching a m (text):
   Set V1's code to m.
 Do as a step called "s":
   Touch Ada's secret.
-Undo the step called "s".
+Undo "s".
 '''
         world = run_source(private_sink_source, out=lambda *_: None)
         self.assertEqual(world.named["v1"].fields["code"], "top-secret")
@@ -149,7 +149,7 @@ To compensate for touching a msg (text):
   Set SecretNote's wording to msg.
 Do as a step called "s":
   Touch Ada's secret.
-Undo the step called "s".
+Undo "s".
 '''
         self.assert_refused(confidential_panel_source, "private", "touch", "wording")
 
@@ -162,7 +162,7 @@ To compensate for touching:
   Say "EXTERNAL EFFECT IN COMPENSATION!".
 To quiet undo:
   This verb produces no external effects.
-  Undo the step called "s".
+  Undo "s".
 Do as a step called "s":
   Touch.
 Quiet undo.
@@ -175,7 +175,7 @@ To touch:
   Set flag to 1.
 To quiet undo:
   This verb produces no external effects.
-  Undo the step called "s".
+  Undo "s".
 To compensate for touching:
   Say "later".
 Do as a step called "s":
@@ -193,7 +193,7 @@ To touch:
 To compensate for touching:
   Announce.
 To do undo:
-  Undo the step called "s".
+  Undo "s".
 To quiet caller:
   This verb produces no external effects.
   Do undo.
@@ -211,7 +211,7 @@ To compensate for touching:
   Write "x" to the file "audit.txt".
 To safe undo:
   This verb writes no files.
-  Undo the step called "s".
+  Undo "s".
 Do as a step called "s":
   Touch.
 Safe undo.
@@ -230,7 +230,7 @@ To compensate for touching:
   Now First is refunded.
 To quiet undo:
   This verb produces no external effects.
-  Undo the step called "s".
+  Undo "s".
 Do as a step called "s":
   Touch.
 Quiet undo.
@@ -245,7 +245,7 @@ To compensate for touching:
   Say "external".
 To quiet undo for a label (text):
   This verb produces no external effects.
-  Undo the step called label.
+  Undo label.
 Do as a step called "s":
   Touch.
 Quiet undo for "s".
@@ -262,7 +262,7 @@ To compensate for touching:
   Set note to 2.
 To quiet undo:
   This verb produces no external effects.
-  Undo the step called "s".
+  Undo "s".
 Do as a step called "s":
   Touch.
 Quiet undo.
@@ -282,7 +282,7 @@ To pure touch:
   Set other to 1.
 To quiet undo:
   This verb produces no external effects.
-  Undo the step called "pure".
+  Undo "pure".
 Do as a step called "noisy":
   Noisy touch.
 Do as a step called "pure":
@@ -303,7 +303,7 @@ To pure touch:
   Set other to 1.
 To quiet undo:
   This verb produces no external effects.
-  Undo the step called "pure".
+  Undo "pure".
 Let step label be "noisy".
 Do as a step called step label:
   Noisy touch.
@@ -325,7 +325,7 @@ To compensate for dispensing a t (consuming token):
 Let tok be a token whose code is "RX-1".
 Do as a step called "s":
   Dispense tok.
-Undo the step called "s".
+Undo "s".
 Say "total dispenses={dispenses}".
 '''
         self.assert_refused(repro, 'cannot use up "t"')
@@ -372,7 +372,7 @@ To dispense a t (consuming token):
 Let tok be a token whose code is "RX-1".
 Do as a step called "s":
   Dispense tok.
-Undo the step called "s".
+Undo "s".
 '''
         self.assert_refused(outer_in_step, "cannot be consumed", "reversible step")
 
@@ -396,7 +396,7 @@ To dispense a t (consuming token):
 Do as a step called "s":
   Let local tok be a token whose code is "RX-2".
   Dispense local tok.
-Undo the step called "s".
+Undo "s".
 '''
         world = run_source(local_in_step, out=lambda *_: None)
         self.assertEqual(world.globals.vars["dispenses"], 0)
@@ -412,7 +412,7 @@ To compensate for touching a note (text):
   Say the json of note.
 Do as a step called "s":
   Touch Ada's secret.
-Undo the step called "s".
+Undo "s".
 ''',
             '''EnglishScript 1.41.
 Let flag be 0.
@@ -422,7 +422,7 @@ To compensate for touching:
   Say "ext".
 To quiet undo:
   This verb produces no external effects.
-  Undo the step called "s".
+  Undo "s".
 Do as a step called "s":
   Touch.
 Quiet undo.
@@ -459,7 +459,7 @@ Whenever a shipment becomes staged:
   Announce the shipment.
 Do as a step called "launch":
   Now Freight is staged.
-Undo the step called "launch".
+Undo "launch".
 '''
 
     def said(self, source):

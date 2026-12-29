@@ -38,7 +38,7 @@ SHAPES = {
   Add $3 to the jar's total.
   Rest.
 ''',
-    "first": '''Whichever finishes first:
+    "first": '''Whichever succeeds first:
   Refill.
   Rest long.
 ''',
@@ -87,7 +87,7 @@ class AFailedTryTakesItsStrandsWorkWithIt(unittest.TestCase):
     def test_a_race_sees_what_its_try_has_already_changed(self):
         body = '''Try:
   Add $1 to Main's total.
-  Whichever finishes first:
+  Whichever succeeds first:
     Say "seen {Main's total}".
     Rest long.
   Say "after {Main's total}".
@@ -98,7 +98,7 @@ If that fails:
         self.assertEqual(ran(body + CHECK), ["seen $1", "after $1", "dropped", "$0 $0", "whole"])
 
     def test_a_try_inside_a_strand_inside_a_try(self):
-        body = inside_try('''Whichever finishes first:
+        body = inside_try('''Whichever succeeds first:
   Try:
     Fill late.
     Trickle.
@@ -110,7 +110,7 @@ Say "{Main's total} {Side's total}".
         self.assertEqual(ran(body + CHECK), ["$3 $2", "dropped", "$0 $0", "whole"])
 
     def test_the_strands_own_failing_try_drops_only_its_own(self):
-        body = inside_try('''Whichever finishes first:
+        body = inside_try('''Whichever succeeds first:
   Try:
     Refill.
     Rest.
@@ -122,10 +122,10 @@ Say "{Main's total} {Side's total}".
         self.assertEqual(ran(body + CHECK), ["$0 $2", "whole"])
 
     def test_a_race_inside_a_race_inside_a_try(self):
-        body = inside_try('''Whichever finishes first:
+        body = inside_try('''Whichever succeeds first:
   Try:
     Rest.
-    Whichever finishes first:
+    Whichever succeeds first:
       Refill.
       Rest long.
     Trickle.
@@ -139,7 +139,7 @@ Say "{Main's total} {Side's total}".
         body = '''At the same time:
   Lower the cap.
   Try:
-    Whichever finishes first:
+    Whichever succeeds first:
       Refill.
       Rest long.
     Rest.

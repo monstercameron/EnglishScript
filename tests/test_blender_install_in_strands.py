@@ -7,7 +7,7 @@ import unittest
 from englishscript import compile_source
 
 STRAND = "Let spare be 0.\nMeanwhile:\n  Add 1 to spare.\n"
-RACE = "Let spare be 0.\nWhichever finishes first:\n  Set spare to 1.\n  Set spare to 2.\n"
+RACE = "Let spare be 0.\nWhichever succeeds first:\n  Set spare to 1.\n  Set spare to 2.\n"
 WAIT = "Wait 1 second.\n"
 RATE = """To rate a price (number), giving (number):
   This verb may be rewritten.
@@ -56,7 +56,7 @@ class InstallInStrands(unittest.TestCase):
     def test_a_race_and_strands_side_by_side_take_the_installed_revision(self):
         work = ("Let best be 0.\nTo try a price (number) within a pause (time):\n  This verb works only when the price is at least 0.\n  Wait the pause.\n"
                 "  Rate the price and let found be the result.\n  Set best to found.\n")
-        race = "Whichever finishes first:\n  Try 12 within 1 second.\n  Try 1 within 2 seconds.\nSay best.\n"
+        race = "Whichever succeeds first:\n  Try 12 within 1 second.\n  Try 1 within 2 seconds.\nSay best.\n"
         work, race = work.replace("To try", "To weigh"), race.replace("Try", "Weigh")
         self.assertEqual(said(RATE + work + race + "Install late.\n" + race + "Restore rate to the original.\n" + race),
                          ["24", "36", "24"])
@@ -73,7 +73,7 @@ class InstallInStrands(unittest.TestCase):
 
     def test_undo_of_a_step_taken_before_the_install(self):
         self.says("Let total be 0.\n" + RATE + 'Do as a step called "sale":\n  Rate 12 and let sold be the result.\n'
-                  "  Add sold to total.\nSay total.\nInstall late.\nUndo the step called \"sale\".\nSay total.\n"
+                  "  Add sold to total.\nSay total.\nInstall late.\nUndo \"sale\".\nSay total.\n"
                   + rated("after"), ["24", "0", "36"])
 
     def test_a_verb_that_uses_the_changed_verb(self):

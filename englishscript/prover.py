@@ -1607,7 +1607,7 @@ class ProofResult:
 
 
 def first_of(steps, line, reason):
-    """What "Whichever finishes first" does, or None if a strand leaves the verb or a loop."""
+    """What "Whichever succeeds first" does, or None if a strand leaves the verb or a loop."""
     return None if None in steps or _leaves(steps) else SSeq((SRace(steps, line), SPause(reason, line)))
 
 

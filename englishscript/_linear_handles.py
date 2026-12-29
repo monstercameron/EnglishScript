@@ -849,7 +849,7 @@ class LinearHandles:
         reason = getattr(node, "reason", "") or ""
         self._check_consumed_in(node, state, line)
         self._check_global_linear_ref(node, context, line)
-        if reason in ('"At the same time"', '"Whichever finishes first"') and strands:
+        if reason in ('"At the same time"', '"Whichever succeeds first"') and strands:
             touched_by = {}
             for strand_node in strands:
                 strand_line = getattr(strand_node, "line", None) or line

@@ -261,5 +261,56 @@ class ScaleOfTheHeist(Folder):
         self.assertEqual((status, said), (0, "20\n"))
 
 
+class ExplainingSmallThings(Folder):
+
+    def refused(self, text):
+        status, said = self.command(self.write("small.english", text), "--check")
+        self.assertEqual(status, 1, said)
+        return said
+
+    def test_context_knows_an_adjective_a_thing_and_a_kind_by_name(self):
+        path = self.write("lair.english", LAIR + "A dragon can be asleep.\nSay whether Smaug is awake.\n")
+        status, said = self.command(path, "--context", "awake")
+        self.assertEqual(status, 0, said)
+        self.assertIn("whether the dragon is awake", said)
+        for asked, told in (("Smaug", '"Smaug" is a dragon. Ask about one of its properties, as "a dragon\'s hoard"'),
+                            ("dragon", '"dragon" is a kind of thing.'),
+                            ("asleep", '"asleep" is kept on each dragon and has no rule of its own')):
+            with self.subTest(asked):
+                status, said = self.command(path, "--context", asked)
+                self.assertEqual(status, 2, said)
+                self.assertIn(told, said)
+
+    def test_a_limit_that_is_lifted_is_one_sentence(self):
+        path = self.write("limit.english", "A dragon has a hoard (number).\nA dragon's hoard is never less than 0.\n"
+                          "There is a dragon called Smaug whose hoard is 20.\nSay Smaug's hoard.\n")
+        status, said = self.command(path, "--what-if-removed", "2")
+        self.assertIn("Without line 2: 1 limit is lifted.", said)
+
+    def test_for_every_with_a_comma_is_told_for_each(self):
+        said = self.refused(LAIR + 'For every goblin, say the goblin\'s loot.\n')
+        self.assertIn('To do something to each one, write "For each".', said)
+
+    def test_a_possessive_definition_is_told_the_worked_out_form(self):
+        said = self.refused("A dragon has a hoard (number).\nA lair has a dragon (dragon).\n"
+                            "A lair's wealth is its dragon's hoard.\n")
+        self.assertIn('write "The wealth of a lair is its dragon\'s hoard."', said)
+
+    def test_a_titled_for_example_is_told_the_example_form(self):
+        said = self.refused('For example, "a calm dragon":\n  Say 1.\n')
+        self.assertIn('Write: Example "a calm dragon":', said)
+
+    def test_chapters_in_a_circle_are_named_one_way(self):
+        self.write("loop_two.english", "Use the loop one chapter.\n")
+        status, said = self.command(self.write("loop_one.english", "Use the loop two chapter.\n"), "--check")
+        self.assertIn("in a circle: loop one -> loop two -> loop one.", said)
+
+    def test_a_list_of_next_words_cut_short_says_so(self):
+        from englishscript import _completion
+        cut = {"status": "incomplete", "explanation": "More words are needed.", "complete": False,
+               "suggestions": [{"text": "name", "kind": "word", "lines": ["Say Nib's name."]}]}
+        self.assertIn("This list may be short", _completion.describe(cut))
+
+
 if __name__ == "__main__":
     unittest.main()

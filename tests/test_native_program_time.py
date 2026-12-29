@@ -144,7 +144,7 @@ To fast path:
   Say "fast-start".
   Wait 1 second.
   Say "fast-end".
-Whichever finishes first:
+Whichever succeeds first:
   Slow path.
   Fast path.
 Say "winner:{winner}".
@@ -156,7 +156,7 @@ To instant win:
 To second branch:
   Say "second-should-not-start".
   Set chosen to 2.
-Whichever finishes first:
+Whichever succeeds first:
   Instant win.
   Second branch.
 Say chosen.
@@ -169,7 +169,7 @@ To crash early:
 To succeed later:
   Wait 2 seconds.
   Set outcome to 7.
-Whichever finishes first:
+Whichever succeeds first:
   Crash early.
   Succeed later.
 Say outcome.
@@ -181,7 +181,7 @@ To break second:
   Wait 3 seconds.
   Fail because "second problem".
 Try:
-  Whichever finishes first:
+  Whichever succeeds first:
     Break first.
     Break second.
 If that fails:
@@ -283,7 +283,7 @@ To slow:
 To fast:
   Wait 1 second.
   Say "fast".
-Whichever finishes first:
+Whichever succeeds first:
   Slow.
   Fast.
 Say "end:{shared}".

@@ -23,7 +23,7 @@ SLOW = {
     "comes round until it": "  Every 1 second until Crate's size is 4:\n    Set Crate's weight to 2.\n",
 }
 SLOWER = "To slower:\n  Wait Crate's size * 1 second.\n"
-RACE = "Whichever finishes first:\n  Quick.\n  Slow.\n"
+RACE = "Whichever succeeds first:\n  Quick.\n  Slow.\n"
 TOGETHER = "Try:\n  At the same time:\n    Quick.\n    Slow.\nIf that fails:\n  Say 1.\n"
 
 
@@ -43,8 +43,8 @@ class StrandRuleTests(unittest.TestCase):
             "At the same time:\n  Set Tin's level to 1.\n  Say 1.\nSet Oak's amount to 5.\n",
             "At the same time:\n  Set Oak's amount to 5.\n  Set Crate's weight to Crate's size.\n",
             "At the same time:\n  Set Oak's amount to 5.\n  Say Crate's size.\n",
-            "Whichever finishes first:\n  Set Oak's amount to 5.\n  Set Oak's amount to 6.\nSay Crate's size.\n",
-            "Set Oak's amount to 5.\nWhichever finishes first:\n  Wait Crate's size * 1 second.\n  Say 1.\n",
+            "Whichever succeeds first:\n  Set Oak's amount to 5.\n  Set Oak's amount to 6.\nSay Crate's size.\n",
+            "Set Oak's amount to 5.\nWhichever succeeds first:\n  Wait Crate's size * 1 second.\n  Say 1.\n",
             QUICK + "To slow:\n  Wait 3 seconds.\n" + RACE,
             "For each cup at the same time:\n  Set the cup's level to Crate's size.\nSet Oak's amount to 5.\n",
             "For each cup at the same time:\n  If the cup's level is 1:\n    Skip this cup.\n  Set the cup's level to 3.\n"
@@ -58,7 +58,7 @@ class StrandRuleTests(unittest.TestCase):
     def test_a_strand_that_uses_it(self):
         for body in (
             "At the same time:\n  Set Oak's amount to Crate's size.\n  Say 1.\n",
-            "Whichever finishes first:\n  Set Oak's amount to Crate's size.\n  Wait 9 seconds.\n",
+            "Whichever succeeds first:\n  Set Oak's amount to Crate's size.\n  Wait 9 seconds.\n",
             "For each tray at the same time:\n  Set the tray's amount to Crate's size.\n",
             "For each tray at the same time:\n  Wait Crate's size * 1 second.\n  Set the tray's amount to 2.\n",
             "Every 1 second until Oak's amount is more than 0:\n  Set Oak's amount to Crate's size.\n",
@@ -85,7 +85,7 @@ class StrandRuleTests(unittest.TestCase):
                              + RACE.replace("Slow.", slow))
 
     def test_a_block_inside_a_strand(self):
-        self.refused("Whichever finishes first:\n  Set Oak's amount to 4.\n  At the same time:\n"
+        self.refused("Whichever succeeds first:\n  Set Oak's amount to 4.\n  At the same time:\n"
                      "    Wait Crate's size * 1 second.\n    Say 1.\n")
 
     def test_what_comes_after_a_wait_for_it(self):

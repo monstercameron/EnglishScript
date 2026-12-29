@@ -19,11 +19,18 @@ def begins(s):
     return True
 
 
+def show_for(s, verb, word):
+    """"becomes asleep for 5 seconds"."""
+    if s.at_word("for"):
+        s.fail(f'What has lasted for a time is written "has been {word} for ...", not "{verb.text} {word} for ...".', verb,
+               hint=USAGE, teach="reaction_form", fix=s.replace(verb, "has been"))
+
+
 def length(c, s, word, momentary):
     """After "has been <adjective>": "for <time>"."""
     if momentary:
         s.fail(f'"{word}" is over at once, so nothing is {word} for a time.', s.toks[s.i - 1],
-               hint=f'Write "becomes {word}".', teach="reaction_form")
+               hint=f'Write "is {word}".', teach="reaction_form")
     if not s.eat_word("for"):
         s.fail(f'After "has been {word}" comes "for" and a time.', s.peek(),
                hint=f'{USAGE}\nTo react as soon as it is so, write "becomes {word}".', teach="reaction_form")
@@ -35,14 +42,19 @@ def length(c, s, word, momentary):
     return time
 
 
-def check_triggers(s, start, triggers, in_component, named, route):
+def check_triggers(s, start, triggers, in_component, route):
     if len(triggers) > 1:
         s.fail('"has been ... for ..." stands alone: with "or" it is not clear whether one time runs on into the other.',
                start, hint="Define one adjective that covers both, or write two reactions.", teach="reaction_form")
-    if in_component or route or named:
-        where = ('inside "Inside each ...:"' if in_component else "on a page's address" if route else
-                 'on a reaction with "called"')
+    if in_component or route:
+        where = 'inside "Inside each ...:"' if in_component else "in a page of a route"
         s.fail(f'"has been ... for ..." can\'t be written {where}.', start, teach="reaction_form")
+
+
+def refuse_named(s, start, lasts, first):
+    if lasts is not None or first is not None:
+        form = "has been ... for ..." if lasts is not None else "only the first time"
+        s.fail(f'"{form}" can\'t be written on a reaction with "called".', start, teach="reaction_form")
 
 
 def refuse_stillness(s):
@@ -51,10 +63,12 @@ def refuse_stillness(s):
 
 
 class FirstTime:
-    """Remembers, for each thing, that the reaction has been carried out. A time that is put back doesn't count."""
+    """Remembers, for each thing, that the reaction has been carried out. A time that is put back doesn't count.
+    `late`: it is remembered when the block begins, after a time that may still be cut short."""
 
     def __init__(self, uid):
         self.rule = f"first:{uid}"
+        self.late = False
 
     def over(self, world, thing):
         return (self.rule, thing.serial) in world.past
@@ -63,14 +77,36 @@ class FirstTime:
         world.past[self.rule, thing.serial] = True
 
 
-def first_time(c, s, triggers, in_component, named):
+def ran(world, thing):
+    """What a state file keeps of the reactions that have had their first time with `thing`."""
+    return {reaction.text: {"ran": True} for reaction in world.reactions
+            if reaction.first is not None and reaction.first.over(world, thing)}
+
+
+def recall(world, thing, kept):
+    for reaction in world.reactions:
+        if reaction.first is not None and reaction.text in kept:
+            reaction.first.mark(world, thing)
+
+
+def ran_twice(world, clashed, held, fired):
+    """The name of a thing whose first time came both in a waiting "Try" and outside it, unless both made the same change
+    and what the "Try" did has been taken out for that."""
+    for reaction, thing in sorted(fired, key=lambda entry: entry[1].serial):
+        if reaction.first is not None and (reaction.first.rule, thing.serial) in clashed:
+            left = held.get((reaction, thing))
+            if left is None or thing.removed or world.noted(reaction.test, thing) != left:
+                return thing.name
+    return None
+
+
+def first_time(c, s, triggers, in_component):
     """"only the first time", or "only the first time for each <kind>"."""
     start = s.peek()
     for _ in range(4):
         s.next()
-    if in_component or named:
-        where = 'inside "Inside each ...:"' if in_component else 'on a reaction with "called"'
-        s.fail(f'"only the first time" can\'t be written {where}.', start, teach="reaction_form")
+    if in_component:
+        s.fail('"only the first time" can\'t be written inside "Inside each ...:".', start, teach="reaction_form")
     if s.at_words("for", "each"):
         for _ in range(2):
             s.next()
@@ -102,7 +138,8 @@ def _article(word):
 
 
 def counter(uid, time, fits, first, stopping, line, said, carry):
-    """What a change to the thing does: begin counting when it comes to fit, and give up the count when it stops."""
+    """What a change to the thing does: begin counting when it comes to fit, and give up the count when it stops.
+    In a "Try" that holds its changes, neither happens until they are applied."""
 
     def turned(world, thing, frame):
         now = world.noted(fits, thing)

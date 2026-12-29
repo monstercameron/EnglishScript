@@ -9,7 +9,7 @@ from englishscript._resource_tables import expand_tables
 
 
 DECLARATIONS = '''A supply is one of paper, pen or ink.
-A catalogue row is a whole number from 0 through 2.
+A catalogue row is a whole number between 0 and 2.
 A coin amount is a whole number of coins.
 A rating is one of good or bad.
 '''
@@ -31,7 +31,7 @@ class ResourceTablesTests(unittest.TestCase):
                 {"row": 1, "item": "pen", "label": "PEN", "price": 2}]), encoding="utf-8")
             entry = root / "main.english"
             entry.write_text(
-                "A supply is one of paper or pen.\nA catalogue row is a whole number from 0 through 1.\n"
+                "A supply is one of paper or pen.\nA catalogue row is a whole number between 0 and 1.\n"
                 "A coin amount is a whole number of coins.\n"
                 "The offers give an item (supply), a label (text) and a price (coin amount) "
                 "for each row (catalogue row):\n  Read from offers.\n"

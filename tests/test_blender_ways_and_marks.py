@@ -356,7 +356,7 @@ WAYS = {
         'the copy',
         'If 1 is 1:\n'),
     'race': value(
-        'Let the copy be 1.\nWhichever finishes first:\n  Set the copy to the gist.\n  Wait 5 seconds.\n',
+        'Let the copy be 1.\nWhichever succeeds first:\n  Set the copy to the gist.\n  Wait 5 seconds.\n',
         'the copy'),
     'list change': value(
         'Let the bag be a list of 1.\nSet item 1 of the bag to the gist.\n',

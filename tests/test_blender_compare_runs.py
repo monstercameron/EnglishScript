@@ -137,7 +137,7 @@ To compensate for announcing a shipment:
   Say "Sorry.".
 Do as a step called "launch":
   Set Freight's stage to "launched".
-Undo the step called "launch".
+Undo "launch".
 '''
         report = compare(run(source), run(edited(source, 'to "launched".\n', 'to "launched".\n  Announce Freight.\n')))
         self.assertEqual([group["first"]["new"]["text"] for group in report["groups"]], ["Notice.", "Sorry."])

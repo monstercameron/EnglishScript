@@ -83,13 +83,22 @@ class ThingTableTests(unittest.TestCase):
         self.refused(HEAD + "  Nib has 1 second and 0.\n", "but 1 second is a length of time")
         self.refused(HEAD + "  Nib has a loot of 0 and 1 second.\n", "A row gives only the values")
         self.refused(HEAD + "  Nib gets 0 and 1 second.\n", 'A row of this table is "<name> has <values>."')
-        self.refused(HEAD + "  Nib has 0 and 1 second.\n  Nib has 0 and 1 second.\n", "already means something")
-        self.refused("There are goblins with a loot, in that order:\n  Nib has 0.\n",
-                     "A goblin also needs a nap duration")
+        self.refused(HEAD + "  Nib has 0 and 1 second.\n  Nib has 0 and 1 second.\n", "is already a goblin")
+        self.refused("There are goblins with a loot:\n  Nib has 0.\n", "A goblin also needs a nap duration")
         self.refused(HEAD, "nothing is indented under it")
 
+    def test_one_column_has_no_order_to_say(self):
+        table = "There are goblins with a nap duration:\n  Nib has 1 second.\n  Pock has 2 seconds.\n"
+        self.assertEqual(said(KIND + table + "Say Pock's nap duration.\n"), ["2 seconds"])
+        self.refused("There are goblins with a nap duration, in that order:\n  Nib has 1 second.\n",
+                     'Write: "There are goblins with a nap duration:"')
+        self.refused("There are goblins with a loot and a nap duration:\n  Nib has 0 and 1 second.\n",
+                     'followed by ", in that order:"')
+        self.refused("There are goblins with a nap duration:\n  Nib has 1 second and 2 seconds.\n",
+                     "Each row gives one value, for nap duration.")
+
     def test_a_table_stands_where_there_is_stands(self):
-        self.refused("If 1 is 1:\n  There are goblins with a nap duration, in that order:\n    Nib has 1 second.\n",
+        self.refused("If 1 is 1:\n  There are goblins with a nap duration:\n    Nib has 1 second.\n",
                      "This definition belongs at the top level")
 
     def test_renaming_reaches_the_heading_and_the_rows(self):

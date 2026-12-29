@@ -37,7 +37,7 @@ class PerformedEffectTests(unittest.TestCase):
         self.assertEqual(run(SEAT + '''Do as a step called "one":
   Let booking be the verb book.
   Perform booking with Front.
-Undo the step called "one".
+Undo "one".
 ''' + CHECK), ["no"])
 
     def test_a_known_verb_can_be_performed_in_an_imagined_copy(self):
@@ -73,7 +73,7 @@ Do as a step called "one":
   Run (the verb book) on Front.
 Together as one change:
   Run (the verb book) on Front.
-Undo the step called "one".
+Undo "one".
 ''' + CHECK), ["no"])
 
     def in_each_block(self, source, call, expected=None, words=None):
@@ -91,7 +91,7 @@ Undo the step called "one".
         self.in_each_block(source, "Run (the verb shout) on Front.", words="user")
         self.assertEqual(run(source + '''Do as a step called "one":
   Run (the verb book) on Front.
-Undo the step called "one".
+Undo "one".
 ''' + CHECK), ["no"])
 
     def test_a_role_passed_on_or_renamed_keeps_its_effects(self):
@@ -157,7 +157,7 @@ Guess with (the verb book).
 ''', 'Inside "Suppose:"')
 
     def test_a_verb_that_calls_itself_is_judged_by_what_it_does_in_a_step(self):
-        step = 'Do as a step called "one":\n  {} 3.\nUndo the step called "one".\n' + CHECK
+        step = 'Do as a step called "one":\n  {} 3.\nUndo "one".\n' + CHECK
         fill = '''To fill a n (number):
   If the n is more than 0:
     {}

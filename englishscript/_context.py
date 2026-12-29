@@ -430,6 +430,10 @@ class Graph:
         found = [identity for identity, node in self.nodes.items()
                  if node["name"].lower().rstrip(".") in (wanted, bare)
                  or identity.split("/", 2)[2].lower() in (wanted, bare, dotted)]
+        if not found:
+            found = [identity for identity, node in self.nodes.items()
+                     if node["sort"] in ("adjective", "property")
+                     and identity.split("/", 2)[2].lower().partition(".")[2] == bare]
         return sorted([each for each in found if self.nodes[each]["sort"] != "start"] or found)
 
 
@@ -500,6 +504,31 @@ def _changes(declared, earlier):
     return {"removed": sorted(before - set(declared)), "added": sorted(set(declared) - before)}
 
 
+def _known_as(c, asked):
+    bare = re.sub(r"^(the|a|an) ", "", asked.strip().strip('."').lower())
+    words = [(what, written, of) for what, written, of, line, *_ in c.defined if not line.library]
+    for what, written, of in words:
+        if written.lower() != bare:
+            continue
+        kind = written if what == "kind" else of
+        example = next((named for sort, named, owner in words if sort == "property" and owner == kind), None)
+        ask = f'as "{_a(kind)}\'s {example}", or about ' if example else "or about "
+        if what == "thing":
+            return f'"{written}" is {_a(of)}. Ask about one of its properties, {ask}a verb that changes it.'
+        if what == "kind":
+            return f'"{written}" is a kind of thing. Ask about one of its properties, {ask}a verb that changes one.'
+        if what == "adjective":
+            return (f'"{written}" is kept on each {of} and has no rule of its own, so there is nothing to follow. '
+                    f"Ask about a verb that sets it.")
+        if what in ("property", "worked-out property"):
+            return f'Nothing reads or changes {_a(of)}\'s {written}.'
+    return None
+
+
+def _a(word):
+    return f"{'an' if word[0].lower() in 'aeiou' else 'a'} {word}"
+
+
 def context(source, asked, folder=None, name=None, read=None, direction="both", depth=DEPTH, since=None,
             line=None):
     """The versioned result for one declaration, the same for the command line and the editor."""
@@ -522,6 +551,9 @@ def context(source, asked, folder=None, name=None, read=None, direction="both", 
         gone = changes and [each for each in changes["removed"] if asked.lower() in each.lower()]
         if gone:
             raise ValueError(f'"{asked}" was removed or renamed: {", ".join(gone)} is no longer declared.')
+        known = _known_as(graph.c, asked)
+        if known:
+            raise ValueError(known)
         raise ValueError(f'Nothing in this program is called "{asked}". Name a verb, a worked-out value, an '
                          'adjective, a property as "a claim\'s status", or give an identity.')
     if len(starts) > 1:

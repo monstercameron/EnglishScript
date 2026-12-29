@@ -26,7 +26,7 @@ class StrandsInTryTests(unittest.TestCase):
 
     def test_the_message_says_why_and_what_to_write(self):
         self.refused(X + "Try:\n  Meanwhile:\n    Set x to 1.\n" + CAUGHT, "after the \"Try\" has ended", "At the same time:")
-        self.refused(X + "Whichever finishes first:\n  Wait 2 seconds.\n  Meanwhile:\n    Add 1 to x.\n", "first to finish")
+        self.refused(X + "Whichever succeeds first:\n  Wait 2 seconds.\n  Meanwhile:\n    Add 1 to x.\n", "first to succeed")
 
     def test_work_a_failed_try_started_never_runs(self):
         self.assertEqual(self.said(X + GO + "Try:\n  Go.\n" + FAIL + CAUGHT + END), ["no", "0", "0"])
@@ -46,7 +46,7 @@ class StrandsInTryTests(unittest.TestCase):
     def test_a_try_that_waits_or_a_race_may_not_start_it(self):
         self.refused(X + GO + "Try:\n  Go.\n  Wait 2 seconds.\n" + CAUGHT, '"go"', "line 3")
         self.refused(X + GO + "To rest:\n  Wait 1 second.\nTry:\n  Go.\n  Rest.\n" + CAUGHT, '"go"')
-        self.refused(X + GO + "Whichever finishes first:\n  Go.\n  Wait 3 seconds.\n", '"go"', "given up")
+        self.refused(X + GO + "Whichever succeeds first:\n  Go.\n  Wait 3 seconds.\n", '"go"', "given up")
 
     def test_a_worker_still_may(self):
         worker = 'Supervise worker "feed" with up to 1 restart in 10 seconds, waiting 1 second between attempts:\n'

@@ -161,7 +161,7 @@ class NativeProgramUndoingTests(unittest.TestCase):
             'There is an order called First whose amount is 10.\n'
             'Do as a step called "s":\n'
             '  Set First\'s amount to 20.\n'
-            'Undo the step called "s".\n'
+            'Undo "s".\n'
         )
         with self.assertRaises(UnsupportedSemanticsError):
             emit_c_program(compile_source(undo_src, name="u.english"), "u.english")

@@ -41,7 +41,7 @@ FORMS = {
     "rank": 'Rank drafts by "clarity" and let twice be the result.',
     "summary": 'Summarize "message" in at most 20 words and let twice (text) be the result.',
     "try": 'Try:\n  Double 4 and let twice be the result.\nIf that fails:\n  Say "x".',
-    "race": "Whichever finishes first:\n  Double 4 and let twice be the result.\n  Double 5 and let other be the result.",
+    "race": "Whichever succeeds first:\n  Double 4 and let twice be the result.\n  Double 5 and let other be the result.",
     "same time": 'At the same time:\n  Double 4 and let twice be the result.\n  Say "x".',
     "loop": 'For each twice in nums:\n  Say "x".',
     "group loop": 'For each twice in cats:\n  Say "x".',

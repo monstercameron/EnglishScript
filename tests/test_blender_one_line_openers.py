@@ -123,7 +123,7 @@ class OneSentenceAfterAComma(unittest.TestCase):
                 ('Within an allowance of $1,000, say "a".\n', ["a"])):
             with self.subTest(body=body):
                 self.assertEqual(ran(box + body), (said, None))
-        for opening in ("Together", "At the same time", "Whichever finishes first", "On the server", "Depending on 1",
+        for opening in ("Together", "At the same time", "Whichever succeeds first", "On the server", "Depending on 1",
                         'Example "x"'):
             with self.subTest(opening=opening):
                 with self.assertRaises(EnglishError) as caught:

@@ -396,7 +396,7 @@ class ImplicitFlowTests(unittest.TestCase):
 
     def test_undo_and_restore_under_a_private_condition_are_refused(self):
         step = PATIENT + X + 'Do as a step called "s":\n  Set x to "yes".\n'
-        self.refused(step + FLU + '  Undo the step called "s".\n', "what the step did")
+        self.refused(step + FLU + '  Undo "s".\n', "what the step did")
         saved = PATIENT + X + 'Let saved be a snapshot of the world.\nSet x to "yes".\n'
         self.refused("Use structured English.\n" + saved + FLU + "  Restore the world to saved.\n", "the world")
 

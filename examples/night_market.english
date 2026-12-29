@@ -31,7 +31,7 @@ There is a find called Satchel whose label is "brown satchel", whose contents is
 Do as a step called "the wrong umbrella":
   Hand over Umbrella.
 Say "Its owner turns up. Ask at {whoever vouches for Umbrella}.".
-Undo the step called "the wrong umbrella".
+Undo "the wrong umbrella".
 Clear away Satchel.
 
 # Saturday.

@@ -1,14 +1,15 @@
 """What to write instead of other words for doing things together, waiting and trying."""
 
+from .lexer import swap
+
 OPENERS = {
     '"At the same time:"': (
         "do these together", "do these at the same time", "do together", "do all of these together", "together",
         "all together", "in parallel", "simultaneously", "concurrently", "all at once"),
     '"Meanwhile:"': ("in the background", "in background", "while that happens", "in the meantime"),
-    '"Whichever finishes first:"': (
-        "whichever comes first", "whichever is first", "whichever ends first", "whoever finishes first", "race",
-        "first of these"),
 }
+RACES = ("whichever finishes first", "whichever comes first", "whichever is first", "whichever ends first",
+         "whoever finishes first", "race", "first of these")
 AFTER_A_TRY = ("in any case", "in every case", "in all cases", "whatever happens", "no matter what", "always", "finally",
                "afterwards", "at the end", "regardless")
 DONE = ("finished", "done", "over", "complete", "completed", "ready", "finish")
@@ -22,9 +23,12 @@ def _head(line):
 def opener(s):
     """(message, hint, rule, fix) for a block that opens with other words than its own, or None."""
     if s.line.terminator != ":":
-        return None
+        old = "whichever", "finishes", "first"
+        return race_form(s, s.line.text[s.toks[0].col:s.toks[2].end]) if s.at_words(*old) else None
     said = _head(s.line)
     written = s.line.text.strip().rstrip(":")
+    if said in RACES:
+        return race_form(s, written)
     for right, others in OPENERS.items():
         if said in others:
             return f'No block opens with "{written}".', f"Write {right}.", "sentence_form", None
@@ -32,6 +36,16 @@ def opener(s):
         return (f'No block opens with "{written}".', 'After a "Try:", what is done whether it failed or not goes under '
                                                      '"Either way:".', "try", None)
     return None
+
+
+def race_form(s, written):
+    """The same for a block whose first sentence to succeed wins."""
+    block = s.line.terminator == ":"
+    return (f'No block opens with "{written}". The first sentence to succeed wins, and one that fails is out.',
+            'Write "Whichever succeeds first:". To take the first result even if it is a failure, catch the failure in '
+            "each sentence:\n    Whichever succeeds first:\n      Try:\n        ...\n      If that fails, ...\n"
+            "      Try:\n        ...\n      If that fails, ...",
+            "sentence_form", swap(s.line, s.toks[0].col, s.toks[-1].col, "Whichever succeeds first") if block else None)
 
 
 def after_a_try(line):

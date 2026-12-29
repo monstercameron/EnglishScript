@@ -57,7 +57,7 @@ Say the expected contribution of express service.
 Do as a step called "refund":
   Add $9 to Atlas's balance.
 Say "Refunded: {Atlas's balance}.".
-Undo the step called "refund".
+Undo "refund".
 Say "Taken back: {Atlas's balance}.".
 ''',
         'Refunded: $49.\nTaken back: $40.\n',

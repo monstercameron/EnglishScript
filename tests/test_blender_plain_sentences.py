@@ -129,7 +129,7 @@ class TitledNameTests(unittest.TestCase):
         self.assertEqual([problem.message for problem in found], [])
 
     def test_two_names_may_not_differ_only_by_the(self):
-        self.assertIn("already means something",
+        self.assertIn("is already a band, made on line",
                       refusal(self.BAND + "There is a band called Tin Whistles whose fee is $2.\n"))
 
     def test_an_article_still_cannot_begin_an_ordinary_name(self):

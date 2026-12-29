@@ -239,7 +239,7 @@ WRAPPED = {
                                    + indented(change + 'Wait 1 second.\nFail because "no".') + FAILED),
     "together": lambda change: "Try:\n  Together as one change:\n" + indented(change + 'Fail because "no".', "    ")
     + FAILED,
-    "undo": lambda change: 'Do as a step called "outer":\n' + indented(change) + 'Undo the step called "outer".\n',
+    "undo": lambda change: 'Do as a step called "outer":\n' + indented(change) + 'Undo "outer".\n',
 }
 
 

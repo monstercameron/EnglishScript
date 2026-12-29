@@ -139,6 +139,7 @@ from . import _route_syntax as route_syntax
 from . import _tensor_syntax as tensor_syntax
 from . import _fallbacks as fallbacks_syntax
 from . import _list_limits
+from . import _lasting
 from .libraries import _web_syntax as web_syntax
 from .imports import import_parts
 from .prover import (
@@ -182,9 +183,10 @@ BUILTIN_VERBS = (
 SENTENCE_STARTS = frozenset(BUILTIN_VERBS) | frozenset((
     "now", "remove", "ask", "write", "fail", "answer", "wait", "send", "perform", "pause", "resume", "give",
     "record", "report", "expect", "require", "draw", "attempt", "take", "finish", "change",
+    "transfer",
 ))
 OPENS_A_BLOCK = frozenset(("if", "for", "while", "repeat", "depending", "choose", "try", "whenever", "otherwise"))
-BLOCK_ONLY = (("together",), ("at", "the", "same", "time"), ("whichever", "finishes", "first"), ("on", "the"),
+BLOCK_ONLY = (("together",), ("at", "the", "same", "time"), ("whichever", "succeeds", "first"), ("on", "the"),
               ("depending", "on"), ("choose",), ("look", "ahead"), ("consider",), ("imagine",), ("example",))
 KEYWORDS = PREPOSITIONS | set(BUILTIN_VERBS) | set(BASE_TYPES) | set(POSSESSIVES) | set(PRONOUNS) | {
     "a", "an", "the", "of", "is", "are", "not", "and", "or", "otherwise", "each",
@@ -3002,6 +3004,7 @@ class Compiler:
         self.privacy_global_writes = []
         self.privacy_return_stores = []
         self.page_privacy = _omission.PagePrivacyGraph(self.kinds)
+        self.world_hides = None
         self.page_form_types = {}
         self.last_state_sym = None
         web_syntax.init_compiler_state(self)
@@ -4799,7 +4802,7 @@ class Compiler:
         target.call_deps = cdeps
         policy_syntax.propagate_integrity(target, *sources)
         fallbacks_syntax.propagate_origins(target, *sources)
-        if self.try_saw_protected_stack and self.is_value_protected(target):
+        if self.try_saw_protected_stack and self.is_value_protected(target) and self.shape_of(target).protected:
             policy_syntax.mark_try_protected(self, pfrom or target.text, self.line.number if self.line else 0)
         if target.integrity == "opinion" and self.trying > 0:
             policy_syntax.mark_try_opinion(self, target.integrity_from or target.text, self.line.number if self.line else 0)
@@ -7138,6 +7141,10 @@ class Compiler:
             for side, other in ((left, right), (right, left)):
                 if side.literal and self.base_prim(side.type) == "number" and self.base_prim(other.type) == "money" and op in "+-":
                     hint = f"If you meant money, write ${side.text}."
+            if op == "-" and self.base_prim(lt) == self.base_prim(rt) == "date":
+                hint = f'The days between two dates are written "the days from {right.text} to {left.text}".'
+            if op in "+-" and [self.base_prim(lt), self.base_prim(rt)] == ["date", "time"]:
+                hint = f'A date moves by whole days: "{right.text} {"after" if op == "+" else "before"} {left.text}".'
             s.fail_span(message, span, hint, teach="arith")
         lf, rf = left.fn, right.fn
         if op == "+":
@@ -9643,8 +9650,17 @@ class Compiler:
             path = self.file_name(s)
             pf = path.fn
             from .libraries import system as system_lib
-            return self.from_file(path, Expr("text", lambda env, pf=pf, reader=system_lib.read_file_base64:
-                                             reader(project_read(env, pf(env)))))
+
+            def encoded(env, pf=pf, unnamed=path.protected, reader=system_lib.read_file_base64):
+                name = pf(env)
+                try:
+                    return reader(project_read(env, name))
+                except EnglishError as error:
+                    if unnamed:
+                        _forget_the_file_name(error)
+                    raise
+
+            return self.from_file(path, Expr("text", encoded))
         for word in ("text", "lines"):
             if s.at_words(word, "of", "the", "file") and s.peek(4).kind != "END":
                 for _ in range(4):
@@ -9654,18 +9670,26 @@ class Compiler:
                 pf = path.fn
                 said = self.may_be_said(s.line, path)
 
-                def whole(env, pf=pf, said=said):
+                def whole(env, pf=pf, said=said, unnamed=path.protected):
+                    name = pf(env)
                     try:
-                        return read_file(project_read(env, pf(env)))
+                        return read_file(project_read(env, name))
                     except EnglishError as error:
-                        error.as_written = said()
+                        if unnamed:
+                            _forget_the_file_name(error)
+                        else:
+                            error.as_written = said()
                         raise
 
-                def one_by_one(env, pf=pf, said=said):
+                def one_by_one(env, pf=pf, said=said, unnamed=path.protected):
+                    name = pf(env)
                     try:
-                        yield from read_lines(project_read(env, pf(env)))
+                        yield from read_lines(project_read(env, name))
                     except EnglishError as error:
-                        error.as_written = said()
+                        if unnamed:
+                            _forget_the_file_name(error)
+                        else:
+                            error.as_written = said()
                         raise
 
                 if word == "text":
@@ -9677,6 +9701,8 @@ class Compiler:
 
     def from_file(self, path, found):
         """What a file holds comes from which file it is, what this program wrote, and anything else that wrote to it."""
+        if path.protected:
+            self.propagate_privacy(found, path)
         found.sym = self.dependencies.made_of(found.type, "what a file holds is only known when it is read", path)
         self.flow.read(dependencies.depends_on(dependencies.OUTSIDE, self.dependencies.unknown(
             self.line, "what a file holds, which this check can't follow")))
@@ -11691,7 +11717,10 @@ class Compiler:
                 self.need_text(s, path_expr, "check")
                 pf = path_expr.fn
                 there = Path.is_dir if is_folder else Path.is_file
-                return Expr("truth", lambda env, pf=pf, neg=negated, there=there: there(Path(project_look(env, pf(env)))) != neg)
+                answer = Expr("truth", lambda env, pf=pf, neg=negated, there=there: there(Path(project_look(env, pf(env)))) != neg)
+                if path_expr.protected:
+                    self.propagate_privacy(answer, path_expr)
+                return answer
             s.i = mark[0]
             del self.notes[mark[1]:]
         first_error = None
@@ -14318,7 +14347,7 @@ class Compiler:
         if undo_syntax.step_line_ahead(line):
             self.line = line
             return i + 1, self.located(line, undo_syntax.compile_step(self, Sentence(line)))
-        if undo_syntax.undo_line_ahead(line):
+        if undo_syntax.undo_line_ahead(line, self.procs):
             self.line = line
             return i + 1, self.located(line, undo_syntax.compile_undo(self, Sentence(line)))
         if line.question:
@@ -14955,6 +14984,7 @@ class Compiler:
                 self.lint.add(problem, "error")
             else:
                 raise problem
+        self.world_hides = _shown.world_can_hide(self)
         policy_syntax.check_integrity_graph(self, linting=linting)
         role_views.check_role_views(self)
         from . import _e5_integrity
@@ -15203,6 +15233,19 @@ class Compiler:
     def needs_block(self, s, yes):
         opens = s.line.terminator == ":"
         line, end = s.line, len(s.line.text) - 1
+        words = line.tokens
+        if (yes and not opens and len(words) > 3 and words[0].low == "for" and words[1].low == "every"
+                and any(word.is_punct(",") for word in words)):
+            raise EnglishError(
+                '"For every" opens a check of every one. To do something to each one, write "For each".',
+                line, words[1].col, len(words[1].text), teach="sentence_form",
+                fix=swap(line, words[1].col, words[1].col + len(words[1].text), "each"),
+            )
+        titled = next((word for word in words if word.kind == "STRING"), None)
+        if opens and not yes and titled and len(words) > 2 and words[0].low == "for" and words[1].low == "example":
+            written = f"Example {line.text[titled.col:titled.end]}:"
+            raise EnglishError(f"An example with a title is written '{written}'", line, 0, words[1].end,
+                               teach="sentence_form", fix=swap(line, 0, len(line.text), written))
         if yes and not opens:
             # Certain only when sentences are indented under it already.
             fix = swap(line, end, end + 1, ":") if line.children and line.text.endswith(".") else None
@@ -17123,7 +17166,7 @@ class Compiler:
         if word == "every" and opens and s.peek(1).kind == "NUMBER" or word == "every" and opens and \
                 any(tok.is_word("until") for tok in s.toks):
             return self.every
-        if s.at_words("whichever", "finishes", "first") and opens and s.peek(3).kind == "END":
+        if s.at_words("whichever", "succeeds", "first") and opens and s.peek(3).kind == "END":
             return self.whichever
         return None
 
@@ -17183,6 +17226,15 @@ class Compiler:
                     hint = None
             elif self.procs:
                 hint = "Verbs taught so far: " + ", ".join(some_of(self.procs, word)) + "."
+            said = next((k for k in range(count + 2, len(s.toks) - 2) if s.toks[k].is_word("is")), None)
+            if proc is None and line.terminator == "." and s.toks[count].kind == "POS" and said is not None:
+                prop = line.text[s.toks[count + 1].col:s.toks[said - 1].end]
+                value = line.text[s.toks[said + 1].col:s.toks[-2].end]
+                sentence = f"Set {line.text[first.col:last.end]}'s {prop} to {value}."
+                hint = f"To change it, write: {sentence}"
+                named = self.names.get(line.text[first.col:last.end].lower())
+                if named and prop in self.kinds[named[1]].fields:
+                    fix = swap(line, first.col, s.toks[-2].end, sentence[:-1])
             s.fail(f'A sentence begins with its verb, and "{line.text[first.col:last.end]}" is {subject}, '
                    "not a verb.", first, hint=hint, teach="verb_first", fix=fix)
         for verb in self.procs:
@@ -17466,9 +17518,12 @@ class Compiler:
             return (said, f'To stop with a problem, write: Fail because {reason}.', "leave",
                     self.whole(s, f"Fail because {reason}."))
         if kind == "undo":
+            meant = next((t.text for t in rest if t.kind == "STRING"), None)
+            words = " ".join(t.text for t in rest if t.kind == "WORD" and not t.is_word("step", "called"))
+            meant = meant or f'"{words or "return"}"'
             return ('"Undo" puts back a step that was given a name, not the last thing done.',
-                    'Name what may be taken back: Do as a step called "return": with its sentences indented '
-                    'under it.\nThen write: Undo the step called "return".', "undo_step", None)
+                    f'Name what may be taken back: Do as a step called {meant}: with its sentences indented '
+                    f'under it.\nThen write: Undo {meant}.', "undo_step", None)
         return None
 
     def sentence_starts(self):
@@ -18769,10 +18824,21 @@ class Compiler:
         op = self.comparator(s)
         if op:
             return self._ref_bound(s, base_type, op)
-        joint = "and" if s.eat_word("between") else "through" if whole and s.eat_word("from") else None
-        if joint:
+        if s.at_word("from"):
+            start, ends = s.next(), []
+            for joint in (("through", "to"), ()):
+                first = s.peek()
+                self._ref_const_value(s, base_type)
+                ends.append(s.line.text[first.col:s.toks[s.i - 1].end])
+                if joint and not s.eat_word(*joint):
+                    s.fail('A range in a type is written "between ... and ...".', start, teach="refinement")
+            written = f"between {ends[0]} and {ends[1]}"
+            end = s.toks[s.i - 1].end
+            s.fail_span(f'A range in a type is written "{written}".', (start.col, end), teach="refinement",
+                        fix=swap(s.line, start.col, end, written))
+        if s.eat_word("between"):
             lo, lo_c, _ = self._ref_const_value(s, base_type)
-            s.expect_word(joint, teach="refinement")
+            s.expect_word("and", teach="refinement")
             hi, hi_c, _ = self._ref_const_value(s, base_type)
             if lo > hi:
                 s.fail(f"The lower bound ({fmt(lo, base_type)}) is more than the upper bound ({fmt(hi, base_type)}).", tok, teach="refinement")
@@ -19033,10 +19099,11 @@ class Compiler:
             else:
                 s.fail('After "a date" write "between <d1> and <d2>", "that comes before <d>", "that comes after <d>", "that is at least <d>", or "that is at most <d>".', teach="refinement")
         else:
-            of_least = whole and s.at_words("of", "at", "least")
-            if of_least:
-                s.next()
-            if s.at_word("between") or of_least or whole and s.at_word("from"):
+            if whole and s.at_words("of", "at", "least"):
+                first, last = s.peek(), s.peek(2)
+                s.fail_span('A limit is written "that is at least", not "of at least".', (first.col, last.end),
+                            teach="refinement", fix=swap(s.line, first.col, last.end, "that is at least"))
+            if s.at_word("between", "from"):
                 clause_check, clause_sym, clause_iv, clause_fv = self._parse_numeric_clause(s, base_type, whole)
             elif s.at_words("that", "is"):
                 s.next(); s.next()
@@ -19098,7 +19165,7 @@ class Compiler:
         elif whole:
             rule_text = f"must be a whole number {tail_txt}"
         else:
-            rule_text = f"must be {base_type} {tail_txt}"
+            rule_text = f"must be {'a number' if base_type == 'number' else base_type} {tail_txt}"
         key = name
         if not self.unit.shares_name(name) or self.unit.aliased or key in self.refinements or key in self.kinds or key in self.choice_sets:
             key = f"{name} of {self.unit.title}"
@@ -21548,7 +21615,7 @@ class Compiler:
         """What is drawn tells of what it was drawn from, and of every draw before it."""
         drawn = Expr("number", None)
         drawn.text, drawn.span, drawn.global_deps = "what is drawn", span, frozenset((private_flow.RANDOM,))
-        self.propagate_privacy(drawn, *values)
+        self.propagate_privacy(drawn, *map(self.shape_of, values))
         if target is not None and target[0] == "field":
             _, _, prop, kind, declared = target
             self.check_store_privacy(s, drawn, prop in self.kinds[kind].private_fields, declared, f"{article(kind)}'s {prop}")
@@ -21677,9 +21744,10 @@ class Compiler:
         if ret_mode == "let" and ret_slot is not None:
             b = self.scope.names.get(ret_slot)
             if b is not None:
-                if src.protected or self.type_contains_protected(it):
+                shown = self.shape_of(src)
+                if shown.protected or self.type_contains_protected(it):
                     b.protected = True
-                    b.protected_from = self.reason_or_type(src.protected_from, src.protected, it)
+                    b.protected_from = self.reason_or_type(shown.protected_from, shown.protected, it)
                 b.integrity = src.integrity
                 b.integrity_from = src.integrity_from
                 b.field_deps = b.field_deps | src.field_deps
@@ -22385,6 +22453,13 @@ class Compiler:
         s.next()  # 's
         match = self.match_member(s, K.name)
         if not match:
+            made = next((word for word in s.line.tokens[s.i:] if word.is_word("is")), None)
+            if made is not None and not any(word.low in ("never", "always") for word in s.line.tokens):
+                named = s.line.text[s.peek().col:made.col].strip()
+                written = f"The {named} of {article(K.word)} is{s.line.text[made.end:]}"
+                s.fail(f'{cap(article(K.word))} has no "{named}".', s.peek(),
+                       hint=f'To work it out, write "{written}"', teach="unknown_property",
+                       fix=swap(s.line, 0, len(s.line.text), written))
             self.no_member(s, K.name)
         if match[0] not in K.fields:
             s.fail(f'A never/always rule has to be about a stored property, and "{match[0]}" is worked out or fixed.',
@@ -24044,8 +24119,12 @@ class Compiler:
                 s.fail(f'"{fname}" is not a choice or lifecycle property of {article(K.word)}, so it has no states to become.',
                        s.peek(), hint=f'To react to any change, write "Whenever {article(K.word)}\'s {fname} changes:".',
                        teach="reaction_form")
-            s.expect_word("becomes", hint=usage, teach="reaction_form")
-            negated = bool(s.eat_word("not"))
+            lasting = _lasting.begins(s)
+            if lasting:
+                s.next()
+            else:
+                s.expect_word("becomes", hint=usage, teach="reaction_form")
+            negated = not lasting and bool(s.eat_word("not"))
             cs = self.choice_sets[ftype]
             vtok = s.peek()
             vm = self.match_words(s, cs.choices)
@@ -24065,9 +24144,12 @@ class Compiler:
             adj = Adj(f"{fname}:{vlow}", prop_test, f"{K.word}'s {fname} becomes {disp}", stored=False, local=True,
                       unit=K.unit, line=s.line, mark=f"\0prop:{fname}:{vlow}", owner_kind=K.name, protected=private,
                       protected_from=f"{K.word}'s private {fname}" if private else None)
+            if lasting:
+                self.reaction_lasts = _lasting.length(self, s, disp, False)
             return K, thing_key, adj, negated, vtok, is_part
+        lasting = _lasting.begins(s)
         momentary_is = s.at_word("is")
-        if not s.at_word("becomes", "is"):
+        if not lasting and not s.at_word("becomes", "is"):
             if s.at_word("become", "gets", "turns"):
                 s.fail(f'A reaction is written with "becomes", not "{s.peek().text}".', hint=usage,
                        teach="reaction_form", fix=s.replace(s.peek(), "becomes"))
@@ -24092,6 +24174,8 @@ class Compiler:
                 hint=f'Define it first: "{article(K.word).capitalize()} is {atok.text} when ..." '
                      f'or "{article(K.word).capitalize()} can be {atok.text}."',
             )
+        if not lasting and not negated:
+            _lasting.show_for(s, s.toks[s.i - 2], atok.text)
         if momentary_is and (negated or not self.is_momentary(K.name, atok.low)):
             s.fail('A reaction is written with "becomes", not "is".', atok, hint=usage,
                    teach="reaction_form")
@@ -24102,6 +24186,8 @@ class Compiler:
                    hint=f'Test it where it matters: "If ... is {atok.text} {role.prep} ...:".', teach="adjective_roles")
         adj.used = True
         self.note(f'"{atok.text}" → {adj.source}')
+        if lasting:
+            self.reaction_lasts = _lasting.length(self, s, atok.text, self.is_momentary(K.name, atok.low))
         return K, thing_key, adj, negated, atok, is_part
 
     def change_watcher(self, K, fname, line):
@@ -24145,11 +24231,16 @@ class Compiler:
         if s.at_words("everything", "has", "settled") and s.peek(3).kind == "END":
             return self.define_settled(s, start)
         usage = 'For example: "Whenever a knight becomes broke:" or "Whenever Gawain becomes broke:".'
+        self.reaction_lasts = first = None
         triggers = [self.parse_trigger(s, usage)]
         while s.eat_word("or"):
             triggers.append(self.parse_trigger(s, usage))
+        lasts = self.reaction_lasts
         stillness_fn = None
         deciders = [trigger[2] for trigger in triggers]
+        if lasts is not None:
+            _lasting.check_triggers(s, start, triggers, bool(self.comp_stack), route_block is not None)
+            deciders.append(lasts)
         stopping = False
         reaction_name = None
         while s.eat_punct(","):
@@ -24161,6 +24252,8 @@ class Compiler:
                     s.fail('Give the rewritable reaction a plain name after "called".', teach="reaction_form")
                 reaction_name = " ".join(t.low for t in rwords)
             elif s.eat_word("after"):
+                if lasts is not None:
+                    _lasting.refuse_stillness(s)
                 if stillness_fn is not None:
                     s.fail('Write "after ... of stillness" once on a reaction.', s.toks[s.i - 1], teach="reaction_form")
                 stillness = self.time_expr(s, "after ... of stillness")
@@ -24173,9 +24266,17 @@ class Compiler:
                 for _ in range(4):
                     s.next()
                 stopping = True
+            elif s.at_words("only", "the", "first", "time"):
+                first = _lasting.first_time(self, s, triggers, bool(self.comp_stack))
             else:
-                s.fail('After a comma on "Whenever" comes "after <time> of stillness" or "stopping any earlier run".',
-                       s.peek(), teach="reaction_form")
+                s.fail('After a comma on "Whenever" comes "after <time> of stillness", "stopping any earlier run" or '
+                       '"only the first time".', s.peek(), teach="reaction_form")
+        if first is not None and stopping:
+            _lasting.refuse_stopping(s, start)
+        if reaction_name is not None:
+            _lasting.refuse_named(s, start, lasts, first)
+        if first is not None:
+            first.late = lasts is not None or stillness_fn is not None
         self.end(s)
         if not self.reactive:
             raise EnglishError("This reaction was not expected by the compiler.", s.line, start.col, len(start.text))
@@ -24198,7 +24299,9 @@ class Compiler:
                 return _live_upgrades.compile_rewritable_reaction(self, s, start, triggers, shared, scope, reaction_name)
         effects = Effects(scope)
         effects.line = s.line
-        effects.debounced = stillness_fn is not None or stopping
+        effects.debounced = stillness_fn is not None or stopping or lasts is not None
+        effects.only_first = first is not None
+        effects.delayed = stillness_fn is not None or lasts is not None
         effects.watched_fields = self.watched_fields(triggers)
         effects.answers_outside = not effects.debounced and all(
             not negated and self.is_momentary(K.name, tok.low) for K, _, _, negated, tok, _ in triggers)
@@ -24220,7 +24323,7 @@ class Compiler:
                 effects.oracle_global_deps.update(adj.global_deps)
             if getattr(adj, "call_deps", None):
                 effects.oracle_call_deps.update(adj.call_deps)
-        verb_tag = "whenever_async" if (stillness_fn is not None or stopping) else "whenever"
+        verb_tag = "whenever_async" if effects.debounced else "whenever"
         saved_rx = self.current_reaction_effects
         self.current_reaction_effects = effects
         effects.body_of = Proc(verb_tag, [], s.line)
@@ -24236,7 +24339,7 @@ class Compiler:
             self.current_reaction_effects = saved_rx
         self.dependencies.fails_when_set_off(self, effects, s.line)
         effects.watched = assessment_syntax.watched_properties(triggers)
-        effects.sets_off = _sets_off.watched_by(self, triggers)
+        effects.sets_off = None if lasts is not None else _sets_off.watched_by(self, triggers)
         assessment_syntax.check_reassessment_cycles(effects, triggers)
         if in_comp:
             comp_K.component_parts = dict(comp_parts)
@@ -24245,7 +24348,7 @@ class Compiler:
         line = s.line
         self.defines("reaction", text, line, start.col, len(text), of=self.kinds[shared].word if shared else None)
 
-        async_mode = stillness_fn is not None or stopping or may_wait(body)
+        async_mode = effects.debounced or may_wait(body)
         effects.waiting_line = line if may_wait(body) else None
         if async_mode:
             self.timed = self.strands_started = self.has_detached_work = True
@@ -24259,10 +24362,10 @@ class Compiler:
 
         effects.slow = async_mode
 
-        def launch_async(world, frame, key, owner_id=None, alive_guard=None):
+        def launch_async(world, frame, key, thing, owner_id=None, alive_guard=None):
             if world.hold is not None:
                 world.hold.later.append(world.as_set_off(
-                    lambda: launch_async(world, frame, key, owner_id, alive_guard)))
+                    lambda: launch_async(world, frame, key, thing, owner_id, alive_guard)))
                 return
             if world.strands is None:
                 world.strands = Strands(world, False, True)
@@ -24286,6 +24389,10 @@ class Compiler:
                             await Pause(("time", strands.now() + delay))
                     if alive_guard is not None and not alive_guard():
                         return
+                    if first is not None and first.late:
+                        if first.over(world, thing):
+                            return
+                        first.mark(world, thing)
                     entry["running"] = True
                     with reaction_scope(world, frame):
                         await undecided.carry_reaction(self, world, frame, body)
@@ -24319,7 +24426,7 @@ class Compiler:
                             pass
                         return
                     launch_async(
-                        world, frame, (reaction_uid, id(inst)),
+                        world, frame, (reaction_uid, id(inst)), thing,
                         owner_id=id(inst), alive_guard=lambda: not (inst.removed or thing.removed),
                     )
 
@@ -24352,8 +24459,22 @@ class Compiler:
                 except _StopVerb:
                     pass
                 return
+            if lasts is not None:
+                count(world, thing, frame)
+                return
             key = (reaction_uid, id(thing) if per_thing_key else None)
-            launch_async(world, frame, key)
+            launch_async(world, frame, key, thing)
+
+        async def carry(world, frame):
+            try:
+                await undecided.carry_reaction(self, world, frame, body)
+            except _StopVerb:
+                pass
+
+        if lasts is not None:
+            said = s.line.text[triggers[0][4].col:].split(",")[0].rstrip(" :")
+            count = _lasting.counter(reaction_uid, lasts.fn, triggers[0][2].fn, first, stopping, line, f"has been {said}",
+                                     carry)
 
         def step(env):
             snap = env.world.snapshot_handlers()
@@ -24366,17 +24487,20 @@ class Compiler:
                     finally:
                         world.handler_stacks = saved_h
                 env.world.reactions.append(Reaction(
-                    K.name, adj.mark, adj.fn, None if negated is None else not negated, thing_key, wrapped_run, text,
-                    adj.stored or adj.local, line, atok.low, handler_snapshot=snap, effects=effects,
+                    K.name, adj.mark, adj.fn, None if negated is None or lasts is not None else not negated, thing_key,
+                    wrapped_run, text, adj.stored or adj.local, line, atok.low, handler_snapshot=snap, effects=effects,
+                    lasts=None if lasts is None else reaction_uid, first=first,
                 ))
             env.world.changed = True
+            if lasts is not None:
+                _lasting.follow(env.world)
         trigger_info = tuple(
             (K.name, thing_key, adj, None if negated is None else (not negated), bool(adj.stored or adj.local))
             for K, thing_key, adj, negated, _, _ in triggers
         )
         step.sym = detailed(SNoop(), sentence="reaction", triggers=trigger_info, shared=shared,
                             body=tuple(getattr(st, "sym", None) for st in body), text=text, line=line,
-                            async_mode=async_mode, route=route_block is not None)
+                            async_mode=async_mode, route=route_block is not None, first=first is not None)
         return step
 
     # libraries ----------------------------------------------------------
@@ -24723,7 +24847,7 @@ class Compiler:
         if unit is not None and unit in self.reading:
             circle = self.reading[self.reading.index(unit):] + [unit]
             s.fail("These chapters use each other in a circle: "
-                   + " -> ".join(u.name or "the program" for u in circle) + ".", words[0],
+                   + " -> ".join((u.name or "the program").replace("_", " ") for u in circle) + ".", words[0],
                    hint="Move what they both need into a chapter of its own, which each of them can use.",
                    teach="chapter")
         given = self.read(path) if self.read is not None and unit is None else None
@@ -25369,6 +25493,11 @@ class Compiler:
                 env.vars[slot] = make(env)
             step.sym = SNoop()
             return self.changing(step)
+        earlier = next((line for what, made, line, unit in self.made_at.get(key.split(" ")[0], ())
+                        if what == "a thing" and made == key and unit is self.unit), None)
+        if earlier is not None and key in self.names:
+            s.fail(f"{display} is already {article(self.kinds[self.names[key][1]].word)}, made on line {earlier.number}. "
+                   "Give this one another name.", ntoks[0], teach="taken")
         self.name_is_new(s, key, ntoks[0])
         self.not_an_adjective(s, worded, "the name of a thing")
         values = self.whose_parts(s, K, ntoks[0], columns)
@@ -25542,8 +25671,9 @@ class Compiler:
 
     @staticmethod
     def row_length(columns):
-        counted = "one value" if len(columns) == 1 else f"{len(columns)} values"
-        return f"Each row gives {counted}, for {join_words(columns)}, in that order."
+        if len(columns) == 1:
+            return f"Each row gives one value, for {columns[0]}."
+        return f"Each row gives {len(columns)} values, for {join_words(columns)}, in that order."
 
     def thing_table_rows(self, line):
         """The rows under 'There are <kind>s with a <property> and a <property>, in that order:', each marked with
@@ -25572,22 +25702,33 @@ class Compiler:
             if not s.eat_word("a", "an", "some"):
                 s.fail('Each column is a property with its article, such as "a loot".', s.peek(), hint=example,
                        teach="thing_form")
-            match = self.match_words(s, K.fields)
+            match = self.match_member(s, K.name)
             if not match:
                 self.no_member(s, K.name)
             fname, count = match
+            if fname not in K.fields:
+                s.fail(f'"{fname}" is not a stored property of {article(K.word)}, so it can\'t be a column.', s.peek(),
+                       teach="thing_form")
             if fname in columns:
                 s.fail(f'"{fname}" is a column twice.', s.peek(), teach="thing_form")
             columns.append(fname)
             for _ in range(count):
                 s.next()
+            tail = s.peek()
             comma = s.eat_punct(",")
+            if len(columns) == 1 and s.at_words("in", "that", "order"):
+                last = s.peek(2)
+                written = f"{s.line.text[:tail.col].strip()}:"
+                s.fail_span(f'A table with one column has no order to say. Write: "{written}"',
+                            (tail.col, last.end), teach="thing_form", fix=swap(s.line, tail.col, last.end, ""))
             if comma and s.at_words("in", "that", "order"):
+                for _ in range(3):
+                    s.next()
+                break
+            if len(columns) == 1 and not comma and s.at_end():
                 break
             if not (s.eat_word("and") or comma):
                 s.fail('The columns are followed by ", in that order:".', s.peek(), hint=example, teach="thing_form")
-        for _ in range(3):
-            s.next()
         self.end(s)
         if not line.children:
             s.fail("This table has no rows.", teach="thing_form")
@@ -25965,6 +26106,12 @@ class Compiler:
                    and not (base(t) in self.lifecycles and self.lifecycles[base(t)].initial is not None)]
         if missing:
             add = f'Add: "whose {missing[0]} is ...".' if columns is None else f'Give "{missing[0]}" a column.'
+            type_ = K.fields[missing[0]]
+            plain = self.base_prim(type_)
+            if type_ not in self.refinements and (plain in ("number", "money", "percent", "time") or plain in self.currencies
+                                                  or self.is_measure_type(plain)):
+                add += (f'\nOr give every new {K.word} one: "{cap(article(K.word))} starts with {article(missing[0])} '
+                        f'of {self.written_zero(type_)}."')
             s.fail(
                 f"{article(K.word).capitalize()} also needs {join_words(article(m) for m in missing)}.", at,
                 hint=f'{add}\nOr, if {article(K.word)} may be made without one, '
@@ -27589,7 +27736,7 @@ class Compiler:
             if how == "first":
                 message = (f'The sentences on lines {first.number} and {second.number} could clash over {said}: one '
                            "changes it while the other reads it, and which goes first is not fixed.")
-                hint = '"Whichever finishes first" lets strands change the same things, but not read what another changes.'
+                hint = '"Whichever succeeds first" lets strands change the same things, but not read what another changes.'
             else:
                 message = (f'The sentences on lines {first.number} and {second.number} could clash over {said}: one '
                            f"changes it while the other {what} it, so the result would depend on which went first.")
@@ -27616,6 +27763,8 @@ class Compiler:
         """Refuse waiting, or strands, where they can't be."""
         self.timed = True
         self.record_wait(s.line)
+        if what in ("Wait", "Every"):
+            self.timing.sleeps_here(s.line)
         self.strands_started = self.strands_started or what != "Wait"
         if self.workout is not None or self.defining:
             s.fail(f'Working something out takes no time, so "{what}" can\'t be used here.', s.toks[0],
@@ -27721,8 +27870,8 @@ class Compiler:
                    hint='Start it before the "Try", or after it. To do things together inside the "Try", write '
                         '"At the same time:".', teach="strand_place")
         if self.in_whichever:
-            s.fail('"Meanwhile" can\'t be used inside "Whichever finishes first": its work would go on even if this '
-                   "sentence isn't the first to finish.", s.toks[0], hint='Start it before the block, or after it.',
+            s.fail('"Meanwhile" can\'t be used inside "Whichever succeeds first": its work would go on even if this '
+                   "sentence isn't the first to succeed.", s.toks[0], hint='Start it before the block, or after it.',
                    teach="strand_place")
         self.timing.starts_strand()
         going_on = self.dependencies.detached(self, s.line, self.current_reaction_effects or self.verb, bool(self.loops))
@@ -27959,16 +28108,16 @@ class Compiler:
         return step
 
     def whichever(self, s):
-        """Whichever finishes first:   Each sentence is a strand; the first to finish well wins."""
+        """Whichever succeeds first:   Each sentence is a strand; the first to finish well wins."""
         for _ in range(3):
             s.next()
         self.end(s)
-        self.strand_form(s, "Whichever finishes first")
+        self.strand_form(s, "Whichever succeeds first")
         lines = s.line.children
-        self.no_let_in_strands(lines, "Whichever finishes first")
+        self.no_let_in_strands(lines, "Whichever succeeds first")
         effects = Effects(Scope(self.scope))
         attempt = private_flow.Attempt(
-            s.line, Effects(), question=f"which sentence of the block on line {s.line.number} finishes first")
+            s.line, Effects(), question=f"which sentence of the block on line {s.line.number} succeeds first")
         attempt.is_race = True
         with self.dependencies.of_strands(self, s.line), self.recording(effects), \
                 self.timing.outcome(attempt, True, strands=True), self.timing.strands():
@@ -27999,8 +28148,8 @@ class Compiler:
         step = lambda env: cannot_wait(env)  # noqa: E731
         step.waits = waiting
         step_syms = tuple(getattr(st, "sym", None) for st in steps)
-        step.sym = detailed(SOpaque('"Whichever finishes first"', s.line, step_syms,
-                                    first_of(step_syms, s.line, '"Whichever finishes first"')), time_form="whichever", steps=step_syms)
+        step.sym = detailed(SOpaque('"Whichever succeeds first"', s.line, step_syms,
+                                    first_of(step_syms, s.line, '"Whichever succeeds first"')), time_form="whichever", steps=step_syms)
         return step
 
     def remember_why_it_leaves(self, loop):
@@ -29683,7 +29832,7 @@ class Compiler:
         self.no_change_here(s, "send to the web")
         if self.in_whichever > 0 and self.linting(s.line):
             self.lint.warn(s.line, send_tok.col, send_tok.end - send_tok.col,
-                           '"Send" inside "Whichever finishes first:" may still be received even if another strand wins.',
+                           '"Send" inside "Whichever succeeds first:" may still be received even if another strand wins.',
                            hint="Nothing is sent again by itself; if the request must not happen twice, check before sending again.",
                            teach="web_form")
         usage = 'For example: "Send the order to "https://kitchen.example/orders" and let the receipt (receipt) be the reply."'
@@ -31082,6 +31231,14 @@ class Compiler:
                     self.verb.written_fields_set.add(fkey)
                 if self.current_reaction_effects is not None:
                     self.current_reaction_effects.written_fields_set.add(fkey)
+                if fname not in K.private_fields:
+                    target_desc = f"{article(K.word)}'s {fname}"
+                    policy_syntax.check_pc_mutation(self, s, False, target_desc, span=ret_target.span)
+                    if res_protected and self.type_contains_protected(rt.declared) and not isinstance(res_pfrom, ByType):
+                        s.fail_span(
+                            f"You cannot store private data ({res_pfrom or proc.verb}) in {target_desc}, because {target_desc} is not marked private or confidential.",
+                            ret_target.span, teach="privacy",
+                        )
                 if not (fname in K.private_fields or self.type_contains_protected(rt.declared)):
                     target_desc = f"{article(K.word)}'s {fname}"
                     if res_protected:
@@ -33038,10 +33195,14 @@ class Compiler:
         for proc, pc_src, pc_ln, call_line, vtok in self.pc_protected_calls:
             has_ext = bool(getattr(proc, "actual_effects", None))
             has_pub_mut = self._proc_mutates_world(proc)
-            if has_ext or has_pub_mut:
+            why = ("can use itself again, so it may never come back" if private_flow.runs_itself(self, proc)
+                   else private_flow.shows_it_ran(self, proc) if has_ext or has_pub_mut else None)
+            if why and why.startswith("can fail"):
+                why += ". Written out under the check, each of its sentences is judged on its own"
+            if why:
                 where_s = f" on line {pc_ln}" if pc_ln else ""
                 errors.append(EnglishError(
-                    f'Calling "{proc.verb}" runs only when the private check ({pc_src}){where_s} holds, which would reveal private information.',
+                    f'Calling "{proc.verb}" runs only when the private check ({pc_src}){where_s} holds, which would reveal private information. "{proc.verb.capitalize()}" {why}.',
                     call_line, vtok.col, max(1, len(vtok.text)), teach="privacy",
                 ))
         for line, message in (*private_flow.refusals(self, global_tainted), *self.timing.refusals(global_tainted, _callable_taint),
@@ -33608,6 +33769,10 @@ def run_limits():
             yield
     finally:
         sys.setrecursionlimit(limit)
+
+
+def _forget_the_file_name(error):
+    error.message, error.hint, error.as_written = "I couldn't read the file (private).", None, True
 
 
 def project_read(env, path):

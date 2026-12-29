@@ -214,7 +214,10 @@ def program_parser():
     parser.add_argument("--actor", "--role", dest="actor", metavar="KIND",
                         help="with --describe: describe the program as an actor or role of this kind")
     parser.add_argument("--ask", metavar="QUESTION",
-                        help='with --describe: answer a question about roles, such as "What may a customer do?"')
+                        help='run the program once, as --test does, and answer a question such as "Why did Smaug '
+                             'become awake?" or "Why is Ada\'s balance not 15?" (--why LINE instead tells why a line '
+                             'is in the source); with --describe, answer a question about roles, such as "What may a '
+                             'customer do?"')
     parser.add_argument("--eval-results", metavar="FILE",
                         help="with --certificate or --describe: include a report written by --eval --json")
     parser.add_argument("--connect", nargs=2, metavar=("SOURCE", "TARGET"),
@@ -244,7 +247,8 @@ def program_parser():
     parser.add_argument("--critic", action="store_true",
                         help="with --questions: add read-only model review questions (requires --model)")
     parser.add_argument("--why", type=_command_line.line_of, metavar="PLACE",
-                        help="explain recorded rationale and history for a source line")
+                        help="explain recorded rationale and history for a source line (--ask asks why a value is "
+                             "what it is in a run)")
     parser.add_argument("--what-if-removed", type=_command_line.line_of, metavar="PLACE",
                         help="simulate removing a source line and report affected promises and examples")
     parser.add_argument("--eval", action="store_true",
@@ -296,6 +300,14 @@ def _carry_out(parser, argv):
     refused = _command_line.refusal(parser, args)
     if refused:
         parser.error(refused)
+    if args.ask is not None and not args.describe:
+        from ._debug import main as debug_cli
+        passed = [args.file, "--command", args.ask]
+        for flag, value in (("--seed", args.seed), ("--model", args.model)):
+            if value is not None:
+                passed += [flag, value]
+        passed += ["--show-private"] * args.show_private + ["--json"] * args.json
+        return debug_cli(passed, echo=False)
     if args.json and (args.describe or args.certificate):
         args.format = "json"
     if args.proof_profile or args.proof_work_limit is not None:
@@ -516,8 +528,6 @@ def _carry_out(parser, argv):
         parser.error("--baseline-pin goes with --diff")
     if args.style and not args.lint:
         parser.error("--style goes with --lint")
-    if args.ask and not args.describe:
-        parser.error("--ask goes with --describe")
     if args.ask and args.actor:
         parser.error("--ask answers the author, so it does not go with --actor")
     if args.eval_results and not (args.certificate or args.describe):

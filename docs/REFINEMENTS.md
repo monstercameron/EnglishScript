@@ -590,7 +590,7 @@ Both are followed by `If that fails` clauses, as any `Try` is (change 12), and b
 - A program ends when its last sentence has run and no `Meanwhile` work is left, unless a library keeps it going, as a page does (section 9.4). `End the program.` stops `Meanwhile` work at the wait it has reached.
 - It may be used in a verb, a reaction, or a sentence of the program; not in `To work out`, which takes no time, and not inside a `Try` block, whose held changes it could not share.
 
-**5. `Whichever finishes first:`** runs each sentence of its block as a strand, and the first strand to finish without a problem wins: the others are abandoned at their waits, and the sentence after the block goes on. Each strand's changes are held, as a waiting `Try`'s are, and only the winner's are applied. What a losing strand said, asked or wrote to a file stays, as it does after a failed `Try`. So, unlike `At the same time`, its strands may change the same things, which is what racing is for; they may not read what another of them changes, which the compiler checks as in section 12.7, rule 2. Strands begin in the order written, so one that finishes without waiting wins before the next has begun. If every strand fails, the problem is the last one's.
+**5. `Whichever succeeds first:`** runs each sentence of its block as a strand, and the first strand to finish without a problem wins: the others are abandoned at their waits, and the sentence after the block goes on. Each strand's changes are held, as a waiting `Try`'s are, and only the winner's are applied. What a losing strand said, asked or wrote to a file stays, as it does after a failed `Try`. So, unlike `At the same time`, its strands may change the same things, which is what racing is for; they may not read what another of them changes, which the compiler checks as in section 12.7, rule 2. Strands begin in the order written, so one that finishes without waiting wins before the next has begun. If every strand fails, the problem is the last one's.
 
 **Who answers, and recordings.**
 
@@ -841,7 +841,7 @@ To place an order:
 **2. `Send <value> to <address> [and let [the] <name> (<type>) be the reply].`** sends a value (an HTTP `POST`). A thing or a list is sent as JSON (item 3), and text as plain text; a number, money, a percentage or a yes or no is refused when the program is read ("send a thing or a text"). A reply is read as for `Ask the web`. Without one, the sentence waits until the address has taken what was sent.
 
 - Like `Write` and `Remember`, what is sent stays sent: a `Try` that fails afterwards takes back the world, not the request. Make a `Send` the last thing a `Try` does that could fail.
-- A `Send` given up for time (`Try within`), or by a `Whichever` or a `Try while` (change 14), may have been received all the same. Nothing is sent again by itself. A program that must not place an order twice asks the site whether it has it before it sends again. The linter warns of a `Send` inside a strand of `Whichever finishes first:`.
+- A `Send` given up for time (`Try within`), or by a `Whichever` or a `Try while` (change 14), may have been received all the same. Nothing is sent again by itself. A program that must not place an order twice asks the site whether it has it before it sends again. The linter warns of a `Send` inside a strand of `Whichever succeeds first:`.
 
 **3. Things and JSON.**
 
@@ -935,7 +935,7 @@ Each step ends with something the compiler must accept or refuse (`AGENTS.md`), 
 6. **Patterns in text** (change 10), then **choosing by more than one value** (change 11), which uses them.
 7. **Catching one kind of problem** (change 12), with the program's `Fail because` sentences given kinds.
 8. **Judges and models** (change 13): ranges of percentages and money in cases, patterns as types, and `these lines:`, with the systems page's examples and the companion rewritten.
-9. **Waiting, and doing things at once** (change 14): section 12 as designed, then asking as a wait, `Try within`, `Try while`, `Meanwhile:` and `Whichever finishes first:`, with the companion's waiting moved out of `main.js`. The kinds `a timeout` and `an interruption` are set aside when change 12 is built, so that no program's own kind takes them first.
+9. **Waiting, and doing things at once** (change 14): section 12 as designed, then asking as a wait, `Try within`, `Try while`, `Meanwhile:` and `Whichever succeeds first:`, with the companion's waiting moved out of `main.js`. The kinds `a timeout` and `an interruption` are set aside when change 12 is built, so that no program's own kind takes them first.
 10. **Reading a value as another type, and leaving one loop of several** (change 15), after change 13, whose `as a <pattern>` it widens.
 11. **The page library** (change 9) and **pages** (change 16), with the drawing files, the to-do list, the almanac and the counters rewritten. `Inside`, `Remove ... and everything inside it` and the new `Whenever` forms come first; the kinds of the library's kinds wait for section 13.17.
 12. **Asking the web** (change 17), after changes 12, 14 and 15: its problems are kinds, a request is a wait, and its replies are read as change 15 reads text. The kinds `no web`, `a missing page`, `a refused request` and `a failed request` are set aside with `a timeout` when change 12 is built.

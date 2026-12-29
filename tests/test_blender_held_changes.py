@@ -25,7 +25,7 @@ Try within 1 second:
 If that fails:
   Say "timed out".
 Try:
-  Undo the step called "slow".
+  Undo "slow".
 If that fails:
   Say the problem.
 Say "x={x}".
@@ -50,7 +50,7 @@ Try:
 If that fails:
   Say "failed".
 Try:
-  Undo the step called "inner".
+  Undo "inner".
 If that fails:
   Say the problem.
 Say "x={x}".
@@ -74,7 +74,7 @@ Try within 5 seconds:
 If that fails:
   Say "timed out".
 Say "before={x}".
-Undo the step called "fast".
+Undo "fast".
 Say "after={x}".
 '''
         out, world = run_simulated(source)
@@ -96,7 +96,7 @@ Try within 1 second:
   Wait 5 seconds.
 If that fails:
   Say "timed out".
-Undo the step called "slow".
+Undo "slow".
 Say "x={x}".
 '''
         out, world = run_simulated(source)
@@ -122,7 +122,7 @@ Try while keep going is yes:
 If that fails:
   Say "stopped".
 Try:
-  Undo the step called "guarded".
+  Undo "guarded".
 If that fails:
   Say the problem.
 Say "x={x}".
@@ -157,10 +157,10 @@ Try within 10 seconds:
 If that fails:
   Say "outer failed".
 Try:
-  Undo the step called "inner".
+  Undo "inner".
 If that fails:
   Say "no inner".
-Undo the step called "outer".
+Undo "outer".
 Say "a={alpha} b={beta}".
 '''
         out, world = run_simulated(source)
@@ -186,7 +186,7 @@ If that fails:
   Say "timed out".
 Run attempt with 42 for 0.
 Say "mid={x}".
-Undo the step called "work".
+Undo "work".
 Say "end={x}".
 '''
         out, _ = run_simulated(source)
@@ -203,13 +203,13 @@ To do work with a n (number):
   Do as a step called "work":
     Bump to n.
 Do work with 10.
-Undo the step called "work".
+Undo "work".
 Try:
   Do work with 99.
   Fail because "boom".
 If that fails:
   Say "rolled back".
-Undo the step called "work".
+Undo "work".
 '''
         with self.assertRaises(EnglishError) as ctx:
             run_simulated(source)
@@ -231,7 +231,7 @@ If that fails:
 Look up "gold" in Discount Rates and let cached be the result.
 Say "cached={cached or else 0%}".
 Try:
-  Undo the step called "cache-step".
+  Undo "cache-step".
 If that fails:
   Say the problem.
 '''
@@ -304,7 +304,7 @@ To save gold:
 To save silver:
   Save confirmed 20% for "silver" in Discount Rates.
   Wait 1 second.
-Whichever finishes first:
+Whichever succeeds first:
   Save gold.
   Save silver.
 Look up "gold" in Discount Rates and let gold rate be the result.

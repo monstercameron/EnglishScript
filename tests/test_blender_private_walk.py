@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import tempfile
 import unittest
+from unittest import mock
 
 from englishscript import _command_line, _project_cli, _report_cli
 from englishscript.__main__ import main, program_parser
@@ -52,6 +53,10 @@ RUNS = {
     "decision": [["decision", "check"], ["--decision", "check", FILE]],
     "describe": [["describe", "."], ["--describe", FILE], ["--describe", "--json", FILE], ["--certificate", FILE]],
     "outline": [["outline", "."], ["--outline", FILE]],
+    "rename": [["rename", FILE, "guest", "visitor"], ["rename", FILE, "count", "guest"],
+               ["rename", FILE, "pin", "label", "--json"], ["rename", FILE, "check", "admit", "--write"],
+               ["rename", FILE, "pin", "code", "--write"]],
+    "language-server": [["language-server"]],
     "diff": [["diff", FILE, FILE], ["--diff", FILE, FILE]],
     "challenge": [["challenge", ".", "--runs", "5"], ["challenge", ".", "--runs", "5", "--json"]],
     "targets": [["targets", FILE], ["targets", FILE, "--json"]],
@@ -95,17 +100,34 @@ GOES_WITH_ANOTHER = ("--json", "--format", "--seed", "--samples", "--runs", "--m
                      "--strict-guarantees")
 
 
+def editor_session(folder):
+    path = Path(os.path.realpath(folder), FILE)
+    document = {"uri": path.as_uri()}
+    opened = {**document, "languageId": "englishscript", "version": 1, "text": path.read_text(encoding="utf-8")}
+    messages = [{"id": 0, "method": "initialize", "params": {}},
+                {"method": "textDocument/didOpen", "params": {"textDocument": opened}}]
+    asked = [*ASKED.items(), ("textDocument/rename", {"position": {"line": 0, "character": 3}, "newName": "visitor"})]
+    messages += [{"id": number, "method": method, "params": {"textDocument": document, **params}}
+                 for number, (method, params) in enumerate(asked, 1)]
+    messages += [{"id": len(messages), "method": "shutdown"}, {"method": "exit"}]
+    bodies = (json.dumps({"jsonrpc": "2.0", **message}).encode() for message in messages)
+    return b"".join(b"Content-Length: %d\r\n\r\n%s" % (len(body), body) for body in bodies)
+
+
 def said(folder, argv, pin):
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+    typed = io.TextIOWrapper(io.BytesIO(editor_session(folder) if argv[0] == "language-server" else b""), encoding="utf-8")
+    out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", newline="\n", write_through=True)
+    with mock.patch("sys.stdin", typed), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
         try:
             status = main(list(argv))
         except SystemExit as stopped:
             status = stopped.code
     written = "".join(f"--- {path.name}\n{path.read_text(encoding='utf-8', errors='replace')}"
-                      for path in sorted(Path(folder).rglob("*.json")))
-    text = f"{status}\n{out.getvalue()}{written}".replace(os.path.realpath(folder), "DIR").replace(folder, "DIR")
-    text = re.sub(r"\b[0-9a-f]{12,64}\b", "DIGEST", text.replace(f"whose pin is {pin} ", "whose pin is PIN "))
+                      for path in sorted([*Path(folder).rglob("*.json"), *Path(folder).rglob("*.english")]))
+    printed = out.buffer.getvalue().decode("utf-8", "replace")
+    text = f"{status}\n{printed}{written}".replace(os.path.realpath(folder), "DIR").replace(folder, "DIR")
+    text = re.sub(r"Content-Length: \d+", "Content-Length: N", text)
+    text = re.sub(r"\b[0-9a-f]{12,64}\b", "DIGEST", re.sub(rf"whose (pin|code) is {pin} ", r"whose \1 is PIN ", text))
     return re.sub(r"\d+(\.\d+)? ?(ms|seconds?|s)\b", "TIME", text)
 
 
@@ -170,7 +192,7 @@ class EveryCommand(unittest.TestCase):
             with self.subTest(name):
                 for argv, one, two in zip(commands, *(walked(commands, pin) for pin in PINS), strict=True):
                     self.assertEqual(one, two, " ".join(argv))
-                    if argv[0] in ("record-run", "compare-runs", "debug"):
+                    if argv[0] in ("record-run", "compare-runs", "debug", "language-server") or argv[:1] == ["rename"] and "--write" in argv:
                         self.assertTrue(one.startswith("0\n"), one)
 
     def test_nothing_the_editor_server_answers_tells_a_private_value(self):

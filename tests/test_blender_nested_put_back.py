@@ -51,12 +51,12 @@ def wrapped(form, body, tag):
     if form == "suppose":
         return "Suppose:\n" + indent(body), ""
     if form == "undo":
-        return f'Do as a step called "{tag}":\n' + indent(body) + f'Undo the step called "{tag}".\n', ""
+        return f'Do as a step called "{tag}":\n' + indent(body) + f'Undo "{tag}".\n', ""
     if form == "step":
         return f'Do as a step called "{tag}":\n' + indent(body), ""
     verb = f"To run the {tag} part:\n" + indent(body + ("Wait 50 seconds.\n" if form == "lost" else ""))
     seconds = 90 if form == "won" else 30 if tag == "outer" else 20
-    return f"Whichever finishes first:\n  Run the {tag} part.\n  Wait {seconds} seconds.\n", verb
+    return f"Whichever succeeds first:\n  Run the {tag} part.\n  Wait {seconds} seconds.\n", verb
 
 
 def allowed(outer, inner):
@@ -116,7 +116,7 @@ There is a safe called Box whose code is "0".
 To run the slow part:
   Wait 50 seconds.
   Say "slow".
-Whichever finishes first:
+Whichever succeeds first:
   Run the slow part.
   Wait 20 seconds.
 Say "done".
@@ -174,7 +174,7 @@ To bump the count:
   Add 10 to count.
 """
 LAST_IN_TRY = RACE + """Try:
-  Whichever finishes first:
+  Whichever succeeds first:
     Bump the count.
     Wait 90 seconds.
 If that fails:
@@ -182,7 +182,7 @@ If that fails:
 Say count.
 """
 RACE_THEN = RACE + """Try:
-  Whichever finishes first:
+  Whichever succeeds first:
     Bump the count.
     Wait 90 seconds.
   {}
@@ -209,7 +209,7 @@ Meanwhile:
   Wait 0.5 seconds.
   Add 5 to total.
 """
-GIVEN_UP = """Whichever finishes first:
+GIVEN_UP = """Whichever succeeds first:
   Run the slow part.
   Run the fast part.
 Say "{count} {total}".
@@ -218,7 +218,7 @@ Say "{count} {total}".
 """
 GIVEN_UP_IN_A_TRY = """Try:
   Add 1,000 to total.
-  Whichever finishes first:
+  Whichever succeeds first:
     Run the slow part.
     Run the fast part.
   Wait 1 second.
@@ -232,7 +232,7 @@ HELD_RACES = {
     "a Try that then waits": RACE_THEN.format("Wait 1 second."),
     "a Try that waits": RACE + """Try:
   Add 1 to count.
-  Whichever finishes first:
+  Whichever succeeds first:
     Bump the count.
     Wait 90 seconds.
   Fail because "no".
@@ -242,10 +242,10 @@ Say count.
 """,
     "another race": RACE + """To run the outer part:
   Add 1 to count.
-  Whichever finishes first:
+  Whichever succeeds first:
     Bump the count.
     Wait 90 seconds.
-Whichever finishes first:
+Whichever succeeds first:
   Run the outer part.
   Wait 200 seconds.
 Say count.

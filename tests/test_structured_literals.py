@@ -31,7 +31,7 @@ Say note.
         self.assertEqual(output, ["First line.\nSecond line?"])
 
     def test_a_range_leaves_quoted_text_unchanged(self):
-        source = ('A permitted amount is a whole number from 1 through 9.\n'
+        source = ('A permitted amount is a whole number between 1 and 9.\n'
                   'Say "A permitted amount is a whole number from 1 through 9.".\n')
         output = []
         compile_source(source).run(output.append)

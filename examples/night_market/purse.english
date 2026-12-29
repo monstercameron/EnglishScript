@@ -96,7 +96,7 @@ To fetch oil for a stall:
 To relight a stall:
   Try:
     Within an allowance of $4 from Lamp Fund:
-      Whichever finishes first:
+      Whichever succeeds first:
         Lend the flame to the stall.
         Fetch oil for the stall.
     Say "{The stall} is lit again.".

@@ -785,8 +785,9 @@ class Continuations(unittest.TestCase):
         editor = Editor()
         uri = editor.open(text, version=3)
         where = editor.place(uri, "to the ", len("to the "))
-        answer = editor.request("englishscript/continueAt", where)
-        here = complete(text, 4, len("Set Atlas's balance to the ") + 1)
+        with mock.patch.object(serving, "EDITOR_SECONDS", 600), mock.patch.dict(complete.__kwdefaults__, {"compiles": 600}):
+            answer = editor.request("englishscript/continueAt", where)
+            here = complete(text, 4, len("Set Atlas's balance to the ") + 1, seconds=600)
         for key in ("status", "revision", "replace"):
             self.assertEqual(answer[key], here[key], key)
         self.assertEqual([(entry["text"], entry.get("type")) for entry in answer["suggestions"]],

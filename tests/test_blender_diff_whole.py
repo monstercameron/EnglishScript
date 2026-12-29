@@ -91,7 +91,7 @@ class WholeDiffTests(unittest.TestCase):
             "variable": ("Let the rate be 5.\nSay the rate.\n", "be 5", "be 6"),
             "adjective": (POT + "A pot is big when its size is more than 5.\n", "than 5", "than 9"),
             "choice": ("A mood is one of calm or cross.\n", "calm or cross", "calm, glad or cross"),
-            "refinement": ("A crew size is a whole number of at least 1.\n", "least 1", "least 2"),
+            "refinement": ("A crew size is a whole number that is at least 1.\n", "least 1", "least 2"),
             "permission": (POT + "A cook is a kind of pot.\nOnly a cook may stir.\nTo stir a pot:\n"
                                  "  Set the pot's size to 1.\n", "Only a cook", "Only a pot"),
             "example": (POT + "For example, Pan's size is 6.\n", "For example, Pan's size is 6.\n", ""),

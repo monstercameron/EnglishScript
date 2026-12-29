@@ -51,6 +51,9 @@ class OneSpellingForALimit(unittest.TestCase):
         ):
             self.assertIn(f'is written "{right}"', refusal(f"A size is a whole number that is {written}.\n"), written)
 
+    def test_of_at_least_names_that_is_at_least(self):
+        self.assertIn('"that is at least"', refusal("A size is a whole number of at least 1.\n"))
+
     def test_a_type_takes_no_always(self):
         self.assertIn('without "always"', refusal("A size is a whole number that is always between 1 and 9.\n"))
 

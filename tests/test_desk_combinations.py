@@ -252,7 +252,7 @@ Whenever Go is pressed:
     Set Out's wording to "failed {count}".
 
 Whenever Back is pressed:
-  Undo the step called "a{k}".
+  Undo "a{k}".
   Set Out's wording to "undone {count}".
 
 Now Ticker is checked.

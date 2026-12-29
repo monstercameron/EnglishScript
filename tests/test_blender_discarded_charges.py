@@ -64,20 +64,20 @@ class ThrownAwayWorkGivesItsChargeBack(unittest.TestCase):
         self.assertEqual(ran(body + what_is_left(left)), [*said, "exactly", "no more"])
 
     def test_a_strand_that_loses_a_race(self):
-        self.whole('''Whichever finishes first:
+        self.whole('''Whichever succeeds first:
   Buy slowly $40.
   Rest.
 ''')
 
     def test_a_strand_that_fails_in_a_race_another_wins(self):
-        self.whole('''Whichever finishes first:
+        self.whole('''Whichever succeeds first:
   Buy badly $40.
   Rest long.
 ''')
 
     def test_a_race_every_strand_of_which_fails(self):
         self.whole('''Try:
-  Whichever finishes first:
+  Whichever succeeds first:
     Buy badly $20.
     Buy badly $30.
 If that fails:
@@ -86,7 +86,7 @@ If that fails:
 
     def test_a_winner_whose_changes_break_a_rule(self):
         self.whole('''At the same time:
-  Whichever finishes first:
+  Whichever succeeds first:
     Fill slowly $6.
     Rest long.
   Shrink.
@@ -119,7 +119,7 @@ If that fails:
 ''', "The card was declined.")
 
     def test_a_loser_given_up_inside_its_own_try_leaves_the_winner_alone(self):
-        self.whole('''Whichever finishes first:
+        self.whole('''Whichever succeeds first:
   Try:
     Buy slowly $20.
   If that fails:
@@ -134,7 +134,7 @@ Say Log's total.
 ''')
 
     def test_the_winner_keeps_its_charge(self):
-        self.whole('''Whichever finishes first:
+        self.whole('''Whichever succeeds first:
   Pay $15.
   Buy slowly $20.
 ''', left=35)

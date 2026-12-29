@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from . import _reduce_tree as tree
-from . import _shown
+from . import _shown, _why
 from ._command_line import recorded_answers
 from ._debug_record import _MISSING, HISTORY, record, settled
 from ._run_record import Privacy
@@ -31,6 +31,8 @@ Stop at line 12.              Stop at line 12 of rates.english.
 Stop when credit is used.     Stop at each sentence that uses the verb "credit".
 Stop when the account's balance changes.   (or: Ada's balance, or the name of a variable)
 Watch Ada's balance.          Watch Ada's balance is more than 5.
+Why did Smaug become awake?   Why is Ada's balance not 15?   Why is the ruby "in the chest"?
+    What made a value or an adjective what it is in this run. (--why LINE tells why a line is in the source.)
 Show what changed.  Show the state.  Show the names here.  Show where I am.
 Forget the stops.  Start again.  Quit."""
 
@@ -404,6 +406,8 @@ class Session:
     def command(self, text):
         said = " ".join(text.strip().rstrip(".").split())
         low = said.casefold()
+        if low.startswith("why "):
+            return _why.answer(self, said)
         if low in ("step", "s", "step into", "into", "i"):
             return self.forward(lambda sentence: True)
         if low in ("step over", "over", "next", "n", "o"):
@@ -522,7 +526,7 @@ def rendered(view, watches=(), every=False):
     return "\n".join(lines)
 
 
-def main(argv=None):
+def main(argv=None, echo=True):
     parser = argparse.ArgumentParser(
         prog="python -m englishscript debug",
         description="Run a program once as --test does, record it, and look through the recording sentence by sentence. "
@@ -582,17 +586,22 @@ def main(argv=None):
         if text.strip().rstrip(".").casefold() in ("help", "h", "?"):
             print(json.dumps({"help": HELP.splitlines()}) if args.json else HELP)
             continue
-        if asked is not None and not args.json:
+        if asked is not None and not args.json and echo:
             print(f"> {text}")
         try:
             view = session.command(text)
+            if view["kind"] == "englishscript.why":
+                print(json.dumps(view, ensure_ascii=False) if args.json else "\n".join(view["answer"]))
+                continue
             if "imagined" in view and isinstance(view["imagined"], dict):
                 view["imagined_state"] = view.pop("imagined")
                 view["imagined"] = session.sentences[session.place].imagined if session.place >= 0 else False
             view["watches"] = session.shown_watches()
             print(json.dumps(view, ensure_ascii=False) if args.json else rendered(view, view["watches"], "change" in text.casefold() and text.casefold().startswith(("show", "what", "change"))))
-        except (Refused, EnglishError) as error:
+        except (Refused, _why.NotAsked, EnglishError) as error:
             status = 1
             message = getattr(error, "message", None) or str(error)
-            print(json.dumps({"kind": "englishscript.debug", "version": VERSION, "refused": message}, ensure_ascii=False)
-                  if args.json else message)
+            refused = {"kind": "englishscript.debug", "version": VERSION, "refused": message}
+            if isinstance(error, _why.NotAsked):
+                refused.update(kind="englishscript.why", version=_why.VERSION, **{"try": error.tries})
+            print(json.dumps(refused, ensure_ascii=False) if args.json else message)

@@ -28,7 +28,7 @@ Whenever Share Button is pressed:
 Whenever Undo Button is pressed:
   If the moves is more than 0:
     Try:
-      Undo the step called "move {the moves - 1}".
+      Undo "move {the moves - 1}".
       Subtract 1 from the moves.
       Refresh.
       Set News's wording to "Undone.".

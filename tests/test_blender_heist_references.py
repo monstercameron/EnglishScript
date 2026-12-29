@@ -74,8 +74,8 @@ class References(Heist):
 
     def test_two_things_cannot_be_given_one_name(self):
         self.refused('There is a goblin called Nib whose loot is 3 and whose nap is 1 and whose tribe is "x".',
-                     '"nib" already means something')
-        self.refused("There is a dragon called Nib whose hoard is 3 and whose temper is 1.", '"nib" already means something')
+                     "Nib is already a goblin")
+        self.refused("There is a dragon called Nib whose hoard is 3 and whose temper is 1.", "Nib is already a goblin")
 
     def test_the_kind_needs_exactly_one_in_view(self):
         self.refused("Say the goblin.", "Which goblin?")

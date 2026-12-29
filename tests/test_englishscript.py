@@ -218,7 +218,7 @@ class Things(Base):
     def test_creating_things(self):
         self.refuses(WORLD + "There is a dragon called Puff.", "also needs an age")
         self.refuses(WORLD + "There is a dragon called Puff whose age is $5.", "is a plain number, but $5 is money")
-        self.refuses(WORLD + "There is a dragon called Smaug whose age is 5.", "already means something")
+        self.refuses(WORLD + "There is a dragon called Smaug whose age is 5.", "Smaug is already a dragon")
         self.refuses(WORLD + "There is a wizard called Merlin.", "don't know what a wizard is")
         self.refuses(WORLD + "There is a knight called Poor whose purse is $0 - $1 and whose courage is 1.", "break a rule", stage="run")
 

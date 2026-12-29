@@ -181,6 +181,7 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
 
     def generate(self):
         self.survey()
+        self.check_held_reactions()
         self.now = self.main = main = Function({})
         for step in self.program.steps:
             self.top_statement(getattr(step, "sym", None), getattr(step, "line", None))

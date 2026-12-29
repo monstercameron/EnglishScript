@@ -15,8 +15,8 @@ from .compiler import (
 
 NEW_NAME = "gadget"
 LITERALS = (("number", "7"), ("text", '"a"'), ("new name", NEW_NAME), ("money", "$1"), ("percent", "10%"))
-BODIES = (('Say "".',), ("The answer is 0.",), ('The answer is "a".',), ("The answer is yes.",), ("The answer is $1.",), ("A size (number).",),
-          ('If it is above 0:', '  Say "".'))
+BODIES = (('Say "".',), ("Let the gadget be 0.",), ("The answer is 0.",), ('The answer is "a".',), ("The answer is yes.",),
+          ("The answer is $1.",), ("A size (number).",), ('If it is above 0:', '  Say "".'))
 TEMPLATES = (
     "Say 7", "Let the gadget be 7", "Set the {variable} to 7", "Add 7 to the {variable}",
     "Subtract 7 from the {variable}", "If 7 is 7", "Otherwise if 7 is 7", "Otherwise", "For each {kind}",
@@ -27,17 +27,28 @@ TEMPLATES = (
     'Ask "a" and let the gadget (number) be the reply', "Remove {thing}", 'Fail because "a"', "Try",
     'Write 7 to the file "a"', 'Set the {variable} to "a"', "Expect 7 to be 7", "Expect that to fail",
     'Expect that to fail because "a"', 'Expect what is said to be "a"', 'Expect what is said to contain "a"',
+    'Do as a step called "a"', "Wait 7 seconds", "Try up to 7 times", "If that fails", "Meanwhile", "Suppose",
+    "Whichever succeeds first", "If that fails, say 7", "Whenever {thing} becomes {adjective}, say 7",
+    "Try up to 7 times, waiting 7 seconds between attempts",
 )
 TAILS = {
     "a": (" has a gadget (number)", " a gadget (number)", " gadget (number)", " (number)", "number)", ")",
-          " is one of calm or wild", " one of calm or wild", " of calm or wild", " or wild"),
+          " is one of calm or wild", " one of calm or wild", " of calm or wild", " or wild",
+          " is gadget when its {property} is 7", " gadget when its {property} is 7", " when its {property} is 7",
+          " its {property} is 7", " {property} is 7", " {property} is never less than 7",
+          "'s {property} is never less than 7"),
     "to": (" gadget", " {kind}", " (number)", "number)", ")", " gadget (number)", " out the gadget (number)"),
     "add": (" to {holder}'s {property}", " {holder}'s {property}"),
     "subtract": (" from {holder}'s {property}", " {holder}'s {property}"),
     "transfer": (" 7 from {holder}'s {property} to {holder}'s {property}", " to {holder}'s {property}",
                  " from {holder}'s {property} to {holder}'s {property}", " {holder}'s {property}"),
+    "whenever": (" has been {adjective} for 7 seconds", " been {adjective} for 7 seconds", " {adjective} for 7 seconds",
+                 " for 7 seconds", " 7 seconds", " seconds",
+                 ", only the first time", " only the first time", " the first time", " first time", " time",
+                 ", only the first time for each {kind}", " only the first time for each {kind}", " for each {kind}",
+                 " each {kind}"),
 }
-DEFINING = ("a", "an", "to")
+DEFINING = ("a", "an", "to", "whenever")
 TAILS["an"] = TAILS["a"]
 ATTACHED = ("'s", ",", ")", ":")
 MONEY_TEMPLATES = (
@@ -52,7 +63,7 @@ ENDINGS = (" of 7", ' of "a"', " of {thing}", " 7", ' "a"', " {thing}", " of {li
 CHAINED = 6
 CHAIN_DEPTH = 3
 FINISH_STEPS = 4
-VALUES = (NEW_NAME, "{list}", "{variable}", "{property}", "{adjective}", "{thing}", "{kind}", "7", '"a"')
+VALUES = (NEW_NAME, "{list}", "{variable}", "{property}", "{adjective}", "{thing}", "{kind}", "7", '"a"', "seconds")
 FOLLOWER = ("Either way:", '  Say "".')
 OPENING =(lexer._BLOCK_OPENER_SINGLE | {first for first, _ in lexer._BLOCK_OPENER_PAIR}
            | {"there", "a", "an", "at", "when", "keep", "either", "consider", "on", "inside", "option", "do",
@@ -72,6 +83,7 @@ TRIALS = 4000
 FORK_FROM = 0.03
 _STRAIGHT = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
 _TEXT = re.compile(r'"(?:[^"]|"")*"')
+_STEP = re.compile(r'\bcalled ("[^"{}]*")')
 _NAMED_AS = re.compile(r"\b(called |^Let the |^Let a |^Let an )[^\W\d_][\w-]*(?: [A-Z][\w-]*)*")
 _QUOTED = re.compile(r'"([A-Za-z]+)"')
 _MISSING = re.compile(r"is missing something: ([a-z]+) ")
@@ -124,7 +136,13 @@ class _Position:
         head = head[len(self.indent):]
         self.where = context(head)
         self.suffix = '}"' if self.where == "fill" else ""
-        found = re.search(r"(?:^|(?<=[\s{(]))[^\W\d_][\w-]*$", head)
+        self.ended, self.row = "", text
+        closed = head.rstrip()
+        if self.where == "code" and closed.endswith((".", ":")) and not text[cursor:].split("#")[0].strip():
+            self.ended = closed[-1]
+            cursor -= len(head) - len(closed) + 1
+            head = closed[:-1]
+        found = None if self.ended else re.search(r"(?:^|(?<=[\s{(]))[^\W\d_][\w-]*$", head)
         self.base, self.partial = (head[:found.start()], head[found.start():]) if found else (head, "")
         self.original = rows[line - 1].strip() if line <= len(rows) else ""
         rest = re.match(r"[\w-]*", text[cursor:]).group() if self.partial else ""
@@ -159,6 +177,8 @@ class _Position:
             rows = self.source.split("\n")
             below = list(range(self.line + 1, block_end(rows, self.line - 1) + 1)) if self.line <= len(rows) else []
             stand_ins = [([self.indent + STAND_IN], below), ([""], below)]
+            if self.indent:
+                stand_ins.append(([self.indent + "Let the gadget be 0."], below))
             if self.original.endswith((".", ":")):
                 stand_ins.append(([self.indent + self.original], []))
             for stand_in, left in stand_ins:
@@ -471,7 +491,10 @@ class _Search:
         """The ready-made endings for the kind of sentence `prefix` begins, filled with names in view."""
         holders = self.holders(self.probe(prefix)["names"])[:1]
         kind = self.first_word(prefix[len(self.opening(prefix)):])
+        properties = [item[0] for item in names if item[1] == "property"][:4]
         found = [tail for tail in TAILS.get(kind, ()) if holders or "{holder}" not in tail]
+        found = [one for tail in found for one in
+                 ([tail.replace("{property}", name) for name in properties] if "{property}" in tail else [tail])]
         found = [self.fill(tail.replace("{holder}", "".join(holders)), names) for tail in found]
         return [tail.lstrip() if prefix.endswith("(") else tail for tail in found if tail]
 
@@ -512,6 +535,8 @@ class _Search:
         templates = MONEY_TEMPLATES + TEMPLATES if money else TEMPLATES
         templates = [template for template in templates if holders or "{holder}" not in template]
         templates = [template.replace("{holder}", "".join(holders)) for template in templates]
+        steps = dict.fromkeys(step for row in self.at.others for step in _STEP.findall(row))
+        templates += [f"Undo {step}" for step in list(steps)[:2]]
         filled = [text for text in (self.fill(template, names) for template in templates) if text]
         head = self.opening(prefix)
         if head:
@@ -572,7 +597,8 @@ class _Search:
         values = [self.fill(value, names) for value in VALUES]
         heard = sorted(node["words"], key=node["words"].get, reverse=True)[:CHAINED]
         onward = None
-        for text in dict.fromkeys(named + [value for value in values if value] + heard):
+        links = sorted((word for word in node["words"] if word in VERB_LINKS), key=node["words"].get, reverse=True)
+        for text in dict.fromkeys(named + [value for value in values if value] + links + heard):
             if self.late():
                 return None
             longer = self.join(prefix, text)
@@ -602,6 +628,21 @@ class _Search:
             if lines is not None:
                 return lines
         return None
+
+    def first_answer(self, prefix, forms):
+        """One next word found before the long search, by finishing the sentence, so that a slow program
+        doesn't leave a plain beginning with nothing."""
+        if not prefix or self.at.ended:
+            return
+        lines = self.witness(prefix, "word", False) or self.probe(prefix)["reaches"] and self.finish(prefix)
+        if not lines:
+            return
+        rest = lines[0][len(self.at.indent) + len(prefix):-1].lstrip()
+        piece = _PIECE.match(rest)
+        if not rest or piece is None or not piece[0].lower().startswith(self.at.partial.lower()):
+            return
+        piece = piece[0]
+        forms.setdefault(piece.lower(), ((piece, "word" if piece.isalpha() else "mark", {}), lines))
 
     def learn(self, prefix, kind, lines):
         whole = lines[0][len(self.at.indent):-1]
@@ -651,7 +692,8 @@ class _Search:
             self.learn(node, roots[rank][1], lines)
 
         forms = self.forms(prefix) if prefix else {}
-        for rank, (text, kind, extra) in enumerate(roots):
+        self.first_answer(prefix, forms)
+        for rank,(text, kind, extra) in enumerate(roots):
             if self.enough is not None and len(found) >= self.enough:
                 break
             if self.late():
@@ -666,6 +708,10 @@ class _Search:
                 else:
                     for node in onward:
                         push(1 if node == joined else 0, rank, 1 if node == joined else 2, node)
+            elif text == "7":
+                lines = self.witness(joined, kind, False)
+                if lines is not None:
+                    done(rank, joined, lines)
             if rank not in found and (text == NEW_NAME or kind == "word" and text.lower() in self.probe(prefix)["words"]):
                 unread.append((rank, joined))
             if rank not in found:
@@ -778,12 +824,18 @@ def complete(source, line, column=None, *, folder=None, name=None, read=None, se
         result["can_end"] = end[0].strip()[-1]
         result["end_lines"] = end
     result.update(complete=not (search.cut or oracle.gave_up()), compiles=at.settling + oracle.trials, mode=oracle.mode)
+    if at.ended and Recompile(source.replace("\r\n", "\n"), line, folder, name, read).trial([at.row])["ok"]:
+        result.update(can_end=at.ended, end_lines=[at.row], skipped_lines=result["skipped_lines"])
     result["status"], result["explanation"] = _judge(result, search, at)
     return result
 
 
 def _judge(result, search, at):
     left = f" Lines {', '.join(map(str, result['skipped_lines']))} were left out." if result["skipped_lines"] else ""
+    if result["can_end"] and at.ended:
+        mark = "period" if at.ended == "." else "colon"
+        more = f" More could be added before its {mark}, as listed." if result["suggestions"] else ""
+        return "complete", "This sentence is complete." + more
     if result["can_end"]:
         return "complete", "The sentence may end here. Only this sentence was checked." + left
     if result["suggestions"]:
@@ -819,6 +871,8 @@ def check(source, line, column, text, **options):
 def describe(found):
     """The result of `complete` as a short list for a person."""
     rows = [found["status"] + ": " + found["explanation"]]
+    if not found.get("complete", True) and found["suggestions"]:
+        rows.append("This list may be short: I ran out of time before trying every word.")
     shown = [(entry["text"], entry.get("type") or entry.get("slot") or entry.get("what") or entry["kind"],
               entry["lines"][0].strip()) for entry in found["suggestions"]]
     width = max((len(text) for text, _, _ in shown), default=0)

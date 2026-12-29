@@ -2,7 +2,7 @@ import unittest
 
 from englishscript import EnglishError, compile_source
 
-START = '''A turn is a whole number from 1 through 2.
+START = '''A turn is a whole number between 1 and 2.
 A first turn is a turn that is at most 1.
 The chart gives a size (number) for a turn (turn):
   1 gives 5.

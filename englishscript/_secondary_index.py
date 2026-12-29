@@ -6,8 +6,8 @@ from ._question_forms import _outside_quotes
 
 
 _ROW_KIND = re.compile(
-    r"^(?P<indent> *)A\s+(?P<name>[a-z][a-z ]*?)\s+is\s+a\s+whole\s+number\s+from\s+"
-    r"(?P<low>-?\d+)\s+through\s+(?P<high>-?\d+)\.\s*$",
+    r"^(?P<indent> *)A\s+(?P<name>[a-z][a-z ]*?)\s+is\s+a\s+whole\s+number\s+(?:between|from)\s+"
+    r"(?P<low>-?\d+)\s+(?:and|through)\s+(?P<high>-?\d+)\.\s*$",
     re.IGNORECASE,
 )
 _TABLE = re.compile(
@@ -144,7 +144,7 @@ class Tables:
         columns = _columns(header["columns"], self.measures, line)
         if row_kind not in self.kinds:
             raise EnglishError(f'"{row_kind}" doesn\'t say which numbers the rows have.', line,
-                               hint=f"Say it above the table, such as: A {row_kind} is a whole number from 1 through 3.")
+                               hint=f"Say it above the table, such as: A {row_kind} is a whole number between 1 and 3.")
         low, high = self.kinds[row_kind]
         if low < 0 or high < low or high - low > 10000:
             raise EnglishError(f"A {row_kind} goes from {low} through {high}, and rows are numbered from 0 or more, "

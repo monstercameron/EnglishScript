@@ -14,7 +14,7 @@ To compensate for booking a seat:
 Do as a step called "first":
   Book Front.
 '''
-AFTER = 'Say "then".\nUndo the step called "first".\nSay whether (Front is taken).\n'
+AFTER = 'Say "then".\nUndo "first".\nSay whether (Front is taken).\n'
 FEES = '''To compute fee for a purchase (money), giving (money):
   This verb may be rewritten.
   This verb works only when the purchase is at least $0.
@@ -63,15 +63,15 @@ class FeatureCombinations(unittest.TestCase):
     def test_undoing_a_step_in_an_imagined_block_leaves_the_real_step(self):
         self.assertEqual(said(SEATS + '''Look 1 steps ahead, giving the act (text, if any) and the score (number, if any):
   Option "undo":
-    Undo the step called "first".
+    Undo "first".
   Score by 1.
   Search at most 5 states.
 ''' + AFTER), ["then", "Cancelled.", "no"])
-        self.assertEqual(said(SEATS + 'Suppose:\n  Undo the step called "first".\n' + AFTER),
+        self.assertEqual(said(SEATS + 'Suppose:\n  Undo "first".\n' + AFTER),
                          ["Cancelled.", "then", "Cancelled.", "no"])
 
     def test_a_cancellation_that_was_sent_is_not_sent_again_after_a_failure(self):
-        self.assertEqual(said(SEATS + 'Try:\n  Undo the step called "first".\n  Fail because "no".\n'
+        self.assertEqual(said(SEATS + 'Try:\n  Undo "first".\n  Fail because "no".\n'
                               'If that fails:\n  Say the problem.\n' + AFTER), ["Cancelled.", "no", "then", "no"])
 
     def test_calls_in_an_imagined_block_are_not_part_of_a_trial(self):

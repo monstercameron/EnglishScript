@@ -20,7 +20,7 @@ PROGRAMS = {
     "tide_soundings": ("""\
 A metre is a unit of length.
 A kilometre is 1,000 metres.
-A turn is a whole number from 1 through 3.
+A turn is a whole number between 1 and 3.
 The tide chart gives a depth (number) and a mood (text) for a turn (turn):
   1 gives 4 and "slack".
   2 gives 7 and "flood".
@@ -137,15 +137,15 @@ Acting as Ada:
 Say "{Crate's weight} {Crate's label} {the seals}".
 Try:
   Acting as Vic:
-    Undo the step called "loading".
+    Undo "loading".
 If that fails:
   Say "Vic may not.".
 Say "{Crate's weight} {Crate's label} {the seals}".
 Acting as Ben:
-  Undo the step called "loading".
+  Undo "loading".
 Say "{Crate's weight} {Crate's label} {the seals}".
 Try:
-  Undo the step called "loading".
+  Undo "loading".
 If that fails:
   Say "Once only.".
 Say whether Crate is sealed.
@@ -161,7 +161,7 @@ no
 A return has a calendar count (number) and a working count (number) and a fee (money).
 A return can be timely.
 A return can be referred.
-A turn is a whole number from 1 through 2.
+A turn is a whole number between 1 and 2.
 The rates give a price (money) for a turn (turn):
   1 gives $3.
   2 gives $5.
@@ -307,7 +307,7 @@ To pay slowly:
   Set Red's sum to $0.
   Wait 3 seconds.
   Now Red is open.
-Whichever finishes first:
+Whichever succeeds first:
   Pay slowly.
   Pay quickly.
 Say "{Red's sum} {Blue's sum} {Red's tag} {the steps}".
@@ -329,7 +329,7 @@ Late: $23 z
 $33 4 0
 """),
     "find_and_seat": ("""\
-A table is a whole number from 1 through 4.
+A table is a whole number between 1 and 4.
 The room gives a size (number) for a table (table):
   1 gives 2.
   2 gives 4.
@@ -380,7 +380,7 @@ Fir 1
 All set.
 """),
     "borrowed_books": ("""\
-A shelfmark is a whole number from 1 through 3.
+A shelfmark is a whole number between 1 and 3.
 The rules table gives a limit (number) and a fine (money) for a shelfmark (shelfmark):
   1 gives 2 and $1.
   2 gives 7 and $2.
@@ -480,12 +480,12 @@ Do as a step called "two":
   Post everything.
 Say "{the spent} {the number of letters that are posted}".
 Try:
-  Undo the step called "one".
+  Undo "one".
 If that fails:
   Say "one is stuck: {the spent}".
-Undo the step called "two".
+Undo "two".
 Say "{the spent} {the number of letters that are posted}".
-Undo the step called "one".
+Undo "one".
 Say "{the spent} {the number of letters that are not posted}".
 Do as a step called "three":
   If Card is not posted, post Card.
@@ -576,7 +576,7 @@ Cat
 A tree is one of:
   leaf with a weight (number).
   fork with a left (tree) and a right (tree).
-A side is a whole number from 1 through 2.
+A side is a whole number between 1 and 2.
 The factors gives a factor (number) for a side (side):
   1 gives 2.
   2 gives 3.
@@ -639,7 +639,7 @@ Say Lee's kept joined with ", ".
 Do as a step called "gift":
   Within an allowance of $5:
     Pay $5 for "pin" from Lee.
-Undo the step called "gift".
+Undo "gift".
 Say "{Lee's wallet} {the number of items in Lee's kept} {the total of the bills}".
 """, """\
 Over: $80 1
@@ -783,7 +783,7 @@ Do as a step called "swap":
   Set LC's digit to hold.
   Set LA's digit to 3.
 Say "{LA's digit} {LC's digit}".
-Undo the step called "swap".
+Undo "swap".
 Say "{LA's digit} {LC's digit} {the number of lockers that are used}".
 Try:
   Set LB's digit to 3.
@@ -823,12 +823,12 @@ If that fails:
   Say "Jon can't move.".
 Try:
   Acting as Jon:
-    Undo the step called "shift".
+    Undo "shift".
 If that fails:
   Say "Jon can't undo.".
 Now Jon is senior.
 Acting as Jon:
-  Undo the step called "shift".
+  Undo "shift".
   Move 4 from West to East.
 Say "{East's beds} {West's beds} {the total beds of wards}".
 Try:
@@ -881,7 +881,7 @@ zone 1: 3
 1 1 1
 """),
     "copy_records": ("""\
-A second mark is a whole number from 0 through 2.
+A second mark is a whole number between 0 and 2.
 A halt is a record with a town (text) and a gap (time) and a cost (money).
 The surcharges give a fee (money) for a second mark (second mark):
   0 gives $0.
@@ -976,10 +976,10 @@ Try:
 If that fails because of a broken rule:
   Say "Dell keeps {Dell's fish}; {the visits} visits".
 Suppose:
-  Undo the step called "trip".
+  Undo "trip".
   Say "Undone: {Mill's fish} {the visits}".
 Say "{Mill's fish} {the visits} {whether every pond that is closed is closed}".
-Undo the step called "trip".
+Undo "trip".
 Say "{Mill's fish} {the visits} {whether there is a pond that is closed}".
 """, """\
 If so: 2 closed, 2 visits
@@ -1025,7 +1025,7 @@ power cut: $4 2 2
 """),
     "patterns_tally": ("""\
 A code looks like a letter, "-" and some digits.
-A tier is a whole number from 1 through 3.
+A tier is a whole number between 1 and 3.
 The bonuses give an extra (number) for a tier (tier):
   1 gives 10.
   2 gives 20.
@@ -1181,7 +1181,7 @@ Do as a step called "find":
   Now Wee is not lost.
 Send Wee to 5.
 Say "{Wee's leg} {whether Wee is sent} {the refusals}".
-Undo the step called "find".
+Undo "find".
 Say "{whether Wee is lost} {the number of parcels that are sent and whose leg is less than 3}".
 """, """\
 1 1
@@ -1295,7 +1295,7 @@ $2 $300 3
 """),
     "tables_two_keys": ("""\
 A pace is one of slow or quick.
-A lap is a whole number from 1 through 2.
+A lap is a whole number between 1 and 2.
 The splits give a time taken (number) and a cheer (text) for a pace (pace) at a lap (lap):
   slow at 1 gives 30 and "come on".
   slow at 2 gives 40 and "nearly".
@@ -1362,7 +1362,7 @@ Say the room left of P + the room left of Q.
 Do as a step called "drain":
   Set P's level to 1.
 If the room left of P is more than 8 or less than 2, say "empty enough".
-Undo the step called "drain".
+Undo "drain".
 Say whether P's level is less than 10 or more than 10.
 """, """\
 10 10 4
@@ -1393,7 +1393,7 @@ Try:
   Do as a step called "lock":
     Now A1 is locked.
     Set B1's value to 9.
-  Undo the step called "lock".
+  Undo "lock".
   Let C1 be a new cell whose value is 3 and whose mark is "s".
   Wait 1 second.
   Say "{the number of cells} {whether A1 is locked} {B1's value}".
@@ -1414,7 +1414,7 @@ outer 1 p q
 tick
 """),
     "acting_steps_table": ("""\
-A grade is a whole number from 1 through 3.
+A grade is a whole number between 1 and 3.
 The limits give a ceiling (money) for a grade (grade):
   1 gives $10.
   2 gives $100.
@@ -1502,7 +1502,7 @@ $2
 yes
 """),
     "proof_ranges": ("""\
-A turn is a whole number from 1 through 4.
+A turn is a whole number between 1 and 4.
 The dose table gives a dose (number) for a turn (turn):
   1 gives 2.
   2 gives 3.
@@ -1619,7 +1619,7 @@ Do as a step called "make":
   Set K1's code to "x5".
 Count "x4".
 Say the found.
-Undo the step called "make".
+Undo "make".
 Count "x4".
 Say the found.
 Count "x1".
@@ -1652,7 +1652,7 @@ Try within 1.5 seconds:
   Wait until Kew is not ready.
 If that fails because of a timeout:
   Add "still {Kew's heat}" to the log.
-Whichever finishes first:
+Whichever succeeds first:
   Wait until Kew's heat is 7.
   Wait 10 seconds.
 Add "then {Kew's heat} {whether Kew is ready}" to the log.
@@ -1740,7 +1740,7 @@ RB 1.5 metres no
 9
 """),
     "nat_tables": ("""\
-A slot is a whole number from 1 through 5.
+A slot is a whole number between 1 and 5.
 The pay table gives a prize (money) for a slot (slot):
   1 gives $0.
   2 gives $5.
@@ -2045,7 +2045,7 @@ To haul a cart for a time taken (number):
     Wait the time taken * 1 second.
     Add 1 to the cart's goods.
   Now the cart is home.
-Whichever finishes first:
+Whichever succeeds first:
   Haul K1 for 2.
   Haul K2 for 3.
 Say "{K1's goods} {K2's goods} {the laps}".
@@ -2075,7 +2075,7 @@ K1 a
 K2 z
 """),
     "sv_shelf": ("""\
-A shelf slot is a whole number from 1 through 3.
+A shelf slot is a whole number between 1 and 3.
 A product has a stock (number) and a tag (text) and a slot (shelf slot).
 A product can be scarce.
 A product lives on the server.

@@ -151,7 +151,7 @@ Every history entry is tagged with one of four systems:
 | Look-ahead slider on a copy | `Imagine idle (number): ...` and `Adapt idle to reality ...` | `apps/support/board_page.english` |
 | 30-day refund fund planner | `Look 30 days ahead for cash, giving ...:` | `apps/support/numbers_page.english` |
 | Staff optimizer | `Find an agent count ... and a lead count ... where: ... Minimize ...` | `apps/support/numbers_page.english` |
-| Undoable desk actions | `Do as a step called "move {the moves}": ...` and `Undo the step called "move {the moves - 1}".` | `apps/support/case_actions.english`, `apps/support/desk.english` |
+| Undoable desk actions | `Do as a step called "move {the moves}": ...` and `Undo "move {the moves - 1}".` | `apps/support/case_actions.english`, `apps/support/desk.english` |
 | Live views, lanes, and routing | `Keep a ticket card, dressed as Ticket, for each wanted ticket whose stage is its stage in order of due:` and `At "/case/{case code (text)}":` | `apps/support/board_page.english`, `apps/support/desk.english` |
 | The sentence behind each step | `Let the body be the bundled wording of the chapter or else "".` and `To work out the origin line (citation, if any) of a remark (text):` | `apps/support/sources.english` |
 | Changing a refund rule | `Let the report be the proof report of the trial program of the wording.` | `apps/support/rulebook.english` |

@@ -455,7 +455,7 @@ To go for a pause (number):
       Say the problem.
 Go for 2.
 Say "{Rex's walks} {Rex's twice}".
-Whichever finishes first:
+Whichever succeeds first:
   Go for 5.
   Wait 1 second.
 Say "{Rex's walks} {Rex's twice}".

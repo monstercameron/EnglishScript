@@ -17,7 +17,7 @@ There is a goblin called Grub whose loot is 0 and whose nap is 2 seconds.
 A watchful dragon is a kind of problem.
 An empty hoard is a kind of problem.
 """
-RACE = "Whichever finishes first:\n"
+RACE = "Whichever succeeds first:\n"
 TICKS = "Meanwhile:\n  Repeat 6 times:\n    Wait 1 second.\n    Say \"tick\".\n"
 
 
@@ -84,6 +84,21 @@ class Races(Told):
                 + 'If the winner is not nothing, say "{the winner} won".\n', "Pock won"),
         })
 
+    def test_the_first_result_even_if_it_is_a_failure(self):
+        caught = "".join(f"  Try, sneak as {goblin}.\n  If that fails, set the news to the problem.\n" for goblin in ("Nib", "Pock"))
+        self.check({"a Try in each sentence": (
+            'Let the news be "".\n' + sneaking(does=[
+                "Wait the goblin's nap.", 'If the goblin is Pock, fail because "Pock slipped".', 'Set the news to "in".'])
+            + caught + "Say the news.\n", "Pock slipped")})
+
+    def test_the_old_words_of_a_race_are_refused_with_the_new_ones(self):
+        for words in ("Whichever finishes first", "Whichever comes first", "Whoever finishes first", "Race"):
+            with self.subTest(words), self.assertRaises(EnglishError) as caught:
+                compile_source(WORLD + words + ":\n  Wait 1 second.\n  Wait 2 seconds.\n")
+            self.assertIn("The first sentence to succeed wins", caught.exception.message)
+            self.assertIn("even if it is a failure", caught.exception.hint)
+            self.assertEqual(caught.exception.fix["text"], "Whichever succeeds first:")
+
     def test_two_strands_may_put_their_result_in_one_place(self):
         fetch = ("To fetch as a goblin, giving (text):\n  Wait the goblin's nap.\n  The answer is \"{the goblin} did it\".\n"
                  "Let the news be \"\".\n")
@@ -112,8 +127,8 @@ class Races(Told):
             "103 the one that waited longest goes first": (
                 "Meanwhile:\n  Wait 1 second.\n  Say \"bat\".\nRepeat 2 times:\n  Wait 0 seconds.\n  Say \"g\".\n", "g / g / bat"),
             "104 races side by side": (
-                "At the same time:\n  Whichever finishes first:\n    Wait 1 second.\n    Wait 9 seconds.\n"
-                "  Whichever finishes first:\n    Wait 2 seconds.\n    Wait 9 seconds.\nSay \"end\".\n", "end"),
+                "At the same time:\n  Whichever succeeds first:\n    Wait 1 second.\n    Wait 9 seconds.\n"
+                "  Whichever succeeds first:\n    Wait 2 seconds.\n    Wait 9 seconds.\nSay \"end\".\n", "end"),
             "105 one failure stops the others": (
                 "To dig:\n  Wait 5 seconds.\n  Say \"dug\".\nTry:\n  At the same time:\n    Dig.\n    Fail because \"noise\".\n"
                 "If that fails, say the problem.\nWait 9 seconds.\n", "noise"),

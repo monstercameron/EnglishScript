@@ -4647,24 +4647,22 @@ def simulate_removal(source, line, *, folder=None, name=None) -> dict:
         summary = f"Removing lines {start_line}..{end_line} keeps compilation, proved promises, and example checks intact."
     else:
         parts = []
-        if flipped_promises:
-            parts.append(f"{len(flipped_promises)} promise(s) stopped holding")
-        if flipped_rules:
-            parts.append(f"{len(flipped_rules)} rule(s) stopped being proved")
-        if broken_tests:
-            parts.append(f"{len(broken_tests)} example check(s) failed")
-        if loosened:
-            parts.append(f"{len(loosened)} limit(s) were lifted")
-        if changed_values:
-            parts.append(f"{len(changed_values)} worked-out value(s) changed")
-        if different:
-            parts.append(f"{len(different)} recorded incident(s) went differently")
+        for found, one, several in (
+                (flipped_promises, "promise stops holding", "promises stop holding"),
+                (flipped_rules, "rule is no longer proved", "rules are no longer proved"),
+                (broken_tests, "example check fails", "example checks fail"),
+                (loosened, "limit is lifted", "limits are lifted"),
+                (changed_values, "worked-out value changes", "worked-out values change"),
+                (different, "recorded incident goes differently", "recorded incidents go differently")):
+            if found:
+                parts.append(f"{len(found)} {one if len(found) == 1 else several}")
         if examples_status == "unchecked" and parts:
             parts.append("example checks were not run because the compiled operations are outside the inert replay subset")
         elif examples_status == "failed" and not broken_tests:
             parts.append("example checks could not complete")
         if parts:
-            summary = f"Removing lines {start_line}..{end_line} caused " + ", ".join(parts) + "."
+            gone = f"line {start_line}" if start_line == end_line else f"lines {start_line} to {end_line}"
+            summary = f"Without {gone}: " + "; ".join(parts) + "."
         elif examples_status == "unchecked":
             summary = (
                 f"Removing lines {start_line}..{end_line} keeps compilation and proved promises intact; "

@@ -66,7 +66,7 @@ class TransitiveBehaviorDiffTests(unittest.TestCase):
             result = self._diff(old, new, pin)
 
         self.assertEqual(result.returncode, 1)
-        self.assertIn("does not match its pinned AST hash", result.stderr)
+        self.assertIn("does not match its pinned AST hash", json.loads(result.stdout)[0]["message"])
         self.assertNotIn('"baseline_verified": true', result.stdout)
 
 

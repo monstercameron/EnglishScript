@@ -50,10 +50,10 @@ class StrandMarkTests(unittest.TestCase):
                      "Try within 1 second:\n  Pause for Ann's stay.\nIf that fails:\n  Set x to 1.\n", "private stay")
 
     def test_a_race_a_private_value_decides(self):
-        self.refused(ANN + X + NOTE + "Whichever finishes first:\n  Note 1 with Ann's stay.\n  Note 2 with 3 seconds.\n",
+        self.refused(ANN + X + NOTE + "Whichever succeeds first:\n  Note 1 with Ann's stay.\n  Note 2 with 3 seconds.\n",
                      "private stay", "delay")
         self.refused(ANN + X + "To rest:\n  Wait Ann's stay.\nTo mark:\n  Wait 1 second.\n  Set x to 1.\n"
-                     "Whichever finishes first:\n  Rest.\n  Mark.\n", "private stay")
+                     "Whichever succeeds first:\n  Rest.\n  Mark.\n", "private stay")
 
     def test_a_strand_after_a_private_wait(self):
         late = "Meanwhile:\n  Wait Ann's stay.\n"
@@ -202,7 +202,7 @@ class StrandMarkTests(unittest.TestCase):
 
     def test_an_imagined_race(self):
         self.imagined(DOCK + STAY + "To rest:\n  Wait stay.\nTo fill:\n  Wait 1 second.\n  Set East's load to 9.\n"
-                      "Whichever finishes first:\n  Rest.\n  Fill.\n", "stay")
+                      "Whichever succeeds first:\n  Rest.\n  Fill.\n", "stay")
 
     def test_imagined_workers(self):
         self.imagined(DOCK + GUESS + WORKER + "  Wait 1 second.\n  If guess is 2:\n    Fail because \"no\".\n"
@@ -226,7 +226,7 @@ class StrandMarkTests(unittest.TestCase):
     def test_public_and_real_strands(self):
         self.assertEqual(self.said(X + TICKER + "Wait until x is 3.\n" + ASK + "Say x.\n"), ["3"])
         self.assertEqual(self.said(X + "Try within 1 second:\n  Wait 2 seconds.\nIf that fails:\n  Set x to 1.\nSay x.\n"), ["1"])
-        self.assertEqual(self.said(X + NOTE + "Whichever finishes first:\n  Note 1 with 2 seconds.\n"
+        self.assertEqual(self.said(X + NOTE + "Whichever succeeds first:\n  Note 1 with 2 seconds.\n"
                                    "  Note 2 with 3 seconds.\nSay x.\n"), ["1"])
         self.assertEqual(self.said(X + WORKER + "  Wait -1 seconds.\n  If the restarts run out:\n    Set x to 1.\n"
                                    "Wait 5 seconds.\nSay x.\n")[-1], "1")

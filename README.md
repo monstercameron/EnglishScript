@@ -245,6 +245,7 @@ python -m englishscript examples/invoices.english
 | `NEW --prove-changes-only OLD` | Proves the new version and says which guarantees the change could affect, why, and which got worse or are gone. |
 | `--challenge` | Looks for a series of actions that breaks a promise. |
 | `--why LINE` and `--what-if-removed LINE` | Say why a line is there, and what would change without it. |
+| `--ask "Why is Ada's balance not 15?"` | Runs the program once and says what made a value or an adjective what it is. |
 | `--report-perf` | Says how each loop runs, what slows it and what to change. |
 | `--synthesize FILE --target VERB` | Checks proposed steps for a verb that so far only has promises. The steps come from `--candidate FILE` or from a model with `--model SPEC`. |
 | `--eval --model SPEC` | Tests taught concepts against the cases kept back for that. |
@@ -309,7 +310,7 @@ Recent refinements make larger programs read more naturally. A kind can be given
 
 Text patterns describe and find structure without a letter-by-letter loop: `A date looks like a day, "/", a month, "/" and a year.`, `the date in the line`, and `the line with each date replaced by "today"`. `Depending on` and `Choose the answer by` can branch on several values, ranges and patterns. A named problem kind lets a program recover from one particular failure with `If that fails because of ...`.
 
-Programs can ask for multi-line text with `these lines:`, wait with `Wait` (including `milliseconds`), or run concurrent strands with `At the same time`, `Meanwhile`, `Whichever finishes first` and `Try within` or `Try while` — on both native Python and Pyodide's live browser event loop. Values may be checked and read as another type with `can be read as`, `as money` or `as text`; `Stop at this card.` leaves just the loop over cards. Small improvements include `rounded down`, `the letters of`, `between`, `clamped between`, `Say a blank line.`, and multi-word verbs such as `To type the rival nickname:`. The canvas library names its shades (`as black`), lets a program place the pen (`Move the pen to`) and draw a picture by row (`Draw the row`).
+Programs can ask for multi-line text with `these lines:`, wait with `Wait` (including `milliseconds`), or run concurrent strands with `At the same time`, `Meanwhile`, `Whichever succeeds first` and `Try within` or `Try while` — on both native Python and Pyodide's live browser event loop. Values may be checked and read as another type with `can be read as`, `as money` or `as text`; `Stop at this card.` leaves just the loop over cards. Small improvements include `rounded down`, `the letters of`, `between`, `clamped between`, `Say a blank line.`, and multi-word verbs such as `To type the rival nickname:`. The canvas library names its shades (`as black`), lets a program place the pen (`Move the pen to`) and draw a picture by row (`Draw the row`).
 
 Go- and JavaScript-style scaling features make full web applications clean to write in one language: typed **maps** (`map from text to number`) and **sets** (`set of text`), **tagged unions** (`A loadstate is one of:` with typed variant payloads and flow narrowing in `Depending on`), **calendar dates** (`the date "2026-03-01"`, `14 days after`, `the days from ... to ...`, `the weekday of`), **sorting, projection & statistics** (`in order of`, `the label of each ... in ...`, `the smallest of`, `the average of`), **catchless cleanup** (`Try:` + `Either way:`), **inline conditionals** (`"in stock" if ... otherwise "sold out"`), **JSON** (`the json of`, `from json as`), **qualified chapter aliases** (`Use the billing chapter as billing.`), **encapsulated UI components** (`Inside each taskrow:`) with **declarative keyed lists** (`Keep a taskrow for each open task:`), and **debounced, cancellable async handlers** (`Whenever Query is changed, after 250 milliseconds of stillness, stopping any earlier run:`) with non-blocking browser `Ask the web for ...` fetch. See [docs/SYNTAX.md](docs/SYNTAX.md) (§16), [docs/WEB.md](docs/WEB.md) (§5), and [live demos](https://monstercameron.github.io/EnglishScript/demos.html).
 
@@ -364,7 +365,7 @@ Go- and JavaScript-style scaling features make full web applications clean to wr
 | Values worked out before running | `Let the squares (list of numbers) always be worked out before running:` |
 | Search for an answer | `Find whole numbers x and y at least 0 where:`, with `Maximize`, `Minimize`, `Prefer:` and `If none exists:` |
 | Try something without doing it | `Suppose:`, `Consider these possibilities:` |
-| Undo a step | `Do as a step called "new chart":`, then `Undo the step called "new chart".` |
+| Undo a step | `Do as a step called "new chart":`, then `Undo "new chart".` |
 | Give values one at a time | `To count the evens up to a limit (number), giving each (number):` with `Give the next value n.` |
 | Domains and intervals (needs the header `EnglishScript 1.35.` or later) | `A probability belongs to [0, 1].`, `A quantity is ℕ₀.` |
 | Another language | `Este programa está escrito en español.` as the first line |

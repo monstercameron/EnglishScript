@@ -76,7 +76,7 @@ class CritiqueSyntaxTests(unittest.TestCase):
         self.assertEqual(said(source), ["taken", "1"])
 
     def test_a_name_is_made_once_and_changed_with_set(self):
-        self.refused(LAIR + "There is a goblin called Nib whose nap duration is 1 second.\n", "already means")
+        self.refused(LAIR + "There is a goblin called Nib whose nap duration is 1 second.\n", "is already a goblin")
         source = LAIR + 'Let other be a new goblin called "Nib" whose nap duration is 1 second.\nSay the number of goblins.\n'
         self.assertEqual(said(source), ["3"])
 

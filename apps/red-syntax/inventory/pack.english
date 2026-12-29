@@ -11,7 +11,7 @@ From Presentation, use Lettering, Sound and Town Map.
 Section Inventory.
 
 A supply is one of potion, ball, antidote, moon stone or hp up.
-A shop row is a whole number from 0 through 2.
+A shop row is a whole number between 0 and 2.
 A pack has:
   An inventory (tally of supplies) and some found (set of text).
   A cursor (number), a notice (text), a save request (number) and a shop item (shop row).

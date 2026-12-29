@@ -139,8 +139,8 @@ class OneLayerTests(unittest.TestCase):
 
     def test_forms_run_without_the_header(self):
         self.both("Let n be 1.\nExpect n to be 1.\nSay n.\n", ["1"])
-        self.both("A die roll is a whole number from 1 through 6.\nLet d (die roll) be 3.\nSay d.\n", ["3"])
-        self.both("A crew size is a whole number of at least 1.\nLet d (crew size) be 3.\nSay d.\n", ["3"])
+        self.both("A die roll is a whole number between 1 and 6.\nLet d (die roll) be 3.\nSay d.\n", ["3"])
+        self.both("A crew size is a whole number that is at least 1.\nLet d (crew size) be 3.\nSay d.\n", ["3"])
         self.both("Section Receipts.\nWhen the program starts:\n  Say 1.\n", ["1"])
         self.both('A dragon has:\n  An age (number).\n  A lair (text).\n'
                   'Let d be a new dragon whose age is 3 and whose lair is "x".\nSay d\'s age.\n', ["3"])
@@ -201,7 +201,7 @@ class BookAndGlossaryTests(unittest.TestCase):
 
     def test_the_glossary_of_a_project_needs_no_header(self):
         project = "Project Reports.\nVersion 1.0.0.\nThe main program is Main.\nUse the glossary.\n"
-        glossary = "Glossary.\nA rating is one of low or high.\nA score is a whole number of at least 0.\n"
+        glossary = "Glossary.\nA rating is one of low or high.\nA score is a whole number that is at least 0.\n"
         for header in ("", HEADER):
             with self.subTest(header=header):
                 self.assertEqual(self.build({
@@ -240,9 +240,10 @@ class NeighbouringFormsTests(unittest.TestCase):
                      "  The answer is the patient's age.\n", "which is not listed")
 
     def test_a_range_type_needs_no_header(self):
-        for words in ("from 1 through 5", "of at least 1"):
+        for words in ("between 1 and 5", "that is at least 1"):
             self.both(f"An age is a whole number {words}.\nLet x be 3 as an age.\nSay x.\n", ["3"])
-        self.refused("An age is a whole number from 5 through 1.\n", "lower bound \\(5\\) is more than")
+        self.refused("An age is a whole number from 1 through 5.\n", 'written "between 1 and 5"')
+        self.refused("An age is a whole number between 5 and 1.\n", "lower bound \\(5\\) is more than")
 
     def test_a_chapter_heading_names_its_file(self):
         self.both('Chapter Main.\nSay "x".\n', ["x"])

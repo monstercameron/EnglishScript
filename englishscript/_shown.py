@@ -12,6 +12,7 @@ import secrets
 from dataclasses import replace
 
 from . import _private_flow as private_flow
+from ._reasons import ByType
 from .lexer import EnglishError
 
 PRIVATE = "(private)"
@@ -46,7 +47,27 @@ def holds_private(compiler):
     units = [compiler.main, *compiler.chapters.values()]
     return (any(names_private(getattr(unit, "source", None)) for unit in units)
             or any(kind.private_fields for kind in compiler.kinds.values())
-            or any(binding.protected for binding in compiler.globals.names.values()))
+            or bool(private_variables(compiler)))
+
+
+def private_variables(compiler):
+    """The variables that hold something private. A snapshot or a patch is a picture of the world, so when such
+    pictures are all there is, they are private only if something in the world is."""
+    from ._snapshot_syntax import PATCH, SNAPSHOT
+    bound = [binding for binding in compiler.globals.names.values() if binding.protected]
+    pictures_only = all(binding.type in (SNAPSHOT, PATCH) and isinstance(binding.protected_from, ByType)
+                        for binding in bound)
+    return [] if pictures_only and not world_can_hide(compiler) else bound
+
+
+def world_can_hide(compiler):
+    """Whether the world has a kind of thing or a choice with anything private in it, or a page that may.
+    It is settled before the proofs, whose keys hold it."""
+    if compiler.world_hides is not None:
+        return compiler.world_hides
+    return (any(compiler.type_contains_protected(name) for name in (*compiler.kinds, *compiler.choice_sets)
+                if not name.startswith("\0"))
+            or getattr(getattr(compiler, "page_privacy", None), "potentially_sensitive", False))
 
 
 def carried_note(compiler, file):
@@ -75,7 +96,7 @@ def carried_note(compiler, file):
 def names_private_value(compiler, label):
     """Whether what a label names, such as "Ada's pin" or "the secret code", is private."""
     names = {field for kind in compiler.kinds.values() for field in kind.private_fields}
-    names |= {binding.name for binding in compiler.globals.names.values() if binding.protected}
+    names |= {binding.name for binding in private_variables(compiler)}
     return any(re.search(rf"(?<![\w-]){re.escape(name)}s?(?![\w-])", str(label), re.I) for name in names)
 
 
@@ -160,8 +181,8 @@ def public_field(compiler, kind_name, prop):
     if kind is None or prop in kind.private_fields or prop in compiler.forgettable_fields(kind.name):
         return False
     declared = kind.fields.get(prop)
-    return (declared is not None and compiler.names_things(declared)
-            or private_flow.is_public(compiler, ("field", kind_name, prop)))
+    return (declared is None or compiler.names_things(declared)
+            or not compiler.type_contains_protected(declared))
 
 
 def _public(recording, key):

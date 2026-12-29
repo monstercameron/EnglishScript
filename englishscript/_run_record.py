@@ -113,7 +113,7 @@ class Telling:
             return None
         self.state[kind, subject] = after
         return {"kind": kind, "subject": subject, "before": before, "after": after,
-                "put_back": change.cause == "put back" or sentence.startswith("Undo the step")}
+                "put_back": change.cause == "put back" or sentence.startswith("Undo ")}
 
     @staticmethod
     def told(sort, value, type_, private):

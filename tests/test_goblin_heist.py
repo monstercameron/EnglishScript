@@ -70,7 +70,7 @@ class GoblinHeist(unittest.TestCase):
         self.assertEqual(self.coins(text), (5, 15))
 
     def test_the_grab_stays_when_nobody_undoes_it(self):
-        text = said(changed(('Undo the step called "the grab".\n', "")))
+        text = said(changed(('Undo "the grab".\n', "")))
         self.assertIn("Grub: 15\n", text)
         self.assertEqual(self.coins(text), (20, 0))
 

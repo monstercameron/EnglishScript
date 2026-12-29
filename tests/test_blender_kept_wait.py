@@ -23,14 +23,14 @@ NEW = '''  Add 4 to M's size.
 PLACES = {
     "verb": "To go:\n{}Go.\n",
     "strand": "Meanwhile:\n{}",
-    "race": "Whichever finishes first:\n  To run it.\n",
+    "race": "Whichever succeeds first:\n  To run it.\n",
     "held try": "Try:\n{}If that fails:\n  Say \"failed\".\n",
 }
 
 
 def program(place, steps):
     if place == "race":
-        return CARDS + "To run:\n" + steps + "To idle:\n  Wait 20 seconds.\nWhichever finishes first:\n  Run.\n  Idle.\n"
+        return CARDS + "To run:\n" + steps + "To idle:\n  Wait 20 seconds.\nWhichever succeeds first:\n  Run.\n  Idle.\n"
     return CARDS + PLACES[place].format(steps)
 
 

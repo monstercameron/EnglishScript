@@ -36,7 +36,7 @@ The parting words give a victory line (text) and a defeat line (text) for a chal
 
 Section Forest guards.
 
-A map coordinate is a whole number of at least 0.
+A map coordinate is a whole number that is at least 0.
 A forest guard is a record with:
   A label (text), an opponent (challenger) and a challenge (text).
   A row (map coordinate) and some columns (closed range of map coordinates).

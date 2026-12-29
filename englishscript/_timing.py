@@ -193,6 +193,7 @@ class Timing:
         self.can_break, self.leads_to, self.maybe = set(), {}, []
         self.turns = turns.Turns(c)
         self.starters, self.pausing, self.done_by = {}, set(), {}
+        self.sleeps = {}
         self.replaced = []
 
     @property
@@ -659,6 +660,11 @@ class Timing:
             if self.c.lint is None:
                 raise error
             self.c.lint.add(error, "error")
+
+    def sleeps_here(self, line):
+        """This sentence of a verb or a reaction waits for a time or a condition, not for an answer."""
+        if self.c.verb is not None:
+            self.sleeps.setdefault(id(self.c.verb), line)
 
     def starts_strand(self):
         """This sentence of a verb or a reaction starts work that goes on after it."""

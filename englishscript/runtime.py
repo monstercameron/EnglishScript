@@ -323,10 +323,12 @@ class Reaction:
     """One "Whenever" sentence, once it has been reached."""
 
     __slots__ = ("kind", "adjective", "test", "becomes", "thing", "run", "text", "local", "line", "word", "owner_id", "handler_snapshot",
-                 "effects")
+                 "effects", "lasts", "first")
 
     def __init__(self, kind, adjective, test, becomes, thing, run, text, local=False, line=None, word=None, owner_id=None,
-                 handler_snapshot=None, effects=None):
+                 handler_snapshot=None, effects=None, lasts=None, first=None):
+        self.lasts = lasts
+        self.first = first
         self.effects = effects
         self.line = line
         self.word = word
@@ -433,6 +435,7 @@ class World:
         self.kept_lists = {}
         self._building_component = []
         self.reaction_strands = {}
+        self.lasting = {}  # (id of the reaction, serial of the thing) -> the count that began when it came to fit
         self.on_async_error = None
         self.handler_stacks = {}
         self._next_handler_identity = 0
@@ -922,6 +925,7 @@ class World:
         keepers = list(self.keepers)
         reactions = list(self.reactions)
         settlers = list(self.settlers)
+        lasting = dict(self.lasting)
         past = dict(self.past)
         unique_rules = list(self.unique_rules)
         unique_index = {k: dict(v) for k, v in self.unique_index.items()}
@@ -969,6 +973,7 @@ class World:
             self.keepers = list(keepers)
             self.reactions = list(reactions)
             self.settlers = list(settlers)
+            self.lasting = dict(lasting)
             self.past = dict(past)
             self.unique_rules = list(unique_rules)
             self.unique_index = {k: dict(v) for k, v in unique_index.items()}
@@ -1215,6 +1220,12 @@ class World:
         for each one the reactions in the order they were written. Those in `done`,
         (reaction, thing), have run already. Those in `again` run whether or not anything they watch changed.
         """
+        self.set_off(before, done, again)
+        if any(reaction.lasts is not None for reaction in self.reactions):
+            from ._lasting import follow
+            follow(self)
+
+    def set_off(self, before, done, again):
         due = []
         for key, (test, fits) in before.items():
             for thing, was in fits:
@@ -1239,6 +1250,15 @@ class World:
             for _, _, thing, reaction in due:
                 if thing.removed or (reaction, thing) in done:
                     continue
+                if reaction.lasts is not None:
+                    from ._lasting import changed
+                    changed(self, reaction, thing)
+                    continue
+                if reaction.first is not None:
+                    if reaction.first.over(self, thing) and (reaction, thing) not in again:
+                        continue
+                    if not reaction.first.late:
+                        reaction.first.mark(self, thing)
                 hold = self.hold
                 if hold is not None:
                     hold.fired.add((reaction, thing))
@@ -2057,6 +2077,9 @@ class HeldChanges:
         self.put_outside()
         self.not_settled()
         changes, twice = self.once_only(changes, held)
+        if twice is None and self.clashed:
+            from ._lasting import ran_twice
+            twice = ran_twice(world, self.clashed, held, self.fired)
         stuck = next((name for entry, name in self.stale.items() if not self.can_repeat(*entry)), None)
         lost = self.cannot_join(changes)
         if twice is not None:
@@ -2155,7 +2178,7 @@ class Strand:
 
 
 class Race:
-    """The strands of "Whichever finishes first"."""
+    """The strands of "Whichever succeeds first"."""
 
     __slots__ = ("strands", "winner", "left", "failure")
 
@@ -2345,6 +2368,8 @@ class Strands:
         kind = wait[0]
         if kind == "time":
             return _exact.at_most(wait[1], now)
+        if kind == "while":
+            return _exact.at_most(wait[1], now) or not wait[2]()
         if kind == "until":
             return self.holds(strand, wait[1])
         if kind == "join":
@@ -2622,7 +2647,7 @@ class Strands:
             for limit in strand.limits:
                 if limit.deadline is not None and (due is None or limit.deadline < due):
                     due = limit.deadline
-            if strand.wait[0] == "time" and (due is None or _exact.less(strand.wait[1], due)):
+            if strand.wait[0] in ("time", "while") and (due is None or _exact.less(strand.wait[1], due)):
                 due = strand.wait[1]
         return due
 

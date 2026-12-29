@@ -11,10 +11,10 @@ Section Fighters and duels.
 A status is one of healthy, poisoned, burned or paralyzed.
 An outcome is one of win, loss, fainted, caught or escaped.
 
-A grid position is a whole number from 1 through 4.
+A grid position is a whole number between 1 and 4.
 A move slot is a grid position.
-A party slot is a whole number from 1 through 6.
-A stat stage is a whole number from -6 through 6.
+A party slot is a whole number between 1 and 6.
+A stat stage is a whole number between -6 and 6.
 A learned move is a record with a label (text) and a pp (stock count).
 
 

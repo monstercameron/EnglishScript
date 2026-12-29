@@ -486,7 +486,7 @@ def check_reactions(compiler):
         f'{refusal} in a program with "Whenever" or "Keep"{where}: what those sentences keep up to date '
         "would no longer match the values put back.",
         line, teach="rewind", hint='To take back one action, do it as a step, "Do as a step called "pay":", and '
-                                   'write "Undo the step called "pay"."',
+                                   'write "Undo "pay"."',
     )
 
 

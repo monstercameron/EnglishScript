@@ -64,6 +64,17 @@ class NeverInvalid(unittest.TestCase):
                 self.assertIsNone(_CERTAIN.search(said), (written, said))
 
 
+class FinishedSentence(unittest.TestCase):
+    def test_a_finished_sentence_is_called_complete_and_offers_what_fits_before_its_period(self):
+        source = WORLD + "Say the score."
+        found = complete(source, AT, seconds=600, compiles=300)
+        self.assertEqual(found["status"], "complete")
+        self.assertIn("This sentence is complete", found["explanation"])
+        entry = next(entry for entry in found["suggestions"] if entry["text"] == "plus")
+        self.assertEqual(entry["replace"]["start"], len("Say the score") + 1)
+        compile_source(with_sentence(source, AT, entry["lines"], found["skipped_lines"]))
+
+
 class NextWord(unittest.TestCase):
     def test_the_forms_read_by_looking_ahead_offer_their_next_word(self):
         for written, wanted in NEXT_WORDS:

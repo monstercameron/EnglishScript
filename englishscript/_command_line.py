@@ -35,6 +35,8 @@ COMMANDS = {
     "extract": ("extract", "main"),
     "migrate": ("_migrate_cli", "main"),
     "native": ("native.cli", "main"),
+    "rename": ("rename", "command"),
+    "language-server": ("server", "command"),
 }
 
 GOES_WITH = {
@@ -179,6 +181,15 @@ def given(parser, args):
 def refusal(parser, args):
     """Why these options can't be used together, or None."""
     used = given(parser, args)
+    if "--ask" in used and "--describe" not in used:
+        others = sorted(used - {"--ask", "--json", "--seed", "--show-private", "--model"})
+        if others:
+            return f"--ask doesn't go with {', '.join(others)}"
+        if not args.ask.strip().casefold().startswith("why "):
+            return '--ask goes with --describe, or asks about a run with a question that starts "Why"'
+        if not args.file:
+            return "--ask needs a program file"
+        return None
     for option, hosts in GOES_WITH.items():
         if option in used and not used & set(hosts):
             return f"{option} goes with {_one_of(hosts)}"
@@ -251,6 +262,8 @@ HELP = (
         ("try-verb FILE", "try one verb on inputs you give"),
         ("reduce FILE", "make a small program that still fails the same way"),
         ("extract FILE LINES", "move calculations into a verb, if they are proved the same"),
+        ("rename FILE OLD NEW", "rename a word wherever it is used, or say why not"),
+        ("language-server", "serve an editor: marks, hover, completion and rename"),
     )),
     ("Understand", (
         ("FILE --explain", "show how each sentence was read"),

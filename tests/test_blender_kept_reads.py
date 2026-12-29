@@ -249,7 +249,7 @@ Do as a step called "first":
   Set M's size to 5.
 Whenever Launch is pressed:
 '''
-        read, undo = '  Set Banner\'s wording to "{M\'s rank}".\n', '  Undo the step called "first".\n'
+        read, undo = '  Set Banner\'s wording to "{M\'s rank}".\n', '  Undo "first".\n'
         compile_source(page + read + undo)
         with self.assertRaisesRegex(EnglishError, OLD):
             compile_source(page + undo + read)

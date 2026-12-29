@@ -93,7 +93,7 @@ There is a purchase called Kettle whose refunded is 0 and whose note is "".
 
 UNDO = """Do as a step called "s":
   Mark Kettle.
-Undo the step called "s".
+Undo "s".
 """
 
 
@@ -137,7 +137,7 @@ Keep Kettle's refunded as the length of Kettle's note.
 Let act (verb taking nothing with no external effects) be the verb bump.
 Do as a step called "s":
   Perform act.
-Undo the step called "s".
+Undo "s".
 """)
 
 

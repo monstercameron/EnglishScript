@@ -53,12 +53,12 @@ Example "Only a librarian takes a loan back":
       Lend 5 grams from Poppy to Moss as Wren.
   Try:
     Acting as Moss:
-      Undo the step called "a loan".
+      Undo "a loan".
   If that fails:
     Say "Moss may not.".
   Expect Poppy's stock to be 25 grams.
   Acting as Wren:
-    Undo the step called "a loan".
+    Undo "a loan".
   Expect Poppy's stock to be 30 grams.
   Expect Moss's packets to be empty.
 

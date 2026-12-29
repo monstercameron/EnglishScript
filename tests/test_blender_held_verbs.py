@@ -184,7 +184,7 @@ class StepInALoopTests(HeldVerbCase):
 
     def test_a_loop_body_that_is_read_twice_has_one_step(self):
         self.assertEqual(run("Let n be 0.\nWhile n is less than 1:\n" + self.STEP + "Say n.\n"), ["1"])
-        self.assertEqual(run("Let n be 0.\nRepeat 2 times:\n" + self.STEP + '  Undo the step called "one".\nSay n.\n'), ["0"])
+        self.assertEqual(run("Let n be 0.\nRepeat 2 times:\n" + self.STEP + '  Undo "one".\nSay n.\n'), ["0"])
 
     def test_two_steps_with_one_name_are_still_refused(self):
         self.refused("Let n be 0.\nRepeat 1 time:\n" + self.STEP * 2, "already defined")
@@ -381,7 +381,7 @@ To hand a job (verb taking nothing):
 
     def test_undoing_a_step(self):
         step = 'Do as a step called "one":\n  Perform D\'s job with Front.\n'
-        self.assertEqual(run(DESK + step + 'Undo the step called "one".\n' + CHECK), ["no"])
+        self.assertEqual(run(DESK + step + 'Undo "one".\n' + CHECK), ["no"])
         self.refused(DESK + "Set D's job to the verb shout.\n" + step, "has an outside effect")
 
     def test_a_pure_list_takes_only_pure_verbs(self):

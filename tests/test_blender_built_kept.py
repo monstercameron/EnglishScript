@@ -94,7 +94,7 @@ At the same time:
   Warm for 2.
   Wait until Kew's twice is 8.
 Say Kew's twice.
-Whichever finishes first:
+Whichever succeeds first:
   Warm for 3.
   Wait until Kew's twice is 10.
 Say Kew's twice.

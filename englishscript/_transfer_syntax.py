@@ -190,7 +190,9 @@ def _together(line, giving, taking, held, steps, checked, types):
             for name, made in held:
                 env.vars[name] = made.fn(env)
             if checked and env.vars[held[0][0]] < 0:
-                raise EnglishError(BELOW, stage="run", recoverable=True, hint=BELOW_HINT, teach="arith")
+                error = EnglishError(BELOW, stage="run", recoverable=True, hint=BELOW_HINT, teach="arith")
+                error.as_written = True
+                raise error
             _change(env, [(alive(of(env)), name) for of, name in owners], steps, types, line)
         finally:
             for name, _ in held:

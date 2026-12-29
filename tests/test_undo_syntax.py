@@ -28,7 +28,7 @@ Do as a step called "approval":
   Charge First.
   Charge Second.
 
-Undo the step called "approval".
+Undo "approval".
 
 Let rev be the reversed changes of the step called "approval".
 Let comp be the compensated actions of the step called "approval".
@@ -72,11 +72,11 @@ Do as a step called "pay":
   Charge Second.
 
 Try:
-  Undo the step called "pay".
+  Undo "pay".
 If that fails:
   Set block first to no.
 
-Undo the step called "pay".
+Undo "pay".
 Let comp be the compensated actions of the step called "pay".
 '''
         out = []
@@ -111,7 +111,7 @@ To compensate for charging an order:
 Do as a step called "pay":
   Charge First.
 
-Undo the step called "pay".
+Undo "pay".
 Let comp be the compensated actions of the step called "pay".
 '''
         out = []
@@ -140,7 +140,7 @@ Try:
 If that fails:
   Say "step failed".
 
-Undo the step called "pay".
+Undo "pay".
 Let comp be the compensated actions of the step called "pay".
 Let left be the remaining effects of the step called "pay".
 '''
@@ -164,7 +164,7 @@ Do as a step called "approval":
   Add 50 to First's amount.
   Set First's status to "approved".
 Set First's status to "disputed".
-Undo the step called "approval".
+Undo "approval".
 '''
         with self.assertRaises(EnglishError) as ctx:
             compile_source(conflict_src).run(out=lambda *_: None)
@@ -177,7 +177,7 @@ There is an account called Ada whose balance is 0.
 Do as a step called "deposit":
   Add 50 to Ada's balance.
 Subtract 40 from Ada's balance.
-Undo the step called "deposit".
+Undo "deposit".
 '''
         with self.assertRaises(EnglishError) as ctx:
             compile_source(rule_src).run(out=lambda *_: None)
@@ -190,7 +190,7 @@ An order has a status (status).
 There is an order called First whose status is open.
 Do as a step called "close":
   Set First's status to closed.
-Undo the step called "close".
+Undo "close".
 '''
         with self.assertRaises(EnglishError) as ctx:
             compile_source(lifecycle_src).run(out=lambda *_: None)
@@ -200,7 +200,7 @@ Undo the step called "close".
 There is an order called First whose code is "A1".
 Do as a step called "seal":
   Set First's code to "A2".
-Undo the step called "seal".
+Undo "seal".
 '''
         with self.assertRaises(EnglishError) as ctx:
             compile_source(permanent_src)
@@ -213,7 +213,7 @@ There is an order called Second whose code is "B2".
 Do as a step called "swap":
   Set First's code to "C3".
 Set Second's code to "A1".
-Undo the step called "swap".
+Undo "swap".
 '''
         with self.assertRaises(EnglishError) as ctx:
             compile_source(unique_src).run(out=lambda *_: None)
@@ -227,7 +227,7 @@ To approve an order:
   Set the order's status to "ok".
 Do as a step called "s":
   Approve First.
-Undo the step called "s".
+Undo "s".
 '''
         with self.assertRaises(EnglishError) as ctx:
             compile_source(authority_src).run(out=lambda *_: None)
@@ -239,13 +239,13 @@ There is an account called Ada whose secret is "x".
 Do as a step called "s":
   Set Ada's secret to "y".
 '''
-        world = compile_source(forgettable_src + 'Undo the step called "s".\n').run(out=lambda *_: None)
+        world = compile_source(forgettable_src + 'Undo "s".\n').run(out=lambda *_: None)
         self.assertEqual(world.named["ada"].fields["secret"], "x")
         with self.assertRaises(EnglishError) as ctx:
-            compile_source(forgettable_src + 'Forget Ada\'s secret.\nUndo the step called "s".\n').run(out=lambda *_: None)
+            compile_source(forgettable_src + 'Forget Ada\'s secret.\nUndo "s".\n').run(out=lambda *_: None)
         self.assertIn("something was forgotten in it or after it", ctx.exception.message)
         with self.assertRaises(EnglishError) as ctx:
-            compile_source(forgettable_src + '  Forget Ada\'s secret.\nUndo the step called "s".\n').run(out=lambda *_: None)
+            compile_source(forgettable_src + '  Forget Ada\'s secret.\nUndo "s".\n').run(out=lambda *_: None)
         self.assertIn("something was forgotten in it or after it", ctx.exception.message)
 
         reaction_src = '''An order is a kind of thing.
@@ -266,7 +266,7 @@ Do as a step called "flag":
 There is an account called Ada whose balance is 9999.
 Do as a step called "pay":
   Add 123 to Ada's balance.
-Undo the step called "pay".
+Undo "pay".
 For each item in the reversed changes of the step called "pay":
   Say item.
 '''
@@ -280,7 +280,7 @@ There is an order called First whose note is "a".
 Do as a step called "s":
   Set First's note to "b".
 To clean up:
-  Undo the step called "s".
+  Undo "s".
 Clean up.
 '''
         world = compile_source(no_contract).run(out=lambda *_: None)
@@ -295,7 +295,7 @@ Do as a step called "s":
   Set First's note to "b".
 To touch amount:
   This verb changes only each order's amount.
-  Undo the step called "s".
+  Undo "s".
 Touch amount.
 '''
         with self.assertRaises(EnglishError) as ctx:
@@ -339,8 +339,8 @@ Do as a step called "dup":
 There is an order called First whose amount is 50.
 Do as a step called "once":
   Set First's amount to 60.
-Undo the step called "once".
-Undo the step called "once".
+Undo "once".
+Undo "once".
 '''
         with self.assertRaises(EnglishError) as ctx:
             compile_source(double_undo).run(out=lambda *_: None)
@@ -359,7 +359,7 @@ To reverse approval on an order:
   By the end, the order's amount is 100.
   Do as a step called "approval":
     Set the order's amount to 100.
-  Undo the step called "approval".
+  Undo "approval".
 '''
         before_results, _, _ = prove_source(before_undo)
         after_results, _, _ = prove_source(after_undo)
@@ -408,7 +408,7 @@ Do as a step called "approval":
   Charge Order1042.
 
 Set Order2000's total to 60.
-Undo the step called "approval".
+Undo "approval".
 '''
         out = []
         world = compile_source(source).run(out=out.append)
@@ -547,7 +547,7 @@ Whenever an order becomes approved:
   Add 25 to the order's total.
 Do as a step called "s":
   Now First is approved.
-Undo the step called "s".
+Undo "s".
 '''
         with self.assertRaises(EnglishError) as ctx:
             compile_source(history_src).run(out=lambda *_: None)
@@ -579,7 +579,7 @@ Try:
   Fail because "boom".
 If that fails:
   Say "rolled back {First's total}".
-Undo the step called "inner".
+Undo "inner".
 '''
         out = []
         with self.assertRaises(EnglishError) as ctx:
@@ -597,7 +597,7 @@ Try:
   Fail because "first attempt failed".
 If that fails:
   Run inner with 75.
-Undo the step called "inner".
+Undo "inner".
 '''
         world = compile_source(retry_src).run(out=lambda *_: None)
         self.assertEqual(world.named["first"].fields["total"], 50)
@@ -609,7 +609,7 @@ There is an order called First whose total is 50.
 Do as a step called "s":
   Set First's total to 80.
 Whenever an order becomes flagged:
-  Undo the step called "s".
+  Undo "s".
 '''
         with self.assertRaises(EnglishError) as ctx:
             compile_source(direct_rx)
@@ -622,7 +622,7 @@ Do as a step called "s":
   Set First's total to 80.
 To rollback:
   This verb changes only each order's total.
-  Undo the step called "s".
+  Undo "s".
 Whenever an order becomes flagged:
   Rollback.
 '''
@@ -635,7 +635,7 @@ There is an order called First whose total is 50.
 Do as a step called "first":
   Set First's total to 60.
 Do as a step called "second":
-  Undo the step called "first".
+  Undo "first".
 '''
         with self.assertRaises(EnglishError) as ctx:
             compile_source(inside_active_step)
@@ -647,7 +647,7 @@ Do as a step called "first":
   Set First's total to 60.
 To rollback:
   This verb changes only each order's total.
-  Undo the step called "first".
+  Undo "first".
 Do as a step called "second":
   Rollback.
 '''
@@ -670,11 +670,11 @@ Do as a step called "second":
   Now First is discounted.
 Set Second's total to 99.
 Try:
-  Undo the step called "first".
+  Undo "first".
 If that fails:
   Say "blocked {First's total}".
-Undo the step called "second".
-Undo the step called "first".
+Undo "second".
+Undo "first".
 Say "done {First's total} {Second's total}".
 '''
         out = []
@@ -693,7 +693,7 @@ Whenever an order becomes audited:
 Do as a step called "s":
   Now First is approved.
 Now First is audited.
-Undo the step called "s".
+Undo "s".
 '''
         with self.assertRaises(EnglishError) as ctx:
             compile_source(later_rx_src).run(out=lambda *_: None)
@@ -710,7 +710,7 @@ Whenever an order becomes approved:
 Do as a step called "s":
   Now First is approved.
 There is a new ticket whose label is "keep".
-Undo the step called "s".
+Undo "s".
 '''
         world = compile_source(make_src).run(out=lambda *_: None)
         self.assertEqual(len(world.things.get("notice", ())), 0)
@@ -727,7 +727,7 @@ Whenever an order becomes approved:
     Remove the ticket.
 Do as a step called "s":
   Now First is approved.
-Undo the step called "s".
+Undo "s".
 '''
         world = compile_source(remove_src).run(out=lambda *_: None)
         self.assertEqual(len(world.things.get("ticket", ())), 2)
@@ -745,7 +745,7 @@ Whenever an order becomes approved:
 Do as a step called "s":
   Now First is approved.
 Set T2's code to "X1".
-Undo the step called "s".
+Undo "s".
 '''
         with self.assertRaises(EnglishError) as ctx:
             compile_source(unique_conflict_src).run(out=lambda *_: None)
@@ -771,12 +771,12 @@ Do as a step called "pay":
   Charge Second.
 
 Try:
-  Undo the step called "pay".
+  Undo "pay".
 If that fails:
   Set block first to no.
 
 Set First's amount to 999.
-Undo the step called "pay".
+Undo "pay".
 '''
         with self.assertRaises(EnglishError) as ctx:
             compile_source(retry_conflict_src).run(out=lambda *_: None)

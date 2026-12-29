@@ -41,7 +41,7 @@ To report well:
       On the front desk:
         Try:
           Acting as Maren:
-            Undo the step called "Tuesday moves".
+            Undo "Tuesday moves".
           Set the news to "Tuesday belongs to {the name of Tuesday's nurse}.".
         If that fails:
           Set the news to "{the problem}".

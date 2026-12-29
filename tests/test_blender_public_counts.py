@@ -277,6 +277,26 @@ class AQuestionAboutEveryItemIsAsPrivateAsTheListAndWhatItAsks(unittest.TestCase
                      "If for every z in all pets, z's age is at least 3:\n"):
             self.assertEqual(self.asked(self.BOX + body + self.THEN), ['1'], body)
 
+    PICKED = "Pick from box and let one be the result.\nIf one is not nothing:\n  Set Front's count to 1.\n"
+    CAUGHT = "If that fails:\n  Set Front's count to 3.\n"
+
+    def drawn(self, body):
+        out = []
+        compile_source('Use the random library.\n' + PETS + body + "Say Front's count.\n").run(
+            out=out.append, simulated=True, seed=1)
+        return out
+
+    def test_a_pick_from_a_list_of_things_and_a_try_that_adds_one_are_public(self):
+        for body in (self.BOX + self.PICKED,
+                     'Let box be a list of Rex.\nTry:\n  Add Tom to box.\n' + self.CAUGHT + "Set Front's count to 1.\n"):
+            self.assertEqual(self.drawn(body), ['1'], body)
+
+    def test_a_pick_or_a_try_after_something_private_decided_the_list_stays_private(self):
+        start = 'Let box be a list of Tom.\n' + HEAVY + 'Add Rex to box.\n'
+        for body in (start + self.PICKED, start + 'Try:\n  Remove Rex from box.\n' + self.CAUGHT):
+            with self.assertRaisesRegex(EnglishError, 'private', msg=body):
+                self.drawn(body)
+
     def test_a_private_question_or_a_privately_decided_list_stays_private(self):
         for body in (self.BOX + "If for at least one z in box, z's weight is more than 7:\n",
                      self.BOX + "If for every a and b in box, a's weight is b's weight:\n",

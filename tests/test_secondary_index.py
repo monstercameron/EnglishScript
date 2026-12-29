@@ -7,7 +7,7 @@ from englishscript.lexer import EnglishError
 class SecondaryIndexTests(unittest.TestCase):
     def test_named_index_lookup_and_literal_text(self):
         source = '''Use structured English.
-A slot index is a whole number from 0 through 2.
+A slot index is a whole number between 0 and 2.
 A department is one of North, South or West.
 The regions give a department (department), a label (text) and an amount (number) for each row (slot index):
   0 gives North, "NORTH" and 3.
@@ -26,7 +26,7 @@ Say "the regions for the selected department".
                                   'the regions for the selected department'])
 
     def test_named_index_rejects_duplicate_keys(self):
-        source = '''A slot index is a whole number from 0 through 1.
+        source = '''A slot index is a whole number between 0 and 1.
 A department is one of North or South.
 The regions give a department (department) and an amount (number) for each row (slot index):
   0 gives North and 3.
@@ -37,7 +37,7 @@ The directory indexes the regions by department.
             compile_source(source)
 
     def test_named_index_rejects_unknown_column(self):
-        source = '''A slot index is a whole number from 0 through 0.
+        source = '''A slot index is a whole number between 0 and 0.
 The regions give a label (text) for each row (slot index):
   0 gives "NORTH".
 The directory indexes the regions by department.
@@ -46,7 +46,7 @@ The directory indexes the regions by department.
             compile_source(source)
 
     def test_named_index_rejects_primary_name_collision(self):
-        source = '''A slot index is a whole number from 0 through 0.
+        source = '''A slot index is a whole number between 0 and 0.
 The regions give a label (text) for each row (slot index):
   0 gives "NORTH".
 The regions indexes the regions by label.
@@ -57,7 +57,7 @@ The regions indexes the regions by label.
     def test_declared_measure_in_a_finite_table(self):
         source = '''Use structured English.
 A mass amount is a whole number of grams.
-A slot index is a whole number from 0 through 1.
+A slot index is a whole number between 0 and 1.
 The readings give a mass (mass amount) for each row (slot index):
   0 gives 5 grams.
   1 gives 6 grams.
@@ -69,7 +69,7 @@ Say the first reading's mass.
         self.assertEqual(output, ['5'])
 
     def test_finite_rows_and_secondary_fact_table_index(self):
-        source = '''A slot index is a whole number from 0 through 2.
+        source = '''A slot index is a whole number between 0 and 2.
 A department is one of North, South or West.
 The regions give a department (department), a label (text) and an amount (number) for each row (slot index):
   0 gives North, "NORTH" and 3.
@@ -89,7 +89,7 @@ Say the chosen region's label or else "missing".
         self.assertEqual(output, ['6', 'NORTH'])
 
     def test_secondary_key_duplicates_are_rejected_by_fact_table(self):
-        source = '''A slot index is a whole number from 0 through 1.
+        source = '''A slot index is a whole number between 0 and 1.
 A department is one of North or South.
 The regions give a department (department) and an amount (number) for each row (slot index):
   0 gives North and 3.
@@ -107,7 +107,7 @@ The regions are also indexed by department.
                 compile_source(prefix.format(bounds=bounds))
 
     def test_missing_finite_row_is_rejected(self):
-        source = '''A slot index is a whole number from 0 through 2.
+        source = '''A slot index is a whole number between 0 and 2.
 The records give a value (number) for each row (slot index):
   0 gives 1.
   2 gives 3.
@@ -117,7 +117,7 @@ The records give a value (number) for each row (slot index):
 
     def test_upper_bound_and_numeric_primary_lookup_are_resolved_generically(self):
         source = '''Use structured English.
-A slot index is a whole number from 0 through 2.
+A slot index is a whole number between 0 and 2.
 Let last slot always be the upper bound of slot index.
 The regions give a label (text) for each row (slot index):
   0 gives "ZERO".
@@ -133,7 +133,7 @@ Say selected's label.
         self.assertEqual(output, ['2', 'TWO'])
 
     def test_generated_iteration_binder_does_not_collide_with_row_type(self):
-        source = '''A slot index is a whole number from 0 through 0.
+        source = '''A slot index is a whole number between 0 and 0.
 The regions give a label (text) for each row (slot index):
   0 gives "ITEM".
 For every slot index in the regions:

@@ -144,7 +144,7 @@ class ConcurrencyStrandsAndConflictsTests(unittest.TestCase):
             '  Say "fast-start".\n'
             "  Wait 1 second.\n"
             '  Say "fast-end".\n'
-            "Whichever finishes first:\n"
+            "Whichever succeeds first:\n"
             "  Slow path.\n"
             "  Fast path.\n"
             'Say "winner:{winner}".\n'
@@ -164,7 +164,7 @@ class ConcurrencyStrandsAndConflictsTests(unittest.TestCase):
             "To succeed later:\n"
             "  Wait 2 seconds.\n"
             "  Set outcome to 7.\n"
-            "Whichever finishes first:\n"
+            "Whichever succeeds first:\n"
             "  Crash early.\n"
             "  Succeed later.\n"
             "Say outcome.\n"
@@ -180,7 +180,7 @@ class ConcurrencyStrandsAndConflictsTests(unittest.TestCase):
             "  Wait 3 seconds.\n"
             '  Fail because "second problem".\n'
             "Try:\n"
-            "  Whichever finishes first:\n"
+            "  Whichever succeeds first:\n"
             "    Break first.\n"
             "    Break second.\n"
             "If that fails:\n"
@@ -197,7 +197,7 @@ class ConcurrencyStrandsAndConflictsTests(unittest.TestCase):
             "To second branch:\n"
             '  Say "second-should-not-start".\n'
             "  Set chosen to 2.\n"
-            "Whichever finishes first:\n"
+            "Whichever succeeds first:\n"
             "  Instant win.\n"
             "  Second branch.\n"
             "Say chosen.\n"
@@ -278,7 +278,7 @@ class ConcurrencyStrandsAndConflictsTests(unittest.TestCase):
             "  Set total to 20.\n"
             "To read total:\n"
             "  Say total.\n"
-            "Whichever finishes first:\n"
+            "Whichever succeeds first:\n"
             "  Write total.\n"
             "  Read total.\n"
         )

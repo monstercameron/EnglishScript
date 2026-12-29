@@ -60,7 +60,7 @@ def build_runtime_zip():
     return buf.getvalue()
 
 
-def _collect_chapters(program, folder):
+def _collect_chapters(program, folder, source=""):
     files = {}
     if folder is None:
         return files
@@ -74,7 +74,23 @@ def _collect_chapters(program, folder):
         except ValueError:
             rel = unit.file or p.name
         files[rel] = p.read_text(encoding="utf-8").replace("\r\n", "\n")
+    _add_replacements(files, base_dir, source)
     return files
+
+
+_REPLACES = re.compile(r'^\s*Replace the [^"\n]*? chapter with "([^"\n]+)"', re.I | re.M)
+
+
+def _add_replacements(files, base_dir, main_text):
+    """The files that a "Replace the ... chapter" sentence reads while the program runs."""
+    waiting = [main_text, *files.values()]
+    while waiting:
+        folders = {Path(name).parent for name in files} | {Path()}
+        for name in [folder / said for said in _REPLACES.findall(waiting.pop()) for folder in sorted(folders)]:
+            beside = (base_dir / name).resolve()
+            if name.as_posix() not in files and beside.is_relative_to(base_dir) and beside.is_file():
+                files[name.as_posix()] = beside.read_text(encoding="utf-8").replace("\r\n", "\n")
+                waiting.append(files[name.as_posix()])
 
 
 def _dry_run_metadata(program):
@@ -128,6 +144,21 @@ def _dry_run_metadata(program):
     return title, description, theme, css, font_urls
 
 
+def _refuse_what_stays_behind(compiler):
+    for library in sorted(compiler.libraries):
+        if f"{library}.py" in EXCLUDED_MODULES:
+            raise EnglishError(
+                f'The "{library}" library works only on a computer of your own, so it isn\'t in a browser app.',
+                stage="compile", teach="library",
+                hint=f'Remove "Use the {library} library." or run this program with python -m englishscript.')
+
+
+def _may_be_rewritten(compiler):
+    """Such a verb runs only with its proof, so the page has to prove the program again."""
+    return any(getattr(shape, "may_be_rewritten", False) for _, proc in compiler.procs.every()
+               for shape in getattr(proc, "shapes", (proc,)))
+
+
 def build_app_html(
     source,
     *,
@@ -148,7 +179,8 @@ def build_app_html(
             hint='Remove "Use the system library." or run this program with python -m englishscript.',
             teach="library",
         )
-    chapters = _collect_chapters(program, folder)
+    _refuse_what_stays_behind(program.compiler)
+    chapters = _collect_chapters(program, folder, source)
     if extra_files:
         for rel, text in extra_files.items():
             clean_rel = str(rel).replace("\\", "/").lstrip("/")
@@ -164,6 +196,7 @@ def build_app_html(
         "allow_hosts": list(allow_hosts) if allow_hosts is not None else None,
         "answers": answers,
         "ai_proxy": ai_proxy,
+        "proves": _may_be_rewritten(program.compiler),
         "says": "page" not in program.compiler.libraries,
     }
     payload_b64 = base64.b64encode(json.dumps(payload, ensure_ascii=False).encode("utf-8")).decode("ascii")
@@ -263,6 +296,7 @@ async function boot() {{
   pyodide.FS.writeFile("/work/" + payload.name, payload.main);
   progress(85, "Reading the program…");
   pyodide.globals.set("_es_main_name", payload.name);
+  pyodide.globals.set("_es_proves", Boolean(payload.proves));
   pyodide.globals.set("_es_says", Boolean(payload.says));
   pyodide.globals.set("_es_timed", Boolean(payload.timed));
   pyodide.globals.set("_es_allow_hosts", payload.allow_hosts || null);
@@ -280,7 +314,7 @@ from englishscript.libraries import page as _es_page, web as _es_web
 _es_hosts = list(_es_allow_hosts) if _es_allow_hosts is not None else None
 _es_browser_web = _es_web.make_browser_handler(allow_hosts=_es_hosts)
 with open("/work/" + _es_main_name, encoding="utf-8") as _es_file:
-    _es_program = compile_source(_es_file.read(), folder="/work", name=_es_main_name, prove=False)
+    _es_program = compile_source(_es_file.read(), folder="/work", name=_es_main_name, prove=_es_proves)
 def _es_out(text=""):
     if _es_says:
         import js
@@ -867,7 +901,7 @@ def build_hybrid_app_site(
     routes = discover_routes(program, source)
     route_files = _route_file_map(routes, flat_html=flat_html, reserved_files=reserved_files)
     theme_buttons = _detect_theme_buttons(program)
-    chapters = _collect_chapters(program, folder)
+    chapters = _collect_chapters(program, folder, source)
     if extra_files:
         for rel, text in sorted(extra_files.items()):
             clean_rel = str(rel).replace("\\", "/").lstrip("/")

@@ -822,7 +822,7 @@ Evaluating this honestly against EnglishScript's actual compiler and prover expo
 ### Paradigm 9: Erlang — Supervision Trees & Fault-Tolerant Recovery Policies
 
 #### What It Solves in EnglishScript Today
-Inspect `runtime.py:782–1165` (`Strand`, `Strands`, `World.report_async_error`). EnglishScript's cooperative async runtime (`Strands`) already supports `Meanwhile:`, `At the same time:`, `Whichever finishes first:`, `Every <time> until <cond>:`, `Try within <time>:`, and 1.0's `Try up to N times, waiting T:` (`V1_DESIGN.md` §19).
+Inspect `runtime.py:782–1165` (`Strand`, `Strands`, `World.report_async_error`). EnglishScript's cooperative async runtime (`Strands`) already supports `Meanwhile:`, `At the same time:`, `Whichever succeeds first:`, `Every <time> until <cond>:`, `Try within <time>:`, and 1.0's `Try up to N times, waiting T:` (`V1_DESIGN.md` §19).
 
 Yet long-running services, background agents, UI apps, and multi-worker pipelines hit **four major reliability gaps** in `Strands` today:
 1. **Binary crash behavior (`runtime.py:982–986`):** When a `Meanwhile:` strand raises an unhandled problem:
@@ -1127,7 +1127,7 @@ Each secondary idea is evaluated concretely against EnglishScript's existing pri
 
 ### S10. Oz — Dataflow Variables (`Let the result be the answer when it arrives.`)
 - **Verdict:** **Avoid** *(redundant with `Strands` + `Wait until`, worse ergonomics)*
-- **Existing Overlap:** `Strands` (`runtime.py:811`), `Wait until <cond>.`, `At the same time:`, `Whichever finishes first:`.
+- **Existing Overlap:** `Strands` (`runtime.py:811`), `Wait until <cond>.`, `At the same time:`, `Whichever succeeds first:`.
 - **Why Avoid:** An unbound dataflow variable that implicitly suspends *any* sentence reading it turns every ordinary arithmetic or `Say` expression into an invisible suspension point—violating EnglishScript's explicit cooperative-yield rule (`SYNTAX.md` §12.7 rule 1: *"Work changes hands only at a wait"*!) and making `At the same time:` deadlock analysis far harder. EnglishScript's explicit `Wait until` + `At the same time:` already expresses concurrent coordination cleanly and deterministically.
 
 ### S11. Prolog — Imperative Backtracking (`Find another solution.`)
@@ -6833,7 +6833,7 @@ Building directly on the `libesrt` + LLVM/C11 native compilation strategy establ
 
 #### 1. EnglishScript's Secret Weapon: Compile-Time Race Freedom Without Borrow-Checker Ceremony
 
-Today, EnglishScript's concurrency constructs—`At the same time:`, `For each ... at the same time:`, `Whichever finishes first:`, and `Meanwhile:`—execute cooperatively on a single thread inside `Strands` (`runtime.py:1193`). Yet `compiler.py` **already implements a static effect and conflict analyzer** that proves disjointness across concurrent strands before the program ever runs:
+Today, EnglishScript's concurrency constructs—`At the same time:`, `For each ... at the same time:`, `Whichever succeeds first:`, and `Meanwhile:`—execute cooperatively on a single thread inside `Strands` (`runtime.py:1193`). Yet `compiler.py` **already implements a static effect and conflict analyzer** that proves disjointness across concurrent strands before the program ever runs:
 
 - **Structured Place-Based Effect Tracking (`compiler.py:1690–1752`):** `Effects` records every read and write keyed by `("var", binding)`, `("field", kind, property, owner)`, `("mark", kind, adjective, owner)`, `("things", kind)`, and `("library", name)`.
 - **Per-Element Ownership Disjointness (`"own"` tag, `compiler.py:18105, 20159, 1750`):** In `For each <thing> ... at the same time:`, the loop variable's slot is tagged `"own"`. When `check_conflicts()` validates the loop against itself (`[effects, effects]`, `how="together"`, `compiler.py:20166`), `same_owner("own", "own", own_differs=True)` evaluates to `False`—proving statically that mutations to the iteration's own properties and adjectives cannot collide with any other iteration.
@@ -6876,10 +6876,10 @@ A defining promise of EnglishScript (`runtime.py:82, 126, 266, 807`) is **reprod
    - At the join barrier, a fast `O(num_chunks)` prefix sum assigns exact serial numbers `base_serial + prefix[chunk_id] + local_idx` and appends them to the kind's SoA table in logical index order—guaranteeing identical `Thing.serial` values (`runtime.py:126`) and deterministic `Whenever` ordering.
 3. **Deterministic Output & Trace Transcripts:**
    - `Say` / `Show` and `--trace` inside parallel waves write into per-chunk buffers tagged by logical index `i`, flushed in strict ascending `i` order at the barrier.
-4. **Atomic `Try:`, `Together as one change:`, and `Whichever finishes first:` Semantics:**
+4. **Atomic `Try:`, `Together as one change:`, and `Whichever succeeds first:` Semantics:**
    - Inside a parallel wave, each worker writes speculative changes or undo deltas to its thread-local buffer (zero contention on `HeldChanges`).
    - If any iteration raises a recoverable error (`Try:`), the barrier selects the failure from the **lowest logical index `i`** (matching sequential error order) and discards all speculative deltas cleanly.
-   - For `Whichever finishes first:`, CPU-bound branches run in parallel on private copy-on-write overlays; under `--deterministic` / test mode, winner selection can tie-break by virtual step count or declaration order; in real-time mode, the first branch to reach the atomic commit CAS wins and cancels sibling workers via a shared `atomic_bool` cancellation token checked at loop back-edges.
+   - For `Whichever succeeds first:`, CPU-bound branches run in parallel on private copy-on-write overlays; under `--deterministic` / test mode, winner selection can tie-break by virtual step count or declaration order; in real-time mode, the first branch to reach the atomic commit CAS wins and cancels sibling workers via a shared `atomic_bool` cancellation token checked at loop back-edges.
 5. **Post-Barrier `Whenever` / `Keep` / `Whenever everything has settled` Settling:**
    - Reactions and `Keep` formulas never fire mid-wave while columns are being updated in parallel. Instead, workers mark dirty row bitsets; once the fork-join barrier completes, `libesrt` runs `Keep` propagation and dispatches `Whenever` reactions in canonical `(thing.serial, reaction_order)` order (`runtime.py:807`), preserving exact single-threaded semantics.
 6. **Parallel Reductions (`the total of`, `the largest of`, `the smallest of`, `the count of`, additive `Add`):**
@@ -6951,7 +6951,7 @@ typedef struct {
 4. **Subkind Inheritance Without Virtual Dispatch:** For `A dragon is a kind of creature.`, store each concrete subkind in its own dense archetype table sharing an identical column-pointer prefix for inherited parent fields. Iterating `all dragons` scans 1 table; iterating `all creatures` loops over the tiny static list of concrete subkind tables (`creature`, `dragon`, ...)—zero per-element vtable branches and full SIMD vectorization on every subkind!
 5. **`O(1)` Snapshots for `World._snapshot()`, `Try:`, `Suppose:`, and `HeldChanges`:** Today `World._snapshot()` (`runtime.py:540–612`) copies every `Thing.fields` dict and `Thing.marks` set in the entire world—`O(|World|)` work even if a `Try:` block only touches 2 rows. With SoA tables, `libesrt` uses **two complementary mechanisms**:
    - **Small/Local `Try:` Blocks → Compact Undo Log:** Record `(table_id, col_id, row, old_u64)` on write (~16 bytes/mutation). Rollback replays the log in reverse in nanoseconds; commit simply resets the log pointer (`O(1)`).
-   - **Large Speculative Branches (`Suppose:`, `G8` Multiple Realities, `Whichever finishes first:`) → Chunked Copy-on-Write (CoW) Columns:** Split each column into fixed 1,024-row chunks (8 KB per `i64`/`f64` chunk) referenced by a tiny top-level pointer array with epoch/refcount tags. Snapshotting copies only the pointer directory (`O(|World|/1024)`), and writes copy only touched 8 KB chunks on first write!
+   - **Large Speculative Branches (`Suppose:`, `G8` Multiple Realities, `Whichever succeeds first:`) → Chunked Copy-on-Write (CoW) Columns:** Split each column into fixed 1,024-row chunks (8 KB per `i64`/`f64` chunk) referenced by a tiny top-level pointer array with epoch/refcount tags. Snapshotting copies only the pointer directory (`O(|World|/1024)`), and writes copy only touched 8 KB chunks on first write!
 
 #### 3. Allocation, Small-String Optimization (SSO) & Interning
 

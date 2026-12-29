@@ -6,7 +6,7 @@ A morning is one of calm or gale.
 An evening has a permanent sky (sky) and a permanent day (date) and a permanent entry day (date).
 A storm has a permanent source (evening) and a permanent day (date) and a permanent entry day (date).
 
-A turn is a whole number from 1 through 4.
+A turn is a whole number between 1 and 4.
 
 # Four evenings, which come round again. The morning is the one that follows.
 

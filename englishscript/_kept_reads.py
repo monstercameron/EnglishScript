@@ -7,7 +7,7 @@ from .lexer import EnglishError
 NEW = "new"
 UNDONE = ("suppose", "consider", "look ahead", "imagine")
 LOOPS = ("for each", "repeat", "while")
-STRANDS = ("at the same time", "whichever finishes first", "every ")
+STRANDS = ("at the same time", "whichever succeeds first", "every ")
 PLACES = ("field", "mark", "things", "var")
 TURNS = ("example", "inside ", "when the program starts")
 

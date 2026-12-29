@@ -11,8 +11,8 @@ Section Conversation state.
 
 A phase is one of closed, composing, waiting or answering.
 A request is one of opening, asking, replying, paging or closing.
-A session id is a whole number of at least 0.
-A question id is a whole number of at least 0.
+A session id is a whole number that is at least 0.
+A question id is a whole number that is at least 0.
 
 An envelope has:
   A request (request), a session (session id) and a question id (question id).

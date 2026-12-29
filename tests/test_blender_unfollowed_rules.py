@@ -15,7 +15,7 @@ Do as a step called "s":
 class ASentenceTheRuleCannotFollowIsNamedInWords(unittest.TestCase):
     def test_an_undo_is_refused_and_called_an_undo(self):
         with self.assertRaises(EnglishError) as refused:
-            compile_source(CRATE + 'Undo the step called "s".\n')
+            compile_source(CRATE + 'Undo "s".\n')
         self.assertIn('uses an Undo, whose changes are not recorded.', str(refused.exception))
         self.assertNotIn('undostep', str(refused.exception))
 

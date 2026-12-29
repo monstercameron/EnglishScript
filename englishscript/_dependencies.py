@@ -46,7 +46,7 @@ RECORDED = frozenset("""
     SJudge SThingGroup SSuppose SIndirectCall SKnowledgeValue SKnowledgeCheck SRealCall
     SAllowanceAmount
 """.split())
-STRANDS = frozenset(("At the same time", "Whichever finishes first", "For each ... at the same time"))
+STRANDS = frozenset(("At the same time", "Whichever succeeds first", "For each ... at the same time"))
 UNKNOWN_VALUES = frozenset(("SUnknown",))
 DECLARING = frozenset("a an the there use for every to whenever when whether no only each this it its chapter section example keep".split())
 DECLARED = frozenset(("rule", "unique_rule", "keep_list", "reaction", "settled", "example", "blank line",

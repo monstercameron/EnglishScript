@@ -15,7 +15,8 @@ SHARED = ("kept_lists", "kept_owners", "thing_parts")
 LISTS = ("keepers", "formal_assumptions", "find_certificates")
 VALUES = ("today_override",)
 # Seen only by the strand, and handled by name here or in HeldChanges.
-OTHER = ("things", "globals", "past", "authorizations", "confirmed_caches", "undo_steps", "unique_index", "indexes")
+OTHER = ("things", "globals", "past", "authorizations", "confirmed_caches", "undo_steps", "unique_index", "indexes",
+         "lasting")
 # Never hidden, so that two strands are never given the same one. A block that fails gives its own back,
 # unless others have taken later ones meanwhile.
 COUNTERS = ("made", "rng_state", "random_seed", "belief_clock", "grants_made")

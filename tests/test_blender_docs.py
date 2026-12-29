@@ -256,7 +256,7 @@ Say n.
     "undo": """Let n be 1.
 Do as a step called "new chart":
   Set n to 2.
-Undo the step called "new chart".
+Undo "new chart".
 Say n.
 """,
     "gen": """To count the evens up to a limit (number), giving each (number):

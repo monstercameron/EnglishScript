@@ -58,7 +58,7 @@ If that fails:
 @wait
 Say "{Pine's goods joined with dash} {Oak's goods joined with dash} {the number of crates that are full}".
 Try:
-  Undo the step called "first".
+  Undo "first".
 If that fails:
   Say "can't undo".
 @wait
@@ -87,7 +87,7 @@ Do as a step called "one":
   Book Front for "Ada".
 @wait
 Try:
-  Undo the step called "one".
+  Undo "one".
   @wait
   Say "{the number of seats that are taken} {names joined with dash}".
   Fail because "back".
@@ -95,7 +95,7 @@ If that fails:
   Say "{the problem} {the number of seats that are taken} {names joined with dash}".
 @wait
 Try:
-  Undo the step called "one".
+  Undo "one".
   @wait
   Book Back for "Bo".
 If that fails:
@@ -104,7 +104,7 @@ If that fails:
 Say "{the number of seats that are taken} {names joined with dash} {the total price of all seats that are taken}".
 Say Front's holder.
 Try:
-  Undo the step called "one".
+  Undo "one".
 If that fails:
   Say "twice".
 """, """\
@@ -269,7 +269,7 @@ Do as a step called "one":
 Go for "a".
 Say Pine's goods joined with dash.
 Try:
-  Undo the step called "one".
+  Undo "one".
 If that fails:
   Say "later change".
 Say Pine's goods joined with dash.
@@ -490,7 +490,7 @@ Meanwhile:
   Wait 2 seconds.
   Add 1 to Top's stock.
 Try:
-  Undo the step called "one".
+  Undo "one".
   Wait 2 seconds.
   Say "{Top's stock} {Low's stock} {the number of items in Top's books}".
   Fail because "back".
@@ -498,7 +498,7 @@ If that fails:
   Say "{Top's stock} {Low's stock} {Top's books joined with dash}".
 Wait 2 seconds.
 Try:
-  Undo the step called "one".
+  Undo "one".
 If that fails:
   Say "changed since {Top's stock}".
 """, """\
@@ -523,7 +523,7 @@ To bump a given (number) with a gap (time):
         Add 1 to Alt's count.
     If that fails because of a network outage:
       Say "lost".
-Whichever finishes first:
+Whichever succeeds first:
   Bump 2 with 5 seconds.
   Bump 1 with 1 second.
 Say "{Log's count} {Alt's count} {the number of tallies that are big}".
@@ -562,31 +562,31 @@ Meanwhile:
   Wait 2 seconds.
   Add "c" to Top's books.
 Try:
-  Undo the step called "one".
+  Undo "one".
   Wait 2 seconds.
 If that fails:
   Say the problem.
 Show.
 Try:
-  Undo the step called "two".
+  Undo "two".
   Wait 2 seconds.
 If that fails:
   Say the problem.
 Show.
 Try:
-  Undo the step called "three".
+  Undo "three".
   Wait 2 seconds.
 If that fails:
   Say the problem.
 Show.
 Try:
-  Undo the step called "four".
+  Undo "four".
   Wait 2 seconds.
 If that fails:
   Say the problem.
 Show.
 Try:
-  Undo the step called "five".
+  Undo "five".
   Wait 2 seconds.
 If that fails:
   Say the problem.
@@ -613,7 +613,7 @@ Meanwhile:
   Add 1 to Top's stock.
 Try:
   Try:
-    Undo the step called "one".
+    Undo "one".
     Fail because "in".
   If that fails:
     Add 10 to Top's stock.
@@ -636,7 +636,7 @@ Meanwhile:
   Add 1 to Top's room.
 Try:
   Try:
-    Undo the step called "one".
+    Undo "one".
     Wait 2 seconds.
   If that fails:
     Say "never".
@@ -661,7 +661,7 @@ Meanwhile:
   Wait 1 second.
   Add 1 to Low's stock.
 Try:
-  Undo the step called "one".
+  Undo "one".
   Wait 2 seconds.
 If that fails:
   Say the problem.

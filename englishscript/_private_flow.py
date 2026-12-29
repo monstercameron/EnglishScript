@@ -87,7 +87,7 @@ def random_used(c, values=()):
     state = c.random_state
     private, source, _ = policy.current_pc_protected(c)
     state.reason = fullest((state.reason, source or "a private value" if private else None,
-                            *(value.protected_from or value.text for value in values if value.protected)))
+                            *(value.protected_from or value.text for value in map(c.shape_of, values) if value.protected)))
     names, roles, calls = policy.current_pc_deps(c)
     for value in values:
         names, roles, calls = names | value.global_deps, roles | value.role_deps, calls | value.call_deps
@@ -500,9 +500,7 @@ def is_public(c, key):
         binding = key[1]
         return binding is not None and binding.slot in c.globals.names and not c.is_value_protected(binding)
     if key[0] == "field":
-        K = c.kinds[key[1]]
-        declared = K.fields.get(key[2])
-        return not (key[2] in K.private_fields or (declared is not None and c.type_contains_protected(declared)))
+        return key[2] not in c.kinds[key[1]].private_fields
     return True
 
 
@@ -525,6 +523,64 @@ def charges(c, proc, seen):
     seen.add(id(proc))
     return getattr(proc, "spends_expr", None) is not None or any(
         charges(c, callee, seen) for caller, callee, *_ in c.call_edges if caller is proc)
+
+
+def runs_itself(c, verb):
+    """Whether this verb, or a verb or a definition that it uses, can come to use itself."""
+    def used(owner):
+        inner = getattr(owner, "effects", None)
+        steps = c.bodies.get(id(owner), (owner, ()))[1]
+        return [each for what, _, _, each in steps if what == "use"] + [p for p, _ in getattr(inner, "called_procs", ())]
+
+    open_, closed, path = {id(verb)}, set(), [(verb, iter(used(verb)))]
+    while path:
+        owner, rest = path[-1]
+        for each in rest:
+            if id(each) in open_:
+                return True
+            if id(each) not in closed:
+                open_.add(id(each))
+                path.append((each, iter(used(each))))
+                break
+        else:
+            path.pop()
+            open_.discard(id(owner))
+            closed.add(id(owner))
+    return False
+
+
+def shows_it_ran(c, verb):
+    """What could tell someone that this verb was called, as the end of a sentence about it, or None. Saying things
+    and changing private properties can't, as in a sentence written under the check itself."""
+    changes, ran = reached(c, (), [verb], True)
+    for item in ran:
+        inner = getattr(item, "effects", None) or item
+        if any(each is item for each in reached(c, inner.changes, [p for p, _ in inner.called_procs], True)[1]):
+            return "can set itself off again, so it may never come back"
+        proc = item if hasattr(item, "actual_effects") else None
+        if proc is None:
+            if item.direct_effects:
+                return "sets off a reaction that says or sends something"
+            continue
+        if set(proc.actual_effects) - {"user"} or proc.actual_asks_user:
+            return "asks or sends something"
+        if charges(c, proc, set()):
+            return "takes from an allowance"
+        if getattr(proc, "undo_compensator", None) is not None or c.authority_rules.get(proc.verb):
+            return "is recorded for undoing or needs permission"
+        steps = {what for what, *_ in c.bodies.get(id(proc), (proc, ()))[1]}
+        if proc.pre_line or proc.post_line or proc.fail_line or "pause" in steps or ways_out(c, proc):
+            return "can fail, end the program or wait"
+        if getattr(proc, "generator_yields", 0) or steps & {"send", "strand", "worker"}:
+            return "sends something or starts work of its own"
+    scopes = [set(proc.effects.boundary.names.values()) for proc in ran
+              if getattr(getattr(proc, "effects", None), "boundary", None) is not None]
+    for key, _, _ in changes:
+        if key[0] == "var" and (any(key[1] in scope for scope in scopes) or key[1].slot not in c.globals.names):
+            continue
+        if key[0] != "field" or key[1] not in c.kinds or key[2] not in c.kinds[key[1]].private_fields:
+            return "changes something that is not private"
+    return None
 
 
 def refusals(c, tainted):
@@ -934,12 +990,12 @@ def note_kept(c, owner, prop, value, line):
     kind = getattr(owner.sym, "type_", None)
     if owner.sym is None or value.sym is None or kind not in c.kinds:
         return False
-    if not (c.pc_protected_stack or any(getattr(rule, "reads_private", rule.has_private_dep)
-                                        for each in c.kinds.values() for rule in each.rules)):
-        return False
     key = ("field", kind, prop)
     affected = [rule for each in c.kinds.values() for rule in (*each.rules, *each.history_rules)
                 if can_break(c, key, each.name, rule.props, getattr(rule, "reads", NOTHING))]
+    if affected and not (c.pc_protected_stack or any(getattr(rule, "reads_private", rule.has_private_dep)
+                                                     for each in c.kinds.values() for rule in each.rules)):
+        return False
     own = c.kinds[kind].rules
     held = [(_about(rule, owner.sym), True) for rule in own if prop in rule.props and getattr(rule, "sym", None) is not None]
     safe = not any(unique.prop == prop and related(c, kind, unique.kind) for unique in c.unique_rules)

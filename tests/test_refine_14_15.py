@@ -71,7 +71,7 @@ To take the long way:
 To take the short way:
   Set the count to 2.
   Wait 1 second.
-Whichever finishes first:
+Whichever succeeds first:
   Take the long way.
   Take the short way.
 Say the count.
@@ -169,7 +169,7 @@ To set count:
   Set the count to 1.
 To read count:
   Say the count.
-Whichever finishes first:
+Whichever succeeds first:
   Set count.
   Read count.
 ''')

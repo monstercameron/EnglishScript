@@ -23,7 +23,7 @@ class ApproximateValuesInStepsAndWaitingTries(unittest.TestCase):
             source = TANK + f'''Do as a step called "fill":
   {work}
 Say whether (T's level is at least 4.9 metres).
-Undo the step called "fill".
+Undo "fill".
 Say whether (T's level is at most 0.1 metres).
 '''
             self.assertEqual(ran(source), ["yes", "yes"], work)
@@ -131,7 +131,7 @@ Do as a step called "raise":
 Set Alice's salary to $50, effective on the date "2026-01-01".
 Do as a step called "note":
   Set Alice's debt to Alice's salary.
-Undo the step called "note".
+Undo "note".
 Say Alice's debt.
 '''
         self.assertEqual(ran(source), ["$0"])
@@ -147,7 +147,7 @@ Record that Store owes Alice a delivery within 2 seconds and let commitment be t
 Do as a step called "s":
   Discharge commitment.
 Wait 5 seconds.
-Undo the step called "s".
+Undo "s".
 Say commitment's status.
 Say n.
 '''

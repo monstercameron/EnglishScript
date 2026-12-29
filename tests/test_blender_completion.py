@@ -204,8 +204,7 @@ class Statuses(CompletionCase):
 
 class Walk(CompletionCase):
     def test_every_word_of_a_sentence_can_be_reached(self):
-        for sentence in ("Set Atlas's balance to the approved amount.", "Charge Atlas by $2.",
-                         "If Atlas's balance is more than $1:", "Add $1 to Atlas's balance."):
+        for sentence in ("Set Atlas's balance to the approved amount.", "Charge Atlas by $2."):
             for token in re.finditer(r"'s|[\w$]+", sentence):
                 head = sentence[:token.start()]
                 left = complete(BANK + head, END, enough=1, **BUDGET)

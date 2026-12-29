@@ -18,9 +18,10 @@ import urllib.error
 import urllib.request
 import uuid
 
-from . import _choices, _retention, _shown, compile_source
+from . import _choices, _lasting, _retention, _shown, compile_source
 from ._sets_off import read_by, related as _related
 from ._locations import (
+    _all_calls,
     _kind_residence,
     from_wire_value,
     to_wire_value,
@@ -37,7 +38,7 @@ from .compiler import (KEYWORDS, Effects, article, base, carry_out, is_list, is_
                        map_types, may_wait, set_item_type)
 from .lexer import EnglishError, place as where_is, read_source
 from .linter import _table
-from .runtime import Env, Pause, _Signal, fmt
+from .runtime import Env, Pause, _EndProgram, _Signal, fmt
 from .web_targets import BuildArtifact, build_web_app
 
 
@@ -548,6 +549,7 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
     _refuse_a_crossing_from_several_places(crossings)
     begins_at = getattr(compiler, "location_verb_entry_place", {})
     entry_place = _where_the_program_begins(compiler, crossings, begins_at) or places[0]
+    _refuse_a_reaction_after_the_reply(compiler, entry_place)
     begins = {spot for spot, verb in verb_at.items() if id(verb) in begins_at}
     begins |= {spot_of(body.line) for _, body in getattr(compiler, "location_reaction_homes", {}).values()}
     owned = {spot: begins_at.get(id(verb)) or _only_place(verb_touches, verb) for spot, verb in verb_at.items()}
@@ -763,6 +765,46 @@ def _refuse_a_crossing_from_several_places(crossings):
             hint=f"Write a verb for each place that calls it, or put the call under "
                  f'"On the {frame.to_place}:" there and take that sentence out of the verb.',
             stage="compile", teach="place_values")
+
+
+def _refuse_a_reaction_after_the_reply(compiler, entry_place):
+    """A place that only answers requests carries nothing out between them."""
+    homes = getattr(compiler, "location_reaction_homes", {})
+    for _, effects in compiler.reaction_effects:
+        home, _ = homes.get(id(effects.body_of), (None, None))
+        if home is None or home == entry_place:
+            continue
+        if getattr(effects, "delayed", False):
+            raise EnglishError(
+                f"This reaction runs some time after the sentence that set it off, and the {home} carries nothing "
+                "out once it has answered a request. It would never run there.", effects.line,
+                hint='Let it run at once, with "becomes" or "changes" and no time.',
+                stage="compile", teach="place_values")
+        waits = _wait_in(compiler, effects.body_of)
+        if waits is not None:
+            raise EnglishError(
+                f"This reaction waits for a time or a condition ({where_is(waits)}), and the sentence that sets it off "
+                f"doesn't wait for the reaction. The {home} has answered the request by then, and it carries nothing "
+                "out between requests.", effects.line,
+                hint=f'Take "{waits.text.strip().rstrip(":")}" out of the reaction. The request can wait itself, in a '
+                     f'sentence under "On the {home}:", before it does what sets the reaction off.',
+                stage="compile", teach="place_values")
+
+
+def _wait_in(compiler, body):
+    """The first sentence that waits for a time or a condition in a reaction's body or in a verb it uses."""
+    sleeps, uses = compiler.timing.sleeps, defaultdict(list)
+    for caller, callee, *_ in _all_calls(compiler):
+        uses[id(caller)].append(callee)
+    seen, waiting = set(), [body]
+    while waiting:
+        verb = waiting.pop(0)
+        if id(verb) in sleeps:
+            return sleeps[id(verb)]
+        if id(verb) not in seen:
+            seen.add(id(verb))
+            waiting += uses[id(verb)]
+    return None
 
 
 def _files_of(compiler, source) -> list:
@@ -1279,6 +1321,7 @@ class PlaceServerState:
         world, new_rules = self.world, {}
         world.indexes = {}
         for K, thing, noted in restored:
+            _lasting.recall(world, thing, noted)
             rules = world.rules_for(thing.kind)
             try:
                 for rule in rules:
@@ -1347,7 +1390,7 @@ class PlaceServerState:
                 record = {"value": self._saved(record["value"], K.fields[rule.prop])}
             if record:
                 noted[rule.text] = record
-        return noted
+        return noted | _lasting.ran(self.world, thing)
 
     def _save_state(self):
         if self.state_path is None:
@@ -1442,11 +1485,13 @@ class PlaceServerState:
                     self.compiler, decoded_inputs[in_spec["name"]], in_spec["type"]
                 )
             _guard(proc)(call_env)
-            if may_wait(proc.body):
+            if may_wait(proc.body) or self.compiler.strands_started:
                 self.program.strands(world, simulated=True)
                 world.strands.keeps_going = False
                 world.strands.begin(carry_out(proc.body, call_env))
                 world.strands.drive()
+                if world.ended and not ended:
+                    raise _EndProgram(world.exit_status)
             else:
                 for step in proc.body:
                     step(call_env)

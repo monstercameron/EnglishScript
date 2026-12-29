@@ -331,7 +331,7 @@ RULES = {
                       '"hour" or "hours" after it.', "12.1"),
     "wait_form": ("grammar", 'A wait is written "Wait <time>." or "Wait until <condition>.", and a timer "Every '
                              '<time> until <condition>:".', "12.2"),
-    "strands": ("meaning", 'Strands started with "At the same time" or "Whichever finishes first" may not change what '
+    "strands": ("meaning", 'Strands started with "At the same time" or "Whichever succeeds first" may not change what '
                            "another of them reads or changes, and each keeps its own variables.", "12.7"),
     "strand_place": ("meaning", '"Meanwhile", "At the same time" and the waits belong where time may pass: not in "To '
                                 'work out", a reaction, or, for "Meanwhile", a "Try" block.', "12.4"),

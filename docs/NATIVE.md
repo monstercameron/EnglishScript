@@ -30,7 +30,7 @@ You need Clang or Zig. `pip install ziglang` is enough. The program can be a `.e
 - `If`, `Repeat`, `While`, `For each`, `Try` (with retries and everything it puts back), and `Suppose:` (without returning a value);
 - `Whenever` and `Keep` (one-way);
 - questions to the person at the keyboard;
-- `Wait`, `Wait until`, `Every`, `Meanwhile`, `At the same time`, `Whichever finishes first`, `Try within` and `Try while`, on the real clock;
+- `Wait`, `Wait until`, `Every`, `Meanwhile`, `At the same time`, `Whichever succeeds first`, `Try within` and `Try while`, on the real clock;
 - libraries written in English, seeded randomness from the random library, and the parts of the system and dynamics libraries that only work something out.
 
 `For each ... at the same time:` runs on several cores when the compiler can prove that the result stays the same and there is enough work. `ES_WORKERS=1` in the environment turns that off. `ES_SIMULATED_TIME=1` lets a program that waits run through without waiting, which helps when you test it.

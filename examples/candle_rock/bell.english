@@ -6,6 +6,6 @@ Use the crossing chapter.
 
 To call Puffin back from a step (text) as a person:
   If the person is a keeper:
-    Undo the step called the step.
+    Undo the step.
   Otherwise:
     Say "{The person} rings the bell, but only a keeper can call Puffin back.".

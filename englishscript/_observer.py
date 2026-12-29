@@ -654,7 +654,7 @@ def observe(source, folder=None, name=None, read=None, observer=None, stop=None,
         def sentence(lines, i):
             nonlocal reached
             outermost = not compiler.observer.sentences and compiler.unit is compiler.main
-            if reached and outermost:
+            if reached and outermost and lines[i].thing_row is None:
                 raise Enough
             after = None
             try:

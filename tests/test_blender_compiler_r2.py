@@ -73,10 +73,10 @@ To slow branch:
 To fast branch:
   Wait 1 second.
   Set y to 5.
-Whichever finishes first:
+Whichever succeeds first:
   Slow branch.
   Fast branch.
-Undo the step called "slow".
+Undo "slow".
 '''
         with self.assertRaisesRegex(EnglishError, 'No step called "slow" has been recorded\\.'):
             run_source(source, simulated=True)
@@ -97,11 +97,11 @@ To second branch:
   Wait 1 second.
   Do as a step called "late":
     Bump.
-Whichever finishes first:
+Whichever succeeds first:
   First branch.
   Second branch.
 Try:
-  Undo the step called "late".
+  Undo "late".
 If that fails:
   Say the problem.
 Say "winner={winner}, x={x}".
@@ -125,11 +125,11 @@ To fast branch:
 To slow branch:
   Wait 5 seconds.
   Set y to 5.
-Whichever finishes first:
+Whichever succeeds first:
   Fast branch.
   Slow branch.
 Say "before={x}".
-Undo the step called "fast".
+Undo "fast".
 Say "after={x}, y={y}".
 '''
         out, _ = run_source(source, simulated=True)
@@ -152,10 +152,10 @@ To slow branch:
 To fast branch:
   Wait 1 second.
   Set y to 5.
-Whichever finishes first:
+Whichever succeeds first:
   Slow branch.
   Fast branch.
-Undo the step called "slow".
+Undo "slow".
 Say "after={x}, y={y}".
 '''
         out, _ = run_source(source, simulated=True)

@@ -12,7 +12,7 @@ GUESS = "Imagine guess (number):\n  The answer is 5.\nLet the total be 0.\n"
 SESSIONS = ('The sessions give 1 to 3 sessions in order for a program (text):\n  Each entry reads "{course} at level {level}".\n'
             '  For "Design":\n    "Sketching" at level 1.\n    %s\n')
 STEPS = "A phase is one of draft or done.\nThe steps give a fee (number) and a note (text) for each phase (phase):\n%s"
-RANKS = "A place is a whole number from %s.\nThe prizes give a sum (number) for each row (place):\n%s"
+RANKS = "A place is a whole number between %s.\nThe prizes give a sum (number) for each row (place):\n%s"
 FORECAST = ("Imagine a choice over 90 days:\n  Spend $1 today.\n  Within 90 days, each return contributes $50.\n"
             "  Consider these outcomes:\n    40%% %s.\n    60%% have neither.\n  Call the forecast x.\n")
 VISITS = "A customer has a nickname (text) and a visit count (number).\n"
@@ -70,9 +70,9 @@ CASES = (
      "This row gives 1 value, and the heading names 2: fee and note."),
     ("", STEPS % '  draft gives 1 and "x".\n  late gives 2 and "y".\n', STEPS % '  draft gives 1 and "x".\n  done gives 2 and "y".\n',
      "A phase is one of these: draft, done."),
-    ("", RANKS % ("1 through 2", "  1 gives 5.\n"), RANKS % ("1 through 2", "  1 gives 5.\n  2 gives 3.\n"), "Add: 2 gives <sum>."),
-    ("", (RANKS % ("1 through 2", "  1 gives 5.\n  2 gives 3.\n")) + "The prizes are also indexed by cost.",
-     (RANKS % ("1 through 2", "  1 gives 5.\n  2 gives 3.\n")) + "The prizes are also indexed by sum.", "The columns are: sum."),
+    ("", RANKS % ("1 and 2", "  1 gives 5.\n"), RANKS % ("1 and 2", "  1 gives 5.\n  2 gives 3.\n"), "Add: 2 gives <sum>."),
+    ("", (RANKS % ("1 and 2", "  1 gives 5.\n  2 gives 3.\n")) + "The prizes are also indexed by cost.",
+     (RANKS % ("1 and 2", "  1 gives 5.\n  2 gives 3.\n")) + "The prizes are also indexed by sum.", "The columns are: sum."),
     (QUESTION, "If not weekends count:\n  Say 1.", "If weekends count:\n  Say 2.\nOtherwise:\n  Say 1.", '"Otherwise:"'),
     ("", FORECAST % "have a discount", FORECAST % "have a return", "Events here: return."),
     ("", FORECAST % "have a discount", FORECAST % "have a return", '"discount" isn\'t an event of this forecast.'),

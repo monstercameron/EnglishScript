@@ -87,6 +87,7 @@ Every value has one of these types. The compiler works out each type before the 
 - There are no negative literals; write a minus sign in front: `-5`, `-$5`.
 - Arithmetic is exact, so `0.1 + 0.2` is `0.3`. Rounding happens only when a value is said (or filled into a text), and it is done on the exact value, never through an approximation: a number is said to at most four places, money to the cent, and a percentage to at most four places of its percent figure. A half is rounded away from zero, so `0.00005` is said as `0.0001` and `$0.125` as `$0.13`. A value that rounds to nothing is said as `0` or `$0`, never `-0`. However many digits a value has, it is said in full: `123,456,789,012,345,678,901 + 0.5` is said as `123,456,789,012,345,678,901.5`.
 - A condition produces a yes-or-no answer. That answer can steer `If`, `While` and definitions. To store it or say it, turn it into a `yes or no` value with `whether` (below).
+- A list, set, map or record is a value: `Let kept be haul.` gives `kept` its own, and adding to `haul` afterwards leaves `kept` as it was. A thing is itself: `Let friend be Nib.` is another way of saying the same thing.
 
 ```englishscript
 Say 1,000 + 2.5.       #> 1,002.5
@@ -540,7 +541,7 @@ There is a | an [<adjective>]... <kind> called <name> [whose <property> is <expr
 
 - Every property listed for the kind must be given, with a value of the right type. A property marked `if any`, and one with a starting value (below), may be left out.
 - Further `whose` parts are joined by a comma, by `and`, or by both.
-- The name must be new.
+- The name must be new, and a thing's name never changes.
 - An adjective written before the kind must be a stored one (section 4.3); the thing starts with it.
 - This is the only way to make a thing that later sentences can mention by name. Things can also be made while the program runs (section 7.5).
 
@@ -554,11 +555,12 @@ Say the name of merlin ambrosius.     #> Merlin Ambrosius
 **Several at once.** A table makes one thing on each row:
 
 ```text
-There are [<adjective>]... <kinds> with a | an | some <property> [, ... and a <property>], in that order:
+There are [<adjective>]... <kinds> with a | an | some <property>:
+There are [<adjective>]... <kinds> with a | an | some <property> [, ...] and a <property>, in that order:
   <name> has <value> [, <value> ... and <value>].
 ```
 
-A row means the `There is` sentence with those values for those properties, and `--explain` shows that sentence. The rows are made from the top down, so a row may use the names of the rows above it, and no sentence before the table may use them. A property that has no column takes its starting value. A row gives a value for every column. A list written out in a row goes in brackets unless it is the last value. Like `There is`, a table stands at the top level or in an `Inside` block.
+A row means the `There is` sentence with those values for those properties, and `--explain` shows that sentence. The rows are made from the top down, so a row may use the names of the rows above it, and no sentence before the table may use them. A property that has no column takes its starting value. A row gives a value for every column. A table with one column has no order to say, so its heading ends after the property: `There are goblins with a loot:`. A list written out in a row goes in brackets unless it is the last value. Like `There is`, a table stands at the top level or in an `Inside` block.
 
 ```englishscript
 A goblin has a loot (number), a nap duration (time) and a friend (goblin, if any).
@@ -990,7 +992,7 @@ the <table> for <value> [<linking word> <value>]...
 - The heading names the columns after `give`, each with its type in brackets, and then the keys after `for`, each with its type and, after the first, a linking word of section 3. A type is number, money, percent, text or a set of choices. `give` and `gives` are both accepted, as a table's name may be plural or not.
 - A row writes its keys with the same linking words, in the same order as the heading, then `gives` and the values, or `gives:` and a named field for each column, as in a table of today's form. Each key and value is written out, and fits its type; choices are written without quotes. The same keys may not be given twice.
 - A lookup writes the keys the same way, each one value or a bracketed expression. It gives the row, or nothing when no row has those keys. Text keys match exactly.
-- When every key is a set of choices, or a type of up to 257 whole numbers such as `A turn is a whole number from 1 through 4.`, and there is a row for every combination, a lookup by values of those types always gives a row, so it needs no check. A plain number may lie outside the range, so a lookup by one still needs the check. A check written anyway is allowed. When only a few combinations have no row (no more than have one), a use that needs a check and has none is refused at the table, which is named with what is missing: this is what happens when a choice is added to a set and not to the table. A table with fewer rows than that is meant to be partial, and the use is refused where it is.
+- When every key is a set of choices, or a type of up to 257 whole numbers such as `A turn is a whole number between 1 and 4.`, and there is a row for every combination, a lookup by values of those types always gives a row, so it needs no check. A plain number may lie outside the range, so a lookup by one still needs the check. A check written anyway is allowed. When only a few combinations have no row (no more than have one), a use that needs a check and has none is refused at the table, which is named with what is missing: this is what happens when a choice is added to a set and not to the table. A table with fewer rows than that is meant to be partial, and the use is refused where it is.
 - A row of a table with several columns is said as its keys, with the heading's linking words: `"a" with 1`. With one column, it is said as that column's value.
 - Such a table has no thresholds, so `at` in it is always a key's linking word. A table in today's form keeps `has` in its rows.
 
@@ -1832,7 +1834,7 @@ Example "The model does not answer":
   Expect notice to be "Someone will write to you.".
 ```
 
-The list says how many calls there are. One call more fails the example, even if the program recovers from the problem, and so does a reply that was never used. A question answered from the same run's earlier answer is not a call; a new attempt of `Try up to <n> times` asks again, so it takes the next reply. If an example lists replies for one of the three, a call to another fails it unless that one's replies are listed too. Two things done at once may not both use the list, because the order of their calls isn't settled. A call after `At the same time:` or `Whichever finishes first:` has ended comes after the calls made inside it, so it may use the list too.
+The list says how many calls there are. One call more fails the example, even if the program recovers from the problem, and so does a reply that was never used. A question answered from the same run's earlier answer is not a call; a new attempt of `Try up to <n> times` asks again, so it takes the next reply. If an example lists replies for one of the three, a call to another fails it unless that one's replies are listed too. Two things done at once may not both use the list, because the order of their calls isn't settled. A call after `At the same time:` or `Whichever succeeds first:` has ended comes after the calls made inside it, so it may use the list too.
 
 A person's line is a text or `Nothing.`; the other lines of the table are for a model or a judge. A text that is not what the question needs, such as `"many"` where a number is asked for, is turned down as it would be at the keyboard, and the question is asked again, which takes the next line.
 
@@ -2022,6 +2024,7 @@ Add <text> to the file <text>.       puts exactly that text at the end; write {n
 ```
 
 - The name of a file is text. A name without a folder means the folder the program is run from.
+- A private name may be used to read a file or to ask whether it exists. What the file holds and whether it was there are then as private as the name, and the problem says `I couldn't read the file (private).`
 - Files are read and written as UTF-8.
 - A file that cannot be read or written is a problem (section 8.5).
 - `Write` and `Add` are refused inside `To work out`; reading is allowed there.
@@ -2238,7 +2241,7 @@ Otherwise:
 
 Any number of `Otherwise if` parts may follow an `If`, and at most one plain `Otherwise`, which comes last. Only the first part whose condition holds is carried out.
 
-**One sentence after a comma.** Where a block's sentences are carried out one after another, a single sentence may follow the opening words after a comma, and means what the block means; a block that defines something, names a place or lists things side by side is written with a colon and its lines. So `If the score is 1, say "low".`, `Otherwise, say "high".`, `For each dragon, say the dragon.` and `Try, pay the bill.` with `If that fails, say "no".` under it are accepted, as are `Otherwise if`, `Repeat`, `While`, `Whenever`, `Every`, `Meanwhile`, `Either way`, `Suppose`, `Inside`, `Within an allowance`, `When the program starts` and the rows of `Depending on`. `To`, `At the same time`, `Together`, `Whichever finishes first` and `On the server` take a block. The sentence after the comma is any ordinary sentence that doesn't open a block, so not another `If`, `For each` or `Try`. Programs in Spanish always write the block. `answer 5` there is short for `the answer is 5`. Where the comma could also belong to the condition or to a list of cases, and both readings make sense, the line is refused and both are named.
+**One sentence after a comma.** Where a block's sentences are carried out one after another, a single sentence may follow the opening words after a comma, and means what the block means; a block that defines something, names a place or lists things side by side is written with a colon and its lines. So `If the score is 1, say "low".`, `Otherwise, say "high".`, `For each dragon, say the dragon.` and `Try, pay the bill.` with `If that fails, say "no".` under it are accepted, as are `Otherwise if`, `Repeat`, `While`, `Whenever`, `Every`, `Meanwhile`, `Either way`, `Suppose`, `Inside`, `Within an allowance`, `When the program starts` and the rows of `Depending on`. `To`, `At the same time`, `Together`, `Whichever succeeds first` and `On the server` take a block. The sentence after the comma is any ordinary sentence that doesn't open a block, so not another `If`, `For each` or `Try`. Programs in Spanish always write the block. `answer 5` there is short for `the answer is 5`. Where the comma could also belong to the condition or to a list of cases, and both readings make sense, the line is refused and both are named.
 
 ```englishscript
 Let the score be 7.
@@ -2623,7 +2626,7 @@ Say "Done."
 
 ### 8.6 Undoing a named step
 
-`Do as a step called "...":` carries out its block and remembers exactly what it changed. `Undo the step called "...".` puts those things back, also when other things have changed in between.
+`Do as a step called "...":` carries out its block and remembers exactly what it changed. `Undo "...".` puts those things back, also when other things have changed in between.
 
 ```englishscript-standalone
 A seat can be taken.
@@ -2645,7 +2648,7 @@ To compensate for booking a seat for a guest (text):
 Do as a step called "first booking":
   Book FrontRow for "Ada".
 Set BackRow's holder to "Grace".
-Undo the step called "first booking".     #> Told Ada that the booking is cancelled.
+Undo "first booking".     #> Told Ada that the booking is cancelled.
 Say "{bookings}".                         #> 0
 Say FrontRow's holder.                    #> nothing
 Say BackRow's holder.                     #> Grace
@@ -2653,13 +2656,30 @@ Say BackRow's holder.                     #> Grace
 
 - **What a reaction changed belongs to the step.** A `Whenever` that the step sets off is undone with it. Putting things back doesn't set reactions off again. `Keep` sentences are worked out again afterwards.
 - **What can't be taken back needs a compensation.** `To compensate for <verb>ing ...:` says what to do for one use of the verb. Its roles are those of the verb, with the values they had. Compensations run after the changes are put back, the last use first. A step that says, asks, waits or writes something without a compensation is refused before the program runs, also when a reaction does it. A reaction may use a verb that has a compensation, which then runs for that use too, also when the reaction was set off inside another compensated verb.
-- **Nothing newer is overwritten.** If something the step changed has changed again since, `Undo` is a problem and changes nothing. A `Try` can recover from it. The same goes for undoing a step twice.
+- **A trial runs no compensation that reaches outside.** Inside `Suppose:`, `Imagine` or `Look ahead`, an `Undo` whose step has a compensation that asks, writes or sends is refused before the program runs.
+- **Nothing newer is overwritten.** If something the step changed has changed again since, or a thing the step made has, `Undo` is a problem and changes nothing. The problem names what changed, both values and the line of the later change, as in `I can't undo the step called "the theft", because Nib's loot was 10 when the step ended and is 5 now (line 14).` A private value is not shown. A `Try` can recover from it. The same goes for undoing a step twice.
 - `Undo` can't be used inside a step. A `Whenever` can use it when it answers something a person does, such as `Whenever Take Back is pressed:`, so a page can have an undo button. Other reactions can't.
 - **Who may undo.** Inside `Acting as ...:`, someone may undo a step only if they are allowed every call in it that an `Only ... may ...` or similar rule governs, including the verb the step is written in. A rule's condition is asked of the world as the undo leaves it, no delegated limit is spent, and a rule that depends on private information counts as not allowing it. A model can't undo a step. To let only some people undo, put `Undo` in a verb and write a rule for that verb.
 - **A step can be done again** once it has been undone, for example when a person presses the same button twice. The name still belongs to one sentence of the program.
 - **Forgotten data stays forgotten.** After `Forget`, the steps done before it can no longer be undone, because their records would hold what was forgotten.
 - A step that makes an obligation, records an event or an assessment, or changes a historical value is refused before the program runs, also when a verb or a reaction does it, because none of these can be taken back. Discharging, waiving or escalating an obligation can be undone.
 - What a `Whenever everything has settled:` block does comes after the step, so it stays. It is refused when the block changes something that the step changes too.
+
+To see what an undo would change without doing it, undo inside `Suppose:` and say what you want to see. Nothing is kept:
+
+```englishscript-standalone
+A goblin has a loot (number).
+There is a goblin called Nib whose loot is 0.
+
+Do as a step called "theft":
+  Add 10 to Nib's loot.
+Suppose:
+  Undo "theft".
+  Say Nib's loot.     #> 0
+Say Nib's loot.       #> 10
+```
+
+There is no sentence for doing an undo again: run the `Do as a step` sentence once more, from a verb if two places need it. An `Undo` takes back its own step and no other, so steps done later stay as they are, and it is refused if they changed the same things. It puts values back and never works out an amount to take off. To go back to how everything was, rather than take back one step, save a snapshot first and restore it.
 
 `causes FILE --event N --propose-repair` shows, without running anything again, which changes an undo would have to put back.
 
@@ -2805,9 +2825,9 @@ Several sentences undo or drop what a block did. They agree on what is in the pr
 | A `Try` that fails, and each failed attempt of `Try up to <n> times` | put back | given back; kept if the verb also did something outside | dropped | stays | stays |
 | `Together as one change:` when something in it fails | put back | given back | dropped | refused inside the block | refused inside the block |
 | `Suppose:`, `Imagine`, `Consider these possibilities:` | put back | never charged | dropped | stays | refused, unless a mock stands in |
-| `Undo the step called "...".` | put back | given back; kept if the verb did something outside, until its compensation has run | a step that would make one is refused | refused in a step unless the verb has a compensation | refused in a step unless the verb has a compensation |
+| `Undo "...".` | put back | given back; kept if the verb did something outside, until its compensation has run | a step that would make one is refused | refused in a step unless the verb has a compensation | refused in a step unless the verb has a compensation |
 | `Restore the world to <snapshot>.` | put back | given back; kept if the verb also did something outside | refused: the snapshot or the restore fails | stays | stays |
-| A strand that loses a race (`Whichever finishes first:`) | never applied | given back; kept if the verb also did something outside | dropped | stays | stays |
+| A strand that loses a race (`Whichever succeeds first:`) | never applied | given back; kept if the verb also did something outside | dropped | stays | stays |
 
 `Look ahead` only recommends and carries nothing out. A step (`Do as a step called "...":`) keeps what it did until it is undone.
 
@@ -3142,6 +3162,10 @@ Whenever <thing>'s <property> changes:
 Whenever a | an <kind> is <adjective>:
 Whenever <thing> is <adjective>:
 Whenever <trigger> or <trigger>:
+Whenever a | an <kind> has been <adjective> for <time>:
+Whenever <thing> has been <adjective> for <time>:
+Whenever <thing> ..., only the first time:
+Whenever a | an <kind> ..., only the first time for each <kind>:
 ```
 
 A reaction is a block that is carried out when a thing comes to fit an adjective, or, with `not`, stops fitting it. For momentary library adjectives (such as `pressed`, `entered` or `released` in the page library), `is` may be written in place of `becomes`. Several triggers may share one block with `or`; `the <kind>` and pronouns are in view when every trigger names the same kind.
@@ -3158,7 +3182,7 @@ A reaction is a block that is carried out when a thing comes to fit an adjective
 - The block is like a verb's, without roles: `Stop.` leaves it; `Stop repeating.` and `Skip` are refused unless a loop inside the block is around them, because a loop outside a reaction is not around its sentences. It may use top-level variables and named things defined before it, and verbs.
 - Nothing changes inside `To work out`, so nothing is set off there. Putting things back after a failed `Try` sets nothing off either.
 - **A problem in a reaction is a problem in the sentence that set it off.** A `Try` around that sentence recovers from it, and undoes everything the sentence and its reactions changed. `never` and `always` rules hold inside reactions as everywhere.
-- A reaction that asks, waits or has `, after <time> of stillness` or `, stopping any earlier run` (section 16.4) runs on its own, after that sentence. If it fails, the program says `That could not be done:` with the problem and goes on. What the reaction changed since its last wait is put back; what it changed before that wait stays, because others may have seen it, and so does what it said. To put back all of it, write its sentences in a `Try`. Where private data can decide whether it fails, it may not make a public change that would show it.
+- A reaction that asks, or has `, after <time> of stillness`, `, stopping any earlier run` (section 16.4) or `has been ... for ...`, runs on its own, after that sentence. The last three may also `Wait`. If such a reaction fails, the program says `That could not be done:` with the problem and goes on. What the reaction changed since its last wait is put back; what it changed before that wait stays, because others may have seen it, and so does what it said. To put back all of it, write its sentences in a `Try`. Where private data can decide whether it fails, it may not make a public change that would show it.
 - If an adjective that is watched can't be worked out for some thing (it divides by zero, say), that is a problem in the sentence being carried out.
 - Only sentences that change a thing, a top-level variable or a file can make a thing become something, so only around those does the program look. A program without `Whenever` does no looking at all. In a program with one, checks for nothing do not survive such a sentence (section 2).
 
@@ -3186,6 +3210,37 @@ Remove Robin.
 ```
 
 Making the new knight, who is broke from the start, and removing Robin set nothing off.
+
+**How long it has lasted.** `has been <adjective> for <time>` carries the block out once a thing has fitted the adjective for the whole of that time:
+
+```englishscript-standalone
+A dragon has a hoard (number).
+A dragon can be asleep.
+There is a dragon called Smaug whose hoard is 20.
+
+Whenever Smaug becomes asleep, only the first time:
+  Say "Smaug yawns.".
+Whenever Smaug has been asleep for 5 seconds:
+  Say "Smaug snores.".
+
+Now Smaug is asleep.
+Wait 3 seconds.
+Now Smaug is not asleep.
+Now Smaug is asleep.
+Wait 3 seconds.
+Say "Six seconds have passed.".
+#> Smaug yawns.
+#> Six seconds have passed.
+#> Smaug snores.
+```
+
+- The time begins when the thing comes to fit. If it stops fitting, even for one sentence, the time begins again the next time it fits. The block is carried out once for each time it comes to fit.
+- For a thing that fits already, the time begins at the `Whenever` sentence, or, if it is made later, when it is made. This is unlike `becomes`, which would say nothing about it.
+- The block runs on its own, like that of a reaction with `, after <time> of stillness`, and what is said above about failing holds for it. Once it has begun, it goes on when the thing stops fitting. The program doesn't end while a time is still running.
+- If a `Try` fails, a time that began in it is dropped, and a time that ended in it goes on as if it had not ended.
+- A state of a choice property may be watched too: `Whenever Dale's sky has been rainy for 5 seconds:`. For `has not been`, define the opposite adjective. It stands alone, without `or`, and not inside `Inside each ...:`, in a page of a route or with `called`.
+
+**Only the first time.** With `, only the first time` the block is carried out once in the whole run. A reaction to a kind says `, only the first time for each <kind>`, because without that it could mean once for each or once in all. A time that was put back, by a failed `Try` or by `Suppose:`, doesn't count. If a `Try` that waits and other work both bring the first time, the `Try` fails.
 
 When one sentence changes several things, they are taken in the order they were made, and the reactions to each in the order written. A reaction's own changes are reacted to at once:
 
@@ -3308,7 +3363,7 @@ A stored property or a stored adjective that is kept in step with something else
 - A change made this way sets off reactions as any change does, and the kind's rules still hold for it.
 - A kept property or adjective can't be changed any other way unless it is a two-way `Keep` (`flowing in both directions` or with a `When ... is changed: Adjust ...` clause, section 18.9): otherwise `Set`, `Add` and the rest, and `Now`, are refused when the program is compiled, with the `Keep` sentence named. For the form with a named thing, that is a change written with the thing's name; a change made through a variable that holds the thing is put right at the end of the turn.
 - A kept property may still be given when a thing is made, which it must be if it is not `if any`; it is put right at the end of the turn.
-- **A kept value that is out of date can't be read.** After something a `Keep` reads has changed, a sentence of the same turn that reads the kept property or adjective is refused, naming the sentence that made the change. That holds for the next sentence, a verb used afterwards, a reaction, the next round of a loop, and another `Keep` that reads the first. Read it in a later turn, work it out again where you are, or, if the old value is the one you want, save it in a `Let` before the change. A wait works kept values out again, so a read after one is allowed, as is a read in or after `At the same time`, `Whichever finishes first` or `Every`. A read of another thing, and a change that is only supposed or imagined, are not refused. The kept property of a thing made in this turn may be read, and holds what the thing was made with until the turn ends. A kept variable, a two-way `Keep` and every kept value linked with it (section 18.9) are worked out at once, and may be read. A reaction to a kept value's own change, such as `Whenever a lamp's tint changes:`, runs once that value is worked out, so it may read it. It may also read a `Keep each` value written above that one, if nothing that value is worked out from comes below it and no other reaction changes what is read while kept values are being worked out. A value written below has not been worked out yet, and is refused.
+- **A kept value that is out of date can't be read.** After something a `Keep` reads has changed, a sentence of the same turn that reads the kept property or adjective is refused, naming the sentence that made the change. That holds for the next sentence, a verb used afterwards, a reaction, the next round of a loop, and another `Keep` that reads the first. Read it in a later turn, work it out again where you are, or, if the old value is the one you want, save it in a `Let` before the change. A wait works kept values out again, so a read after one is allowed, as is a read in or after `At the same time`, `Whichever succeeds first` or `Every`. A read of another thing, and a change that is only supposed or imagined, are not refused. The kept property of a thing made in this turn may be read, and holds what the thing was made with until the turn ends. A kept variable, a two-way `Keep` and every kept value linked with it (section 18.9) are worked out at once, and may be read. A reaction to a kept value's own change, such as `Whenever a lamp's tint changes:`, runs once that value is worked out, so it may read it. It may also read a `Keep each` value written above that one, if nothing that value is worked out from comes below it and no other reaction changes what is read while kept values are being worked out. A value written below has not been worked out yet, and is refused.
 - `keep` is not reserved: a sentence is read as a kept value only when it is `Keep each ...`, or `Keep <thing>'s ... as ...`. If the program has a verb `keep` and the sentence could be either, it is refused.
 
 ```englishscript
@@ -3657,9 +3712,26 @@ python -m englishscript debug desk.english --example "Duplicate charge"
 - The recording ends early, and says why, at a question with no recorded answer, at an effect outside the program, or after `--limit` sentences (20,000).
 - If a program holds private data, the debugger shows only what that data can't decide: a sentence of the program's own, outside any block, verb or reaction; a sentence that changes something public or asks a model; and the sentences that lead to those. Other sentences are left out, so that neither their number nor their order tells anything. Private properties, variables, output, answers and problems are shown as `(private)`. `--show-private` shows everything on this screen only: a file written by `--output` never has it.
 - `record-run` keeps to the same rule. It records no place or words for a problem, and it can't be told from the record which private change was made. Whether the run finished or stopped is still shown, as running the program would show it.
-- A program that waits, or does several things at once, is recorded in the order things happened, and each sentence keeps its own callers. Waits take no real time. What a waiting `Try` or one of `Whichever finishes first` changes is `tentative` until it is kept or put back, and a branch that loses is put back.
+- A program that waits, or does several things at once, is recorded in the order things happened, and each sentence keeps its own callers. Waits take no real time. What a waiting `Try` or one of `Whichever succeeds first` changes is `tentative` until it is kept or put back, and a branch that loses is put back.
 - Programs that rewrite their own verbs, or that keep going after their last sentence, are refused for now.
 - With `--json`, each command is answered by one line of JSON, for an editor.
+
+### Ask why a value is what it is
+
+```text
+python -m englishscript examples/goblin_heist.english --ask "Why did Smaug become awake?"
+python -m englishscript examples/goblin_heist.english --ask "Why is Grub's loot not 15?"
+python -m englishscript examples/goblin_heist.english --ask "Why is the ruby not \"in Grub's pocket\"?"
+```
+
+- The program runs once, as `debug` runs it, and the question is answered from the recording: the program's own sentences, their line numbers and the values. No model is asked. The same question can be typed in `debug`; before the first step it is about the whole run, and after that about the run up to where you are.
+- `Why did <thing> become <adjective>?` mirrors `Whenever <thing> becomes <adjective>`, and `not` goes before the adjective in both. `Why is <condition>?` takes a property of a thing or a variable of the whole program, and then a value, `more than`, `less than`, `at least` or `at most` a value, or an adjective of a thing, each with `not` before it if you like.
+- A question that expects what isn't so is told that first: `Why is Grub's loot 15?` begins `Grub's loot is not 15. It is 6.` A value that was reached only in a `Suppose`, or in a block that was put back, is said to have been.
+- An answer about a value shows each change that stayed, with its step and its attempt; an attempt that was put back is said with its reason. A branch that was stopped is named when it would have set the value asked about.
+- An adjective is answered when working it out reads only stored values. One that needs a verb, a model or outside information is refused.
+- A question worded another way (`wake up`, `doesn't`, `15 coins`) is refused with the question that works.
+- With private data, a question whose answer depends on it is refused in the same words whatever happened, and `--show-private` answers it. The rest is told as `debug` tells it.
+- `--ask` takes `--json`, `--seed`, `--show-private` and `--model replay:FILE`. `--why LINE` asks something else: why a line is in the source.
 
 ### Making a failing program smaller
 
@@ -3786,7 +3858,8 @@ CHARACTER   = "letter" | "capital letter" | "small letter" | "digit" | "space" |
             | "character" [ "other than" one-piece ]          (CHARACTERS: the same, with "s")
 work-out    = "To work out the" NAME "(" type ")" { ( PREPOSITION | "of" ) role }
               ( ":" | "," ( "ask the model" | "judge" | "grade" ) expression "." )   (with ",": no block)
-reaction    = "Whenever" trigger { "or" trigger } ":"
+reaction    = "Whenever" ( trigger { "or" trigger } | ( article KIND | THING ) "has been" ADJECTIVE "for" expression )
+              [ ", only the first time" [ "for each" KIND ] ] ":"
 trigger     = ( article KIND | THING ) ( "becomes" [ "not" ] ADJECTIVE | "is" ADJECTIVE )
 settled     = "Whenever everything has settled" ":"
 library     = "Use the" NAME "library" "."
@@ -3869,7 +3942,7 @@ block-opener = "Set" target "to" expression "," "except" ":"
             | "Repeat" expression "times" ":"
             | "While" condition ":"
             | "Try" [ "within" expression ] [ "while" condition ] ":"
-            | "At the same time" ":" | "Meanwhile" ":" | "Whichever finishes first" ":"
+            | "At the same time" ":" | "Meanwhile" ":" | "Whichever succeeds first" ":"
             | "Every" expression "until" condition ":"
             | "For each" NAME "in" ( group | expression ) "at the same time" ":"
             | "For each" { ADJECTIVE } KIND [ "of" value ] [ filter ] "at the same time" ":"
@@ -4038,11 +4111,11 @@ Both are home.
 
 Nothing is handed back from a strand. A strand's results are the changes it made to things, which are simply there afterwards.
 
-`Let` is refused directly inside `At the same time` and `Whichever finishes first`, because the variable would belong to a strand that ends with that sentence.
+`Let` is refused directly inside `At the same time` and `Whichever succeeds first`, because the variable would belong to a strand that ends with that sentence.
 
-`Meanwhile:` starts its block as a strand and carries on with the next sentence immediately. The program waits for remaining `Meanwhile` work before it ends; `End the program.` stops that work at its wait. A reaction or verb may start it, but it cannot appear in a `To work out`, inside a `Try` block or inside `Whichever finishes first`: its work goes on after those have ended, when its changes can no longer be kept or put back with theirs. `At the same time` can, because its work ends with the block. A `Try` block that doesn't wait may use a verb, or set off a reaction, that starts `Meanwhile` work. If the `Try` fails, that work never starts. A `Try` block that waits, and `Whichever finishes first`, may not. A reaction that waits for stillness is dropped in the same way when the change that set it off is put back, unless an earlier change had set it off too. Unlike `At the same time`, it makes no promise that order does not matter.
+`Meanwhile:` starts its block as a strand and carries on with the next sentence immediately. The program waits for remaining `Meanwhile` work before it ends; `End the program.` stops that work at its wait. A reaction or verb may start it, but it cannot appear in a `To work out`, inside a `Try` block or inside `Whichever succeeds first`: its work goes on after those have ended, when its changes can no longer be kept or put back with theirs. `At the same time` can, because its work ends with the block. A `Try` block that doesn't wait may use a verb, or set off a reaction, that starts `Meanwhile` work. If the `Try` fails, that work never starts. A `Try` block that waits, and `Whichever succeeds first`, may not. A reaction that waits for stillness is dropped in the same way when the change that set it off is put back, unless an earlier change had set it off too. Unlike `At the same time`, it makes no promise that order does not matter.
 
-`Whichever finishes first:` starts each sentence in its block as a strand. The first to finish without a problem wins, and the others are abandoned at their waits. Only the winner's held changes are applied; things said, asked or written by losing strands remain. If every strand fails, the problem of the one that failed last is raised. A strand that comes to `Stop.`, `Skip`, `Stop repeating.`, `The answer is` or `End the program.` has finished, and wins; that sentence then does what it says outside the race too. Strands may change the same things, but may not read what another strand changes. A strand that finishes without waiting wins before the next begins.
+`Whichever succeeds first:` starts each sentence in its block as a strand. The first to finish without a problem wins, and the others are abandoned at their waits. Only the winner's held changes are applied; things said, asked or written by losing strands remain. If every strand fails, the problem of the one that failed last is raised. To take the first result even if it is a failure, catch the failure in each sentence: a `Try` whose `If that fails` ends well has succeeded. A strand that comes to `Stop.`, `Skip`, `Stop repeating.`, `The answer is` or `End the program.` has finished, and wins; that sentence then does what it says outside the race too. Strands may change the same things, but may not read what another strand changes. A strand that finishes without waiting wins before the next begins.
 
 A waiting `Try` in a program with strands holds its changes until it succeeds, so other strands cannot see changes that might be undone. Failed or abandoned changes are dropped. A reaction runs as the change that sets it off is made; one that asks or waits starts when successful changes are applied. See section 8.5.
 
@@ -4103,7 +4176,7 @@ The value must be a non-optional scalar variable that existed before the `Every`
 
 **Built.** See section 9.5. It also takes a thing by name, and `becomes not`.
 
-With strands, a reaction is carried out at once, before another strand continues. A reaction may start waiting work with `Meanwhile`. One that asks, waits or needs stillness goes on as a strand of its own; inside a `Try` that holds its changes, it starts when they are applied (section 8.5).
+With strands, a reaction is carried out at once, before another strand continues. A reaction may start waiting work with `Meanwhile`. One that asks, or that has `, after ... of stillness`, `, stopping any earlier run` or `has been ... for ...`, goes on as a strand of its own, and only the last three may `Wait`; inside a `Try` that holds its changes, it starts when they are applied (section 8.5).
 
 ### 12.7 The rules that keep it strict
 
@@ -4139,7 +4212,7 @@ Saying is not a conflict. Lines are said in the order they happen, which rule 5 
 
 ### 12.8 New words and grammar
 
-No word becomes reserved (section 3: the list is frozen). `Wait`, `Wait until`, `Every ... until`, `Meanwhile`, `Whichever finishes first` and `At the same time` are recognised at the start of a sentence, `at the same time` at the end of a `For each` heading, `time` only in brackets as a type, and the unit words only straight after a number written out.
+No word becomes reserved (section 3: the list is frozen). `Wait`, `Wait until`, `Every ... until`, `Meanwhile`, `Whichever succeeds first` and `At the same time` are recognised at the start of a sentence, `at the same time` at the end of a `For each` heading, `time` only in brackets as a type, and the unit words only straight after a number written out.
 
 ```text
 type         = ... | "time"
@@ -4151,7 +4224,7 @@ action       = ... | wait
 wait         = "Wait" expression "." | "Wait until" condition "."
 
 block-opener = ...
-             | "At the same time" ":" | "Meanwhile" ":" | "Whichever finishes first" ":"
+             | "At the same time" ":" | "Meanwhile" ":" | "Whichever succeeds first" ":"
              | "Try" [ "within" expression ] [ "while" condition ] ":"
              | "For each" { ADJECTIVE } KIND [ "of" value ] [ filter ] "at the same time" ":"
              | "Every" expression "until" condition ":"
@@ -4166,7 +4239,7 @@ block-opener = ...
 
 ### 12.10 Left for later
 
-- **Stopping** another named strand explicitly (`Try within`, `Try while`, `Whichever finishes first`, `, stopping any earlier run`, `End the program.`, and `Pause worker` / `Resume worker` on supervised workers are built).
+- **Stopping** another named strand explicitly (`Try within`, `Try while`, `Whichever succeeds first`, `, stopping any earlier run`, `End the program.`, and `Pause worker` / `Resume worker` on supervised workers are built).
 - **Calendar time**: times of day and "every Monday". Calendar dates (`date`, `today`, `tomorrow`, `yesterday`) are built (section 16.1).
 - **Reactions to an arbitrary plain condition** across things (`Whenever` already reacts to an adjective, a stored property `changes`, a threshold crossing such as `becomes more than`, expiry with `is no longer current`, and retroactive corrections with `is retroactively changed`).
 
@@ -4558,7 +4631,7 @@ Sections 12 and 13 settle most of what used to be listed here. These remain open
 - Choosing how many decimal places a value is said with, beyond rounding it first.
 
 **Doing things at once** (from section 12.10)
-- Stopping another named strand explicitly (detached work with `Meanwhile`, time limits with `Try within`, racing with `Whichever finishes first`, cancelling earlier reaction runs with `, stopping any earlier run`, and pausing/resuming supervised workers are built).
+- Stopping another named strand explicitly (detached work with `Meanwhile`, time limits with `Try within`, racing with `Whichever succeeds first`, cancelling earlier reaction runs with `, stopping any earlier run`, and pausing/resuming supervised workers are built).
 - Reactions to an arbitrary plain condition across things (`Whenever` already handles adjectives, stored property `changes`, threshold crossings such as `becomes more than`, expiry with `is no longer current`, and retroactive corrections with `is retroactively changed`).
 
 **Layout**
@@ -4786,7 +4859,7 @@ While n is more than 0:
 - When the prover can't follow a sentence, it leaves unsettled only the rules that the sentences beside it could break. It knows what the page library's own sentences change, so `Title the page` or `Remember` unsettles nothing.
 - `For each ... at the same time` is checked as an ordinary loop is, and `At the same time:` as the same sentences one after another, because strands can't clash (section 12.7).
 - `Wait` changes nothing, and `Every ... until` is checked as a loop, so it can start with `Each time round`. After `Wait until`, the prover relies on the condition.
-- After `Whichever finishes first:`, any of its sentences may have won.
+- After `Whichever succeeds first:`, any of its sentences may have won.
 - Other work may go on during a wait. In a program with `Meanwhile:`, `Keep`, `Whenever everything has settled:`, a reaction that waits, a supervisor or a page, the prover takes it that anything may have changed after a wait, an answer from a person or a model, or a verb that waits. Only the variables of the verb itself are kept. Test again what you rely on, for example with `If`.
 - The block of `Meanwhile:` is checked in the same way, from whatever state the rest of the program may have made by then. So are the block of a supervised worker, which may also find what its last attempt left, and the one after `If the restarts run out:`.
 
@@ -5025,7 +5098,7 @@ If parsed is not nothing:
 
 - **Reusable components (`Inside each <kind>:`):** Declares private per-instance parts, scoped `Keep` sentences, and scoped `Whenever` reactions that live inside each instance of `<kind>` without polluting global names. Removing the instance cascade-removes its private parts and cleans up its keepers, reactions, and in-flight async strands.
 - **Declarative keyed list rendering (`Keep a <widget> for each ...:`):** Inside an `Inside <holder>:` block, keeps one `<widget>` per live item in a collection, list, or set, with optional `in [reverse] order of <prop>`. Several properties can be given, as in `in order of urgency descending then due ascending`. Things whose property is missing come last. Existing widgets update in place (preserving local component state), reorder cleanly, and cascade-remove when items leave or are removed.
-- **Millisecond timing and debounced/cancellable reactions:** Time units include `millisecond` / `milliseconds`. A `Whenever` reaction may add `, after <duration> of stillness` (debouncing) and/or `, stopping any earlier run` (cancelling in-flight async runs), and may use `Wait`, `Meanwhile`, and `Ask the web` directly. In single-HTML Pyodide apps, `Ask the web` uses browser `fetch()` (`pyodide.http.pyfetch`) asynchronously.
+- **Millisecond timing and debounced/cancellable reactions:** Time units include `millisecond` / `milliseconds`. A `Whenever` reaction may add `, after <duration> of stillness` (debouncing) and/or `, stopping any earlier run` (cancelling in-flight async runs). It may use `Meanwhile` and `Ask the web` directly, and with one of these two, or with `has been ... for ...` (section 9.5), also `Wait`. Any other reaction is carried out at once, so `Wait` is refused in it. In single-HTML Pyodide apps, `Ask the web` uses browser `fetch()` (`pyodide.http.pyfetch`) asynchronously.
 
 ## 17. EnglishScript 0.1.0 — Self-hosting, value records, returning verbs, and 4-system interop
 
@@ -5212,6 +5285,7 @@ Say "{the shipping label for box} ({summary})".        #> Heavy: TRK-7 (TRK-7)
   - Text: `matching a | an <pattern>`, `that is never empty`, `whose length is ...`, `that is one of ...`.
   - Date: `between <d1> and <d2>`, `that comes before/after <d>`, `that is at least/at most <d>`.
   - Literals violating a rule and trivially unsatisfiable definitions are refused at compile time. Runtime entries check the rule and raise recoverable `a broken rule` on failure. Safe conversion uses `<value> as a | an <type>` (returning `<type>, if any`) and `<value> can be read as a | an <type>`. Collections are invariant in their element type so a `list of ages` cannot be mutated as a `list of numbers`. System 3 assumes every live value of a constrained type satisfies its rule.
+  - A constrained type limits a value and does not keep two quantities apart: an entry age and a page count, both whole numbers, can still be added. To keep them apart, make each a unit (section 13.14), as in `A coin is a unit of wealth.`
 - **Permanent properties (`permanent`):** Marking an entity property `permanent` in `has` or `also has` forbids changing it after creation (refused on `Set`, `Add`, `Remove ... from`, `Keep`, and `Copy` destinations). A `permanent` `if any` property pointing at another thing refuses `Remove` on that target so it is never silently cleared. Value record fields are already immutable, so writing `permanent` on a record field is refused. A permanent property may hold a stage of a life cycle, such as the stage that a column of a board shows. It is only a label, so it can start at any stage.
 - **Identity vs. value equality:** `<a_thing> is [not] the same <kind|thing> as <b_thing>` checks whether two things are the exact same object in the world. `<a> has [not / does not have] the same values as <b>` compares structural values (for things, comparing every stored property and stored adjective while ignoring `name` and `serial`).
 
@@ -5619,7 +5693,6 @@ The following forms are part of EnglishScript itself and need no header. The hea
 | `Do a thing, giving the total.` | `Do a thing and let the total be the result.` |
 | `Tin's area`, `its area` | The worked-out value `the area of` that thing, when no property has the name |
 | `queue of T`, `Add x to the back of q.`, `Take the first of q and let item be the item.` (or `as item.`) | A list read first in, first out |
-| `from 1 through 5`, `of at least 1` | `between 1 and 5`, `that is at least 1` |
 | `A dragon has:` with one indented property on each line | The same properties in `has` sentences |
 | `When the program starts:`, `Section Name.` | The starting block and a heading in a file |
 | `For each x in xs with their positions:` | `x's value` and `x's position` |
@@ -5632,7 +5705,7 @@ If `the count of x in y` could also mean your own `count` property, worked out f
 To require a permit (text):
   Say the permit.
 
-A crew size is a whole number of at least 1.
+A crew size is a whole number that is at least 1.
 Let size (crew size) be 3.
 Let waiting be an empty queue of text.
 Add "Ada" to the back of waiting.
@@ -6645,7 +6718,7 @@ Within an allowance of $50:
     Say the problem.                      #> The card was declined.
   Do as a step called "first":
     Buy $40.
-  Undo the step called "first".
+  Undo "first".
   Buy $50.
 Say Main's sum.                           #> $50
 ```
@@ -9031,7 +9104,7 @@ python -m englishscript._location_build serve built --place server --port 8080 -
 python -m englishscript._location_build run built --place "customer device" --peer "server=http://127.0.0.1:8080"
 ```
 
-Each part holds only the sentences and crossings its place needs, so changing something private at the bank changes nothing in the customer's part. The build prints which lines went where, and which no place needs; a check of what the whole program did, such as `Expect Main's stock to be 3.`, is among those. A number in a public sentence is public: it goes to every place that uses the sentence. The build stops at a sentence whose place it can't decide, and at a value that changes and is needed in two places. To set a place up elsewhere, copy its own folder.
+Each part holds only the sentences and crossings its place needs, so changing something private at the bank changes nothing in the customer's part. What a sentence says or asks under `On the server:` appears where the server runs, not on the customer's screen, and the build lists those lines. The build prints which lines went where, and which no place needs; a check of what the whole program did, such as `Expect Main's stock to be 3.`, is among those. A number in a public sentence is public: it goes to every place that uses the sentence. The build stops at a sentence whose place it can't decide, and at a value that changes and is needed in two places. To set a place up elsewhere, copy its own folder.
 
 The customer device also gets a web page in `built/customer_device/web`. When a reply gets lost and `Try up to 3 times:` asks again, the server gives the same answer without doing the work twice, even after a restart. Another device, another run or another visit to the page is a new request, even when it says the same. The parts talk over plain HTTP, so put a server that adds HTTPS in front of them outside your own network.
 
@@ -9045,9 +9118,9 @@ A forgettable property stays at the place where its thing lives, and so does eve
 
 When a verb says `This verb works only when the amount is more than $0.` and sends the amount to another place, that place checks it again on every request, since anybody could send one. A check made before the request in any other way, such as an `If` or a `Require`, is made only by the sender. A served place also doesn't know who is asking. So `--build-places` refuses a request that rests on that: one that does something `Acting as` someone, lends or takes back a permission, undoes a step, forgets something (or removes a thing that holds what can be forgotten), or changes what a `may` rule asks about, itself or through a `Whenever` it sets off. Where that is all right, as on a network that only your own people can reach, say so at the top level with `Anyone who reaches the front desk may act there.` Whoever reaches the front desk can then do all of it. The build says what that is, and `--describe` and `--certificate` list the sentence. A program run as one needs none of this.
 
-A served place carries out one request at a time, and each one either happens whole or not at all. When a request is refused (a rule would be broken, something fails, its reply or the state file can't be written, or it reaches `Stop.` or `End the program.`), the things, the values, what the rules have learned and what was charged are as they were before it. As with a failed `Try`, what it had already sent, written or had done at another place stays done, and stays charged.
+A served place carries out one request at a time, and each one either happens whole or not at all. Between requests it carries nothing out, so a reaction there with `has been ... for ...` or `, after ... of stillness` (section 9.5) is refused by the build, and so is one that uses `Wait` or `Every`. A reaction that waits only for an answer, as from a model or from another place, is allowed: the place answers the request once the reaction has ended, so the next request already sees what it did. When a request is refused (a rule would be broken, something fails, its reply or the state file can't be written, or it reaches `Stop.` or `End the program.`), the things, the values, what the rules have learned and what was charged are as they were before it. As with a failed `Try`, what it had already sent, written or had done at another place stays done, and stays charged.
 
-With `--state-file`, a place keeps the fields and stored adjectives of the things the program makes, and what its history rules have learned, so `may never decrease` and `once shipped, never cancelled` still hold after a restart. A property that refers to a thing, such as a book's keeper, refers to the same thing again; if the program no longer makes that thing, the place doesn't start and names it. Things made while serving and public variables are not kept yet, so a place that can change them doesn't start with a state file. The file holds private values in plain text, so it is created readable only by its owner; keep it that way. It is replaced whole after each change. A place doesn't start from a file that is damaged, or whose values break a rule; it names the thing and the rule, leaves the file as it was, and you either change the rule or start with another `--state-file`. A rule the file doesn't know, because the file is older or the rule is new or reworded, starts from the saved values, and the place says so.
+With `--state-file`, a place keeps the fields and stored adjectives of the things the program makes, what its history rules have learned, so `may never decrease` and `once shipped, never cancelled` still hold after a restart, and which reactions with `, only the first time` have run. A property that refers to a thing, such as a book's keeper, refers to the same thing again; if the program no longer makes that thing, the place doesn't start and names it. Things made while serving and public variables are not kept yet, so a place that can change them doesn't start with a state file. The file holds private values in plain text, so it is created readable only by its owner; keep it that way. It is replaced whole after each change. A place doesn't start from a file that is damaged, or whose values break a rule; it names the thing and the rule, leaves the file as it was, and you either change the rule or start with another `--state-file`. A rule the file doesn't know, because the file is older or the rule is new or reworded, starts from the saved values, and the place says so.
 
 #### Write a program in Spanish
 

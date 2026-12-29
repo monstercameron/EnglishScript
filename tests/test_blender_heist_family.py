@@ -3,9 +3,12 @@
 The numbers are the items of the language review that asked for them.
 """
 import itertools
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from englishscript import EnglishError, compile_source
+from tests.test_blender_place_problems import asked, served, whole
 from tests.test_goblin_heist import HEIST, SAID, changed
 
 
@@ -20,7 +23,7 @@ COUNT = ('Say "Nib {Nib\'s loot}, Pock {Pock\'s loot}, Grub {Grub\'s loot}, Smau
          'temper {Smaug\'s temper}, scares {the scares}.".\n')
 NOTHING_HAPPENED = "Nib 0, Pock 0, Grub 0, Smaug 20, temper 0, scares 0."
 GRAB = 'Do as a step called "the grab":\n  Pinch 9 for Grub.\n'
-UNDO = 'Try, undo the step called "the grab".\nIf that fails, say "Too late: {the problem}".\n'
+UNDO = 'Try, undo "the grab".\nIf that fails, say "Too late: {the problem}".\n'
 HAUL = '''To haul some coins (number) for a goblin:
   Subtract the coins from Smaug's hoard.
   Say "{the goblin} is halfway.".
@@ -43,10 +46,15 @@ def naps(nib, pock, grub):
     return cast.replace("nap  is", "nap is")
 
 
-def told(source):
+def cast(more):
+    """The cast, with more said about its kinds before anyone is made."""
+    return CAST.replace("There is a dragon called", more + "There is a dragon called", 1)
+
+
+def told(source, folder=None, **listeners):
     said = []
     try:
-        compile_source(source).run(out=said.append)
+        compile_source(source, folder=folder).run(out=said.append, **listeners)
     except EnglishError as error:
         if error.stage != "run":
             raise
@@ -62,14 +70,14 @@ class Races(unittest.TestCase):
 
     def test_212_a_tie_goes_to_the_one_written_first(self):
         for order in itertools.permutations(("Nib", "Pock", "Grub")):
-            race = RACE[:RACE.index("Whichever")] + "Whichever finishes first:\n" + "".join(
+            race = RACE[:RACE.index("Whichever")] + "Whichever succeeds first:\n" + "".join(
                 f"  Sneak up as {goblin}.\n" for goblin in order) + 'Say "The ruby is {the ruby}.".\n'
             for nap in (0, 1):
                 with self.subTest(order=order, nap=nap):
                     self.assertEqual(told(naps(nap, nap, nap) + race), [f"The ruby is in {order[0]}'s pocket."])
 
     def test_225_a_loser_stopped_between_two_changes_leaves_neither(self):
-        race = "Whichever finishes first:\n  Haul 5 for Nib.\n  Haul 6 for Pock.\n  Haul 7 for Grub.\n"
+        race = "Whichever succeeds first:\n  Haul 5 for Nib.\n  Haul 6 for Pock.\n  Haul 7 for Grub.\n"
         self.assertEqual(told(CAST + HAUL + race + COUNT), [
             "Nib is halfway.", "Pock is halfway.", "Grub is halfway.", "Pock is out.",
             "Nib 0, Pock 6, Grub 0, Smaug 14, temper 0, scares 0."])
@@ -101,7 +109,7 @@ Say "Awake {Nib's loot} and {Smaug's hoard}.".
     def test_224_what_cannot_be_taken_back_is_refused_before_anything_happens(self):
         for source, why in (
                 ('Suppose:\n  Pinch 1 for Nib.\n  Write "Nib was here" to the file "note.txt".\n', "may not .*write files"),
-                ('Do as a step called "a boast":\n  Pinch 1 for Nib.\n  Say "Ha!".\nUndo the step called "a boast".\n',
+                ('Do as a step called "a boast":\n  Pinch 1 for Nib.\n  Say "Ha!".\nUndo "a boast".\n',
                  "To compensate for")):
             with self.subTest(source), self.assertRaisesRegex(EnglishError, why) as met:
                 compile_source(CAST + source)
@@ -151,7 +159,7 @@ If that fails:
 
     def test_217_the_newer_step_first_and_then_the_older(self):
         self.assertEqual(told(CAST + GRAB + 'Do as a step called "one more":\n  Pinch 1 for Nib.\n'
-                              'Undo the step called "one more".\n' + UNDO + COUNT), [NOTHING_HAPPENED])
+                              'Undo "one more".\n' + UNDO + COUNT), [NOTHING_HAPPENED])
 
     def test_217_the_scare_goes_back_with_the_grab(self):
         loud = GRAB.replace("  Pinch 9 for Grub.", "  Repeat 3 times, pinch 1 for Grub.")
@@ -218,10 +226,244 @@ class TheWholeHeist(unittest.TestCase):
         for nib, pock in itertools.product((0, 1, 3), repeat=2):
             with self.subTest(nib=nib, pock=pock):
                 said = told(naps(nib, pock, 2) + CONSERVED + HAUL
-                            + "Whichever finishes first:\n  Haul 5 for Nib.\n  Haul 6 for Pock.\n  Haul 21 for Grub.\n"
-                            + GRAB + 'Undo the step called "the grab".\n' + COUNT)
+                            + "Whichever succeeds first:\n  Haul 5 for Nib.\n  Haul 6 for Pock.\n  Haul 21 for Grub.\n"
+                            + GRAB + 'Undo "the grab".\n' + COUNT)
                 winner = "Nib 5, Pock 0, Grub 0, Smaug 15" if nib <= pock else "Nib 0, Pock 6, Grub 0, Smaug 14"
                 self.assertEqual(said[-1], winner + ", temper 0, scares 0.")
+
+
+BOSS = "A goblin also has a boss (goblin, if any).\n"
+STASH = "A goblin also has a private stash (number).\nA goblin starts with a stash of 4.\n"
+SACK = """A gram is a unit of mass.
+A kilogram is 1,000 grams.
+A goblin also has a sack (mass).
+A goblin's sack is never more than 1 kilogram.
+A goblin starts with a sack of 0 grams.
+"""
+ORDERS = """A goblin (g) takes orders from an elder (goblin) when:
+  g's boss is the elder.
+  or there is a goblin (m) where g's boss is m and m takes orders from the elder.
+"""
+CUT = """To cut a haul (number), giving (number):
+  This verb may be rewritten.
+  This verb works only when the haul is at least 0.
+  This verb changes nothing.
+  This verb produces no external effects.
+  This verb never fails.
+  By the end, the answer is at least 0.
+  By the end, the answer is at most the haul.
+  The answer is the haul / 2.
+A revision called greedy cut for cut:
+  The answer is the haul.
+"""
+BRIBE = """To bribe a goblin:
+  This verb spends $2.
+  Add 1 to the goblin's loot.
+"""
+
+
+class OneMoreThing(unittest.TestCase):
+    """The heist with one more part of the language in it."""
+
+    def test_who_takes_orders_from_whom(self):
+        self.assertEqual(told(cast(BOSS) + ORDERS + """Set Pock's boss to Nib.
+Set Grub's boss to Pock.
+Say "{whether Grub takes orders from Nib}, {whether Nib takes orders from Grub}.".
+"""), ["yes, no."])
+
+    def test_only_a_dragon_may_count_the_hoard(self):
+        self.assertEqual(told(CAST + """Only a dragon may recount.
+To recount:
+  Say "{Smaug's hoard} coins.".
+Acting as Smaug:
+  Recount.
+Try:
+  Acting as Nib:
+    Recount.
+If that fails because of an unauthorized action, say "Nib may not.".
+"""), ["20 coins.", "Nib may not."])
+
+    def test_a_secret_stash_stays_out_of_the_loot(self):
+        hide = """To hide some coins (number) for a goblin:
+  Subtract the coins from the goblin's loot.
+  Add the coins to the goblin's stash.
+Pinch 5 for Grub.
+Hide 2 for Grub.
+"""
+        self.assertEqual(told(cast(STASH) + hide + 'Say "They show {the total loot of goblins}.".\n'), ["They show 3."])
+        for leak in ("Set Grub's loot to Grub's stash.", "Ask the model \"Is {Grub's stash} much?\" and let the hunch "
+                     "(yes or no) be the reply."):
+            with self.subTest(leak), self.assertRaisesRegex(EnglishError, "private data"):
+                compile_source(cast(STASH) + leak + "\n")
+
+    def test_coins_weigh_and_a_sack_rips(self):
+        self.assertEqual(told(cast(SACK) + """To stuff some coins (number) for a goblin:
+  Pinch the coins for the goblin.
+  Add the coins * 90 grams to the goblin's sack.
+Stuff 11 for Nib.
+Say Nib's sack shown in kilograms.
+Try, stuff 1 for Nib.
+If that fails, say "The sack rips.".
+""" + COUNT), ["0.99 kilograms", "The sack rips.", "Nib 11, Pock 0, Grub 0, Smaug 9, temper 1, scares 0."])
+
+    def test_the_night_before_the_full_moon(self):
+        night = 'Let the moon be the date "2027-01-22".\nLet the night be the date "2027-01-19".\n'
+        self.assertEqual(told(CAST + night + """Say "{the days from the night to the moon} days to go.".
+Set the night to 2 days after the night.
+Say "{the night}, {whether the night is less than the moon}.".
+"""), ["3 days to go.", "2027-01-21, yes."])
+        for wrong, right in (("the moon - the night", "the days from the night to the moon"),
+                             ("the night + 3 days", "3 days after the night"),
+                             ("the night - 3 days", "3 days before the night")):
+            with self.subTest(wrong), self.assertRaises(EnglishError) as caught:
+                compile_source(night + f"Say {wrong}.\n")
+            self.assertIn(right, caught.exception.hint)
+            compile_source(night + f"Say {right}.\n")
+
+    def test_a_new_way_to_cut_the_loot(self):
+        self.assertEqual(told(CAST + CUT + """Cut 6 and let the fair share be the result.
+Install greedy cut.
+Cut 6 and let the greedy share be the result.
+Restore cut to the original.
+Cut 6 and let the last share be the result.
+Say "{the fair share}, {the greedy share}, {the last share}.".
+"""), ["3, 6, 3."])
+
+    def test_the_omen_counts_the_cost_and_touches_nothing(self):
+        self.assertEqual(told(CAST + """Imagine waking the dragon over 3 days:
+  Spend $1 today.
+  Within 2 days, each scare costs $4.
+  Within 3 days, a ruby contributes $20.
+  Consider these outcomes:
+    50% have a ruby without a scare.
+    20% have a ruby with two scares.
+    30% have one scare without a ruby.
+  Let the omen be the forecast.
+Say "{the omen's expected contribution}, at worst {the omen's worst contribution}.".
+""" + COUNT), ["$10.20, at worst -$5.", NOTHING_HAPPENED])
+
+    def test_back_to_the_quiet_night(self):
+        calm = CAST.replace("Whenever Smaug becomes awake, add 1 to the scares.\n", "")
+        self.assertEqual(told(calm + """Let the quiet night be a snapshot of the world.
+Pinch 5 for Nib.
+Restore the world to the quiet night.
+""" + COUNT), [NOTHING_HAPPENED])
+
+    def test_silver_runs_out(self):
+        self.assertEqual(told(CAST + BRIBE + """Within an allowance of $5:
+  For each goblin:
+    Try, bribe the goblin.
+    If that fails because of an exhausted allowance, say "No silver left for {the goblin}.".
+""" + COUNT), ["No silver left for Grub.", "Nib 1, Pock 1, Grub 0, Smaug 20, temper 0, scares 0."])
+
+    def test_pock_owes_nib_a_ruby(self):
+        self.assertEqual(told(CAST + """Whenever an obligation becomes overdue, say "Pock never paid.".
+Record that Pock owes Nib a ruby within 2 seconds and let the promise be the obligation.
+Wait 3 seconds.
+Say the promise's status.
+"""), ["Pock never paid.", "overdue"])
+
+
+class TwoMoreThings(unittest.TestCase):
+    """Two parts of the language that have to agree about what is put back."""
+
+    def test_the_lair_is_a_chapter_and_keeps_its_rule(self):
+        lair, camp = CAST.split("A goblin has", 1)
+        with TemporaryDirectory() as folder:
+            Path(folder, "lair.english").write_text("This chapter shares only dragon and awake.\n" + lair, encoding="utf-8")
+            self.assertEqual(told("Use the lair chapter.\nA goblin has" + camp + "Try, pinch 21 for Nib.\n"
+                                  "If that fails because of a broken rule, say the problem.\n" + COUNT, folder),
+                             ['That would break a rule: "A dragon\'s hoard is never less than 0."', NOTHING_HAPPENED])
+
+    def test_a_coup_that_is_imagined_or_undone(self):
+        ask = "Say whether Nib takes orders from Grub.\n"
+        for start, end in (("Suppose:\n", ""), ('Do as a step called "the coup":\n', 'Undo "the coup".\n')):
+            with self.subTest(start):
+                coup = start + "  Set Nib's boss to Grub.\n" + ("" if end else "  ") + ask + end
+                self.assertEqual(told(cast(BOSS) + ORDERS + coup + ask), ["yes", "no"])
+
+    def test_silver_comes_back_with_a_failed_try_and_from_the_losers(self):
+        tempt = "To tempt a goblin:\n  Bribe the goblin.\n  Wait the goblin's nap * 1 second.\n"
+        failed = """  Try:
+    Bribe Nib.
+    Pinch 21 for Nib.
+  If that fails, say "Caught.".
+"""
+        race = "  Whichever succeeds first:\n    Tempt Nib.\n    Tempt Pock.\n    Tempt Grub.\n"
+        twice = "  Bribe Grub.\n  Bribe Grub.\n"
+        for block, limit, before, count in ((failed, 4, ["Caught."], "Pock 0"), (race, 6, [], "Pock 1")):
+            with self.subTest(block):
+                self.assertEqual(told(CAST + BRIBE + tempt + f"Within an allowance of ${limit}:\n" + block + twice + COUNT),
+                                 [*before, f"Nib 0, {count}, Grub 2, Smaug 20, temper 0, scares 0."])
+
+    def test_a_hoard_that_may_never_grow_still_goes_back_after_a_failure(self):
+        self.assertEqual(told(cast("A dragon's hoard may never increase.\n") + """Try:
+  Pinch 9 for Nib.
+  Fail because "a twig snapped".
+If that fails, say the problem.
+Try, add 1 to Smaug's hoard.
+If that fails because of a broken rule, say "He never gets any back.".
+""" + COUNT), ["a twig snapped", "He never gets any back.", NOTHING_HAPPENED])
+
+    def test_a_voice_that_answers_badly_or_greedily(self):
+        ask = CAST + """Try:
+  Pinch 1 for Pock.
+  Ask the model "How many coins?" and let the guess (number) be the reply.
+  Pinch the guess for Nib.
+If that fails because of a bad reply, say "It only hums.".
+If that fails because of a broken rule, say "Too many.".
+""" + COUNT
+        for reply, story in (("hmm", ["It only hums.", NOTHING_HAPPENED]), ("20", ["Too many.", NOTHING_HAPPENED]),
+                             ("4", ["Nib 4, Pock 1, Grub 0, Smaug 15, temper 2, scares 0."])):
+            with self.subTest(reply):
+                self.assertEqual(told(ask, model=lambda *_, reply=reply: reply), story)
+
+    def test_the_first_goblin_with_a_good_omen_wins(self):
+        self.assertEqual(told(CAST + """To listen as a goblin:
+  Wait the goblin's nap * 1 second.
+  Ask the model "Is it safe for {the goblin's name}?" and let the hunch (yes or no) be the reply.
+  If the hunch is no, fail because "not safe".
+  Pinch 2 for the goblin.
+Whichever succeeds first:
+  Listen as Nib.
+  Listen as Pock.
+  Listen as Grub.
+""" + COUNT, model=lambda question, *_: "no" if "Pock" in question else "yes"),
+                         ["Nib 0, Pock 0, Grub 2, Smaug 18, temper 1, scares 0."])
+
+
+RAID = CAST[:CAST.index("A goblin has")] + """A dragon lives on the server.
+There is a dragon called Smaug whose hoard is 20 and whose temper is 0.
+To raid for some coins (number):
+  Let the haul be 0.
+  Let the news (text) be "quiet".
+  On the phone:
+    Try:
+      On the server:
+        Subtract the coins from Smaug's hoard.
+        Add 2 to Smaug's temper.
+        If Smaug is awake, fail because "he looks up".
+        Set the haul to the coins.
+    If that fails because of a broken rule:
+      Say "Too greedy.".
+    If that fails because of a failure:
+      Say "The door: {the problem}.".
+    If that fails because of a network outage:
+      Say "The mountain is far.".
+  Say "{the haul} home, {the news}.".
+Raid for 6.
+Raid for 21.
+Raid for 3.
+"""
+
+
+class TheMountainIsFar(unittest.TestCase):
+    def test_a_raid_across_two_places_tells_the_same_story(self):
+        story = ["6 home, quiet.", "Too greedy.", "0 home, quiet.", "The door: he looks up.", "0 home, quiet."]
+        self.assertEqual(whole(RAID), story)
+        with served(RAID) as (folder, address, state):
+            self.assertEqual(asked(folder, address), story)
+            self.assertEqual(state.world.things["dragon"][0].fields["hoard"], 14)
 
 
 if __name__ == "__main__":

@@ -39,7 +39,7 @@ class TestBug03CompensatorsAndUndo(unittest.TestCase):
             "  Subtract 50 from B's count.\n"
             'Do as a step called "s":\n'
             "  Touch.\n"
-            'Undo the step called "s".\n'
+            'Undo "s".\n'
         )
         results, proved, _ = prove_source(src)
         self.assertNotIn("A box's count is provably never less than 0.", proved)

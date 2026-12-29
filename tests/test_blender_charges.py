@@ -79,7 +79,7 @@ Do as a step called "first":
     Buy $40.
 Restore the world to saved.
 Say "{Main's sum} {Fund's remaining allowance}".
-Undo the step called "first".
+Undo "first".
 Say "{Main's sum} {Fund's remaining allowance}".
 Within an allowance of $50 from Fund:
   Buy $40.
@@ -115,11 +115,11 @@ Say Main's sum.
   Do as a step called "s":
     Buy $40.
   Try:
-    Undo the step called "s".
+    Undo "s".
     Fail because "no".
   If that fails:
     Say the problem.
-  Undo the step called "s".
+  Undo "s".
   Buy $50.
   Buy $1.
 '''

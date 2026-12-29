@@ -182,7 +182,7 @@ Say current.
   Say "recalled".
 Do as a step called "one":
   Dispatch Book from North.
-Undo the step called "one".
+Undo "one".
 '''
         with self.assertRaisesRegex(EnglishError, 'made a call of "dispatch" and was undone'):
             run(program(body=body))

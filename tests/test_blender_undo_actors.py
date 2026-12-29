@@ -43,7 +43,7 @@ NO = "I can't undo the step called \"s\", because "
 def attempt(who):
     return f'''Try:
   Acting as {who}:
-    Undo the step called "s".
+    Undo "s".
   Say "undone".
 If that fails:
   Say the problem.
@@ -83,7 +83,7 @@ Acting as Ines:
 
     def test_a_rule_on_the_verb_that_undoes(self):
         source = SEND + ONLY_KEEPERS + '''To call Puffin back as a keeper:
-  Undo the step called "s".
+  Undo "s".
 Only a keeper may call Puffin back.
 ''' + DONE + '''Try:
   Acting as Tom:

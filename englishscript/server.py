@@ -1666,10 +1666,14 @@ def serve(server, reader, writer):
     return server.exit_code if server.exit_code is not None else 1
 
 
-def main(argv=None):
+def command(argv):
+    return main(argv, "python -m englishscript language-server")
+
+
+def main(argv=None, prog="python -m englishscript.server"):
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] in ("-h", "--help"):
-        print("python -m englishscript.server\n\n"
+        print(f"{prog}\n\n"
               "A language server for EnglishScript. An editor starts it and speaks the Language Server\n"
               "Protocol to it over standard input and output. See docs/EDITORS.md.")
         return 0

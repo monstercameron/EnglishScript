@@ -28,11 +28,11 @@ For each jar that is waiting:
 
 Try:
   Acting as Moss:
-    Undo the step called "Fern's beans".
+    Undo "Fern's beans".
 If that fails:
   Say the problem.
 Acting as Wren:
-  Undo the step called "Fern's beans".
+  Undo "Fern's beans".
 Say "Runner Bean holds {Runner Bean's stock shown in kilograms}.".
 
 # At closing time the tablet writes the loans in the book.

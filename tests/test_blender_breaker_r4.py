@@ -29,7 +29,7 @@ class UndoGivesSpendingLimitsBack(unittest.TestCase):
         source = DELEGATED + '''Do as a step called "s":
   Acting as Helper:
     Purchase $40.
-Undo the step called "s".
+Undo "s".
 Acting as Helper:
   Purchase $50.
 Say Main's sum.
@@ -43,11 +43,11 @@ Do as a step called "s":
   Acting as Helper:
     Purchase $20.
 Try:
-  Undo the step called "s".
+  Undo "s".
   Fail because "no".
 If that fails:
   Say "kept".
-Undo the step called "s".
+Undo "s".
 Acting as Helper:
   Purchase $40.
 Acting as Helper:

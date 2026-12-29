@@ -2,6 +2,8 @@
 import unittest
 
 from englishscript import compile_source
+from englishscript.native.c_program import emit_c_program
+from englishscript.native.ir import UnsupportedSemanticsError
 
 TWICE = ('This "Try" could clash over "Gauge": something else made the same change while the "Try" waited, and '
          "what the reaction did here can't be taken out again.")
@@ -60,6 +62,50 @@ class MadeByBoth(unittest.TestCase):
         self.assertEqual(out, [TWICE, "1"])
 
 
+LIT = "Whenever a dial becomes lit:\n  Add 1 to glows.\n"
+CHANGED = "Whenever a dial's reading changes:\n  Add 1 to glows.\n"
+BESIDE = "Meanwhile:\n  Wait 0.5 seconds.\n  {}\n"
+WAITING = "Try:\n  {}\n  Wait 1 second.\nIf that fails:\n  Say the problem.\n"
+AFTER = "Wait 3 seconds.\nSay glows.\n"
+KINDLE = "To kindle:\n" + block(WAITING.format(LIGHT), 2)
+
+
+class TheBuiltProgram(unittest.TestCase):
+    def build(self, body):
+        emit_c_program(compile_source(HEAD + body), "program.english")
+
+    def test_what_it_would_run_twice_is_not_built(self):
+        cases = {
+            "both set the mark": LIT + BESIDE.format(LIGHT) + WAITING.format(LIGHT) + AFTER,
+            "one adds and one sets": CHANGED + BESIDE.format("Set Gauge's reading to 6.")
+                + WAITING.format("Add 5 to Gauge's reading.") + AFTER,
+            "one verb in two strands": LIT + KINDLE + "Meanwhile:\n  Wait 0.5 seconds.\n  Kindle.\nKindle.\n" + AFTER,
+            "a race": LIT + BESIDE.format(LIGHT) + "To kindle:\n  " + LIGHT + "\n  Wait 2 seconds.\nTo idle:\n"
+                "  Wait 9 seconds.\nWhichever succeeds first:\n  Kindle.\n  Idle.\n" + AFTER,
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                with self.assertRaisesRegex(UnsupportedSemanticsError, "may set off meanwhile on line"):
+                    self.build(body)
+
+    def test_what_cannot_run_twice_is_built(self):
+        cases = {
+            "nothing else lights it": LIT + BESIDE.format('Say "tick".') + WAITING.format(LIGHT) + AFTER,
+            "both only add": CHANGED + BESIDE.format("Add 5 to Gauge's reading.")
+                + WAITING.format("Add 5 to Gauge's reading.") + AFTER,
+            "lit before anything runs beside": LIT + LIGHT + "\nNow Gauge is not lit.\n" + BESIDE.format('Say "tick".')
+                + WAITING.format(LIGHT) + AFTER,
+            "a reaction that only sets": "Whenever a dial becomes lit:\n  Set glows to 7.\n" + BESIDE.format(LIGHT)
+                + WAITING.format(LIGHT) + AFTER,
+            "one verb called once": LIT + KINDLE + BESIDE.format('Say "tick".') + "Kindle.\n" + AFTER,
+            "lit again only after the block": LIT + BESIDE.format('Say "tick".') + WAITING.format(LIGHT)
+                + "At the same time:\n  " + LIGHT + "\n  Wait 1 second.\n" + AFTER,
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                self.build(body)
+
+
 class ReportedAfterAFailedBlock(unittest.TestCase):
     def test_what_was_reversed_is_not_left_in_the_report(self):
         head = 'Let total be 0.\nDo as a step called "count":\n  Add 1 to total.\n'
@@ -67,7 +113,7 @@ class ReportedAfterAFailedBlock(unittest.TestCase):
                   "  Say the problem.\nSay total.\n")
         for wait in ("", "  Wait 1 second.\n"):
             with self.subTest(wait=wait):
-                held = ('Try:\n  Undo the step called "count".\n' + wait + '  Fail because "no".\nIf that fails:\n'
+                held = ('Try:\n  Undo "count".\n' + wait + '  Fail because "no".\nIf that fails:\n'
                         "  Say the problem.\n")
                 self.assertEqual(run("Meanwhile:\n  Let idle be 0.\n" + head + held + report),
                                  ["no", 'The step called "count" has not been undone yet.', "1"])

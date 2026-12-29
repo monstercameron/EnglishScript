@@ -34,9 +34,9 @@ WAYS = {
     "together": lambda change: "Try:\n  Together as one change:\n" + indent(indent(change + '\nFail because "no".'))
     + "If that fails:\n  Say the problem.\n",
     "suppose": lambda change: "Suppose:\n" + indent(change),
-    "undo": lambda change: 'Do as a step called "s":\n' + indent(change) + 'Undo the step called "s".\n',
+    "undo": lambda change: 'Do as a step called "s":\n' + indent(change) + 'Undo "s".\n',
     "restore": lambda change: f"Let saved be a snapshot of the world.\n{change}\nRestore the world to saved.\n",
-    "lost race": lambda change: "Whichever finishes first:\n  Disturb.\n  Wait 1 second.\nWait 9 seconds.\n",
+    "lost race": lambda change: "Whichever succeeds first:\n  Disturb.\n  Wait 1 second.\nWait 9 seconds.\n",
 }
 
 

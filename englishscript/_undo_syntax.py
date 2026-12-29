@@ -128,8 +128,13 @@ def step_line_ahead(line):
     return _line_starts(line, ":", "do", "as", "a", "step", "called")
 
 
-def undo_line_ahead(line):
-    return _line_starts(line, ".", "undo", "the", "step", "called")
+def undo_line_ahead(line, verbs):
+    toks = line.tokens
+    if line.terminator != "." or len(toks) < 2 or not toks[0].is_word("undo"):
+        return False
+    if _line_starts(line, ".", "undo", "the", "step", "called"):
+        return True
+    return "undo" not in verbs
 
 
 def report_ahead(s):
@@ -327,6 +332,9 @@ def compile_step(c, s):
     from .prover import SConst, SSeq
 
     line = s.line
+    if "undo" in c.procs:
+        raise EnglishError('A program with steps can\'t have a verb that starts with "Undo", because "Undo "pay"." '
+                           'would be read two ways.', line, teach="undo_step", hint="Start the verb with another word.")
     c.needs_block(s, True)
     for _ in range(5):
         s.next()
@@ -334,7 +342,7 @@ def compile_step(c, s):
     c.need(s, name_expr)
     c.end(s)
     if not c.fits(name_expr.type, "text"):
-        s.fail(f'A step name must be text, not {c.describe(name_expr.type)}.', line, teach="types")
+        s.fail(f'A step name must be text, not {c.describe(name_expr.type)}.', teach="types")
     literal_name = None
     if isinstance(name_expr.sym, SConst) and isinstance(name_expr.sym.value, str):
         literal_name = name_expr.sym.value
@@ -1186,6 +1194,11 @@ def compile_undo(c, s):
     from .prover import SConst
 
     line = s.line
+    if _line_starts(line, ".", "undo", "the", "step", "called"):
+        named = line.tokens[4:]
+        name = f'"{named[0].value}"' if named and named[0].kind == "STRING" else " ".join(t.text for t in named if t.kind == "WORD")
+        raise EnglishError(f'"Undo the step called" is now written shorter: Undo {name or '"pay"'}.', line,
+                           teach="undo_step", hint='Name the step straight after "Undo".')
     reaction = getattr(c, "current_reaction_effects", None)
     if reaction is not None and not reaction.answers_outside:
         raise EnglishError('A step cannot be undone inside this "Whenever".', line, teach="capability",
@@ -1193,13 +1206,19 @@ def compile_undo(c, s):
     if any(isinstance(entry, _StepEffectTracker) for entry in c.atomic_stack):
         raise EnglishError("A step cannot be undone while another step is running.", line, teach="capability")
     c.needs_block(s, False)
-    for _ in range(4):
-        s.next()
-    name_expr = c.expr(s)
-    c.need(s, name_expr)
-    c.end(s)
+    s.next()
+    try:
+        name_expr = c.expr(s)
+        c.need(s, name_expr)
+        c.end(s)
+    except EnglishError:
+        if line.tokens[1].kind == "STRING":
+            raise
+        raise EnglishError('"Undo" puts back a step that was given a name, not the last thing done.', line,
+                           teach="undo_step", hint='Name what may be taken back with "Do as a step called "pay":" '
+                                                   'and its sentences under it, then write "Undo "pay".".') from None
     if not c.fits(name_expr.type, "text"):
-        s.fail(f'A step name must be text, not {c.describe(name_expr.type)}.', line, teach="types")
+        s.fail(f'A step name must be text, not {c.describe(name_expr.type)}.', teach="types")
     _policy_syntax.check_pc_mutation(c, s, False, "what the step did", span=name_expr.span)
     lit = name_expr.sym.value if isinstance(name_expr.sym, SConst) and isinstance(name_expr.sym.value, str) else None
     for block in c.counterfactual_stack:
@@ -1339,7 +1358,7 @@ def compile_report_expr(c, s):
 
     name_expr = c.primary(s)
     if not c.fits(name_expr.type, "text"):
-        s.fail(f'A step name must be text, not {c.describe(name_expr.type)}.', line, teach="types")
+        s.fail(f'A step name must be text, not {c.describe(name_expr.type)}.', teach="types")
     name_fn = name_expr.fn
 
     def read_report(env):

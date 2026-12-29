@@ -151,7 +151,7 @@ class StrandsThatAsk(unittest.TestCase):
         both = "  At the same time:\n    Tell left.\n    Rest.\n"
         self.assertEqual(self.example(both + '  ASK\n  Expect three to be "b".\n', "ab"), [])
         self.assertEqual(self.example("  ASK\n" + both, "ab"), [])
-        self.assertEqual(self.example("  Whichever finishes first:\n    Tell left.\n    Rest.\n  ASK\n", "ab"), [])
+        self.assertEqual(self.example("  Whichever succeeds first:\n    Tell left.\n    Rest.\n  ASK\n", "ab"), [])
 
     def test_replies_are_refused_when_no_order_is_settled(self):
         for body in ("  At the same time:\n    Tell left.\n    Tell other.\n",
