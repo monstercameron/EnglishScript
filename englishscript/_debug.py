@@ -10,7 +10,7 @@ from pathlib import Path
 from . import _reduce_tree as tree
 from . import _shown
 from ._command_line import recorded_answers
-from ._debug_record import _MISSING, HISTORY, record
+from ._debug_record import _MISSING, HISTORY, record, settled
 from ._run_record import Privacy
 from .lexer import EnglishError, read_source, tokenize
 from .runtime import TaggedValue, Thing, fmt
@@ -126,8 +126,11 @@ class Session:
     def visible(self, key):
         return key[0] != "variable" or key[1] in self.compiler.globals.names and "\0" not in self.label(key)
 
+    def blocks_of(self, change):
+        return [settled(self.recording.blocks[number]) for number in change.within]
+
     def fate(self, change):
-        blocks = [self.recording.blocks[number] for number in change.within]
+        blocks = self.blocks_of(change)
         if change.cause == "put back":
             return "put back"
         if any(block.imagined for block in blocks):
@@ -139,6 +142,8 @@ class Session:
     def undecided(self, block):
         if block.put_back is not None:
             return block.put_back > self.seq
+        if block.held:
+            return block.kept_at is None or block.kept_at > self.seq
         ended = self.sentences[block.sentence].ended if block.sentence is not None else None
         return block.sentence is not None and (ended is None or ended > self.seq)
 
@@ -168,7 +173,7 @@ class Session:
                 break
             if not self.visible(change.key):
                 continue
-            blocks = [self.recording.blocks[number] for number in change.within]
+            blocks = self.blocks_of(change)
             unreal = any(block.imagined for block in blocks)
             if change.cause == "put back":
                 imagined.pop(change.key, None)

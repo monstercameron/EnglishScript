@@ -5,7 +5,7 @@ from englishscript.lexer import EnglishError
 
 LAIR = (
     "A coin is a unit of treasure.\n"
-    "A coin count is a whole number that is never negative.\n"
+    "A coin count is a whole number that is at least 0.\n"
     "A temper is a number between 0 and 10.\n"
     "A dragon has a hoard (coin count) and a temper (temper).\n"
     "A goblin has a loot (number), a nap duration (time) and a friend (goblin, if any).\n"

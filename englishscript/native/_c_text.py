@@ -45,7 +45,9 @@ class Text:
         if kind not in self.kind_ids:
             _refuse("looking up this kind by name", line)
         wanted = self.value(name, line)
-        return self.temporary(f"es_find_by_name({self.kind_ids[kind]}, {wanted})")
+        one = self.text(f'More than one {self.compiler.kinds[kind].word} is called "')
+        return self.temporary(
+            f"es_find_by_name({self.kind_ids[kind]}, {wanted}, {one}, {self.text(self.compiler.TWO_OF_A_NAME)})")
 
     def exact_text_case(self, type_, line, text, upper):
         fn = "es_text_upper" if upper else "es_text_lower"

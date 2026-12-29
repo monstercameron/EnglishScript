@@ -31,6 +31,8 @@ from .compiler import (
 from ._contracts import actor_may_call, authority_rule_metadata, authority_rules_for
 from . import _choices, _placeholders, _undecided
 from . import _dynamics_syntax
+from ._explain_syntax import EXPLANATION_KIND
+from ._words import program_words, word_lines
 from ._role_views import confidential_shown
 from ._semantic_types import certificate_entries
 from ._teaching import (
@@ -2092,7 +2094,8 @@ def _describe_model(source, folder=None, name=None, actor=None, eval_summary=Non
 
     kinds_info = []
     for k_key, K in compiler.kinds.items():
-        if k_key == "\0thing" or k_key.startswith(("\0forecast:", "\0recommendation:")) or getattr(K.line, "library", None):
+        if (k_key in ("\0thing", EXPLANATION_KIND) or k_key.startswith(("\0forecast:", "\0recommendation:"))
+                or getattr(K.line, "library", None)):
             continue
         view = _role_view_for(compiler, actor_key, k_key) if actor_key is not None else None
         allowed_fields = set(getattr(view, "shows", ())) if view is not None and getattr(view, "shows", None) is not None else None
@@ -2435,6 +2438,8 @@ def _describe_model(source, folder=None, name=None, actor=None, eval_summary=Non
                     "sentence": choice.sentence} for choice in _choices.chosen(compiler) if choice.shape == "reach"]
     if open_places:
         info["open_places"] = open_places
+    if actor_key is None:
+        info["words"] = program_words(compiler, source, display_file)
     return info, compiler, cert, actor_key, verb_entries_by_id, all_shapes
 
 
@@ -2571,6 +2576,10 @@ def _render_describe_markdown(info):
         out.extend(["", "## Places That Don't Ask Who Is There", ""])
         for item in info["open_places"]:
             out.append(f"- ({item['file']}, line {item['line']}) {item['sentence']}")
+
+    if info.get("words"):
+        out.extend(["", "## Words", "", "Every word the program defines, where it is defined, and what each verb changes.",
+                    "", *word_lines(info["words"])])
 
     return "\n".join(out).rstrip() + "\n"
 

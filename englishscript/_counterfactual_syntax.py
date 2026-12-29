@@ -33,6 +33,10 @@ class SupposeReturnOwner:
     read_sources: set = field(default_factory=set)
 
 
+ASKED = ("model", "judge")
+LOOK_AHEAD = "Look ahead:"
+
+
 @dataclass
 class CounterfactualBlock:
     kind_label: str
@@ -45,6 +49,7 @@ class CounterfactualBlock:
     direct_forbidden: list = field(default_factory=list)
     called_procs: list = field(default_factory=list)
     called_workouts: list = field(default_factory=list)
+    undoes: list = field(default_factory=list)
     mocked_providers: list = field(default_factory=list)
     mutated_kinds: set = field(default_factory=set)
     touches_global: bool = False
@@ -146,7 +151,7 @@ def is_orderable_score_type(c, type_):
 
 def counterfactual_error_message(kind_label, line_num):
     return (
-        f'Inside "{kind_label}", a program may not contact the web, write files, wait, '
+        f'Inside "{kind_label}", a program may not contact the web, ask a model or a judge, write files, wait, '
         f"create obligations, forget data or change page elements (found on line {line_num}). "
         'Install a mock handler with "Using ... as ..." if you want to simulate it.'
     )
@@ -171,15 +176,37 @@ def record_forbidden_effect(c, category, line=None):
         if category == "web" and "web" in active:
             record_counterfactual_mock_providers(c, "web", ln)
             return
-        cb = c.counterfactual_stack[-1]
-        cb.direct_forbidden.append((category, ln))
-        raise EnglishError(
-            counterfactual_error_message(cb.kind_label, ln.number if ln is not None else 1),
-            ln,
-            ln.indent if ln is not None else 0,
-            max(1, len(ln.text.strip())) if ln is not None else 1,
-            teach="counterfactual",
-        )
+        _refuse_here(c.counterfactual_stack[-1], category, ln)
+
+
+def _refuse_here(cb, category, ln):
+    cb.direct_forbidden.append((category, ln))
+    raise EnglishError(
+        counterfactual_error_message(cb.kind_label, ln.number if ln is not None else 1),
+        ln,
+        ln.indent if ln is not None else 0,
+        max(1, len(ln.text.strip())) if ln is not None else 1,
+        teach="counterfactual",
+    )
+
+
+def record_unmocked_question(c, category, line):
+    """A question to a model or a judge with no mock in place. "Look ahead" refuses it with a message of its own."""
+    cb = next((cb for cb in reversed(c.counterfactual_stack) if cb.kind_label != LOOK_AHEAD), None)
+    if cb is not None:
+        _refuse_here(cb, category, line)
+
+
+def _is_mocked(category, active):
+    return category.removeprefix("library:") in active and category in ("web", "library:web", *ASKED)
+
+
+def _allowed(cb, category, active):
+    return _is_mocked(category, active) or category in ASKED and cb.kind_label == LOOK_AHEAD
+
+
+def _asked_directly(shape):
+    return [(cat, ln) for cat, ln in getattr(shape, "direct_unmocked_effects", {}).items() if cat in ASKED]
 
 
 def _record_owner_providers(c, provs, active, line):
@@ -272,7 +299,8 @@ def record_counterfactual_wait(c, line):
         if cb.direct_waits is None:
             cb.direct_waits = ln
         raise EnglishError(
-            counterfactual_error_message(cb.kind_label, ln.number if ln is not None else 1),
+            f'Inside "{cb.kind_label}", no time passes, so a program may not wait (found on line '
+            f"{ln.number if ln is not None else 1}). Leave the wait out, and write only what is different after it.",
             ln,
             ln.indent if ln is not None else 0,
             max(1, len(ln.text.strip())) if ln is not None else 1,
@@ -1741,6 +1769,8 @@ def _forbidden_directly(shape):
 
 
 def check_counterfactual_blocks(c, linting=False):
+    from . import _undo_syntax as undo_syntax
+
     errors = []
     nonlocal_ids = {id(e) for e in c.nonlocal_reactions}
     rx_map = getattr(c, "_rx_transitive", {})
@@ -1758,6 +1788,7 @@ def check_counterfactual_blocks(c, linting=False):
                 seen_shapes.add(id(sh))
                 all_shapes.append(sh)
     all_shapes.extend(passed.versions())
+    all_shapes.extend(undo_syntax.compensation_procs(c))
     for pv in c.providers.values():
         for impl in _iter_provider_impls(pv):
             if hasattr(impl, "verb"):
@@ -1776,6 +1807,7 @@ def check_counterfactual_blocks(c, linting=False):
         for cat, ln in getattr(w, "direct_effects", {}).items():
             if cat in ("web", "files"):
                 forb.append((cat, ln))
+        forb.extend(_asked_directly(w))
         workout_forbidden[id(w)] = forb
 
     changed = True
@@ -1800,6 +1832,7 @@ def check_counterfactual_blocks(c, linting=False):
         for cat, ln in getattr(sh, "direct_effects", {}).items():
             if cat in ("web", "files"):
                 forb.append((cat, ln))
+        forb.extend(_asked_directly(sh))
         if getattr(sh, "direct_asks_user", None) is not None:
             forb.append(("ask_user", sh.direct_asks_user))
         if getattr(sh, "direct_waits", None) is not None:
@@ -1849,7 +1882,7 @@ def check_counterfactual_blocks(c, linting=False):
         ))
 
     def _check_eff_block(cb, eff, active):
-        rforb = list(getattr(eff, "direct_counterfactual_forbidden", ()))
+        rforb = [*getattr(eff, "direct_counterfactual_forbidden", ()), *_asked_directly(eff)]
         entry = rx_map.get(id(eff))
         if entry is not None:
             r_cats, r_waits, r_ends, _, _ = entry
@@ -1867,7 +1900,7 @@ def check_counterfactual_blocks(c, linting=False):
         for cw, _ in getattr(eff, "called_workouts", ()):
             rforb.extend(workout_forbidden.get(id(cw), ()))
         for cat, oln in rforb:
-            if cat in ("web", "library:web") and "web" in active:
+            if _allowed(cb, cat, active):
                 continue
             _report_forb(cb, cb.line, oln or getattr(eff, "line", None))
             return True
@@ -1890,16 +1923,19 @@ def check_counterfactual_blocks(c, linting=False):
 
         def _check_reads(used, name, cln):
             read = getattr(used, "direct_reads_beyond_calendar", None)
-            if cb.kind_label == "Look ahead:" and read is not None:
+            if cb.kind_label == LOOK_AHEAD and read is not None:
                 errors.append(EnglishError(
                     f'Inside "Look ahead:", nothing is read from outside the program, and {name} does that on line {read.number}.',
                     cln, cln.indent, max(1, len(cln.text.strip())), teach="counterfactual",
                     hint='Read it before "Look ahead:", and use what was read inside.'))
 
+        undo_queue = list(cb.undoes)
+
         def _walk_proc_transitive(sh, cln):
             if id(sh) in visited_procs:
                 return
             visited_procs.add(id(sh))
+            undo_queue.extend((name, frozenset(), cln) for name in getattr(sh, "direct_undoes", ()))
             _check_reads(sh, f'"{sh.verb}"', cln)
             _enqueue_callable_providers(sh, cln)
             for callee, sub_ln in call_adj.get(id(sh), ()):
@@ -1918,7 +1954,7 @@ def check_counterfactual_blocks(c, linting=False):
 
         for proc, active, cln in calls_of[id(cb)]:
             for cat, oln in proc_forbidden.get(id(proc), ()):
-                if cat in ("web", "library:web") and "web" in active:
+                if _allowed(cb, cat, active):
                     continue
                 _report_forb(cb, cln or cb.line, oln)
                 break
@@ -1928,7 +1964,7 @@ def check_counterfactual_blocks(c, linting=False):
                     touches_global = True
         for cw, active, cln in cb.called_workouts:
             for cat, oln in workout_forbidden.get(id(cw), ()):
-                if cat in ("web", "library:web") and "web" in active:
+                if _allowed(cb, cat, active):
                     continue
                 _report_forb(cb, cln or cb.line, oln)
                 break
@@ -1947,6 +1983,23 @@ def check_counterfactual_blocks(c, linting=False):
 
         while rx_changed:
             rx_changed = False
+            while undo_queue:
+                name, undo_ab, cln = undo_queue.pop()
+                for comp in undo_syntax.compensations_of(c, name):
+                    for cat, oln in proc_forbidden.get(id(comp), ()):
+                        if cat in ("web", "library:web") and "web" in undo_ab:
+                            continue
+                        errors.append(EnglishError(
+                            f'Inside "{cb.kind_label}", this "Undo" would run a compensation that reaches outside the '
+                            f'program: line {oln.number}, {oln.text.strip()}', cln, cln.indent,
+                            max(1, len(cln.text.strip())), teach="counterfactual",
+                            hint="Undo the step outside the block."))
+                        break
+                    if id(comp) not in visited_procs:
+                        rx_changed = True
+                        _walk_proc_transitive(comp, cln)
+                        if _collect_changes(getattr(comp, "effects", None), kinds):
+                            touches_global = True
             while provider_queue:
                 pv, pv_ab, cln = provider_queue.pop()
                 if id(pv) in checked_providers:
@@ -1956,7 +2009,7 @@ def check_counterfactual_blocks(c, linting=False):
                 for impl in _iter_provider_impls(pv):
                     forb_list = proc_forbidden.get(id(impl), ()) if hasattr(impl, "verb") else workout_forbidden.get(id(impl), ())
                     for cat, oln in forb_list:
-                        if cat in ("web", "library:web") and "web" in pv_ab:
+                        if _allowed(cb, cat, pv_ab):
                             continue
                         _report_forb(cb, cln or cb.line, oln)
                         break

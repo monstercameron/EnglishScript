@@ -358,6 +358,8 @@ class Time:
     def _emit_every(self, step, detail, line):
         sec_var = self.now.local()
         self.put(f"es_set(&{sec_var}, {self.value(detail['seconds'], line)});")
+        self.put(f"es_line = {self.line_id(line)};")
+        self.put(f"es_time_check_every({sec_var});")
         loop_id = detail["loop_id"]
         loop_ref = _LoopRef(loop_id)
         tick_key = detail.get("tick_key")

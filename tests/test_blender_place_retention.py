@@ -12,6 +12,7 @@ from englishscript.web_targets import build_web_app
 HEADERS = ("", "Use structured English.\n")
 SALE = '''A bidder has a paddle (number), a forgettable title (text, if any), and a private forgettable note (text, if any).
 A bidder lives on the house.
+Anyone who reaches the house may act there.
 There is a bidder called One whose paddle is 1, whose title is "Ada Lovelace", and whose note is "deaf".
 There is a bidder called Two whose paddle is 2, whose title is nothing, and whose note is nothing.
 

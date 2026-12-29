@@ -194,6 +194,8 @@ python -m englishscript.rename examples/dragons.english "dragon" "wyrm" --write
 
 The first prints the program with the name changed. With `--write` it rewrites the file instead. The editor's rename command does the same through the server.
 
+A name that a chapter shares is renamed in the chapter and in every file that uses it: the files in the chapter's folder, the folder above, and the folders beside it. Without `--write`, the changed lines of each file are listed and nothing is written. Each file is linted with the new chapter. If one would have a new problem, or already has something of its own under the old or the new name, nothing is changed anywhere. A file kept somewhere else is not seen. Run the command on the file that defines the name.
+
 What it changes:
 
 - Every whole occurrence of the name outside quoted text, and inside the `{fill-ins}` of quoted text. Capitals don't matter, so `smaug` is found where `Smaug` was defined. Each occurrence keeps its own capitals where they differed from the definition, so a verb that starts a sentence stays capitalised.
@@ -255,7 +257,7 @@ In an editor, a selection of such sentences offers `Extract the verb` as one und
 ## What it does not do
 
 - **No colouring without the server.** There is no grammar file for syntax highlighting, for any editor. Colours come from the server, for editors that support semantic tokens.
-- **One file at a time.** A rename changes the file it is given. Renaming a word that a chapter shares does not change the files that use the chapter; they will be marked with problems until they are changed too.
+- **A renamed name is looked for near its chapter only.** A file that uses the chapter from further away keeps the old name, and is marked with problems until it is changed too.
 - **Checked by reading, not by running.** A rename is checked by the linter, which compiles and runs nothing. Quoted text is not changed, so a `Say` or a `For example` that spells the old name out in quotes will still say the old name.
 - **A name whose sentence is refused is not in the outline.** The outline, the definitions and the suggestions come from the compiler's own table of names, which holds what its readable sentences define. Three things the table leaves out are read from the text instead, by the form of the sentence: the name a loop gives its thing (`For each rival in dragons:`), `Whenever everything has settled:`, and the words of a library. If the compiler cannot give its table at all, everything is read from the text that way, and can then be wrong about a sentence the compiler refuses.
 - **Suggestions while you type are not checked against types.** Every name that could be said at that place is offered, not only those that would fit. An editor can ask for checked ones by sending `"initializationOptions": {"checkedCompletion": true}` when it starts the server. They are the names and words of [What may be written next](#what-may-be-written-next), found within three seconds. This is off by default because in a large program three seconds finds too few of them.

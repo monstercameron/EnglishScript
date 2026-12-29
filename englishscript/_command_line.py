@@ -82,7 +82,10 @@ ALONE = {
 WITH_JSON = ("--lint", "--partial", "--test", "--explain-proof", "--proof-profile", "--continue-at", "--read-at",
              "--scope-at", "--repair-name", "--recheck-cases", "--check-revisions", "--compare-revisions", "--diff",
              "--connect", "--simplify", "--questions", "--why", "--what-if-removed", "--eval", "--challenge", "--outline",
-             "--describe", "--certificate", "--context")
+             "--describe", "--certificate", "--context", "--check", "--prove")
+
+RUN_FLAGS = ("--model", "--web", "--web-key", "--seed", "--trace", "--show-private", "--write-referrals",
+             "--revision-ledger", "--strict-a11y")
 
 IN_PROJECTS = {
     "check": ("--partial", "--strict-a11y", "--json"),
@@ -154,7 +157,8 @@ def report_on_files(paths, check, told, exits, as_json):
         path = paths.get(getattr(error, "origin", "new"), "the combined version")
         if as_json:
             print(json.dumps({"verdict": "not checked", "file": path, "problem": error.message, "hint": error.hint,
-                              "line": error.line.number if error.line is not None else None},
+                              "line": error.line.number if error.line is not None else None,
+                              "problems": [error.as_dict()]},
                              ensure_ascii=False, indent=2))
         else:
             print("\n" + error.render(path), file=sys.stderr)
@@ -188,8 +192,9 @@ def refusal(parser, args):
                 return f"{option} doesn't go with {', '.join(others)}"
             if not args.file:
                 return f"{option} needs a program file"
-    if "--json" in used and not used & set(WITH_JSON):
-        return f"--json goes with {_one_of(WITH_JSON)}"
+    plain_run = args.file and not used - {"--json", *RUN_FLAGS}
+    if "--json" in used and not used & set(WITH_JSON) and not plain_run:
+        return f"--json goes with {_one_of(WITH_JSON)}, or with running a program"
     if "--json" in used and "--format" in used and args.format != "json":
         return f"--json doesn't go with --format {args.format}"
     return None

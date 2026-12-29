@@ -1122,6 +1122,10 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
         if step.slot is not None:
             self.store(step.slot, thing, line, new=True)
 
+    def statement_SPaired(self, step, line):
+        refuse('"Transfer"' if detail_of(step).get("sentence") == "transfer" else
+               "a change to values that are kept in both directions", line)
+
     def statement_SRemove(self, step, line):
         if detail_of(step).get("everything_inside", True):
             self.remove_everything_inside(step, line)

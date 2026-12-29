@@ -22,10 +22,10 @@ SHOWCASE_1_0 = '''
 EnglishScript 1.0.
 Use the random library.
 
-A quantity is a whole number that is never negative.
+A quantity is a whole number that is at least 0.
 A discount is a percent between 0% and 100%.
-A positive amount is USD that is always positive.
-A euro price is EUR that is never negative.
+A positive amount is USD that is more than 0 USD.
+A euro price is EUR that is at least 0 EUR.
 An email pattern looks like some letters or digits, "@", some letters or digits, ".", and at least 2 letters.
 An email address is text matching an email pattern.
 
@@ -267,7 +267,7 @@ If that fails because of a bad count:
 BRL (written "R$") is a currency.
 KRW with 0 decimal places is a currency.
 
-A euro price is EUR that is never negative.
+A euro price is EUR that is at least 0 EUR.
 
 Let usd total be $5 + 10 USD.
 Let eur price (euro price) be €25.50.

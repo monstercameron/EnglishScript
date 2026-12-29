@@ -13,6 +13,7 @@ void es_time_init(esv *globals, size_t global_count, bool shared) {
 }
 void es_time_run(void (*program)(void)) { program(); }
 void es_time_wait(esv seconds) { (void)seconds; }
+void es_time_check_every(esv seconds) { (void)seconds; }
 void es_time_wait_delay(esv seconds) { (void)seconds; }
 void es_time_wait_until(bool (*cond)(void *env), void *env, int line, const char *line_text) {
     (void)cond;
@@ -249,7 +250,6 @@ typedef struct {
     size_t add_count;
     esv **sets;
     size_t set_count;
-    size_t leaks;
 } hold_mark_t;
 
 typedef struct es_hold {
@@ -269,7 +269,7 @@ typedef struct es_hold {
     hold_mark_t *marks;
     size_t mark_count;
     size_t mark_cap;
-    size_t leaks;
+    struct es_hold *parent;
 } es_hold_t;
 
 typedef struct {
@@ -306,7 +306,6 @@ typedef struct {
     size_t count;
     es_strand_t *winner;
     es_strand_t *failed_last;
-    es_hold_t *parent;
 } es_race_t;
 
 struct es_strand {
@@ -329,7 +328,6 @@ struct es_strand {
     bool alone;
     bool done;
     bool failed;
-    bool fatal;
     bool abandoned;
     bool has_pending_error;
     es_problem pending_error;
@@ -512,6 +510,21 @@ static hold_add_t *hold_find_add(es_hold_t *h, esv *place, size_t from) {
     return NULL;
 }
 
+static void hold_journal(es_hold_t *h, esv *place, esv delta) {
+    hold_add_t *a = hold_find_add(h, place, h->add_floor);
+    if (a) {
+        es_set(&a->delta, es_add(a->delta, delta));
+        return;
+    }
+    if (h->add_count == h->add_cap) {
+        h->add_cap = h->add_cap ? h->add_cap * 2 : 16;
+        h->adds = (hold_add_t *)xrealloc(h->adds, h->add_cap * sizeof *h->adds);
+    }
+    h->adds[h->add_count].place = place;
+    h->adds[h->add_count].delta = es_hold(delta);
+    h->add_count++;
+}
+
 static bool hold_is_pure_add(es_hold_t *h, esv *place, esv old_val, esv new_val, esv *out_delta) {
     if (hold_is_set(h, place)) return false;
     hold_add_t *a = hold_find_add(h, place, 0);
@@ -671,6 +684,7 @@ static void hold_leave(es_hold_t *h) {
     h->kept = hold_diff(h);
     snap_restore(&h->snap);
     es_changed = h->changed_before;
+    hold_leave(h->parent);
 }
 
 static bool is_collection(esv value) {
@@ -702,6 +716,7 @@ static const char *hold_lost(const es_hold_t *h) {
 
 static void hold_enter(es_hold_t *h) {
     if (!h || h->entered) return;
+    hold_enter(h->parent);
     if (!h->lost) h->lost = hold_lost(h);
     h->entered = true;
     h->changed_before = es_changed;
@@ -718,7 +733,6 @@ static size_t hold_push_mark(es_hold_t *h) {
         h->marks = (hold_mark_t *)xrealloc(h->marks, h->mark_cap * sizeof *h->marks);
     }
     hold_mark_t *m = &h->marks[h->mark_count];
-    m->leaks = h->leaks;
     m->changes = hold_diff(h);
     m->add_count = h->add_count;
     m->adds = h->add_count ? (hold_add_t *)xcalloc(h->add_count, sizeof(hold_add_t)) : NULL;
@@ -804,6 +818,24 @@ static void hold_discard(es_hold_t *h) {
         es_changed = h->changed_before;
     }
     hold_destroy(h);
+}
+
+static void hold_drop(es_hold_t *h) {
+    if (!h) return;
+    es_hold_t *parent = h->entered ? h->parent : NULL;
+    hold_discard(h);
+    hold_leave(parent);
+}
+
+static void hold_merge(es_hold_t *h) {
+    es_hold_t *parent = h->parent;
+    change_list_t changes = hold_diff(h);
+    change_list_clear(&changes);
+    for (size_t i = 0; i < h->add_count; i++)
+        if (!hold_is_set(h, h->adds[i].place)) hold_journal(parent, h->adds[i].place, h->adds[i].delta);
+    for (size_t i = 0; i < h->set_count; i++) hold_mark_set(parent, h->sets[i]);
+    hold_destroy(h);
+    hold_leave(parent);
 }
 
 static void limit_retain(es_limit_t *l) {
@@ -968,17 +1000,8 @@ static void trigger_abandon_unwind(void) {
     es_raise(&p, es_nothing(), es_nothing());
 }
 
-static _Noreturn void refuse_race(void) {
-    g_current->fatal = true;
-    es_fail(es_words("A built program can't run \"Whichever finishes first\" over changes that a waiting \"Try\" or "
-                     "another race is still holding yet. Run it with \"python -m englishscript\", or race before "
-                     "that block or after it."),
-            es_nothing(), ES_T_STRANDS, false);
-}
-
 static void pause_self(wait_kind_t kind) {
     es_strand_t *self = g_current;
-    if (self->hold && self->hold->leaks) refuse_race();
     if (self->hold) hold_leave(self->hold);
     self->since = clock_now();
     self->wait_kind = kind;
@@ -1137,17 +1160,11 @@ static _Noreturn void stop_for_lost(const char *name) {
     stop_with(p);
 }
 
-static bool hold_has_changes(es_hold_t *h) {
-    change_list_t changes = hold_diff(h);
-    bool any = changes.count > 0;
-    change_list_clear(&changes);
-    return any;
-}
-
 static void enter_hold(es_strand_t *s) {
     if (!s->hold) return;
     hold_enter(s->hold);
-    if (s->hold->lost && !s->abandoned) stop_for_lost(s->hold->lost);
+    for (es_hold_t *h = s->hold; h; h = h->parent)
+        if (h->lost && !s->abandoned) stop_for_lost(h->lost);
     if (s->has_pending_error || s->abandoned || !es_hook_keep) return;
     es_problem err;
     bool looked = false;
@@ -1433,7 +1450,7 @@ void es_time_run(void (*program)(void)) {
                 s->refs++;
                 strand_join_thread(s);
                 strand_remove_from_live(s);
-                if (s->failed && (s->alone || s->fatal)) {
+                if (s->failed && s->alone) {
                     es_problem err = s->failure;
                     es_hold(err.message);
                     es_hold(err.hint);
@@ -1476,6 +1493,13 @@ void es_time_wait(esv seconds) {
     double len = esv_to_double(seconds);
     g_current->wait_deadline = clock_now() + len;
     pause_self(ES_WAIT_TIME);
+}
+
+void es_time_check_every(esv seconds) {
+    if (es_compare(seconds, es_int(0)) <= 0) {
+        esv parts[] = {es_words("\"Every\" needs a time longer than 0 seconds, not "), es_show(seconds, 'T'), es_words(".")};
+        es_fail(es_join(parts, 3), es_nothing(), ES_T_TIME, true);
+    }
 }
 
 void es_time_wait_delay(esv seconds) {
@@ -1684,19 +1708,19 @@ static void racer_fn(void *raw) {
         self->hold = NULL;
         re->owned_hold = NULL;
         re->race->failed_last = self;
-        if (h) hold_discard(h);
+        hold_drop(h);
         es_raise_now();
     }
     es_hold_t *h = self->hold;
     self->hold = NULL;
     re->owned_hold = NULL;
     if (re->race->winner != NULL) {
-        if (h) hold_discard(h);
+        hold_drop(h);
         return;
     }
-    if (h && re->race->parent && hold_has_changes(h)) re->race->parent->leaks++;
     re->race->failed_last = self;
-    if (h) hold_commit(h);
+    if (h && h->parent) hold_merge(h);
+    else if (h) hold_commit(h);
     re->race->winner = self;
     for (size_t i = 0; i < re->race->count; i++) {
         if (re->race->strands[i] != self) strand_abandon_locked(re->race->strands[i]);
@@ -1709,18 +1733,13 @@ void es_time_race(const es_strand_work *works, size_t count) {
     es_race_t *race = (es_race_t *)xcalloc(1, sizeof(es_race_t));
     race->strands = (es_strand_t **)xcalloc(count, sizeof(es_strand_t *));
     race->count = count;
-    race->parent = self->hold;
-    if (race->parent && hold_has_changes(race->parent)) {
-        free(race->strands);
-        free(race);
-        refuse_race();
-    }
     for (size_t i = 0; i < count; i++) {
         racer_env_t *re = (racer_env_t *)xcalloc(1, sizeof(racer_env_t));
         re->race = race;
         re->work = works[i];
         es_hold_t *rh = hold_create();
         hold_leave(rh);
+        rh->parent = self->hold;
         re->owned_hold = rh;
         race->strands[i] = strand_begin_locked(racer_fn, racer_free, re, false, rh, self->out_buf,
                                                self->limits, self->limit_count);
@@ -1837,32 +1856,21 @@ void es_time_hold_end(es_hold_guard guard, bool kept) {
     if (!guard.active || !g_current) return;
     es_strand_t *self = g_current;
     es_hold_t *h = (es_hold_t *)guard.hold;
-    size_t leaked_before = guard.mark == (size_t)-1 || guard.mark >= h->mark_count ? 0 : h->marks[guard.mark].leaks;
-    if (!kept && h->leaks > leaked_before && !self->fatal) refuse_race();
+    bool given_up = self->abandoned || !h->entered;
     if (guard.mark != (size_t)-1) {
-        hold_pop_mark(h, guard.mark, kept);
+        hold_pop_mark(h, guard.mark, kept || given_up);
         return;
     }
     self->hold = NULL;
-    if (kept) hold_commit(h);
+    if (given_up) hold_destroy(h);
+    else if (kept) hold_commit(h);
     else hold_discard(h);
 }
 
 void es_time_note_add(esv *place, esv delta) {
     if (!g_current || !g_current->hold) return;
     es_hold_t *h = g_current->hold;
-    hold_add_t *a = hold_find_add(h, place, h->add_floor);
-    if (a) {
-        es_set(&a->delta, es_add(a->delta, delta));
-    } else {
-        if (h->add_count == h->add_cap) {
-            h->add_cap = h->add_cap ? h->add_cap * 2 : 16;
-            h->adds = (hold_add_t *)xrealloc(h->adds, h->add_cap * sizeof *h->adds);
-        }
-        h->adds[h->add_count].place = place;
-        h->adds[h->add_count].delta = es_hold(delta);
-        h->add_count++;
-    }
+    hold_journal(h, place, delta);
 }
 
 #endif

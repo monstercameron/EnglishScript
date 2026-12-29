@@ -528,7 +528,7 @@ class World:
         return stack[-1].identity if stack else None
 
     def check_formal_assumptions(self, line=None):
-        for name, check_fn, decl_line in self.formal_assumptions:
+        for name, check_fn, decl_line in () if self.pairing else self.formal_assumptions:
             if not check_fn(self):
                 raise EnglishError(
                     f'The formal assumption "{name}" no longer holds.',
@@ -716,7 +716,7 @@ class World:
     def heard(self, what, *said):
         told = getattr(self.trace, what, None)
         if told is not None:
-            told(*said)
+            return told(*said)
 
     def traced(self, line, cause=None, cause_signal=None):
         """Tell the trace (Program.run's `trace`) that the sentence on `line` is being
@@ -1796,7 +1796,7 @@ class HeldChanges:
         self.leave_parent()
         self.give_back()
         self.not_settled()
-        self.world.heard("hold_dropped", self)
+        self.world.heard("hold_put_back")
 
     def not_settled(self):
         """What is held or dropped is no change for "Whenever everything has settled:" to follow."""
@@ -2037,9 +2037,9 @@ class HeldChanges:
         try:
             self.apply_as_one()
         except BaseException:
-            self.world.heard("hold_dropped", self)
+            self.world.heard("hold_put_back")
             raise
-        self.world.heard("hold_joined", self, self.parent)
+        self.world.heard("hold_kept")
 
     def apply_as_one(self):
         """Apply the changes as one step: the rules are checked, the reactions that wait for it are
@@ -2053,6 +2053,7 @@ class HeldChanges:
         changes = self.state()
         learned = {change[1]: change[2] for change in changes if change[0] == "past" and change[1] in self.clashed}
         changes = [change for change in changes if change[0] != "past" or change[1] not in self.clashed]
+        world.heard("committing")
         self.put_outside()
         self.not_settled()
         changes, twice = self.once_only(changes, held)
@@ -2085,6 +2086,7 @@ class HeldChanges:
         before = world.noting() if world.reactions else None
         restore, states = world._snapshot(world.globals)
         self.apply(changes)
+        world.heard("committed")
         begun = None if world.strands is None else world.strands.count
         try:
             world._check_rules(states)
@@ -2290,7 +2292,9 @@ class Strands:
         strand = self.current
         if strand.hold is None:
             strand.hold = self.world.hold = HeldChanges(self.world)
+            self.world.heard("hold_began")
             return strand.hold, None
+        self.world.heard("hold_began")
         return strand.hold, strand.hold.mark()
 
     def hold_end(self, hold, mark, kept):
@@ -2299,7 +2303,6 @@ class Strands:
             if not kept:
                 since = (0, {}) if mark is None else (mark[3], mark[4])
                 if mark is None:
-                    self.world.heard("hold_dropped", hold)
                     hold.give_back()
                 hold.drop_locals(0 if mark is None else mark[15])
                 hold.drop_steps(since[0])
@@ -2310,6 +2313,7 @@ class Strands:
                 self.world.heard("undoing")
                 hold.rollback(mark)
                 self.world.heard("undone")
+            self.world.heard("hold_kept" if kept else "hold_put_back")
             return
         hold.take_charges()
         self.current.hold = self.world.hold = None
@@ -2326,6 +2330,7 @@ class Strands:
             self.world.heard("undoing")
             hold.put_outside()
             self.world.heard("undone")
+            self.world.heard("hold_put_back")
             hold.give_back()
             hold.not_settled()
 
@@ -2499,7 +2504,6 @@ class Strands:
     def abandon(self, strand):
         if strand.done:
             return
-        hold = strand.hold
         self.world.heard("strand_abandoned", strand)
         strand.done = True
         strand.revision_pins.clear()
@@ -2513,8 +2517,7 @@ class Strands:
                 self.clean_up(strand)
         finally:
             strand.coro.close()
-            if hold is not None:
-                self.world.heard("hold_dropped", hold)
+            self.world.heard("strand_dropped", strand)
 
     def clean_up(self, strand):
         """Carry out each "Either way:" that a strand given up at its wait stands in, up to that block's first wait."""

@@ -169,7 +169,7 @@ Undo the step called "approval".
         with self.assertRaises(EnglishError) as ctx:
             compile_source(conflict_src).run(out=lambda *_: None)
         self.assertTrue(ctx.exception.recoverable)
-        self.assertIn("changed", ctx.exception.message)
+        self.assertIn('status was "approved" when the step ended and is "disputed" now', ctx.exception.message)
 
         rule_src = '''An account has a balance (number).
 An account's balance is never less than 0.
@@ -697,7 +697,7 @@ Undo the step called "s".
 '''
         with self.assertRaises(EnglishError) as ctx:
             compile_source(later_rx_src).run(out=lambda *_: None)
-        self.assertIn("changed again since", ctx.exception.message)
+        self.assertIn("First's total was 60 when the step ended and is 65 now", ctx.exception.message)
 
     def test_reaction_making_and_removing_things_reverses_and_enforces_conflicts(self):
         make_src = '''An order is a kind of thing.
@@ -780,7 +780,7 @@ Undo the step called "pay".
 '''
         with self.assertRaises(EnglishError) as ctx:
             compile_source(retry_conflict_src).run(out=lambda *_: None)
-        self.assertIn("changed again since", ctx.exception.message)
+        self.assertIn("First's amount was 60 when the step ended and is 999 now", ctx.exception.message)
 
 
 if __name__ == "__main__":

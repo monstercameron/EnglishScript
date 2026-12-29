@@ -111,7 +111,7 @@
  },
  {
   "want": "Constrain a value type (1.0)",
-  "sentences": "A discount is a percent between 0% and 100%.\nA quantity is a whole number that is never negative.\nLet deal cut (discount) be 15%.\nSay \"{deal cut} off.\"",
+  "sentences": "A discount is a percent between 0% and 100%.\nA quantity is a whole number that is at least 0.\nLet deal cut (discount) be 15%.\nSay \"{deal cut} off.\"",
   "note": "Checked at compile time, runtime, JSON, and Ask the model, and assumed automatically by System 3."
  },
  {

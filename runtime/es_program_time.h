@@ -24,6 +24,7 @@ typedef struct {
 void es_time_init(esv *globals, size_t global_count, bool shared);
 void es_time_run(void (*program)(void));
 void es_time_wait(esv seconds);
+void es_time_check_every(esv seconds);
 void es_time_wait_delay(esv seconds);
 void es_time_wait_until(bool (*cond)(void *env), void *env, int line, const char *line_text);
 void es_time_spawn(void (*fn)(void *env), void (*free_env)(void *env), void *env);

@@ -108,6 +108,81 @@ class RenamingOnTheHeist(Folder):
         self.assertIn("the total swag of goblins", renamed)
 
 
+class DiffingTheHeist(Folder):
+
+    def diff(self, old, new, *flags):
+        return self.command("--diff", self.write("old.english", old), self.write("new.english", new), *flags)
+
+    def test_a_temper_that_rises_faster_is_found_by_running_both(self):
+        verb = LAIR + "  Add 1 to Smaug's temper.\n\nPinch 3 for Nib.\n"
+        status, said = self.diff(verb, verb.replace("Add 1 to", "Add 2 to"))
+        self.assertEqual(status, 1, said)
+        self.assertIn("Conclusion: changed.", said)
+        self.assertIn("At the end, Smaug's temper was 1 and is 2.", said)
+
+    def test_a_different_thing_said_is_shown_with_its_line(self):
+        start = LAIR + "  Add 1 to Smaug's temper.\n\nPinch 3 for Nib.\n"
+        status, said = self.diff(start + 'Say "{Nib\'s loot}".\n', start + 'Say "{Nib\'s loot} coins".\n')
+        self.assertEqual(status, 1, said)
+        self.assertIn("before: 3\n", said)
+        self.assertIn("now:    3 coins\n", said)
+
+    def test_a_change_one_run_does_not_reach_is_not_settled_and_says_so(self):
+        idle = LAIR + "  Add 1 to Smaug's temper.\n"
+        status, said = self.diff(idle, idle.replace("Add 1 to Smaug", "Add 2 to Smaug"))
+        self.assertEqual(status, 1, said)
+        self.assertIn("Conclusion: not settled.", said)
+        self.assertIn("showed no difference. That is one run, not every case.", said)
+        self.assertNotIn("No changed result", said)
+
+    def test_the_run_is_part_of_the_data(self):
+        verb = LAIR + "Pinch 3 for Nib.\n"
+        status, said = self.diff(verb, verb.replace("Pinch 3", "Pinch 4"), "--json")
+        report = json.loads(said)
+        self.assertEqual((report["verdict"], report["run"]["status"]), ("changed", "differs"))
+        self.assertIn({"what": "Nib's loot", "old": "3", "new": "4"}, report["run"]["state"])
+
+
+class RenamingAcrossChapters(Folder):
+
+    def renaming(self, *args):
+        out, problems = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(problems):
+            status = rename.main(list(args))
+        return status, out.getvalue() + problems.getvalue()
+
+    def setUp(self):
+        super().setUp()
+        self.treasury = self.write("treasury.english", TREASURY)
+        self.plain = self.write("main.english", "Use the treasury chapter.\nRaid Smaug by 3.\nSay Smaug's hoard.\n")
+        self.aliased = self.write("alias.english", "Use the treasury chapter as Gold.\n"
+                                  "In Gold, raid Gold's Smaug by 3.\nSay Gold's Smaug's hoard.\n")
+
+    def test_every_file_that_uses_the_chapter_is_renamed_with_it(self):
+        for old, new in (("raid", "plunder"), ("hoard", "stash")):
+            status, said = self.renaming(self.treasury, old, new, "--write")
+            self.assertEqual(status, 0, said)
+            self.assertIn("in 3 files", said)
+        for path in (self.plain, self.aliased):
+            status, said = self.command(path)
+            self.assertEqual((status, said), (0, "17\n"))
+        self.assertIn("In Gold, plunder Gold's Smaug by 3.", Path(self.aliased).read_text(encoding="utf-8"))
+
+    def test_without_write_the_changed_lines_are_listed_and_nothing_changes(self):
+        status, said = self.renaming(self.treasury, "raid", "plunder")
+        self.assertEqual(status, 0, said)
+        self.assertIn("main.english:2: Plunder Smaug by 3.", said)
+        self.assertIn("Nothing was written.", said)
+        self.assertEqual(Path(self.treasury).read_text(encoding="utf-8"), TREASURY)
+
+    def test_a_user_with_the_new_name_already_stops_the_whole_rename(self):
+        self.write("main.english", "Use the treasury chapter.\nLet the plunder be 1.\nRaid Smaug by 3.\nSay the plunder.\n")
+        status, said = self.renaming(self.treasury, "raid", "plunder", "--write")
+        self.assertEqual(status, 1, said)
+        self.assertIn('main.english uses this chapter and already has a "plunder"', said)
+        self.assertEqual(Path(self.treasury).read_text(encoding="utf-8"), TREASURY)
+
+
 class ScaleOfTheHeist(Folder):
 
     def test_a_private_tally_does_not_clash_and_cannot_be_said(self):
@@ -130,6 +205,43 @@ class ScaleOfTheHeist(Folder):
                           "In Gold, raid Gold's Smaug by 3.\nSay Gold's Smaug's hoard.\n")
         status, said = self.command(path)
         self.assertEqual((status, said), (0, "17\n"))
+
+    def test_the_advice_for_an_aliased_verb_is_a_sentence_that_works(self):
+        self.write("treasury.english", TREASURY)
+        path = self.write("main.english", "Use the treasury chapter as Gold.\nRaid Gold's Smaug by 3.\n")
+        status, said = self.command(path, "--check")
+        self.assertNotEqual(status, 0)
+        self.assertIn('which this file uses as "Gold".', said)
+        self.assertIn('Write "In Gold, raid ...".', said)
+        path = self.write("main.english", "Use the treasury chapter as Gold.\n"
+                          "In Gold, raid Gold's Smaug by 3.\nSay Gold's Smaug's hoard.\n")
+        status, said = self.command(path)
+        self.assertEqual((status, said), (0, "17\n"))
+
+    def test_shuffling_a_goblin_leaves_the_random_library_its_lists(self):
+        path = self.write("main.english", "Use the random library.\nA goblin has a loot (number).\n"
+                          "There is a goblin called Nib whose loot is 0.\nTo shuffle a goblin:\n"
+                          "  Set the goblin's loot to 9.\nLet the pack be a list of 7 and 7.\n"
+                          "Shuffle the pack.\nShuffle Nib.\nSay the first of the pack.\nSay Nib's loot.\n")
+        status, said = self.command(path)
+        self.assertEqual((status, said), (0, "7\n9\n"))
+
+    def test_a_shuffle_that_fits_the_library_and_my_verb_is_refused(self):
+        path = self.write("main.english", "Use the random library.\nTo shuffle a deck (list of numbers):\n"
+                          '  Say "mine".\nLet the pack be a list of 1 and 2.\nShuffle the pack.\n')
+        status, said = self.command(path, "--check")
+        self.assertNotEqual(status, 0)
+        self.assertIn("fits both a sentence of the random library and a verb of your own", said)
+        self.assertIn('"Shuffle <a list>." of the random library', said)
+        self.assertIn('"Shuffle <a deck>." (line 2)', said)
+
+    def test_closing_a_shop_and_closing_a_dialog_each_keep_their_meaning(self):
+        source = ("Use the page library.\nA shop has a till (number).\nThere is a shop called Mill whose till is 0.\n"
+                  "There is a dialog called help.\nTo close a shop:\n  Set the shop's till to 1.\n"
+                  "Close Mill.\nClose help.\nSay Mill's till.\n")
+        status, said = self.command(self.write("main.english", source))
+        self.assertEqual(status, 0, said)
+        self.assertTrue(said.startswith("1\n"), said)
 
     def test_chapters_in_a_circle_are_refused_by_name(self):
         self.write("goblins.english", "Use the dragons chapter.\n")

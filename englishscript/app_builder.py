@@ -164,6 +164,7 @@ def build_app_html(
         "allow_hosts": list(allow_hosts) if allow_hosts is not None else None,
         "answers": answers,
         "ai_proxy": ai_proxy,
+        "says": "page" not in program.compiler.libraries,
     }
     payload_b64 = base64.b64encode(json.dumps(payload, ensure_ascii=False).encode("utf-8")).decode("ascii")
     zip_b64 = base64.b64encode(zip_bytes).decode("ascii")
@@ -199,6 +200,9 @@ def build_app_html(
   #es-splash .es-bar {{ width: min(280px, 80vw); height: 6px; border-radius: 999px; background: var(--es-token-border, #d6d3cd); overflow: hidden; }}
   #es-splash .es-fill {{ height: 100%; width: 15%; background: var(--es-token-accent, #2563eb); transition: width 0.25s ease; }}
   #es-splash .es-msg {{ font-size: 0.95rem; color: var(--es-token-muted, #6b655e); max-width: 440px; }}
+  #es-said {{ margin: 32px auto; padding: 0 20px; max-width: 42rem; line-height: 1.6; overflow-wrap: anywhere;
+    font-family: var(--es-default-font, system-ui, -apple-system, sans-serif); }}
+  #es-said p {{ margin: 0 0 0.5em; min-height: 1em; white-space: pre-wrap; }}
   #es-splash .es-err {{ color: var(--es-token-bad, #b91c1c); white-space: pre-wrap; text-align: left; font-family: ui-monospace, monospace; font-size: 0.85rem; max-width: 680px; padding: 12px 16px; border: 1px solid currentColor; border-radius: 8px; }}
 </style>
 <style id="es-app-style">
@@ -211,7 +215,7 @@ def build_app_html(
   <div class="es-bar"><div class="es-fill" id="es-fill"></div></div>
   <div class="es-msg" id="es-msg">Starting WebAssembly runtime…</div>
 </div>
-<main id="englishscript-page"></main>
+<main id="englishscript-page">{'' if "page" in program.compiler.libraries else '<div id="es-said" role="log"></div>'}</main>
 <script id="es-payload" type="application/octet-stream">{payload_b64}</script>
 <script id="es-runtime" type="application/octet-stream">{zip_b64}</script>
 <script type="module">
@@ -259,6 +263,7 @@ async function boot() {{
   pyodide.FS.writeFile("/work/" + payload.name, payload.main);
   progress(85, "Reading the program…");
   pyodide.globals.set("_es_main_name", payload.name);
+  pyodide.globals.set("_es_says", Boolean(payload.says));
   pyodide.globals.set("_es_timed", Boolean(payload.timed));
   pyodide.globals.set("_es_allow_hosts", payload.allow_hosts || null);
   pyodide.globals.set("_es_ai_proxy", payload.ai_proxy || "");
@@ -268,7 +273,7 @@ async function boot() {{
 import asyncio, os, sys
 sys.path.insert(0, "/site")
 os.chdir("/work")
-from englishscript import compile_source
+from englishscript import EnglishError, compile_source
 from englishscript._page_listener import page_listeners as _es_page_listeners
 from englishscript.libraries import page as _es_page, web as _es_web
 
@@ -276,13 +281,28 @@ _es_hosts = list(_es_allow_hosts) if _es_allow_hosts is not None else None
 _es_browser_web = _es_web.make_browser_handler(allow_hosts=_es_hosts)
 with open("/work/" + _es_main_name, encoding="utf-8") as _es_file:
     _es_program = compile_source(_es_file.read(), folder="/work", name=_es_main_name, prove=False)
+def _es_out(text=""):
+    if _es_says:
+        import js
+        line = js.document.createElement("p")
+        line.textContent = str(text)
+        js.document.getElementById("es-said").appendChild(line)
 _es_who = _es_page_listeners(_es_answers, _es_ai_proxy)
 _es_who = dict(model=_es_who[0], judge=_es_who[1], judges=_es_who.judges)
-if _es_timed or _es_program.compiler.timed or _es_program.compiler.uses_web():
-    _es_world = await _es_program.run_async(out=lambda *_: None, web=_es_browser_web, **_es_who)
-else:
-    _es_world = _es_program.run(out=lambda *_: None, web=_es_browser_web, **_es_who)
+_es_problem = ""
+try:
+    if _es_timed or _es_program.compiler.timed or _es_program.compiler.uses_web():
+        _es_world = await _es_program.run_async(out=_es_out, web=_es_browser_web, **_es_who)
+    else:
+        _es_world = _es_program.run(out=_es_out, web=_es_browser_web, **_es_who)
+except EnglishError as _es_error:
+    _es_problem = _es_error.render(_es_main_name)
 `);
+  const problem = pyodide.globals.get("_es_problem");
+  if (problem) {{
+    showError(problem);
+    return;
+  }}
   progress(100, "Ready.");
   splash.hidden = true;
 }}

@@ -445,7 +445,6 @@ class KindRule:
     property: str
     relation: str
     bound: Expression
-    always: bool = False
 
 
 @dataclass(frozen=True)

@@ -350,6 +350,21 @@ class WhatEachPlaceGets(unittest.TestCase):
         self.assertEqual(rules(parts), rules(files.values()))
         self.assertEqual(printed_by_parts(artifact), [SAME])
 
+    def test_a_rule_about_the_past_goes_with_its_kind(self):
+        rule = "A catalog's stock may never increase.\n"
+        where = "stock.english"
+        files = changed(SHOP, (where, "There is a catalog called Main", rule + "There is a catalog called Main"))
+        artifact = built(files)
+        having = {name.split("/")[0] for name, data in artifact.files.items() if rule.encode() in data}
+        self.assertEqual(having, {"server"})
+        self.assertEqual(printed_by_parts(artifact), printed(files))
+        broken = changed(files, (where, "Subtract the postage from", "Add the postage to"))
+        message = f'That would break a rule: "{rule.strip()}"'
+        for run in (lambda: printed(broken), lambda: printed_by_parts(built(broken))):
+            with self.assertRaises(EnglishError) as caught:
+                run()
+            self.assertIn(message, str(caught.exception))
+
     def test_an_alias_is_kept(self):
         files = changed(SHOP, (DESK, "only tally", "only tally, badge, level and best badge"), (
             DESK, "Let the card", "A level is one of gold or tin.\nA badge is a record with a title (text) and a level (level).\n"

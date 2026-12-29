@@ -169,7 +169,8 @@ class Verbs(Heist):
     def test_49_a_pronoun_never_reaches_into_or_out_of_another_verb(self):
         praise = 'To praise a goblin:\n  Say "{it}".\n'
         self.says(praise + "To visit a dragon:\n  Praise Nib.\n  Add 1 to its temper.\nVisit Smaug.\nSay Smaug's temper.\n", "Nib", "1")
-        self.refuses(praise + "To rob a dragon for a goblin:\n  Praise the goblin.\n  Add 1 to its loot.\n", "can be read two ways")
+        self.refuses(praise + "To rob a dragon for a goblin:\n  Praise the goblin.\n  Add 1 to its loot.\n", "needs one thing in view")
+        self.refuses(praise + "To rob a dragon for a goblin:\n  Praise the goblin.\n  Say its name.\n", "can be read two ways")
         self.refuses(praise + "Praise Nib.\nAdd 1 to its loot.\n", "doesn't refer to anything")
 
 

@@ -17,7 +17,7 @@ To work out the trial program (text) of a wording (text):
   The answer is these lines:
     "Use structured English."
     "A plan is one of guest, member or business."
-    "A count is a whole number that is never less than 0."
+    "A count is a whole number that is at least 0."
     "A payment is money that is more than $0."
     "A purchase has a code (text), a plan (plan), a claim (payment), a total (money), a refunded (money) and an age (count)."
     "A purchase's refunded is provably never more than its total."

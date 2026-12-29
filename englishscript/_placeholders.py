@@ -146,7 +146,7 @@ def check(source, folder=None, name=None):
     try:
         results, proved_rules, compiler = prove_source(source, folder, name)
     except EnglishError as error:
-        return {**report, "verdict": "refused", "error": error.render(main)}
+        return {**report, "verdict": "refused", "error": error.render(main), "problems": [error.as_dict()]}
     owners = _Owners(compiler)
     relies, nodes = _relies(compiler, owners)
     unwritten = {id(owner): owner for owner in compiler.unfinished}

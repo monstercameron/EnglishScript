@@ -265,7 +265,7 @@ class TestFeat22System3ProofsTerminationAndSoundness(unittest.TestCase):
 
     def test_recursive_termination_numeric_and_structural_and_refusals(self):
         numeric_ok = (
-            "A natural is a whole number that is never negative.\n"
+            "A natural is a whole number that is at least 0.\n"
             "To work out the fact sum (number) of a n (natural):\n"
             "    Each recursive call uses a smaller the n.\n"
             "    By the end, the answer is at least 0.\n"
@@ -342,7 +342,7 @@ class TestFeat22System3ProofsTerminationAndSoundness(unittest.TestCase):
 
         unknown_bad = (
             "An account has a balance (money).\n"
-            "An account's balance is provably always at least $0.\n"
+            "An account's balance is provably never less than $0.\n"
             "To mystery update an account with a x (number):\n"
             "    Let root be the square root of (the absolute value of the x).\n"
             "    Set the account's balance to $1 * root.\n"

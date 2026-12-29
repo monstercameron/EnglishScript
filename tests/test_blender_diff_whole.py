@@ -213,7 +213,8 @@ Bump 3.
                 self.assertEqual(main(["--diff", str(old), str(new)]), 1)
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(main(["--diff", str(old), str(old)]), 0)
-        self.assertIn("Conclusion: not settled.", told.getvalue())
+        self.assertIn("Conclusion: changed.", told.getvalue())
+        self.assertIn("At the end, Pan's size was 6 and is 7.", told.getvalue())
         self.assertIn('+ There is a pot called Pan whose size is 7 and whose mark is "a".', told.getvalue())
 
 

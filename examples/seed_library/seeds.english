@@ -9,8 +9,8 @@ A vigour is one of strong, fair or weak.
 
 A jar has a stock (mass), an age (number) and a sprouting (number).
 A jar's stock is never less than 0 grams.
-A jar's age is always at least 0.
-A jar's sprouting is always at least 0 and at most 10.
+A jar's age is never less than 0.
+A jar's sprouting is always between 0 and 10.
 A jar can be musty.
 A jar can be waiting.
 

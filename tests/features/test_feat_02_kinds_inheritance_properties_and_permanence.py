@@ -284,7 +284,8 @@ class TestKindsInheritancePropertiesAndPermanence(unittest.TestCase):
 
         for bad_prop in ("level", "boss", "status", "axis"):
             with self.subTest(prop=bad_prop):
-                assert_refused(self, f"A hero has some {bad_prop} (number).\n")
+                assert_refused(self, f"A hero has some {bad_prop} (text).\n")
+                self.assertEqual(run_output(f'A hero has some {bad_prop} (number).\nSay "ok".\n'), ["ok"])
 
     def test_yes_or_no_property_refused(self):
         for label, src in [

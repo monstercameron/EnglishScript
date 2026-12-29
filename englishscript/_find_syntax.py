@@ -1224,7 +1224,7 @@ def _is_imperative_line(line):
         "now", "ask", "judge", "write", "send", "wait", "stop", "skip", "end",
         "fail", "try", "repeat", "while", "acting", "using", "authorize",
         "revoke", "establish", "release", "draw", "pick", "shuffle", "perform",
-        "remember", "forget", "keep", "whenever", "there", "find",
+        "remember", "forget", "keep", "whenever", "there", "find", "transfer",
     )
 
 

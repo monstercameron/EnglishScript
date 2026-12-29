@@ -957,10 +957,8 @@ class SpanishParser(BaseParser):
         if prop_key not in fields:
             self.fail(f"kind '{canon_kind}' has no field '{prop}'", f"el tipo '{canon_kind}' no tiene el campo '{prop}'", teach_key="unknown_property")
         canon_prop, expected = fields[prop_key]
-        always = False
         if self.token.kind == "always":
             self.i += 1
-            always = True
             self._take_es_is(prop_num)
             if self.token.kind == "to_def_ms" and self.peek().kind == "minus_word":
                 self.i += 2
@@ -998,7 +996,7 @@ class SpanishParser(BaseParser):
             self.fail("kind rule bound must be constant", "el límite de una regla de tipo debe ser un valor constante", teach_key="rule_reads")
         if expected not in ("number", "money", "date") or self.type_of(bound) != expected:
             self.fail(f"kind rule bound must be {expected}", f"el límite de la regla debe ser {expected}", teach_key="fit", at=bound)
-        return self.mark(KindRule(canon_kind, canon_prop, relation, bound, always), start_tok)
+        return self.mark(KindRule(canon_kind, canon_prop, relation, bound), start_tok)
 
     def _parse_verb_roles(self, *, require_leading_prep: bool = False) -> tuple[VerbRole, ...]:
         roles: list[VerbRole] = []
@@ -2327,15 +2325,11 @@ class _SpanishPrinter:
             pgn = self.gn(stmt.property)
             kgn = self.gn(stmt.kind)
             verb = "son" if pgn[1] == "p" else "es"
-            if stmt.always:
-                rel = "al menos" if stmt.relation == "at_least" else "como máximo"
-                clause = f"siempre {verb} {rel}"
+            if pgn[1] == "p":
+                rel = "menores que" if stmt.relation == "at_least" else "mayores que"
             else:
-                if pgn[1] == "p":
-                    rel = "menores que" if stmt.relation == "at_least" else "mayores que"
-                else:
-                    rel = "menor que" if stmt.relation == "at_least" else "mayor que"
-                clause = f"nunca {verb} {rel}"
+                rel = "menor que" if stmt.relation == "at_least" else "mayor que"
+            clause = f"nunca {verb} {rel}"
             return [
                 f"{pad}{cap_first(ES_DEF[pgn])} {self.show(stmt.property)} de "
                 f"{ES_INDEF[kgn]} {self.show(stmt.kind)} {clause} {bound}."

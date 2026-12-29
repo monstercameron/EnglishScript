@@ -64,7 +64,7 @@ show("an adjective as a loop name", WORLD + 'For each ancient in dragons:\n  Say
 show("two words before in: a name, not a filter", WORLD + 'For each ancient rival in dragons:\n  Say "{the ancient rival}"')
 
 print("#### F4: rules")
-show("a rule stated after a thing that breaks it", WORLD + 'Say "before the rule"\nA dragon\'s age is always at least 100.\nSay "after the rule"')
+show("a rule stated after a thing that breaks it", WORLD + 'Say "before the rule"\nA dragon\'s age is never less than 100.\nSay "after the rule"')
 show("a rule that reads a variable made after the thing", 'A knight has a purse (money).\nThere is a knight called Gawain whose purse is $5.\nLet the cap be $10.\nA knight\'s purse is never more than the cap.\nSay "fine"')
 show("a rule about another thing is not rechecked", WORLD + 'A treasure\'s owner is always ancient.\nSet Smaug\'s age to 5.\nSay "Smaug is {Smaug\'s age}, still owns the goblet, and is ancient: {whether Smaug is ancient}"')
 show("a rule that reads a variable is not rechecked when the variable changes", 'A knight has a purse (money).\nLet the cap be $10.\nA knight\'s purse is never more than the cap.\nThere is a knight called Gawain whose purse is $5.\nSet the cap to $1.\nSay "the cap is now {the cap} and the purse {Gawain\'s purse}"\nAdd $1 to Gawain\'s purse.')

@@ -33,7 +33,7 @@ A fighter starts with a health of 0 HP, a maximum health of 1 HP, an attack of 1
 A fighter starts with a status of healthy, an attack stage of 0, a defense stage of 0, a speed stage of 0 and an accuracy stage of 0.
 A fighter starts with some bide turns of 0 and a stored damage of 0 HP.
 A fighter's health is always between 0 HP and its maximum health.
-A fighter's stored damage is always at least 0 HP.
+A fighter's stored damage is never less than 0 HP.
 A fighter can be seeded.
 A fighter is biding when its bide turns is more than 0.
 There is a fighter called Empty Ally.

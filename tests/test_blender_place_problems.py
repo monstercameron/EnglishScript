@@ -54,6 +54,9 @@ DESK = SHOP.replace("a desk (number)PIN", "a desk (number), a shelf (list of num
                     ).replace("VALUE", ' and whose note is "abc"').replace("\nTo go:", '''
 A desk key has a keeper (clerk).
 There is a desk key called Brass whose keeper is Sue.
+To charge one dollar:
+  This verb spends $1.
+  Add 1 to Bob's desk.
 
 To go:''')
 MET_AT_WORK = {
@@ -67,6 +70,14 @@ MET_AT_WORK = {
     'Ask the model "Hi?" and let word (text) be the reply.': "no model",
     'Set Bob\'s note to the text of the file "nowhere.txt".': "a missing file",
     "Try within 1 second:\n  Wait 3 seconds.\nEither way:\n  Add 1 to Bob's desk.": "a timeout",
+    "Try while Bob's desk is 9:\n  Wait 1 second.\nEither way:\n  Add 1 to Bob's desk.": "an interruption",
+    "Find a v1 (whole number between 1 and 10), a v2 (whole number between 1 and 10) and "
+    "a v3 (whole number between 1 and 10) within 1 step where:\n"
+    "  v1 + v2 + v3 is 20.\n  v1, v2 and v3 are all different.\n  v1 * 2 + v2 * 3 + v3 * 5 is 71.\nIf none exists:\n  Add 1 to Bob's desk.": "a search limit",
+    "Consider these possibilities:\n  Possibility \"A\":\n    Set Bob's desk to 3.\n"
+    "Carry out the possibility with the largest Bob's desk, provided Bob's desk is at least 100.": "a missing solution",
+    "Let count be 0.\nWithin an allowance of $1.50:\n  While count is less than Bob's desk:\n"
+    "    Charge one dollar.\n    Add 1 to count.": "an exhausted allowance",
 }
 
 
@@ -125,6 +136,49 @@ class Problems(unittest.TestCase):
                 self.assertTrue(said[0].startswith("named: "), said)
                 self.assertEqual(said, whole(source))
                 self.assertEqual([clerk.fields["desk"] for clerk in state.world.things["clerk"]], [2, 5])
+
+    def test_a_try_does_not_count_its_own_change_as_an_interruption(self):
+        step = "\n        ".join(("Try while Bob's desk is 2:", "  Add 1 to Bob's desk.", "  Wait 1 second.",
+                                  "  Add 1 to Bob's desk.", "Either way:", "  Add 1 to Bob's desk."))
+        source = DESK.replace("STEP", step).replace("KIND", "an interruption")
+        self.assertEqual(whole(source), ["1"])
+        with served(source) as (folder, address, state):
+            self.assertEqual(asked(folder, address), ["1"])
+            self.assertEqual(state.world.things["clerk"][0].fields["desk"], 5)
+
+    def test_what_a_served_place_says_is_shown_there(self):
+        source = DESK.replace("KIND", "a failure")
+        for step, words in (("Say \"desk {Bob's desk}\".", "Say \"desk"), ("Tell.", 'say "two"')):
+            program = source.replace("STEP", step).replace("To go:", "To tell:\n  If Bob's desk is 2, say \"two\".\n\nTo go:")
+            with self.subTest(step), served(program) as (folder, address, _):
+                said = asked(folder, address)
+                self.assertEqual(len(said), 2)
+                self.assertEqual(said, whole(program))
+            line = next(number for number, line in enumerate(program.splitlines(), 1) if words in line)
+            self.assertIn(f"what the server says or asks is shown where the server runs: line {line}",
+                          build_places(program).notes)
+
+    def test_a_way_back_needs_a_try_of_its_own(self):
+        source = DESK.replace("KIND", "a failure").replace("STEP", 'On the phone:\n          Say "back".')
+        self.assertEqual(whole(source), ["back", "1"])
+        with self.assertRaises(EnglishError) as caught:
+            build_places(source)
+        self.assertEqual(caught.exception.line.text.strip(), "On the phone:")
+        self.assertIn("The server can fail to reach the phone", caught.exception.message)
+        self.assertIn('inside a "Try:" of its own', caught.exception.hint)
+
+    def test_a_question_to_decide_is_refused_in_its_own_words(self):
+        source = DESK.replace("KIND", "a failure").replace("STEP", "If the weekend rule is yes:\n          Add 1 to Bob's desk.")
+        for question in ('It is undecided whether:\n  Weekends count.\nUntil decided:\n  Say "ask".\n',
+                         "It is decided that weekends count.\n"):
+            asking = question + source.replace("the weekend rule is yes", "weekends count")
+            with self.subTest(question), self.assertRaises(EnglishError) as caught:
+                build_places(asking)
+            self.assertIn("a question to decide", caught.exception.message)
+        settled = "Let the weekend rule always be yes.\n" + source
+        self.assertEqual(caught.exception.hint.count("Let the weekend rule always be yes."), 1)
+        with served(settled) as (folder, address, _):
+            self.assertEqual(asked(folder, address), whole(settled))
 
     def test_a_problem_that_no_clause_names_stops_the_program(self):
         source = shop('Fail because "the till is shut".', "a broken rule")

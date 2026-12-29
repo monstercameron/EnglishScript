@@ -307,7 +307,7 @@ Say "{n1},{n2},{sp1},{sp2},{title}".
     def test_inline_conditional_narrowing_proves_in_system3(self):
         src = """
 A mount has a speed (number).
-A mount's speed is always at least 0.
+A mount's speed is never less than 0.
 A rider has a steed (mount, if any).
 
 To work out the ride speed (number) for a r (rider):

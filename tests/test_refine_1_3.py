@@ -334,9 +334,11 @@ A fighter also has some moves (list of text) and some pp (list of numbers).
         self.refuses("A pack has some some (number).", 'A property whose name starts with "some" is written with "a"')
         self.refuses("A pack has potions (number).", 'A property takes an article: "some potions".')
 
-    def test_some_goes_only_with_a_plural_name_or_a_list(self):
-        error = self.refuses("A fighter has some level (number).", '"level" is one value, so it takes "a", not "some".')
-        self.assertEqual(error.fix["text"], "A fighter has a level (number).")
+    def test_some_goes_only_with_a_plural_name_a_list_or_an_amount(self):
+        error = self.refuses("A fighter has some title (text).", '"title" is one value, so it takes "a", not "some".')
+        self.assertEqual(error.fix["text"], "A fighter has a title (text).")
+        self.assertEqual(run('A fighter has some level (number).\nThere is a fighter called P whose level is 2.\n'
+                             "Say P's level."), ["2"])
         self.assertEqual(run("A fighter has some pp (list of numbers) and some status (list of text).\n"
                              "There is a fighter called P.\nSay the number of items in P's pp."), ["0"])
 

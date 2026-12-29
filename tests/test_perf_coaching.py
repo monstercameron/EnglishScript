@@ -235,7 +235,7 @@ To inspect a box:
     Set last to 100 / the box's count.
 """
         after = """A box has a count (number).
-A box's count is always at least 1.
+A box's count is never less than 1.
 To inspect a box:
   Let last be 0.
   Repeat 5 times:
@@ -245,7 +245,7 @@ To inspect a box:
         rc_before, out_before, err_before = run_cli_report(before)
         self.assertEqual(rc_before, 0, err_before)
         self.assertIn("be zero.", out_before)
-        self.assertIn("A box's count is always at least 1.", out_before)
+        self.assertIn("A box's count is never less than 1.", out_before)
 
         rc_after, out_after, err_after = run_cli_report(after)
         self.assertEqual(rc_after, 0, err_after)

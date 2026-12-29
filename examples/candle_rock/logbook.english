@@ -9,7 +9,7 @@ This chapter shares only entry, evening line, read back and recall.
 Use the weather chapter.
 
 An entry has a count (number) and a woke (morning) and an oil (number) and some takings (money).
-An entry's count is always at least 1.
+An entry's count is never less than 1.
 
 To work out the evening line (text) of an entry:
   The answer is "{the entry's count} {the entry's woke} {the entry's oil} {the entry's takings}".

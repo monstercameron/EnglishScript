@@ -182,7 +182,7 @@ PHRASES = [
      'Let greeting be letters 1 to 5 of "Hello, world".\nLet code be the character code of "A".\nIf "9" is a digit and " " is a space:\n  Say "{greeting} ({code})."',
      "Also: split by, trimmed, the position of ... in ..., the character for, numerator, denominator, and greatest common divisor."),
     ("Constrain a value type (1.0)",
-     'A discount is a percent between 0% and 100%.\nA quantity is a whole number that is never negative.\nLet deal cut (discount) be 15%.\nSay "{deal cut} off."',
+     'A discount is a percent between 0% and 100%.\nA quantity is a whole number that is at least 0.\nLet deal cut (discount) be 15%.\nSay "{deal cut} off."',
      "Checked at compile time, runtime, JSON, and Ask the model, and assumed automatically by System 3."),
     ("Define a generic record or choice (1.0)",
      'A box of any item type is a record with a content of that type.\nLet parcel box (box of text) be a box of text whose content is "books".\nSay parcel box\'s content.',

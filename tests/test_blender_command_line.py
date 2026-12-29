@@ -138,8 +138,9 @@ class CommandLineTests(unittest.TestCase):
                 self.assertNotEqual(status, 2, said)
                 json.loads(out)
         self.assertEqual(call(self.path, "--describe", "--json")[1], call(self.path, "--describe", "--format", "json")[1])
-        status, _, said = call(self.path, "--explain", "--json")
-        self.assertEqual((status, "--json goes with" in said), (2, True))
+        status, out, _ = call(self.path, "--explain", "--json")
+        refused = json.loads(out)[0]
+        self.assertEqual((status, refused["category"], "--json goes with" in refused["message"]), (2, "usage", True))
 
     def test_recorded_answers_are_named_as_for_a_run(self):
         for command, rest in (("reduce", ("--list",)), ("debug", ()), ("record-run", (Path(self.folder.name, "run.json"),))):
@@ -166,7 +167,7 @@ class CommandLineTests(unittest.TestCase):
                          call(self.path.resolve(), "--prove", "--explain-proof", "2", "--json")[1])
         json.loads(call("test", self.folder.name, "--json")[1])
         json.loads(call("outline", self.folder.name, "--json")[1])
-        self.assertIn("--json goes with", call("check", self.folder.name, "--json")[2])
+        self.assertEqual(json.loads(call("check", self.folder.name, "--json")[1]), [])
 
 
 if __name__ == "__main__":

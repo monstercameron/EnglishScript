@@ -8,6 +8,10 @@
 
 Use the lots, bidders, telephones, rostrum and porter chapters of the auction house book.
 
+# The auction house can't tell who is asking it to forget an address. That is fine on the rooms' own
+# network, which only the telephones are on. Don't serve it anywhere others can reach.
+Anyone who reaches the auction house may act there.
+
 There is a lot called Harbour Clock whose story is "It stopped in 1911" and whose reserve is $120.
 There is a lot called Tin Whale whose story is "It still swims" and whose reserve is $40.
 There is a lot called Blue Teapot whose story is "The lid is from another pot" and whose reserve is $60.

@@ -66,6 +66,7 @@ class _StepRecord:
     left_log: tuple = ()
     spent: dict = field(default_factory=dict)
     governed: tuple = ()
+    later: dict = field(default_factory=dict)  # index of a change -> [(what it became, the line that did that)]
 
 
 def _own_call(compiler, verb, env):
@@ -98,6 +99,21 @@ def _line_starts(line, terminator, *words):
         and line.terminator == terminator
         and all(toks[i].is_word(word) for i, word in enumerate(words))
     )
+
+
+def compensation_procs(c):
+    return [comp.comp_proc for comp in _bucket(c, "undo_compensators", dict).values() if comp.comp_proc is not None]
+
+
+def compensations_of(c, step_name):
+    """The compensations an "Undo" of this step may run; of any step, if its name is only known while running."""
+    reach = _bucket(c, "undo_reach", dict)
+    if step_name is None or None in reach or step_name not in reach:
+        procs = set().union(*reach.values()) if reach else set()
+    else:
+        procs = reach[step_name]
+    return [comp.comp_proc for proc, comp in _bucket(c, "undo_compensators", dict).items()
+            if proc in procs and comp.comp_proc is not None]
 
 
 def compensator_line_ahead(line):
@@ -403,10 +419,12 @@ def compile_step(c, s):
 
         world.undo_active = active
         world.out = tracked_out
+        marked = world.heard("step_began", step_name)
         try:
             for inner in body:
                 inner(env)
         finally:
+            world.heard("label_ended", marked)
             world.undo_active = None
             world.out = saved_out
             changes = _step_changes.between(world, before, _step_changes.picture(world))
@@ -821,6 +839,7 @@ def check_steps(c):
         reached = _reachable_procs([callee for callee, _ in tracker.called_procs], call_graph)
         for eff in triggered_rx:
             reached = [*reached, *_reachable_procs(c.passed_verbs.called_by(eff), call_graph)]
+        _bucket(c, "undo_reach", dict).setdefault(tracker.literal_name, set()).update(id(proc) for proc in reached)
         _refuse_what_stays(c, step_line, [step_effects, *triggered_rx,
                                           *(proc.effects for proc in reached if getattr(proc, "effects", None))],
                            written_targets)
@@ -1040,6 +1059,87 @@ def _changed_words(change):
     return change.owner.name if change.section != "mark" else f"whether {change.owner.name} is {change.key}"
 
 
+def _where(line):
+    unit = getattr(line, "unit", None)
+    file = f" of {unit.file}" if unit is not None and getattr(unit, "kind", None) == "chapter" else ""
+    return f" (line {line.number}{file})"
+
+
+def _said(c, value, type_):
+    """A value as a refusal writes it, or None where it can't be written out."""
+    from .compiler import is_list, is_map, is_set, unwrap_verified
+    from .runtime import fmt
+
+    if value is _step_changes.GONE or value is None:
+        return "nothing"
+    plain = unwrap_verified((type_ or "").removesuffix("?")).removesuffix("?")
+    if not plain or is_list(plain) or is_set(plain) or is_map(plain) or c.type_contains_protected(plain):
+        return None
+    if plain in c.kinds:
+        return getattr(value, "name", None)
+    text = fmt(value, c.runtime_type(plain))
+    return f'"{text}"' if plain == "text" else text
+
+
+def _field_words(c, thing, name, left, now, when):
+    kind = c.kinds.get(thing.kind)
+    hidden = kind is None or name in kind.private_fields or name in c.forgettable_fields(thing.kind)
+    old, new = (None, None) if hidden else (_said(c, left, kind.fields.get(name)), _said(c, now, kind.fields.get(name)))
+    if old is None or new is None:
+        return f"{thing.name}'s {name} has changed since"
+    return f"{thing.name}'s {name} was {old} when {when} and is {new} now"
+
+
+def _mark_words(thing, mark, left, now, when):
+    was, is_now = (mark if state else f"not {mark}" for state in (left, now))
+    return f"{thing.name} was {was} when {when} and is {is_now} now"
+
+
+def _change_words(c, world, change, undone):
+    left = change.before if undone else change.after
+    when = "it was undone" if undone else "the step ended"
+    thing = change.owner
+    if change.section == "removed":
+        return f"{thing.name}, which it removed, is {'gone again' if undone else 'back'}"
+    if change.section == "made":
+        if undone or thing.removed:
+            return f"{thing.name}, which it made, has been {'brought back' if undone else 'removed'} since"
+        fields, marks = left
+        name = next((name for name in {**fields, **thing.fields}
+                     if not _step_changes._same(fields.get(name), thing.fields.get(name))), None)
+        if name is None:
+            mark = min(set(marks) ^ thing.marks)
+            words = _mark_words(thing, mark, mark in marks, mark in thing.marks, when)
+        else:
+            words = _field_words(c, thing, name, fields.get(name), thing.fields.get(name), when)
+        return f"{thing.name}, which it made, has changed since: {words}"
+    if thing is not None and thing.removed:
+        return f"{thing.name} has been removed since"
+    if change.section == "field":
+        return _field_words(c, thing, change.key, left, thing.fields.get(change.key), when)
+    if change.section == "mark":
+        return _mark_words(thing, change.key, left, change.key in thing.marks, when)
+    binding = next((binding for binding in c.globals.names.values() if binding.slot == change.key), None)
+    if binding is None:
+        return "something it changed has changed again since"
+    old, new = (None, None) if binding.protected else (
+        _said(c, left, binding.type), _said(c, world.globals.vars.get(change.key), binding.type))
+    if old is None or new is None:
+        return f"{binding.name} has changed since"
+    return f"{binding.name} was {old} when {when} and is {new} now"
+
+
+def _what_changed(c, world, record):
+    """The first thing that is no longer as the step left it, and the line that made it so."""
+    undone = record.reversed_done
+    for index, change in enumerate(record.changes.changes):
+        if not _step_changes.stands(world, change, undone):
+            history = record.later.get(index)
+            where = _where(history[-1][1]) if history and not undone else ""
+            return f"{_change_words(c, world, change, undone)}{where}."
+    return "something it changed has changed again since."
+
+
 def _bind_compensator_frame(world, comp: Compensator, saved_args: dict):
     frame = Env(world.globals)
     for target_param, comp_param in zip(comp.target_proc.params, comp.params):
@@ -1101,10 +1201,13 @@ def compile_undo(c, s):
     if not c.fits(name_expr.type, "text"):
         s.fail(f'A step name must be text, not {c.describe(name_expr.type)}.', line, teach="types")
     _policy_syntax.check_pc_mutation(c, s, False, "what the step did", span=name_expr.span)
+    lit = name_expr.sym.value if isinstance(name_expr.sym, SConst) and isinstance(name_expr.sym.value, str) else None
+    for block in c.counterfactual_stack:
+        block.undoes.append((lit, frozenset(c._active_abilities()), line))
     if c.verb is not None:
         _bucket(c, "undo_verbs", dict).setdefault(id(c.verb), line)
-        lit = name_expr.sym.value if isinstance(name_expr.sym, SConst) and isinstance(name_expr.sym.value, str) else None
         _bucket(c, "undo_verb_targets", dict).setdefault(id(c.verb), []).append((c.verb, line, lit))
+        c.verb.__dict__.setdefault("direct_undoes", []).append(lit)
 
     name_fn = name_expr.fn
     guard = c.writer_guard
@@ -1162,7 +1265,7 @@ def compile_undo(c, s):
             refuse(step_name, "a model can't undo a step.")
         if record.reversed_done or not _step_changes.still_stands(world, record.changes):
             if not _step_changes.stands_undone(world, record.changes):
-                refuse(step_name, "something it changed has changed again since.")
+                refuse(step_name, _what_changed(c, world, record))
             may_take_back(world, record)
         else:
             restore = world.snapshot(env) if world.actor_stack else None

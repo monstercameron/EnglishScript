@@ -130,8 +130,8 @@ RULES = {
                                'where the kind is described: "A person (plural people) has ..."', "4.1"),
     "kind_form":("grammar", 'A kind is described as "A <kind> has a <property> (<type>) and a <property> '
                              '(<type>)."', "4.1"),
-    "some_plural": ("grammar", '"some" is the article of a property with a plural name or a list: "some moves (list '
-                               'of text)"; a property with a singular name takes "a" or "an".', "4.1"),
+    "some_plural": ("grammar", '"some" is the article of a property with a plural name, a list or an amount: "some '
+                               'moves (list of text)", "some loot (number)"; another property takes "a" or "an".', "4.1"),
     "starts_form": ("grammar", 'Starting values are given as "A <kind> starts with a <property> of <value> and a '
                                '<property> of <value>.", each value written out, once.', "4.2"),
     "thing_form": ("grammar", 'A thing is made as "There is a <kind> called <Name> whose <property> is '
@@ -555,6 +555,9 @@ def first_of_two():
         raise
 
 
+rendered = None
+
+
 class EnglishError(Exception):
     """A problem with a program, phrased for the person who wrote it.
 
@@ -626,7 +629,29 @@ class EnglishError(Exception):
         line, text = found if isinstance(found, tuple) else (self.line, found)
         return line.corrected(text) if line is not None else None
 
+    def _placed(self):
+        if self.line is None:
+            return None, None, self.col, self.width
+        if self.line.source_map is None:
+            return self.line.physical_at(self.col, self.width)
+        original = self.line.marked_at(self.col, self.width)
+        if original is None:
+            return None, None, None, 1
+        return original.line, self.line.source_map.line_text(original.line), original.column, original.width
+
+    def as_dict(self):
+        line, sentence, col, width = self._placed()
+        chapter = chapter_of(self.line)
+        file = chapter.file if chapter is not None else None
+        if self.line is not None and self.line.library:
+            file = f"the {self.line.library} library"
+        return {"line": line, "col": col, "width": width, "kind": "error", "message": self.message, "hint": self.hint,
+                "sentence": sentence, "file": file, "category": self.category, "rule": self.rule, "see": self.see,
+                "fix": self.fix}
+
     def render(self, filename=None, location=True):
+        if rendered is not None:
+            rendered.append((self, filename))
         lang = (
             getattr(self, "language", None)
             or getattr(getattr(self.line, "source_map", None), "language", None)
@@ -636,19 +661,9 @@ class EnglishError(Exception):
             from ._languages import render_english_error_es
             return render_english_error_es(self, filename=filename, location=location)
         chapter = chapter_of(self.line)
-        where, sentence = None, None
-        col, width = self.col, self.width
+        where = None
+        line_number, sentence, col, width = self._placed()
         if self.line is not None:
-            if self.line.source_map is None:
-                line_number, sentence, col, width = self.line.physical_at(self.col, self.width)
-            else:
-                original = self.line.marked_at(self.col, self.width)
-                if original is not None:
-                    line_number = original.line
-                    sentence = self.line.source_map.line_text(original.line)
-                    col, width = original.column, original.width
-                else:
-                    line_number, sentence, col, width = None, None, None, 1
             if line_number is not None:
                 where = f"line {line_number}"
                 if self.line.library:
@@ -741,6 +756,7 @@ class Line:
     # Only when the linter reads a program with problems in its layout:
     broken: bool = False  # its words couldn't be read, so it is not compiled
     carried: bool = False  # carried over by "behaves like" from the description of another kind
+    thing_row: tuple = None  # for a row of a table of things, what its heading says
     unfinished: bool = False  # it had no period or colon
     stray: bool = False  # sentences are indented under it, but it doesn't open a block
     raw: str = None  # the line as written, comment included, for corrections
@@ -882,7 +898,7 @@ _BODY_SENTENCE_SINGLE = frozenset({
     "propose", "release", "establish", "authorize", "revoke", "explain",
     "recognize", "extract", "assess", "compare", "rank", "adapt",
     "interpret", "confirm", "verify", "install", "restore", "compose",
-    "discharge", "waive", "escalate", "request", "save", "maximize", "minimize", "carry",
+    "discharge", "waive", "escalate", "request", "save", "maximize", "minimize", "carry", "transfer",
 })
 
 _BODY_SENTENCE_PAIR = frozenset({
@@ -1598,6 +1614,8 @@ def _line_is_opener(line):
     if len(toks) > 1 and (first.low, toks[1].low) in _BLOCK_OPENER_PAIR:
         return True
     if first.is_word("when") or first.is_word("prefer") and len(toks) == 2:
+        return True
+    if first.is_word("there") and len(toks) > 2 and toks[1].is_word("are"):
         return True
     if first.is_word("at") and len(toks) >= 2 and toks[1].kind == "STRING":
         return True

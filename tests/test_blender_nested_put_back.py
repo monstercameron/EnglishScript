@@ -111,6 +111,18 @@ def run(source):
     return [line for line in out if line[:1].isdigit()]
 
 
+PRIVATE_LOSER = """A safe has a private code (text).
+There is a safe called Box whose code is "0".
+To run the slow part:
+  Wait 50 seconds.
+  Say "slow".
+Whichever finishes first:
+  Run the slow part.
+  Wait 20 seconds.
+Say "done".
+"""
+
+
 class Nested(unittest.TestCase):
     def test_each_way_inside_each_other_keeps_what_the_table_says(self):
         for outer, inner in itertools.product(FORMS, FORMS):
@@ -178,7 +190,44 @@ If that fails:
   Say the problem.
 Say count.
 """
-OVER_HELD = {
+SLOW = """Let count be 0.
+Let total be 0.
+To run the slow part:
+  Try:
+    Add 1 to count.
+    Try:
+      Add 1 to total.
+      Wait 10 seconds.
+    If that fails:
+      Add 7 to total.
+  If that fails:
+    Add 7 to total.
+To run the fast part:
+  Wait 1 second.
+  Add 100 to count.
+Meanwhile:
+  Wait 0.5 seconds.
+  Add 5 to total.
+"""
+GIVEN_UP = """Whichever finishes first:
+  Run the slow part.
+  Run the fast part.
+Say "{count} {total}".
+Wait 60 seconds.
+Say "{count} {total}".
+"""
+GIVEN_UP_IN_A_TRY = """Try:
+  Add 1,000 to total.
+  Whichever finishes first:
+    Run the slow part.
+    Run the fast part.
+  Wait 1 second.
+If that fails:
+  Say the problem.
+Say "{count} {total}".
+"""
+HELD_RACES = {
+    "the last thing in a Try": LAST_IN_TRY,
     "a Try that then fails": RACE_THEN.format('Fail because "no".'),
     "a Try that then waits": RACE_THEN.format("Wait 1 second."),
     "a Try that waits": RACE + """Try:
@@ -202,23 +251,24 @@ Whichever finishes first:
 Say count.
 """,
 }
+HELD_RACES["a waiting Try given up by the race"] = SLOW + GIVEN_UP
+HELD_RACES["a waiting Try given up by a race inside a Try"] = SLOW + GIVEN_UP_IN_A_TRY
 
 
 @unittest.skipUnless(_find_compiler(None), "A local C compiler is required for native programs")
 class BuiltRaces(unittest.TestCase):
-    def test_a_race_that_ends_a_waiting_try_is_built(self):
+    def test_a_race_over_held_changes_is_built_as_it_runs(self):
         with tempfile.TemporaryDirectory() as folder:
-            made = built(Path(folder), "last", LAST_IN_TRY)
-        self.assertEqual((made.returncode, made.stdout), (0, "10\n"))
-        self.assertEqual(run(LAST_IN_TRY), ["10"])
-
-    def test_a_race_over_held_changes_stops_a_built_program(self):
-        with tempfile.TemporaryDirectory() as folder:
-            for number, (name, source) in enumerate(OVER_HELD.items()):
+            for number, (name, source) in enumerate(HELD_RACES.items()):
                 with self.subTest(over=name):
                     made = built(Path(folder), f"r{number}", source)
-                    self.assertEqual((made.returncode, made.stdout), (1, ""))
-                    self.assertIn("over changes that a waiting", made.stderr)
+                    lines = [line for line in made.stdout.splitlines() if line[:1].isdigit()]
+                    self.assertEqual((made.returncode, lines), (0, run(source)), made.stderr)
+
+    def test_giving_up_a_wait_in_a_program_with_private_values_is_built(self):
+        with tempfile.TemporaryDirectory() as folder:
+            made = built(Path(folder), "private", PRIVATE_LOSER)
+        self.assertEqual((made.returncode, made.stdout), (0, "done\n"), made.stderr)
 
 
 if __name__ == "__main__":

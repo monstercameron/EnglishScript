@@ -205,10 +205,10 @@ class DebugTests(unittest.TestCase):
         self.assertEqual(len(program.test()), 1)
         self.assertEqual(len(record(program).results), 1)
 
-    def test_work_at_the_same_time_is_refused(self):
+    def test_work_at_the_same_time_is_recorded_in_the_order_it_ran(self):
         program = compile_source('At the same time:\n  Say "a".\n  Say "b".\n')
-        with self.assertRaisesRegex(ValueError, "several things at once"):
-            record(program)
+        said = [text for sentence in record(program).sentences for _, text in sentence.said]
+        self.assertEqual(said, ["a", "b"])
 
     def test_an_ordinary_run_captures_nothing(self):
         with mock.patch("englishscript._debug_record.Recorder.look", side_effect=AssertionError), \

@@ -237,7 +237,6 @@ def _generate_extended_program(rng: random.Random, seed_index: int) -> Program:
     while_cap = repeat_times + rng.randint(1, 3)
     op = rng.choice(["==", "!=", ">", "<", ">=", "<="])
     join_op = rng.choice(["and", "or"])
-    use_always_rule = seed_index % 2 == 0
     use_either_way = seed_index % 2 == 1
     flag_lit = BoolLiteral(seed_index % 2 == 0)
 
@@ -246,8 +245,8 @@ def _generate_extended_program(rng: random.Random, seed_index: int) -> Program:
         KindDecl("product", (Property("price", "money"), Property("stock", "number"), Property("label", "text"))),
         AdjectiveStoredDecl("product", "featured"),
         AdjectiveComputedDecl("product", "costly", Comparison(">=", FieldRead("product", "price"), Money(800))),
-        KindRule("product", "price", "at_least", Money(0), always=use_always_rule),
-        KindRule("product", "stock", "at_least", Integer(0), always=not use_always_rule),
+        KindRule("product", "price", "at_least", Money(0)),
+        KindRule("product", "stock", "at_least", Integer(0)),
         InstanceDecl("product", "Alpha", (("price", Money(rng.randint(400, 1200))), ("stock", Integer(rng.randint(1, 5))), ("label", Text("tea")))),
         InstanceDecl("product", "Beta", (("price", Money(rng.randint(400, 1200))), ("stock", Integer(rng.randint(0, 4))), ("label", Text("coffee")))),
         Let("seen", Integer(0), "number"),

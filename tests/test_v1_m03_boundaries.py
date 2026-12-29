@@ -45,7 +45,7 @@ class TestMilestone03Boundaries(unittest.TestCase):
     def test_refinement_types_runtime_and_compile_checks(self):
         src = (
             "An age is a whole number between 0 and 150.\n"
-            "A quantity is a whole number that is never negative.\n"
+            "A quantity is a whole number that is at least 0.\n"
             "A discount is a percent between 0% and 100%.\n"
             "Let my age (age) be 30.\n"
             "Let the count (quantity) be 5.\n"

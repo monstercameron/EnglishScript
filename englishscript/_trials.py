@@ -19,7 +19,8 @@ from .linter import _table
 STAND_IN = 'Say "".'
 TRIAL_LIMIT = 10.0
 _ORDINARY = {"say", "set", "add", "subtract", "multiply", "divide", "let", "if", "for", "repeat", "while", "try",
-             "stop", "skip", "end", "now", "remove", "ask", "write", "fail", "the", "there", "wait", "send", "perform"}
+             "stop", "skip", "end", "now", "remove", "ask", "write", "fail", "the", "there", "wait", "send", "perform",
+             "transfer"}
 _JOINS_THE_ONE_BEFORE = ("otherwise", "either way", "if that fails", "if none ", "carry out", "guided by")
 _HEADS_A_BLOCK = {"this", "at", "in", "each", "on", "by", "works", "changes", "never", "give", "gives", "takes",
                   "uses", "needs", "decreases"}

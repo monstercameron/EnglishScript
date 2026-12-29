@@ -6,8 +6,8 @@ There is a keeper called Ines.
 There is a person called Tom.
 
 A crossing has a fog (number) and a swell (number).
-A crossing's fog is always at least 0.
-A crossing's swell is always at least 0.
+A crossing's fog is never less than 0.
+A crossing's swell is never less than 0.
 A crossing can be waiting.
 
 A ferry has some takings (money).

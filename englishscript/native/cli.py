@@ -165,6 +165,7 @@ def main(argv=None):
     parser.add_argument("--emit-source", metavar="PATH", help="write generated C11 or LLVM source")
     parser.add_argument("--emit-object", metavar="PATH", help="write a host native object file directly via optional llvmlite")
     parser.add_argument("--report-perf", action="store_true", help="report native IR facts and compiler optimization remarks")
+    parser.add_argument("--json", action="store_true", help="say a refusal as data")
     args = parser.parse_args(argv)
     if not args.output and not args.emit_source and not args.emit_object:
         parser.error("-o/--output is required unless --emit-source or --emit-object is used")

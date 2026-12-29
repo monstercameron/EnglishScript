@@ -54,12 +54,12 @@ class ContinuedComparisonTests(unittest.TestCase):
              'Say "ok".\n', ["ok"]),
             ('If every dog\'s age is at least 3 and at most 9, say "all".\n', ["all"]),
             ('If Rex\'s age > 2 and < 4, say "y".\n', ["y"]),
-            ('A dog\'s age is at least 2 and at most 10.\nSay "ok".\n', ["ok"]),
+            ('A dog\'s age is more than 1 and less than 11.\nSay "ok".\n', ["ok"]),
         ):
             self.assertEqual(said(DOGS + source), expected, source)
 
     def test_a_rule_keeps_both_ends_and_is_proved(self):
-        rule = "A dog's age is always at least 2 and at most 10.\n"
+        rule = "A dog's age is always more than 1 and less than 11.\n"
         for age in (1, 11):
             self.assertIn("That would break a rule", refusal(DOGS + rule + f"Set Rex's age to {age}.\n"))
 

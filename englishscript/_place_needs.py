@@ -115,6 +115,13 @@ def carried_out_steps(compiler, steps):
             yield from carried_out_steps(compiler, inside)
 
 
+def does_nothing(sym):
+    """A rule about the program, which a chapter wraps in a sequence of its own."""
+    if type(sym).__name__ == "SSeq":
+        return all(does_nothing(step) for step in sym.steps)
+    return type(sym).__name__ in ("SNoop", "SPromise")
+
+
 class Needs:
     """`files` are the files of the program, in the order in which it first uses them, the program itself first."""
 
@@ -132,7 +139,7 @@ class Needs:
         self.currencies = self._currencies()
         self.carried_out = {spot_of(step.line): type(getattr(step, "sym", None)).__name__
                             for step in carried_out_steps(compiler, steps) if getattr(step, "line", None) is not None
-                            and type(getattr(step, "sym", None)).__name__ not in ("SNoop", "SPromise")}
+                            and not does_nothing(getattr(step, "sym", None))}
         self.permissions = {spot_of(rule.line) for rules in compiler.authority_rules.values() for rule in rules
                             if rule.line is not None}
         self.for_the_build = {spot_of(choice.line) for choice in getattr(compiler, "choices", ())
@@ -320,6 +327,7 @@ class Needs:
                     self.needed[self.entry].add(group)
             elif not what and group not in self.currencies:
                 if not self._mentions(group):
+                    self._refuse_a_question(group)
                     raise EnglishError(
                         "I can't tell which place needs this sentence, so the program can't be built into parts.",
                         group.line, hint="Put it in the verb that needs it.", stage="compile", teach="place_values")
@@ -338,6 +346,14 @@ class Needs:
         self._refuse_groups_it_would_lack()
         self._refuse_what_is_private()
         return {place: self._pieces(place) for place in self._places()}
+
+    @staticmethod
+    def _refuse_a_question(group):
+        if re.match(r"(?:it is (?:un)?decided|until decided)\b", group.text, re.I):
+            raise EnglishError(
+                "A program with a question to decide can't be built into parts: each place would need its answer.",
+                group.line, hint='Write the answer as a value that never changes, such as "Let the weekend rule always '
+                'be yes.", and ask "If the weekend rule is yes:".', stage="compile", teach="place_values")
 
     def left_out(self, parts):
         kept = {piece.group for pieces in parts.values() for piece in pieces}

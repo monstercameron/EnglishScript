@@ -249,7 +249,7 @@ class SoundProofTests(unittest.TestCase):
             "In every case, ((the fees for (the pick of Chest))'s pay or else $0) is at least $0.\n"
         )
         read_template = (
-            "A count is a whole number that is never less than 0.\n"
+            "A count is a whole number that is at least 0.\n"
             "A crate has a total (number).\n"
             "There is a crate called Chest whose total is {start}.\n"
             "Policy for the allowance (number) of a crate:\n"

@@ -201,7 +201,7 @@ class TestAdjectivesWorkedOutPropsAndRules(unittest.TestCase):
                 "rule_on_worked_out_prop",
                 "A dragon has an age (number).\n"
                 "The doubled of a dragon is its age * 2.\n"
-                "A dragon's doubled is always at least 0.\n",
+                "A dragon's doubled is never less than 0.\n",
             ),
         ]:
             with self.subTest(label=label):
@@ -213,7 +213,7 @@ class TestAdjectivesWorkedOutPropsAndRules(unittest.TestCase):
             "A dragon has an age (number).\n"
             "There is a dragon called Norbert whose age is 1.\n"
             'Say "before rule".\n'
-            "A dragon's age is always at least 100.\n"
+            "A dragon's age is never less than 100.\n"
             'Say "after rule".\n',
             "rule",
         )
@@ -223,7 +223,7 @@ class TestAdjectivesWorkedOutPropsAndRules(unittest.TestCase):
             "A dragon has an age (number).\n"
             "There is a dragon called Norbert whose age is 1.\n"
             "Set Norbert's age to 150.\n"
-            "A dragon's age is always at least 100.\n"
+            "A dragon's age is never less than 100.\n"
             "Say Norbert's age.\n"
         )
         self.assertEqual(run_output(ok_before), ["150"])
@@ -510,7 +510,7 @@ class TestAdjectivesWorkedOutPropsAndRules(unittest.TestCase):
     def test_multiple_rules_on_same_property_both_enforced(self):
         src = (
             "A knight has a courage (number).\n"
-            "A knight's courage is always at least 1.\n"
+            "A knight's courage is never less than 1.\n"
             "A knight's courage is never more than 10.\n"
             "There is a knight called Gawain whose courage is 5.\n"
             "Try:\n"

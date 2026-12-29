@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ._word_hints import shortened_not
 from .lexer import EnglishError
 from .prover import SBool
 
@@ -97,6 +98,7 @@ def _refuse_bare_value(s, left, start, op):
         s.next()
         if _over(s):
             value = s.line.text[token.col:token.end]
+            shortened_not(s, left, first, op, token, value)
             if any(t.is_word("whose") for t in s.toks[max(0, start - 6):start]):
                 s.fail(f'"Whose" takes one comparison. For more, write "where" and each one whole.', token,
                        hint=f'For example: "... where its {left.text} {first} {op.low} its {left.text} is {value}".',

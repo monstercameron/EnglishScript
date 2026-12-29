@@ -84,8 +84,19 @@ class Races(Told):
                 + 'If the winner is not nothing, say "{the winner} won".\n', "Pock won"),
         })
 
+    def test_two_strands_may_put_their_result_in_one_place(self):
+        fetch = ("To fetch as a goblin, giving (text):\n  Wait the goblin's nap.\n  The answer is \"{the goblin} did it\".\n"
+                 "Let the news be \"\".\n")
+        fetches = "  Fetch as Nib and set the news to the result.\n  Fetch as Pock and set the news to the result.\n"
+        self.check({"in a race": (fetch + RACE + fetches + "Say the news.\n", "Pock did it")})
+        self.refused({
+            "not at the same time": (fetch + "At the same time:\n" + fetches, "could clash"),
+            "not if one reads it": (fetch + RACE + fetches.splitlines(True)[0] + "  Say the news.\n", "could clash"),
+        })
+
     def test_strands_that_could_clash_are_refused(self):
         self.refused({
+            "a variable made in a race": (RACE + "  Let q be 1.\n  Wait 1 second.\n", "belong to a strand"),
             "95 at the same time": ("At the same time:\n  Set Nib's loot to 1.\n  Set Nib's loot to 2.\n", "could clash"),
             "95 in a race": (RACE + "  Set Nib's loot to Pock's loot.\n  Set Pock's loot to 2.\n", "could clash"),
             "96 one dragon, every goblin": ("For each goblin at the same time:\n  Set Smaug's hoard to 3.\n", "could clash"),
@@ -199,6 +210,43 @@ class Time(Told):
                 "  Say \"reach\".\n  If Smaug is awake, fail because \"watched\".\nIf that fails, say \"no\".\n", "reach / reach / reach"),
             "170 waiting for something to happen": (
                 "Set Smaug's temper to 3.\n" + wakes.format(0) + "Wait until Smaug is asleep.\nSay \"now\".\n", "now"),
+        })
+
+    def test_every_needs_time_to_pass(self):
+        self.check({"worked out": (
+            "Let the gap (time) be 1 second.\nSubtract 1 second from the gap.\n"
+            "Try:\n  Every the gap until Smaug is awake:\n    Say \"steal\".\nIf that fails, say the problem.\n",
+            '"Every" needs a time longer than 0 seconds, not 0 seconds.')})
+        self.refused({"written": ("Every 0 seconds until Smaug is awake:\n  Say \"steal\".\n", "longer than 0 seconds")})
+
+    def test_other_words_are_answered_with_the_sentence_to_write(self):
+        block = '\n  Say "a".\n'
+        cases = {
+            "Do these together:" + block: "At the same time:",
+            "In parallel:" + block: "At the same time:",
+            "In the background:" + block: "Meanwhile:",
+            'Try:\n  Say "a".\nIn any case:' + block: 'Write "Either way:" instead of "In any case:".',
+            'Try:\n  Say "a".\nIf that fails, say "b".\nFinally:' + block: "Either way:",
+            "Try 3 times:" + block: "Try up to 3 times:",
+            "Try for 5 seconds:" + block: "Try within 5 seconds:",
+            "In 5 seconds:" + block: "Wait 1 second.",
+            "Wait up to 5 seconds until Smaug is awake.\n": "Try within 5 seconds:",
+            "Wait for Smaug to wake.\n": "Wait until Smaug is awake.",
+            "Wait until all are finished.\n": "needs no wait",
+            "Every 2 seconds while Smaug is awake:" + block: "until",
+            "If Smaug is awake, fail because Smaug is awake.\n": 'Put the reason in quotes: "Smaug is awake".',
+        }
+        for body, words in cases.items():
+            with self.subTest(body), self.assertRaises(EnglishError) as caught:
+                compile_source(WORLD + body)
+            self.assertIn(words, caught.exception.hint)
+
+    def test_a_kind_of_problem_and_a_kind_of_thing_have_different_names(self):
+        problem = "A sleepy cat is a kind of problem.\n"
+        self.refused({
+            "problem first": (problem + "A sleepy cat has a rage (number).\n", "is a kind of thing in this program"),
+            "thing first": ("A sleepy cat has a rage (number).\n" + problem, "is a kind of thing in this program"),
+            "a kind of another kind": (problem + "A sleepy cat is a kind of dragon.\n", "is a kind of thing in this program"),
         })
 
     def test_imagined_time_and_plain_numbers_are_refused(self):

@@ -312,8 +312,8 @@ class ObservedCompiler(Compiler):
         finally:
             self.observer.describing = before
 
-    def whose_parts(self, s, K, at):
-        return self.described_by(K, lambda: super(ObservedCompiler, self).whose_parts(s, K, at))
+    def whose_parts(self, s, K, at, columns=None):
+        return self.described_by(K, lambda: super(ObservedCompiler, self).whose_parts(s, K, at, columns))
 
     def read_record_whose(self, s, K, require_all=True):
         return self.described_by(K, lambda: super(ObservedCompiler, self).read_record_whose(s, K, require_all))

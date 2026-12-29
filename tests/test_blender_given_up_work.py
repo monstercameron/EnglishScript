@@ -89,6 +89,60 @@ class LeavingForAPrivateReason(unittest.TestCase):
             compile_source(PRIVATE + block.format("If Nib's loot is 1, end the program.") + "Add 1 to Grub's loot.\n")
 
 
+SEND = 'Write "x" to the file "x.txt".\n'
+CHECK = "To check:\n  If Nib's pin is 1:\n    End the program.\n"
+FLEE = "To flee:\n  End the program.\n"
+TRIP = 'To trip:\n  Fail because "slipped".\n'
+DIVIDE = "Let q be 1 / (Nib's pin - 7).\n"
+LATER = "Meanwhile:\n  Wait 5 seconds.\n  " + SEND
+PRIVATELY = "If Nib's pin is 1:\n  "
+
+
+class WaysOutOfTheProgram(unittest.TestCase):
+    def test_a_send_that_private_data_can_keep_from_happening_is_refused(self):
+        ends, stalls, fails = "can make it end the program", "can keep it waiting for ever", "it can fail because of"
+        cases = {
+            "a verb ends it": (CHECK + "Check.\n" + SEND, ends),
+            "no Try catches an end": (CHECK + 'Try:\n  Check.\nIf that fails, say "x".\n' + SEND, ends),
+            "a reaction ends it": (
+                "Whenever Grub's loot changes:\n  If Nib's pin is 1:\n    End the program.\nAdd 1 to Grub's loot.\n" + SEND, ends),
+            "a settled block ends it": (
+                "Whenever everything has settled:\n  If Nib's pin is 1:\n    End the program.\n"
+                "Add 1 to Grub's loot.\nWait 1 second.\n" + SEND, ends),
+            "a private call ends it": (FLEE + PRIVATELY + "Flee.\n" + SEND, ends),
+            "a private call fails": (TRIP + PRIVATELY + "Trip.\n" + SEND, fails),
+            "through two verbs": (TRIP + "To go:\n  Trip.\n" + PRIVATELY + "Go.\n" + SEND, fails),
+            "background work fails": ("Meanwhile:\n  " + DIVIDE + "Wait 2 seconds.\n" + SEND, fails),
+            "before background work sends": (LATER + DIVIDE, fails),
+            "before a verb's background work sends": ("To hum:\n  " + LATER.replace("\n  ", "\n    ") + "Hum.\n" + DIVIDE, fails),
+            "a neighbour fails first": (
+                TOGETHER + "  If 1 is 1:\n    Wait 5 seconds.\n    " + SEND + "  If 1 is 1:\n    " + DIVIDE, fails),
+            "a wait that may never end": ("Wait until Nib's pin is 8.\n" + SEND, stalls),
+            "a private wait": (PRIVATELY + "Wait until Grub's loot is 3.\n" + SEND, stalls),
+            "the round before": (CHECK + "Repeat 2 times:\n  " + SEND + "  Check.\n", ends),
+        }
+        for name, (body, words) in cases.items():
+            with self.subTest(name), self.assertRaises(EnglishError) as caught:
+                compile_source(PRIVATE + body)
+            self.assertIn(words, caught.exception.message)
+
+    def test_a_send_that_always_happens_is_accepted(self):
+        cases = {
+            "sent before": SEND + CHECK + "Check.\n",
+            "a public end": FLEE + "If Grub's loot is 1:\n  Flee.\n" + SEND,
+            "a private call that can't fail": "To nap:\n  Wait 1 second.\n" + PRIVATELY + "Nap.\n" + SEND,
+            "a limited wait": "Try within 5 seconds:\n  Wait until Nib's pin is 8.\nIf that fails, say \"x\".\n" + SEND,
+            "a wait that a race gives up": RACE + "  Wait until Nib's pin is 8.\n  Wait 3 seconds.\n" + SEND,
+            "background work that catches its failure": (
+                "Meanwhile:\n  Try:\n    " + DIVIDE + '  If that fails, say "x".\n' + SEND),
+            "background work that only stalls": "Meanwhile:\n  Wait until Nib's pin is 8.\n" + SEND,
+            "nothing sent": CHECK + "Check.\nAdd 1 to Grub's loot.\n",
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                compile_source(PRIVATE + body)
+
+
 class NativeBuilds(unittest.TestCase):
     def test_what_c_would_do_differently_is_refused(self):
         cases = {

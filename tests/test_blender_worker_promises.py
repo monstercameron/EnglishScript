@@ -7,7 +7,7 @@ WORKER = 'Supervise worker "w" with up to 2 restarts in 1 minute, waiting 1 seco
 GROUP = ('Supervise workers with up to 1 restart in 10 seconds, waiting 1 second between attempts, '
          'restarting only the failed worker:\n  Worker "a":\n    Say "a".\n  Worker "b":\n')
 START = '''A lamp has an oil (number).
-A lamp's oil is always at least 0.
+A lamp's oil is never less than 0.
 There is a lamp called Rock whose oil is 5.
 To halve a size (number):
   This verb works only when the size is at least 0.

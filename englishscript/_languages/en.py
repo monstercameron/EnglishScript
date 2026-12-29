@@ -775,10 +775,8 @@ class EnglishParser(BaseParser):
             self.fail(f"kind '{canon_kind}' has no field '{prop}'", f"el tipo '{canon_kind}' no tiene el campo '{prop}'", teach_key="unknown_property")
         canon_prop, expected = fields[prop_key]
         self.take("is", "expected 'is never' or 'is always'", "se esperaba 'nunca es' o 'siempre es'", teach_key="rule_form")
-        always = False
         if self.token.kind == "always":
             self.i += 1
-            always = True
             self.take("at", "expected 'at least' or 'at most' after 'always'", "se esperaba 'al menos' o 'como máximo'", teach_key="rule_form")
             if self.token.kind == "least":
                 self.i += 1
@@ -805,7 +803,7 @@ class EnglishParser(BaseParser):
             self.fail("kind rule bound must be a constant value", "el límite de una regla debe ser constante", teach_key="rule_reads")
         if expected not in ("number", "money", "date") or self.type_of(bound) != expected:
             self.fail(f"kind rule bound must be {expected}", f"el límite de la regla debe ser {expected}", teach_key="fit", at=bound)
-        return self.mark(KindRule(canon_kind, canon_prop, relation, bound, always), start_tok)
+        return self.mark(KindRule(canon_kind, canon_prop, relation, bound), start_tok)
 
     def _finish_set_field(self, start_tok: Token, owner: str, prop: str) -> SetField:
         canon_owner, canon_prop, expected, mutable, _is_loop = self._resolve_field(owner, prop)
@@ -2208,10 +2206,7 @@ class _EnglishPrinter:
             kshown = self.show(stmt.kind)
             pshown = self.show(stmt.property)
             art = en_article(kshown, capitalized=True)
-            if stmt.always:
-                rel = "always at least" if stmt.relation == "at_least" else "always at most"
-            else:
-                rel = "never less than" if stmt.relation == "at_least" else "never more than"
+            rel = "never less than" if stmt.relation == "at_least" else "never more than"
             self.emit(f"{pad}{art} {kshown}'s {pshown} is {rel} ", sp)
             self.emit_expr(stmt.bound, 0, loop_kinds, sp)
             self.emit(".\n", sp)

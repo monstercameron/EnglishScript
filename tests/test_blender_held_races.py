@@ -5,7 +5,7 @@ import unittest
 from englishscript import compile_source
 
 WORLD = '''A jar has a total (money) and a cap (money).
-A jar's total is always at most the jar's cap.
+A jar's total is never more than the jar's cap.
 There is a jar called Main whose total is $0 and whose cap is $100.
 There is a jar called Side whose total is $0 and whose cap is $100.
 To refill:

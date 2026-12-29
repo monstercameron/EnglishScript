@@ -450,10 +450,10 @@ def _worked_out(compiler, s, target, owner, linked_names):
 
 def _together(compiler, target, steps, changed):
     if target.target[0] == 'field':
-        thing_of, K = target.target[1].fn, target.target[3]
+        thing_of, K, line = target.target[1].fn, target.target[3], compiler.line
 
         def step(env):
-            _write_fields(env, thing_of(env), K, changed, steps)
+            _write_fields(env, thing_of(env), K, changed, steps, line)
         step.focus = thing_of
     else:
         def step(env):
@@ -469,7 +469,7 @@ def _together(compiler, target, steps, changed):
     return compiler.changing(step)
 
 
-def _write_fields(env, thing, K, changed, steps):
+def _write_fields(env, thing, K, changed, steps, line=None):
     world = env.world
     before = [(name, thing.fields[name]) for name in changed]
     world.pairing = True
@@ -480,6 +480,9 @@ def _write_fields(env, thing, K, changed, steps):
             if not rule.fn(world, thing):
                 raise EnglishError(f'That would break a rule: "{rule.text}"', stage='run', recoverable=True,
                                    hint=f"({thing.name}'s {_joined(changed)} change together.)", teach='rule_broken')
+        world.pairing = False
+        if world.formal_assumptions:
+            world.check_formal_assumptions(line)
     except EnglishError:
         for name, old in reversed(before):
             new = thing.fields[name]

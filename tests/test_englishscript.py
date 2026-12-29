@@ -2320,14 +2320,14 @@ class ThePromise(Base):
     def test_a_rule_holds_from_its_sentence_on(self):
         said = []
         with self.assertRaises(EnglishError) as caught:
-            compile_source(WORLD + 'Say "before".\nA dragon\'s age is always at least 100.\nSay "after".').run(said.append)
+            compile_source(WORLD + 'Say "before".\nA dragon\'s age is never less than 100.\nSay "after".').run(said.append)
         self.assertEqual(said, ["before"])
         self.assertEqual(caught.exception.stage, "run")
         self.assertIn("Norbert already breaks this rule", caught.exception.message)
-        self.assertEqual(caught.exception.line.text, "A dragon's age is always at least 100.")
+        self.assertEqual(caught.exception.line.text, "A dragon's age is never less than 100.")
         # Before its sentence, the rule does not hold.
         self.assertEqual(run(WORLD + "Set Norbert's age to 0.\nSay Norbert's age.\nSet Norbert's age to 5.\n"
-                                     "A dragon's age is always at least 1.\nSay 1."), ["0", "1"])
+                                     "A dragon's age is never less than 1.\nSay 1."), ["0", "1"])
 
     def test_a_rule_reads_only_what_cannot_change_behind_its_back(self):
         for source, fragment in (

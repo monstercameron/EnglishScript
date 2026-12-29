@@ -1572,12 +1572,18 @@ class Server:
             root = self.reading(doc).root(number)
             within = (root, self.reading(doc).lines[root].last)
         try:
-            edits = renaming.plan(doc.text.text, chosen[0].text, str(params.get("newName", "")), doc.folder,
-                                  doc.name, only=only, within=within, read=self.read_file)
+            planned = renaming.plan_all(doc.text.text, chosen[0].text, str(params.get("newName", "")), doc.folder,
+                                        doc.name, only=only, within=within, read=self.read_file)
         except renaming.RenameRefused as refused:
             raise Refused(REQUEST_FAILED, str(refused)) from None
-        changes = [{"range": doc.text.range(e.line, e.start, e.end), "newText": e.text} for e in edits]
-        return {"changes": {doc.uri: changes}}
+        changes = {}
+        for path, source, edits in planned:
+            text = doc.text if path is None else Text(source)
+            uri = doc.uri if path is None else next(
+                (other.uri for other in self.documents.values()
+                 if other.path is not None and same_file(other.path, path)), path.resolve().as_uri())
+            changes[uri] = [{"range": text.range(e.line, e.start, e.end), "newText": e.text} for e in edits]
+        return {"changes": changes}
 
     def formatting(self, params):
         doc = self.document(params)

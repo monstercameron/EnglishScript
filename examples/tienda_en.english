@@ -2,7 +2,7 @@
 
 A product has a price (money) and a stock (number).
 A product's price is never less than $0.00.
-A product's stock is always at least 0.
+A product's stock is never less than 0.
 
 There is a product called Alpha whose price is $6.00 and whose stock is 3.
 There is a product called Beta whose price is $14.00 and whose stock is 1.

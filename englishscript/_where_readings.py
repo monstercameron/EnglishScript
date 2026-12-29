@@ -178,3 +178,25 @@ def refuse_every_not(s, q, is_at):
     s.fail(f'"Every ... {s.toks[is_at].text} not" can be read two ways: none of them, or not all of them.', s.toks[is_at + 1],
            teach="and_or", hint=f"  (1) none: {before}no {after} {rest}\n"
                                 f"  (2) not all: not {before}every {after} {rest}\nWrite the one you mean.")
+
+
+def refuse_a_plain_value_beside(c, s, tok, meant):
+    """"it" beside one thing in view and a role or a loop's item that is a text, a number or another plain value."""
+    if not tok.is_word("it", "they", "them") or c.filtering:
+        return
+    beside = [b for b in c.scope.visible().values() if b.plain]
+    if not beside or _only_of_a_thing(c, s, meant):
+        return
+    names = [meant.name] + [b.name for b in beside]
+    readings = "\n".join(f"  ({k}) the {name}" for k, name in enumerate(names, 1))
+    s.fail(f'"{tok.text}" can be read {len(names) if len(names) > 2 else "two"} ways here:', tok, teach="pronoun",
+           hint=f'{readings}\nSay which one, such as "the {meant.name}".')
+
+
+def _only_of_a_thing(c, s, meant):
+    """Does "is [not] <adjective>" follow, with an adjective of the thing in view?"""
+    if not s.peek().is_word("is", "are"):
+        return False
+    said = s.peek(2 if s.peek(1).is_word("not") else 1)
+    kind = c.kinds.get(meant.type)
+    return kind is not None and said.kind == "WORD" and said.low in kind.adjectives

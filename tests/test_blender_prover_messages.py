@@ -2,7 +2,7 @@ import unittest
 
 from englishscript import prove_source
 
-BOX = ('A box has a load (number).\nA box\'s load is always at most 10.\nThere is a box called B whose load is 4.\n'
+BOX = ('A box has a load (number).\nA box\'s load is never more than 10.\nThere is a box called B whose load is 4.\n'
        'It is undecided how to work out the size (number) of a box:\n  By load, use the box\'s load.\n'
        '  By double, use the box\'s load * 2.\nUntil decided, if they disagree:\n  Set the box\'s load to 50.\n'
        'To grow a box:\n  If the size of the box is at least 1 and at most 4:\n    Say "big".\nGrow B.\n')

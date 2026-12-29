@@ -158,7 +158,7 @@ class TestMilestone04Proofs(unittest.TestCase):
 
     def test_recursive_termination_numeric_structural_and_inductive(self):
         numeric_src = (
-            "A natural is a whole number that is never negative.\n"
+            "A natural is a whole number that is at least 0.\n"
             "To work out the triangular (number) of a n (natural):\n"
             "    Each recursive call uses a smaller the n.\n"
             "    By the end, the answer is at least 0.\n"

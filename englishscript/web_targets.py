@@ -39,7 +39,8 @@ _INTERACTIVE_WIDGET_KINDS = frozenset({
 })
 
 _AI_LINE_RE = re.compile(
-    r"^\s*(?:Judge|Ask\s+the\s+model|Recognize|Assess|Compare|Rank|Extract|Compose|Propose|Interpret)\b",
+    r"^\s*(?:Judge|Ask\s+the\s+model|Recognize|Assess|Compare|Rank|Extract|Compose|Propose|Interpret)\b"
+    r"(?!(?:\s+(?!(?:whether|if|how|the|an?|each|every|it|this|that)\b)[A-Za-z]+)?\s+is\s+\"[^\"]*\"\.?\s*$)",
     re.IGNORECASE,
 )
 
@@ -420,47 +421,45 @@ def _sent_type(compiler, type_, name, line, *, reply=False):
     return plain
 
 
-def _walk_sym(node, *, skip_proofs: bool = False):
-    if node is None:
-        return
-    if isinstance(node, (list, tuple)):
-        for item in node:
-            yield from _walk_sym(item, skip_proofs=skip_proofs)
-        return
-    if not hasattr(node, "__dataclass_fields__"):
-        return
-    if skip_proofs and isinstance(node, (prover.SPromise, prover.SNoop)):
-        return
-    yield node
+def _walk_sym(node, seen, *, skip_proofs: bool = False):
+    """Every part of this one that is not in `seen` yet, once each: many parts are shared."""
     ignored = _PROOF_ONLY_FIELDS if skip_proofs else ("line", "proc", "workout")
-    for field_name in node.__dataclass_fields__:
-        if field_name in ignored:
+    waiting = [node]
+    while waiting:
+        node = waiting.pop()
+        if isinstance(node, (list, tuple)):
+            waiting.extend(reversed(node))
             continue
-        val = getattr(node, field_name, None)
-        if val is not None:
-            yield from _walk_sym(val, skip_proofs=skip_proofs)
+        if not hasattr(node, "__dataclass_fields__") or id(node) in seen:
+            continue
+        if skip_proofs and isinstance(node, (prover.SPromise, prover.SNoop)):
+            continue
+        seen[id(node)] = node
+        yield node
+        waiting.extend(getattr(node, name, None) for name in reversed(node.__dataclass_fields__) if name not in ignored)
 
 
 def _all_program_syms(program, *, skip_proofs: bool = False):
     compiler = program.compiler
+    seen = {}
     for step in program.steps:
-        yield from _walk_sym(getattr(step, "sym", None), skip_proofs=skip_proofs)
+        yield from _walk_sym(getattr(step, "sym", None), seen, skip_proofs=skip_proofs)
     for entry in getattr(compiler, "reactions_sym", ()) or ():
         if len(entry) >= 2:
-            yield from _walk_sym(entry[1], skip_proofs=skip_proofs)
+            yield from _walk_sym(entry[1], seen, skip_proofs=skip_proofs)
     for _, sym, _ in compiler.kept_sym:
-        yield from _walk_sym(sym, skip_proofs=skip_proofs)
+        yield from _walk_sym(sym, seen, skip_proofs=skip_proofs)
     for entry in getattr(compiler, "settled_sym", ()) or ():
-        yield from _walk_sym(entry, skip_proofs=skip_proofs)
+        yield from _walk_sym(entry, seen, skip_proofs=skip_proofs)
     lib_units = set(getattr(compiler, "library_units", {}).values())
     for proc in getattr(compiler, "procs", {}).values():
         if getattr(proc, "unit", None) in lib_units:
             continue
-        yield from _walk_sym(getattr(proc, "sym_body", None), skip_proofs=skip_proofs)
+        yield from _walk_sym(getattr(proc, "sym_body", None), seen, skip_proofs=skip_proofs)
     for wo in getattr(compiler, "workouts", {}).values():
         if getattr(wo, "unit", None) in lib_units:
             continue
-        yield from _walk_sym(getattr(wo, "sym_body", None), skip_proofs=skip_proofs)
+        yield from _walk_sym(getattr(wo, "sym_body", None), seen, skip_proofs=skip_proofs)
 
 
 def _first_matching_line(texts: list[tuple[str, str]], pattern: re.Pattern) -> int | None:
@@ -488,18 +487,22 @@ def _library_line(program, name):
 
 def _line_around(program, wanted):
     compiler = program.compiler
+    seen = {}
 
     def search(node, line):
-        if node is wanted:
-            return line
-        if isinstance(node, (list, tuple)):
-            parts = node
-        elif hasattr(node, "__dataclass_fields__"):
-            line = getattr(node, "line", None) or line
-            parts = [getattr(node, name, None) for name in node.__dataclass_fields__ if name not in _PROOF_ONLY_FIELDS]
-        else:
-            return None
-        return next((found for part in parts if (found := search(part, line)) is not None), None)
+        waiting = [(node, line)]
+        while waiting:
+            node, line = waiting.pop()
+            if node is wanted and line is not None:
+                return line
+            if isinstance(node, (list, tuple)):
+                waiting.extend((part, line) for part in reversed(node))
+            elif hasattr(node, "__dataclass_fields__") and (id(node), line is None) not in seen:
+                seen[id(node), line is None] = node
+                line = getattr(node, "line", None) or line
+                waiting.extend((getattr(node, name, None), line) for name in reversed(node.__dataclass_fields__)
+                               if name not in _PROOF_ONLY_FIELDS)
+        return None
     places = [(getattr(step, "sym", None), getattr(step, "line", None)) for step in program.steps]
     places += [(getattr(item, "sym_body", None), getattr(item, "line", None))
                for item in (*compiler.procs.values(), *compiler.workouts.values())]

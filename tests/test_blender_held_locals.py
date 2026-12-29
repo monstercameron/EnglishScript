@@ -60,7 +60,7 @@ STRANDS = """To go:
     Say "{the copy} {the other}".
 """
 RULE = """A purse has a coin count (number).
-A purse's coin count is always at least 0.
+A purse's coin count is never less than 0.
 There is a purse called Bag whose coin count is 1.
 To go:
   Let the copy be 0.

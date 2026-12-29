@@ -1,14 +1,17 @@
 """Command line:  python -m englishscript [FILE] [--explain | --check | --lint [--json] | --test | --trace]
 [--model SPEC]"""
 import argparse
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import asdict
+from functools import partial
+import io
 import json
 import os
 import sys
 import unicodedata
 from pathlib import Path
 
-from . import _command_line
+from . import _command_line, _refusals
 from . import EnglishError, __version__, build_app_file, build_app_html, compile_source, explain, lint, prove_source
 from ._proof_profile import current_profile
 from .app_builder import DEFAULT_PYODIDE_URL
@@ -23,6 +26,12 @@ def main(argv=None):
         except (AttributeError, ValueError):
             pass
     raw_input = list(sys.argv[1:] if argv is None else argv)
+    if _refusals.wanted(raw_input):
+        return _refusals.answering(lambda: _dispatch(raw_input, argv))
+    return _dispatch(raw_input, argv)
+
+
+def _dispatch(raw_input, argv):
     if raw_input and raw_input[0] in _command_line.COMMANDS:
         return _command_line.run(raw_input[0], raw_input[1:])
     from ._project_cli import COMMANDS, dispatch
@@ -591,6 +600,19 @@ def _carry_out(parser, argv):
                 else:
                     from .describe import semantic_diff
                     report = semantic_diff(old_source, new_source, **comparison_args)
+                behavior = report["behavior"] if args.baseline_pin is not None else report
+                if not behavior.get("identical") and behavior["verdict"] != "equivalent":
+                    from ._run_diff import compare_behaviour
+                    behavior["run"] = compare_behaviour(
+                        (old_source, comparison_args["old_folder"], comparison_args["old_name"]),
+                        (new_source, comparison_args["new_folder"], comparison_args["new_name"]),
+                        comparison_args["seed"])
+                    if behavior["run"]["status"] == "differs":
+                        behavior["verdict"] = "changed"
+                        if args.baseline_pin is not None:
+                            report["status"] = "behavior_changed"
+                            report["note"] = ("The pinned baseline is intact; running the two versions found a "
+                                              "difference.")
             except EnglishError as error:
                 print("\n" + error.render(old_path if getattr(error, "in_first", False) else new_path), file=sys.stderr)
                 return 1
@@ -672,7 +694,7 @@ def _carry_out(parser, argv):
                         print(f"I couldn't write {args.write_case}: {error.strerror}.", file=sys.stderr)
                         return 1
                     print(f"Wrote {len(report.exploits)} verified challenge case(s) to {args.write_case}.",
-                          file=sys.stderr if args.json else sys.stdout)
+                          file=_refusals.live() if args.json else sys.stdout)
                 return 1 if report.exploits else 0
             from . import describe as describe_api
             if args.questions:
@@ -871,10 +893,26 @@ def _carry_out(parser, argv):
             except EnglishError as error:
                 print(remap_compiler_error(error, original_source, controlled_program, args.language, glossary), file=sys.stderr)
                 return 1
-        return prove_file(args.file, source, folder, args.write_case,
-                          strict_guarantees=args.strict_guarantees, allow_assumptions=args.allow_assumptions,
-                          prover=args.prover, proved=proved, model=proof_helper, write_cases=args.write_cases,
-                          show_private=args.show_private)
+        prove = partial(prove_file, args.file, source, folder, args.write_case,
+                        strict_guarantees=args.strict_guarantees, allow_assumptions=args.allow_assumptions,
+                        prover=args.prover, model=proof_helper, write_cases=args.write_cases,
+                        show_private=args.show_private)
+        if not args.json or args.proof_profile:
+            return prove(proved=proved)
+        if proved is None:
+            try:
+                proved = prove_source(source, folder, args.file, prover=args.prover, proof_model=proof_helper,
+                                      show_private=args.show_private)
+            except EnglishError as error:
+                print("\n" + error.render(args.file), file=sys.stderr)
+                return 1
+        said = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(said):
+            code = prove(proved=proved)
+        print(json.dumps(_proof_problems(*proved) + ([_refusals.general(said.getvalue().strip())]
+                                                     if code and said.getvalue().strip() else []),
+                         ensure_ascii=False, indent=2))
+        return code
     if args.context is not None:
         from . import _context
         said, code = _context.command(source, args.context, folder=folder, name=args.file,
@@ -1010,7 +1048,7 @@ def _carry_out(parser, argv):
             print(json.dumps(program.outline(), ensure_ascii=False, indent=2))
             return 0
         if args.check:
-            print("Every sentence reads one way. Nothing was run.")
+            print("[]" if args.json else "Every sentence reads one way. Nothing was run.")
             return 0
         seed_val = None
         if args.seed is not None:
@@ -1040,7 +1078,7 @@ def _carry_out(parser, argv):
             def trace(depth, file, line, sentence, cause):
                 where = f"{file}, line {line}" if file else f"line {line}"
                 because = f"   (because {cause})" if cause else ""
-                print(f"{'  ' * depth}[{where}] {sentence}{because}", file=sys.stderr, flush=True)
+                print(f"{'  ' * depth}[{where}] {sentence}{because}", file=_refusals.live(), flush=True)
         blocked_env = []
         web_handler = None
         if args.web is not None or args.web_key:
@@ -1112,7 +1150,7 @@ def _carry_out(parser, argv):
         sys.stdout.flush()
         if world.examples:
             noun = "example" if world.examples == 1 else "examples"
-            print(f"\n({world.examples} {noun} checked.)", file=sys.stderr)
+            print(f"\n({world.examples} {noun} checked.)", file=_refusals.live())
         if args.write_referrals:
             try:
                 Path(args.write_referrals).write_text(
@@ -1273,7 +1311,8 @@ def _diff_case(case):
 _DIFF_CONCLUSIONS = {
     "equivalent": "equivalent. Everything that differs was proved to give the same results.",
     "changed": "changed.",
-    "not_settled": "not settled. No changed result was found, but the sentences below differ or were not compared.",
+    "not_settled": "not settled. I can't tell whether they always behave the same: the sentences below differ or "
+                   "were not compared for every input.",
 }
 
 
@@ -1306,6 +1345,9 @@ def _print_diff_report(report):
         print("Conclusion: equivalent. The two versions are identical, apart from any comments and spacing.")
         return
     print("Conclusion: " + _DIFF_CONCLUSIONS[report["verdict"]])
+    if "run" in report:
+        from ._run_diff import lines
+        print("\n".join(lines(report["run"])))
     if report["not_compared"]:
         print("Not compared for every input: " + ", ".join(item["name"] for item in report["not_compared"]) + ".")
     for item in report.get("compared", []):
@@ -1602,6 +1644,26 @@ def _proof_place(line, filename):
         return filename
     chapter = chapter_of(line)
     return f"line {line.number}" if chapter is None else f"{chapter.file}, line {line.number}"
+
+
+def _proof_problems(results, proved_rules, compiler):
+    from .lexer import chapter_of, sentence_on
+    found = []
+    for result in results:
+        if result.rule_text is None and result.status == "holds":
+            continue
+        line = result.line
+        chapter = chapter_of(line)
+        entry = _refusals.general(result.message, "proof", line=line.number if line is not None else None,
+                                  sentence=sentence_on(line) if line is not None else None,
+                                  file=chapter.file if chapter is not None else None,
+                                  kind="error" if result.rule_text is None else "warning")
+        entry["hint"] = result.hint or None
+        found.append(entry)
+    for text in compiler.unsettled_rules:
+        found.append(_refusals.general(f'I can\'t tell for every change: "{text}" It is checked while running.',
+                                       "proof", kind="warning"))
+    return found
 
 
 def prove_file(filename, source, folder,write_case=None, *, strict_guarantees=False, allow_assumptions=False, prover="simplex", proved=None, model=None, write_cases=None, show_private=False):

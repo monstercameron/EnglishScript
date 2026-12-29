@@ -22,7 +22,14 @@ class Change:
     after: object
     cause: str = "sentence"
     within: tuple = ()
-    held: object = None
+    labels: tuple = ()
+
+
+@dataclass(frozen=True)
+class Label:
+    kind: str
+    value: object
+    sentence: int | None
 
 
 @dataclass
@@ -32,6 +39,9 @@ class Strand:
     leaf: int | None = None
     imagining: bool = False
     branch: tuple | None = None
+    holds: list = field(default_factory=list)
+    own: int = 0
+    labels: list = field(default_factory=list)
 
 
 @dataclass
@@ -50,6 +60,15 @@ class Block:
     began: int
     put_back: int | None = None
     by: int | None = None
+    held: bool = False
+    kept_at: int | None = None
+    into: object = None
+
+
+def settled(block):
+    while block.into is not None:
+        block = block.into
+    return block
 
 
 @dataclass
@@ -130,12 +149,51 @@ class Recorder:
         self.strands = {}
         self.turns = []
         self.stopped = []
+        self.applying = False
+        self.holds = []
+        self.adjectives = {}
+        self.truths = {}
+        self.flips = []
+        self.labels = []
+        self.failures = {}
+
+    def step_began(self, name):
+        return self.label("step", name)
+
+    def attempt_began(self, number):
+        return self.label("attempt", number)
+
+    def label(self, kind, value):
+        self.look()
+        label = Label(kind, value, self.current())
+        marked = self.labels, len(self.labels), label
+        self.labels.append(label)
+        return marked
+
+    def label_ended(self, marked):
+        if marked is not None:
+            self.look()
+            del marked[0][marked[1]:]
+
+    def attempt_failed(self, marked, error):
+        if marked is not None:
+            if self.boundary is None:
+                self.failures[marked[2]] = error, None if error.line is None else _place(error.line)
+            self.label_ended(marked)
 
     def strand_began(self, strand):
-        self.strands[strand] = Strand(list(self.open), list(self.within), None, self.imagining)
+        self.strands[strand] = Strand(list(self.open), list(self.within), None, self.imagining, None, list(self.holds),
+                                      len(self.holds), list(self.labels))
 
     def race_branch(self, strand, line):
-        self.strands[strand].branch = (*_place(line), sentence_on(line))
+        context = self.strands[strand]
+        context.branch = (*_place(line), sentence_on(line))
+        context.holds.append(self.tentative())
+
+    def tentative(self):
+        block = Block(self.imagining, self.current(), self.tick(), held=True)
+        self.blocks.append(block)
+        return block
 
     def strand_resumes(self):
         self.look()
@@ -143,16 +201,16 @@ class Recorder:
     def strand_resumed(self, strand):
         self.look(record=False)
         context = self.strands.setdefault(strand, Strand())
-        self.turns.append((self.open, self.leaf, self.within, self.imagining, context))
-        self.open, self.leaf, self.within, self.imagining = (
-            context.open, context.leaf, context.within, context.imagining)
+        self.turns.append((self.open, self.leaf, self.within, self.imagining, self.holds, self.labels, context))
+        self.open, self.leaf, self.within, self.imagining, self.holds, self.labels = (
+            context.open, context.leaf, context.within, context.imagining, context.holds, context.labels)
 
     def strand_pauses(self):
         self.look()
 
     def strand_paused(self):
         leaf, imagining = self.leaf, self.imagining
-        self.open, self.leaf, self.within, self.imagining, context = self.turns.pop()
+        self.open, self.leaf, self.within, self.imagining, self.holds, self.labels, context = self.turns.pop()
         context.leaf, context.imagining = leaf, imagining
         self.look(record=False)
 
@@ -165,31 +223,71 @@ class Recorder:
         by = self.turns[-1][-1].branch if self.turns else None
         self.stopped.append(Stopped(self.tick(), context.branch, waiting, by, self.current()))
 
+    def strand_dropped(self, strand):
+        context = self.strands.get(strand)
+        if context is not None:
+            while len(context.holds) > context.own:
+                self.settle(context.holds.pop(), "put back")
+
+    def hold_began(self):
+        self.look()
+        self.holds.append(self.tentative())
+
+    def hold_kept(self):
+        self.applying = False
+        self.look()
+        if self.holds:
+            block = self.holds.pop()
+            if self.holds:
+                block.into = self.holds[-1]
+            else:
+                self.settle(block, "kept")
+
+    def hold_put_back(self):
+        self.applying = False
+        self.look(record=False)
+        if self.holds:
+            self.settle(self.holds.pop(), "put back")
+
+    def settle(self, block, cause):
+        if self.boundary is not None:
+            return
+        if cause == "kept":
+            block.kept_at = self.tick()
+        else:
+            block.put_back, block.by = self.tick(), self.current()
+        current = self.current()
+        for log in (self.changes, self.flips):
+            touched = {change.key: None for change in log
+                       if any(settled(self.blocks[number]) is block for number in change.within)}
+            final = {change.key: change.after for change in log if change.key in touched}
+            log += [Change(self.tick(), current, key, final[key], self.value_of(key), cause)
+                    for key in touched if not _same(final[key], self.value_of(key))]
+
     def undoing(self):
         self.look()
 
-    def undone(self, dropped=None):
+    def undone(self):
         self.look("put back")
-        if dropped is not None:
-            self.hold_joined(dropped, None)
 
-    def hold_joined(self, hold, parent):
-        for change in self.changes:
-            if change.held is hold:
-                change.held = parent
+    def committing(self):
+        self.look()
+        self.applying = True
 
-    def hold_dropped(self, hold):
-        if self.boundary is not None:
-            return
-        taken = {}
-        for change in self.changes:
-            if change.held is hold:
-                taken[change.key] = (taken[change.key][0] if change.key in taken else change.before), change.after
-                change.held = None
-        current = self.current()
-        self.changes += [Change(self.tick(), current, key, after, before, "put back")
-                         for key, (before, after) in taken.items() if not _same(before, after)]
+    def committed(self):
+        self.applying = False
         self.look(record=False)
+
+    def value_of(self, key):
+        if key[0] == "adjective":
+            return self.truths.get(key, False)
+        if key[0] == "variable":
+            return self.vars.get(key[1], _MISSING)
+        if key[0] == "thing":
+            return key[1] in self.fields
+        if key[0] == "field":
+            return self.fields.get(key[1], {}).get(key[2], _MISSING)
+        return key[2] in self.marks.get(key[1], ())
 
     def attach(self, world):
         self.world = world
@@ -244,7 +342,7 @@ class Recorder:
 
     def look(self, cause="sentence", record=True):
         world = self.world
-        if world is None or self.boundary is not None:
+        if world is None or self.boundary is not None or self.applying:
             return
         seen = set()
         found = []
@@ -286,13 +384,35 @@ class Recorder:
                 if not _same(before, after):
                     found.append((("variable", name), before, after))
             self.vars = dict(now)
-        if found:
+        flipped = self.weigh() if found else []
+        if found and record:
             current = self.current()
-            within = tuple(self.blocks.index(block) for block in self.within)
-            self.changes += [Change(self.tick(), current, key, before, after, cause, within)
+            within = tuple(self.blocks.index(block) for block in [*self.within, *self.holds])
+            labels = tuple(self.labels)
+            self.changes += [Change(self.tick(), current, key, before, after, cause, within, labels)
                              for key, before, after in found]
+            self.flips += [Change(self.tick(), current, key, before, after, cause, within, labels)
+                           for key, before, after in flipped]
         if self.scanned > SCANS or len(self.changes) > 10 * self.limit:
             self.stop("the history it keeps is full")
+
+    def weigh(self):
+        flipped = []
+        for kind, items in list(self.world.things.items()):
+            for thing in () if kind.startswith("\0") else items:
+                for adjective in self.adjectives.get(thing.kind, ()):
+                    self.scanned += 1
+                    key = ("adjective", thing.serial, adjective.mark)
+                    try:
+                        now = bool(adjective.fn(self.world, thing))
+                    except EnglishError:
+                        continue
+                    was = self.truths.get(key, _MISSING)
+                    if was is not now:
+                        self.truths[key] = now
+                        if was is not _MISSING or now:
+                            flipped.append((key, was, now))
+        return flipped
 
     def names(self, env):
         found = {}
@@ -306,6 +426,8 @@ class Recorder:
         if self.boundary is None and len(self.sentences) >= self.limit:
             self.stop(f"it keeps at most {self.limit:,} sentences of history")
         if self.boundary is not None:
+            if self.stops:
+                raise _Full
             return None
         self.look()
         world = self.world
@@ -363,6 +485,36 @@ class Recorder:
                 del self.open[depth:]
                 del self.within[held:]
 
+    async def carry_out_waiting(self, line, fn, env):
+        sentence = None
+        if not line.library:
+            sentence = self.begin(line, env=env)
+        mine, held = self.open, len(self.within)
+        depth = len(mine)
+        if sentence is not None:
+            mine.append(sentence.index)
+            self.leaf = None
+        try:
+            await fn(env)
+        except EnglishError as error:
+            if error.line is None:
+                error.line = line
+            if sentence is not None and self.boundary is None and not getattr(error, "_debug_seen", False):
+                error._debug_seen = True
+                sentence.problem = error
+            raise
+        finally:
+            if sentence is not None and self.open is mine:
+                self.leaf = None
+                self.look()
+                if self.boundary is None:
+                    sentence.ended = self.tick()
+                    reached = self.world.testing or ()
+                    sentence.examples += reached[self.tested:]
+                    self.tested = len(reached)
+                del self.open[depth:]
+                del self.within[held:]
+
     def say(self, text):
         current = self.current()
         if self.boundary is None and current is not None:
@@ -398,6 +550,17 @@ class Recording:
     results: tuple
     error: object
     compiler: object
+    stopped: list = field(default_factory=list)
+    flips: list = field(default_factory=list)
+    failures: dict = field(default_factory=dict)
+
+
+def reads_only_stored(adjective):
+    effects = adjective.effects
+    return not (adjective.stored or adjective.roles or adjective.call_deps or effects is None
+                or effects.direct_reads_external or effects.direct_asks_user or effects.direct_waits
+                or effects.called_workouts or effects.referenced_callables or effects.uses_opaque_verb
+                or effects.uses_contract_dispatch)
 
 
 def _listeners(recorder, path):
@@ -423,8 +586,8 @@ def _listeners(recorder, path):
 def record(program, example=None, *, seed=None, replay=None, limit=HISTORY, stops=False):
     from .compiler import Program
     compiler = program.compiler
-    if compiler.timed or compiler.has_detached_work or compiler.keeps_going:
-        raise ValueError("This program waits, or does several things at once. Its steps can't be recorded one by one yet.")
+    if compiler.keeps_going:
+        raise ValueError("This program keeps going after its last sentence. Its steps can't be recorded one by one yet.")
     if getattr(compiler, "has_revisions", False):
         raise ValueError("This program rewrites its own verbs as it runs. Its steps can't be recorded one by one yet.")
     steps = program.steps
@@ -435,7 +598,11 @@ def record(program, example=None, *, seed=None, replay=None, limit=HISTORY, stop
             known = ", ".join(f'"{key[-1]}"' for key in scenarios)
             raise ValueError(f'There is no example called "{example}". ' + (f"There are {known}." if known else "The program has none."))
         steps = [*steps, *names[example.casefold()]]
-    recorder = Recorder(limit, stops)
+    recorder = Recorder(limit, stops or compiler.timed)
+    recorder.adjectives = {
+        name: tuple({adjective.mark: adjective for _, adjective in kind.adjectives.every()
+                     if reads_only_stored(adjective)}.values())
+        for name, kind in compiler.kinds.items()}
     listeners = _listeners(recorder, replay)
     guard = _guard(recorder)
     before = sys.getrecursionlimit()
@@ -458,4 +625,4 @@ def record(program, example=None, *, seed=None, replay=None, limit=HISTORY, stop
     recorder.look()
     results = tuple((item.file, item.line, item.sentence, item.held, item.fact) for item in recorder.world.testing or ())
     return Recording(recorder.sentences, recorder.changes, recorder.blocks, recorder.boundary, recorder.things, results,
-                     error, compiler)
+                     error, compiler, recorder.stopped, recorder.flips, recorder.failures)

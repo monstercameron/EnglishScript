@@ -9,7 +9,7 @@ from tests.test_native_program_text import compare_program
 
 CLERKS = '''Use structured English.
 A clerk has a tag (text) and a private pin (number).
-A clerk's pin is always at most 5000.
+A clerk's pin is never more than 5000.
 There is a clerk called Ann whose tag is "t" and whose pin is 4321.
 Let xs be a list of 1 and 2.
 '''

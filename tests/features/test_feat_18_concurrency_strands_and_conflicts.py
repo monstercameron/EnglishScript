@@ -346,7 +346,7 @@ class ConcurrencyStrandsAndConflictsTests(unittest.TestCase):
 
         with_always_rule = (
             "A vault has a gold (number).\n"
-            "A vault's gold is always at least 0.\n"
+            "A vault's gold is never less than 0.\n"
             "There is a vault called Chest whose gold is 100.\n"
             "At the same time:\n"
             "  Add 10 to Chest's gold.\n"

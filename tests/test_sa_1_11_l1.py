@@ -402,7 +402,7 @@ class TestL1LeanBackend(unittest.TestCase):
             src_rule = "\n".join([
                 "EnglishScript 1.11.",
                 "An account has a balance (number).",
-                "An account's balance is always at least 0.",
+                "An account's balance is never less than 0.",
                 "To drain an acc (account):",
                 "  Set acc's balance to 0 - 5.",
             ])

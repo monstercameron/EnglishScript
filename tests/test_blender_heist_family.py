@@ -141,7 +141,8 @@ If that fails:
 
     def test_217_a_grab_can_not_be_undone_past_a_newer_pinch(self):
         self.assertEqual(told(CAST + GRAB + "Pinch 1 for Nib.\n" + UNDO + COUNT), [
-            'Too late: I can\'t undo the step called "the grab", because something it changed has changed again since.',
+            'Too late: I can\'t undo the step called "the grab", because Smaug\'s hoard was 11 when the step ended '
+            'and is 10 now (line 18).',
             "Nib 1, Pock 0, Grub 9, Smaug 10, temper 2, scares 0."])
 
     def test_217_a_grab_can_be_undone_when_only_other_things_changed(self):

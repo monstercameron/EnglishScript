@@ -56,7 +56,7 @@ Say the total.
 An account has a balance (money), a limit (money) and a visits (number).
 An account's balance is never less than $0.
 An account's balance is never more than its limit.
-An account's visits is always at least 0.
+An account's visits is never less than 0.
 Let the made be 0.
 Repeat 200 times:
   Add 1 to the made.

@@ -143,7 +143,7 @@ A look called Plain Button has:
 # What there is.
 
 A charge is a whole number between 1 and 9.
-A count is a whole number that is never less than 0.
+A count is a whole number that is at least 0.
 A flight title is text whose length is between 1 and 24.
 A flight stage is one of ready, burning, coasting, falling or landed.
 A flight stage begins as ready.

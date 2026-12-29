@@ -291,8 +291,8 @@ EnglishScript 1.0.
 Use the random library.
 
 A discount is a percent between 0% and 100%.
-A positive amount is USD that is always positive.
-A euro price is EUR that is never negative.
+A positive amount is USD that is more than 0 USD.
+A euro price is EUR that is at least 0 EUR.
 
 A bank account has a permanent account code (text),
   a balance (USD),

@@ -169,6 +169,9 @@ def _public(recording, key):
     if key[0] == "variable":
         binding = compiler.globals.names.get(key[1])
         return binding is not None and not compiler.is_value_protected(binding)
+    if key[0] == "adjective":
+        kind = compiler.kinds[recording.things[key[1]][1]]
+        return not any(adjective.protected for _, adjective in kind.adjectives.every() if adjective.mark == key[2])
     return key[0] != "field" or public_field(compiler, recording.things[key[1]][1], key[2])
 
 
@@ -225,9 +228,17 @@ def public_run(recording):
                     said=sentences[old].said[:1] if old in unconditional else [])
             for old, new in number.items()]
     boundary = recording.boundary
+    told = may_tell_whether_it_stopped(recording.compiler)
+
+    def renumbered(change):
+        labels = tuple(replace(label, sentence=number.get(label.sentence)) for label in change.labels
+                       if told or label.kind != "attempt")
+        return replace(change, sentence=number.get(change.sentence), labels=labels)
     return replace(
         recording, sentences=kept,
-        changes=[replace(change, sentence=number.get(change.sentence)) for change in changes],
+        changes=[renumbered(change) for change in changes],
+        flips=[renumbered(flip) for flip in recording.flips if _public(recording, flip.key)],
+        failures={},
         blocks=[replace(block, sentence=number.get(block.sentence)) for block in recording.blocks],
         boundary=None if boundary is None else replace(boundary, sentence=number.get(boundary.sentence)),
         error=None if recording.error is None else _problem(recording))

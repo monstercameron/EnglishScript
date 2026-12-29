@@ -37,6 +37,7 @@ import importlib
 import re
 from dataclasses import asdict, dataclass
 
+from . import lexer
 from ._articles import article_for
 from ._source_map import SourceSpan
 from .compiler import BORROWED, KEYWORDS, PREPOSITIONS, ROLE_WORDS, Compiler, check_program, pluralize
@@ -75,6 +76,8 @@ class Problem:
 
     def render(self, filename=None):
         """The same layout as EnglishError.render: a teacher's mark."""
+        if lexer.rendered is not None:
+            lexer.rendered.append((self, filename))
         if getattr(self, "_language", None) == "es":
             from ._languages import render_problem_es
             return render_problem_es(self, filename=filename)

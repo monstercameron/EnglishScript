@@ -152,6 +152,7 @@ def main(argv=None) -> int:
                         help="target schema version (required when chaining multiple upgrades)")
     parser.add_argument("--output", "-o", required=True, metavar="OUTPUT",
                         help="new output JSON file path (refuses to overwrite existing files)")
+    parser.add_argument("--json", action="store_true", help="say a refusal as data")
     args = parser.parse_args(argv)
 
     upgrades_path = Path(args.upgrades).resolve()

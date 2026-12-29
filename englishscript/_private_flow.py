@@ -71,6 +71,7 @@ def init_private_flow(c):
     c.mocks_used = False
     c.bodies = {}
     c.guards = []
+    c.work_alongside = []
     c.rules_kept = set()
     c.times_may_be_negative = False
     c.verifiers = {}
@@ -143,6 +144,7 @@ def note_failable(c, exprs, waiting=None):
     if found is None:
         private, found, _ = policy.current_pc_protected(c)
         if not private:
+            note_step(c, "may fail", None)
             return
     c.may_fail_on_private = True
     if waiting is None:
@@ -170,6 +172,9 @@ def _open(c, attempt):
 def note_used(c, used):
     """A definition that can fail on private data passes that on to whatever uses it."""
     note_step(c, "use", used)
+    private, source, _ = policy.current_pc_protected(c)
+    if private:
+        note_step(c, "chosen", (source or "a private value", used))
     for owner in _definitions(c):
         if owner is not used:
             owner.private_uses = [*getattr(owner, "private_uses", ()), used]
@@ -542,12 +547,54 @@ def refusals(c, tainted):
                 break
 
 
-def note_step(c, what, item):
+def note_step(c, what, item, line=None):
     """What each body does, in order: a failure nothing catches ends the program before what follows."""
     if c.example_block is not None:
         c.example_may_fail = c.example_may_fail or what in ("fail", "wait") and not c.flow.caught()
         return
-    _body(c).append((what, c.line, c.flow.caught(), item))
+    _body(c).append((what, line or c.line, c.flow.caught(), item))
+
+
+def note_ending(c):
+    """The program ends here, whatever a "Try:" around this handles."""
+    private, source, _ = policy.current_pc_protected(c)
+    note_step(c, "end", (source or "a private value") if private else None)
+
+
+def note_stalling(c, condition, line):
+    """A wait until something holds may never go on, unless a time limit or a race around it does."""
+    if c.timing.watched:
+        return
+    private, source, _ = policy.current_pc_protected(c)
+    if c.is_value_protected(condition):
+        private, source = True, condition.protected_from
+    note_step(c, "stall", (source or "a private value") if private else None, line)
+
+
+@contextmanager
+def alongside(c, strands=()):
+    """Compile work that goes on beside the rest of the program, or these strands beside each other.
+    What one sends can come after what ends the program in another. These strands start in order, so only after a wait."""
+    start = len(_body(c))
+    yield
+    c.work_alongside.append((_body(c)[start:], strands))
+
+
+def ways_out(c, used, ends=False, seen=None):
+    """How running this can keep what follows from being reached, for any reason at all: "end", "stall", "fail" or None.
+    With `ends`, a failure is caught."""
+    seen = set() if seen is None else seen
+    if (id(used), ends) in seen:
+        return None
+    seen.add((id(used), ends))
+    for what, _, caught, item in c.bodies.get(id(used), (used, ()))[1]:
+        if what in ("end", "stall"):
+            return what
+        if what in ("may fail", "fail", "wait") and not (ends or caught):
+            return "fail"
+        if what == "use" and (found := ways_out(c, item, ends or caught, seen)):
+            return found
+    return None
 
 
 def _body(c):
@@ -570,15 +617,29 @@ def round_repeats(c, start):
 def can_stop(c):
     """Whether private data can decide that a run ends early: something uncaught that can fail on it."""
     rules = tuple(private_rules(c, c.privacy_global_tainted))
-    return c.example_may_fail or any(not caught and (what in ("fail", "wait") or what == "change" and any(
+    return c.example_may_fail or any(_decides_to_leave(c, step) for _, steps in c.bodies.values() for step in steps) or any(
+        not caught and (what in ("fail", "wait") or what == "change" and any(
         can_break(c, item[0], kind, props, reads) and (line.number, rule.number) not in c.rules_kept
         for kind, props, reads, rule in rules)) for _, steps in c.bodies.values() for what, line, caught, item in steps)
 
 
+def _decides_to_leave(c, step, ends=False):
+    """How private data can keep what follows from being reached here though nothing fails on it, as (what decides it,
+    the line, how), or None."""
+    what, line, caught, item = step
+    if what in ("end", "stall"):
+        return item and (item, line, what)
+    if what == "chosen":
+        source, used = item
+        how = ways_out(c, used, ends or caught)
+        return how and (source, line, how)
+    return None
+
+
 def stops(c, tainted):
-    """The sends that a failure on private data, caught by nothing, would keep from happening."""
+    """The sends that a failure on private data, caught by nothing, would keep from happening, or an end or a wait."""
     rules = tuple(private_rules(c, tainted))
-    if not rules and not c.own_runs and not any(what in ("fail", "wait") and not caught
+    if not rules and not c.own_runs and not any(what in ("fail", "wait") and not caught or what in ("end", "stall", "chosen")
                              for _, steps in c.bodies.values() for what, _, caught, _ in steps):
         return
     failing, sending, reactions, settled = {}, {}, {}, []
@@ -592,27 +653,32 @@ def stops(c, tainted):
             reactions[key] = reached(c, (change,), (), exactly=True)[1]
         return reactions[key]
 
-    def fails(step):
+    def fails(step, ends=False):
+        """Why what follows this may never be reached, as (what decides it, the line, how, the settled block it is in).
+        With `ends`, a failure is caught."""
         what, line, caught, item = step
         if what == "change" and settled:
-            source, block = settled[0]
-            return source, line, block
-        if caught:
-            return None
-        if what == "fail":
-            return item, line
-        if what == "wait":
+            source, how, block = settled[0]
+            return source, line, how, block
+        if what in ("end", "stall", "chosen"):
+            return _decides_to_leave(c, step, ends)
+        ends = ends or caught
+        if what == "fail" and not ends:
+            return item, line, "fail"
+        if what == "wait" and not ends:
             stored_only, source = item
-            return (source, line) if c.times_may_be_negative or not stored_only or "files" in c.replay_barriers \
+            return (source, line, "fail") if c.times_may_be_negative or not stored_only or "files" in c.replay_barriers \
                 or "web" in c.replay_barriers else None
         if what == "change":
             key = item[0]
-            for kind, props, reads, rule in rules:
+            for kind, props, reads, rule in rules if not ends else ():
                 if can_break(c, key, kind, props, reads) and (line.number, rule.number) not in c.rules_kept:
-                    return f"the private rule {on_line(rule)}", line
-            found = next(filter(None, map(body_fails, set_off(item))), None)
+                    return f"the private rule {on_line(rule)}", line, "fail"
+            found = next(filter(None, (body_fails(each, ends) for each in set_off(item))), None)
         elif what == "use":
-            found = body_fails(item)
+            found = body_fails(item, ends)
+        elif what == "strand":
+            found = next(filter(lambda found: found and found[2] != "stall", map(fails, events(item))), None)
         else:
             return None
         return None if found is None else (found[0], line, *found[2:])
@@ -623,13 +689,14 @@ def stops(c, tainted):
             return item
         if what == "change":
             return next(filter(None, map(body_sends, (*set_off(item), *c.settled_effects))), None)
-        return body_sends(item) if what == "use" else None
+        return body_sends(item) if what in ("use", "strand", "worker") else None
 
-    def body_fails(owner):
-        if id(owner) not in failing:
-            failing[id(owner)] = None
-            failing[id(owner)] = next(filter(None, map(fails, events(owner))), None)
-        return failing[id(owner)]
+    def body_fails(owner, ends=False):
+        key = id(owner), ends
+        if key not in failing:
+            failing[key] = None
+            failing[key] = next(filter(None, (fails(step, ends) for step in events(owner))), None)
+        return failing[key]
 
     def body_sends(owner):
         if id(owner) not in sending:
@@ -637,7 +704,7 @@ def stops(c, tainted):
             sending[id(owner)] = next(filter(None, map(sends, events(owner))), None)
         return sending[id(owner)]
 
-    after_turn = [(found[0], block.line) for block in c.settled_effects
+    after_turn = [(found[0], found[2], block.line) for block in c.settled_effects
                   for found in (body_fails(block),) if found is not None]
     for owner, line in c.own_runs:
         told = _put_back(c, owner, line, fails, tainted)
@@ -655,13 +722,62 @@ def stops(c, tainted):
         for step in steps:
             sink = failed and sends(step)
             if sink:
-                yield step[1], _stopped(failed, step[1], sink)
+                yield step[1], _stopped(failed, sink)
                 break
             failed = failed or fails(step)
+    for steps, strands in c.work_alongside:
+        parts = [[step for step in steps if _inside(step[1], strand)] for strand in strands] or [steps]
+        for part in parts:
+            late = _after_a_wait(c, part, sends, not strands)
+            if late is None:
+                continue
+            mine = set(map(id, part))
+            elsewhere = steps if strands else (step for _, body in c.bodies.values() for step in body)
+            failed = next((found for step in elsewhere if id(step) not in mine and step[0] not in ("use", "strand")
+                           for found in (fails(step),) if found and found[2] != "stall"), None)
+            if failed is not None:
+                yield late[0], _stopped(failed, late[1], beside=True)
 
 
-def _stopped(failed, send, sink):
-    source, line, *block = failed
+def _inside(line, outer):
+    return line is outer or any(_inside(line, child) for child in outer.children)
+
+
+def _after_a_wait(c, steps, sends, waited):
+    """The first of these steps that sends once others may have gone on, as (its line, what it sends to). A question
+    is sent before it waits for its answer, so its own wait counts only from the next step on."""
+    asked = None
+    for step in steps:
+        waited = waited or asked is not None and (step[0] == "pause" or step[1] is not asked)
+        sink = sends(step)
+        if sink and (waited or step[0] == "use" and _waits(c, step[3])):
+            return step[1], sink
+        if step[0] == "pause" or step[0] == "use" and _waits(c, step[3]):
+            asked = step[1]
+    return None
+
+
+def _waits(c, used, seen=None):
+    seen = set() if seen is None else seen
+    if id(used) in seen:
+        return False
+    seen.add(id(used))
+    return any(what == "pause" or what == "use" and _waits(c, item, seen)
+               for what, _, _, item in c.bodies.get(id(used), (used, ()))[1])
+
+
+def _stopped(failed, sink, beside=False):
+    source, line, how, *block = failed
+    first = "may come first" if beside else "comes first"
+    if how in ("end", "stall"):
+        does = "make it end the program" if how == "end" else "keep it waiting for ever"
+        if block:
+            does += f', through "Whenever everything has settled:" on line {block[0].number}'
+        return (f'This sends to {sink}, but "{line.text.strip()}" on line {line.number} {first}, and private data '
+                f"({source}) can {does}. So whether this is sent would reveal it. " + (
+                    "Send this whether or not the program ends, before anything private can end it."
+                    if how == "end" else 'Send it before that wait, or put the wait in a "Try within <time>:" that handles '
+                                         "the timeout."))
     if block:
         fails = (f'sets off "Whenever everything has settled:" on line {block[0].number}, which can fail because of '
                  f"{source}")
@@ -669,7 +785,7 @@ def _stopped(failed, send, sink):
     else:
         fails = f"can fail because of {source}"
         where = f"line {line.number}"
-    return (f'This sends to {sink}, but "{line.text.strip()}" on line {line.number} comes first, it {fails}, '
+    return (f'This sends to {sink}, but "{line.text.strip()}" on line {line.number} {first}, it {fails}, '
             "and nothing catches that. When it fails the program ends, so whether this is sent would reveal it. "
             f'Guard a division or a wait with an "If" that rules the failing value out, or put {where} in a "Try:" whose '
             '"If that fails:" carries on, so the same is sent either way.')

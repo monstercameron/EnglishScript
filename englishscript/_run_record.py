@@ -236,6 +236,7 @@ def main(argv=None):
                         help="recorded answers to use, as --model record:FILE:MODEL keeps them")
     parser.add_argument("--limit", type=int, default=MOST_SENTENCES, metavar="N",
                         help=f"record at most N sentences (default: {MOST_SENTENCES})")
+    parser.add_argument("--json", action="store_true", help="say a refusal as data")
     args = parser.parse_args(argv)
     if args.limit < 1:
         parser.error("--limit must be a positive whole number")

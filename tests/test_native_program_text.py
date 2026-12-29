@@ -207,6 +207,18 @@ Say whether missing is nothing.
 '''
         self.assert_matches(source)
 
+    def test_find_by_name_when_two_have_it(self) -> None:
+        source = '''A dragon has an age (number).
+There is a dragon called Smaug whose age is 100.
+Let the second be a new dragon called "SMAUG" whose age is 7.
+Try:
+  Say the dragon called "smaug".
+If that fails:
+  Say "{the problem}".
+Say the dragon called "Smaug".
+'''
+        self.assert_matches(source)
+
     def test_lines_and_words_unicode_edge_cases(self) -> None:
         harness = r"""
 #include "es_program_text.h"

@@ -755,7 +755,7 @@ class Occurrence:
     free: bool = False  # in "This chapter shares only ...", where a verb and a name look alike
 
 
-def occurrences(reading, targets, known=(), lines=None):
+def occurrences(reading, targets, known=(), lines=None, verbs=()):
     """Where each of `targets` (tuples of lower-case words) is written, outside quotes and
     inside fill-ins. Words are matched the way the compiler matches them: the longest
     of the `known` names first, so a longer name that contains a target is passed over.
@@ -787,7 +787,7 @@ def occurrences(reading, targets, known=(), lines=None):
                         tok = toks[k]
                         verb = tok is line.code[0] or (
                             len(line.code) > 1 and tok is line.code[1] and line.low(0) == "to" and not worked_out) or (
-                            tok in follows and any(n.what == "verb" for n in reading.defined(words)))
+                            tok in follows and (words in verbs or any(n.what == "verb" for n in reading.defined(words))))
                         found.append(Occurrence(line.number, tok.start, toks[k + n - 1].end, words,
                                                 " ".join(t.text for t in toks[k:k + n]), verb, free))
                     k += n
@@ -801,7 +801,7 @@ def occurrences(reading, targets, known=(), lines=None):
 def _after_the_comma(reading, line):
     """The words of a line where the one sentence of its block may start: "Try, pinch 21 for Grub."."""
     if line.low(0) not in ("try", "if", "otherwise", "for", "repeat", "while", "whenever", "every", "meanwhile", "either",
-                           "suppose", "inside", "within", "when"):
+                           "suppose", "inside", "within", "when", "in"):
         return []
     return [after for tok, after in zip(line.code, line.code[1:]) if tok.text == "," and after.kind == "word"]
 
@@ -892,8 +892,8 @@ def _phrase(words):
 class _Judge:
     """Compares what the linter says before and after, leaving the two names out of account."""
 
-    def __init__(self, source, folder, name, phrases, read=None):
-        self.folder, self.name, self.read = folder, name, read
+    def __init__(self, source, folder, name, phrases, read=None, after=None):
+        self.folder, self.name, self.read = folder, name, after or read
         self.patterns = [_phrase(words) for words in sorted(set(phrases), key=len, reverse=True)]
         self.before = Counter(self.key(p) for p in _problems(source, folder, name, read))
         self.asked = 0
@@ -1175,6 +1175,126 @@ def _articles(source, edits, fresh, judge):
     return (trial, found) if len(found) < len(fresh) else (edits, fresh)
 
 
+MEMBERS = {"property", "adjective", "choice", "choices"}
+
+
+def _near(own, read):
+    """The other .english files that could use the chapter at `own`, with their text."""
+    folder, above = own.parent, own.parent.parent
+    stem = r"\s+".join(map(re.escape, own.stem.split("_")))
+    mentions = re.compile(rf"(?i)\buse\b[^\n]*\b{stem}\b")
+    for path in sorted({*folder.glob("*.english"), *above.glob("*.english"), *above.glob("*/*.english")}):
+        if _same_file(path, own):
+            continue
+        source = read(path) if read is not None else None
+        if source is None:
+            source = _read_file(path)
+        if source is not None and mentions.search(source):
+            yield path, source
+
+
+def _use_of(reading, path, own):
+    """(the Use that reads `own`, the name it is used under or None), or None."""
+    for use in reading.uses:
+        if use.what == "chapter" and any(_same_file(chapter_path(base, use.words, use.book), own)
+                                         for base in (path.parent, path.parent.parent)):
+            after = [tok for tok in reading.lines[use.line].code if tok.start >= use.end]
+            alias = after[1].low if len(after) > 1 and after[0].low == "as" else None
+            return use, alias
+    return None
+
+
+def _qualifier(line, start, aliases):
+    """The chapter name written before the words at `start`, as "Gold's raid" or "In Gold, raid ..."."""
+    index = next((k for k, tok in enumerate(line.tokens) if tok.start == start), None)
+    if index is not None and index >= 2 and line.tokens[index - 1].text == "'s" and line.tokens[index - 2].low in aliases:
+        return line.tokens[index - 2].low
+    if line.low(0) == "in" and line.low(1) in aliases:
+        return line.low(1)
+    return None
+
+
+def plan_all(source, old, new, folder=None, name=None, only=None, within=None, read=None):
+    """[(path, its text, its edits)] for this file and every file beside it that uses it and writes
+    the name, or RenameRefused with nothing to change. The path of the first is None."""
+    mine = plan(source, old, new, folder, name, only, within, read)
+    changes = [(None, source, mine)]
+    if within is not None or name is None or folder is None:
+        return changes
+    old_words, new_words = _name_words(old, "old"), _name_words(new, "new")
+    old_key, new_key = tuple(w.lower() for w in old_words), tuple(w.lower() for w in new_words)
+    reading, _ = read_program(source, folder, name, read, reserved_words())
+    definitions = reading.defined(old_key)
+    if only is not None:
+        definitions = [n for n in definitions if (n.what == "verb") == (only == "verb")]
+    if old_key not in reading.shared() or not definitions:
+        return changes
+    senses = {"verb" if n.what == "verb" else "name" for n in definitions}
+    kind = next((n for n in definitions if n.what in ("kind", "unit")), None)
+    targets = {old_key: (definitions[0].text, " ".join(new_words))}
+    phrases = [old_key, new_key]
+    if kind is not None and " ".join(kind.words) not in reading.plurals:
+        old_plural, new_plural = pluralize(kind.text), pluralize(" ".join(new_words))
+        targets[tuple(old_plural.lower().split())] = (old_plural, new_plural)
+        phrases += [tuple(old_plural.lower().split()), tuple(new_plural.lower().split())]
+    own = Path(folder) / Path(name).name
+    edited = {own: apply_edits(source, mine)}
+
+    def after(path):
+        for known, text in edited.items():
+            if _same_file(known, path):
+                return text
+        return read(path) if read is not None else None
+
+    others = []
+    for path, text in _near(own, read):
+        used = _use_of(Reading(text), path, own)
+        theirs, _ = read_program(text, path.parent, str(path), read, reserved_words())
+        if used is None:
+            others.append((path, text))
+            continue
+        alias = used[1]
+        aliases = {other[1] for other in (_use_of(Reading(text), path, chapter_path(path.parent, use.words, use.book))
+                                          for use in theirs.uses if use.what == "chapter")
+                   if other is not None and other[1] is not None} | ({alias} if alias else set())
+        if theirs.defined(new_key):
+            raise RenameRefused(f'{path.name} uses this chapter and already has a "{" ".join(new_words)}" of its '
+                                f"own (line {theirs.defined(new_key)[0].line + 1}). Nothing was changed.")
+        if alias is None and theirs.defined(old_key):
+            raise RenameRefused(f'{path.name} uses this chapter and has a "{" ".join(old_words)}" of its own too '
+                                f"(line {theirs.defined(old_key)[0].line + 1}), so I can't tell which of the two each "
+                                "use there means. Nothing was changed.")
+        edits = []
+        verbs = {old_key} if "verb" in senses else set()
+        for found in occurrences(theirs, targets, set(theirs.vocabulary()) | set(targets), verbs=verbs):
+            if ("verb" if found.verb else "name") not in senses or (found.verb and found.words != old_key):
+                continue
+            qualifier = _qualifier(theirs.lines[found.line], found.start, aliases)
+            if qualifier != alias and (qualifier is not None or not all(n.what in MEMBERS for n in definitions)):
+                continue
+            defined, replacement = targets[found.words]
+            written = recase(found.text, defined, replacement)
+            if found.verb and found.text[:1].isupper():
+                written = written[:1].upper() + written[1:]
+            edits.append(Edit(found.line, found.start, found.end, written))
+        if not edits:
+            others.append((path, text))
+            continue
+        judge = _Judge(text, path.parent, str(path), phrases, read, after)
+        try:
+            edits = _settle(text, edits, set(), judge)
+        except RenameRefused as refused:
+            raise RenameRefused(f"{path.name} uses this chapter. {refused}") from None
+        edited[path] = apply_edits(text, edits)
+        changes.append((path, text, edits))
+    for path, text in others:
+        fresh = _Judge(text, path.parent, str(path), phrases, read, after).fresh(text)
+        if fresh:
+            raise RenameRefused(f"{path.name} uses this chapter, and I can't rewrite it: on line "
+                                f"{fresh[0].get('line')}: {fresh[0].get('message')} Nothing was changed.")
+    return changes
+
+
 def rename(source, old, new, folder=None, name=None, only=None, within=None, read=None):
     """`source` with the name `old` changed to `new` everywhere, or RenameRefused.
 
@@ -1213,20 +1333,32 @@ def main(argv=None):
         print(f"I couldn't read {args.file}: {getattr(error, 'strerror', None) or error}.", file=sys.stderr)
         return 1
     try:
-        edits = plan(source, args.old, args.new, folder=path.parent, name=args.file, only=args.only)
+        changes = plan_all(source, args.old, args.new, folder=path.parent, name=args.file, only=args.only)
     except RenameRefused as refused:
         print(f"Refused: {refused}", file=sys.stderr)
         return 1
+    edits = changes[0][2]
     text = apply_edits(source, edits)
+    changes = [(path if other is None else other, before, here) for other, before, here in changes]
+    total = sum(len(here) for _, _, here in changes)
+    places = "1 place" if total == 1 else f"{total} places"
+    if len(changes) > 1:
+        places += f" in {len(changes)} files: " + ", ".join(file.name for file, _, _ in changes)
     if args.write:
-        try:
-            with open(path, "w", encoding="utf-8", newline="") as handle:
-                handle.write(text)
-        except OSError as error:
-            print(f"I couldn't write {args.file}: {error.strerror}.", file=sys.stderr)
-            return 1
-        places = "1 place" if len(edits) == 1 else f"{len(edits)} places"
+        for file, before, here in changes:
+            try:
+                with open(file, "w", encoding="utf-8", newline="") as handle:
+                    handle.write(apply_edits(before, here))
+            except OSError as error:
+                print(f"I couldn't write {file}: {error.strerror}.", file=sys.stderr)
+                return 1
         print(f'Renamed "{args.old}" to "{args.new}" in {places}.')
+    elif len(changes) > 1:
+        for file, before, here in changes:
+            after = apply_edits(before, here).splitlines()
+            for number in sorted({edit.line for edit in here}):
+                print(f"{file.name}:{number + 1}: {after[number].strip()}")
+        print(f'Nothing was written. Renaming "{args.old}" to "{args.new}" changes {places}. Add --write to do it.')
     else:
         sys.stdout.flush()
         sys.stdout.buffer.write(text.encode("utf-8"))

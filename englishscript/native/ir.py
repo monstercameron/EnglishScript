@@ -3280,8 +3280,10 @@ class _Lowerer:
 
     def _lower_sym_inner(self, sym, span, own_span):
         from ..compiler import SOutput
-        from ..prover import SAssign, SCall, SCreate, SIf, SLoop, SNoop, SPromise, SRefinementCheck, SReturn, SSeedRandom, SSeq
+        from ..prover import SAssign, SCall, SCreate, SIf, SLoop, SNoop, SPromise, SRefinementCheck, SReturn, SSeedRandom, SSeq, detail_of
 
+        if detail_of(sym).get("sentence") == "transfer":
+            raise UnsupportedSemanticsError(f'"Transfer" is not supported at {own_span.source}:{own_span.line}.')
         if isinstance(sym, SSeq):
             for child in sym.steps:
                 if self.block_terminated:

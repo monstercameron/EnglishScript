@@ -4,7 +4,7 @@ A move can be quick.
 A move is strong when its power is at least 40.
 The rating of a move is its power * 2.
 A trainer's purse is never less than $0.
-A move's power is always at least 0.
+A move's power is never less than 0.
 A stance is one of attack, guard or switch.
 For a stance, guard means "Stay in and defend."
 There is a trainer called Red whose purse is $250.

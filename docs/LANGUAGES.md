@@ -74,7 +74,7 @@ Both front ends share one typed tree, so any valid program in this subset transl
   - ES: `la cantidad de caballeros valientes`, `Para cada caballero valiente:`
 - **Named thing**: `There is a knight called Ana whose courage is 8 and whose purse is $20.00.` / `Hay un caballero llamado Ana cuyo valor es 8 y cuyo bolso es $20.00.`
 - **Rules**:
-  - EN: `A product's price is never less than $0.00.` / `A product's stock is always at least 0.`
+  - EN: `A product's price is never less than $0.00.` / `A product's stock is never less than 0.`
   - ES: `El precio de un producto nunca es menor que $0.00.` / `El inventario de un producto siempre es al menos 0.`
 
 Spanish enforces grammatical gender and number agreement (`un`/`una`/`unos`/`unas`, `el`/`la`/`los`/`las`, `cuyo`/`cuya`/`cuyos`/`cuyas`, `llamado`/`llamada`, singular/plural verbs and comparators) and requires the contractions `del` (`de el`) and `al` (`a el`). Division accepts both `entre` and `dividido por` in Spanish (`divided by` in English).

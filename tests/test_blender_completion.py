@@ -147,13 +147,14 @@ class MoneyFields(CompletionCase):
             self.assertNotIn(unwanted, offered)
         self.assertEqual(texts(complete(BANK + "Set Atlas's balance to Atlas's ", END, **BUDGET)), ["balance"])
 
-    def test_what_does_not_fit_is_refused_with_the_reason(self):
+    def test_what_does_not_fit_yet_gives_the_reason_without_calling_it_invalid(self):
         for written, reason in (("Set Atlas's balance to the note", "money"),
                                 ("Set Atlas's balance to Atlas's refund", "may be nothing"),
                                 ("Set Atlas's balance to the secret amount", "lasts only until that block ends")):
             answer = check(BANK, END, 1, written, seconds=600)
-            self.assertEqual(answer["status"], "invalid", written)
+            self.assertEqual(answer["status"], "unsupported", written)
             self.assertIn(reason, answer["explanation"], written)
+        compile_source(BANK + "Set Atlas's balance to Atlas's refund or else $0.\n")
 
 
 class Ranges(CompletionCase):

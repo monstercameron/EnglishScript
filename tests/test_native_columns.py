@@ -80,7 +80,7 @@ A fighter has a purse (money), a score (number), a bonus rate (percent), a rank 
 A fighter can be active.
 A fighter can be weary.
 A fighter's purse is never less than $0.
-A fighter's score is always at most 100.
+A fighter's score is never more than 100.
 
 To reward a fighter (fighter) with a prize (money) for a flag (yes or no), giving (money):
     If the flag is yes:
@@ -562,7 +562,7 @@ Say Arthur's health.
                     "A dragon has an age (number).\n"
                     "There is a dragon called Norbert whose age is 1.\n"
                     "Say the number of all dragons.\n"
-                    "A dragon's age is always at least 100.\n"
+                    "A dragon's age is never less than 100.\n"
                 ),
             ),
             (

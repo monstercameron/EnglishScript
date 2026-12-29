@@ -462,14 +462,14 @@ To swap an item of any item type:
         src = """
 An age is a whole number between 0 and 150.
 A score is a number that is at least 0 and at most 100.
-A positive num is a number that is always positive.
-A nonneg num is a number that is never negative.
+A positive num is a number that is more than 0.
+A nonneg num is a number that is at least 0.
 A nonzero num is a number that is never zero.
 A high num is a number that is more than 10.
 A low num is a number that is less than 5.
 An even num is a whole number that is divisible by 2.
 A small choice is a whole number that is one of 1, 2 or 3.
-A euro price is EUR that is never negative.
+A euro price is EUR that is at least 0 EUR.
 A discount is a percent between 0% and 100%.
 
 Let age val (age) be 30.
@@ -522,7 +522,7 @@ Say "{c}|{l}|{sn}|{ft}|{sd}|{ed}|{ld}|{aa}".
         for bad in (
             "An age is a whole number between 0 and 150.\nLet age val (age) be 200.\n",
             "An age is a whole number between 0 and 150.\nLet age val (age) be 12.5.\n",
-            "A pos is a number that is always positive.\nLet p (pos) be 0.\n",
+            "A pos is a number that is more than 0.\nLet p (pos) be 0.\n",
             "A nz is a number that is never zero.\nLet z (nz) be 0.\n",
             "An even is a whole number that is divisible by 2.\nLet e (even) be 3.\n",
             'A label is text that is never empty.\nLet s (label) be "".\n',

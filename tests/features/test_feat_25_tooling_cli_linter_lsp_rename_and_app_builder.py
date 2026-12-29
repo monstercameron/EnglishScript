@@ -143,9 +143,11 @@ class TestFeat25ToolingCliLinterLspRenameAndAppBuilder(unittest.TestCase):
             code, out, _ = run_cli([str(good), "--lint"])
             self.assertEqual(code, 0)
 
-            with self.assertRaises(SystemExit) as caught1:
-                run_cli([str(good), "--json"])
-            self.assertNotEqual(caught1.exception.code, 0)
+            code, out, _ = run_cli([str(good), "--json"])
+            self.assertEqual((code, out), (0, "clean\n"))
+            code, out, _ = run_cli([str(bad), "--json"])
+            self.assertEqual(code, 1)
+            self.assertEqual(json.loads(out)[0]["line"], 1)
 
             with self.assertRaises(SystemExit) as caught2:
                 run_cli([str(good), "--write-case", str(Path(tmp) / "c.txt")])

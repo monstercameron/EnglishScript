@@ -14,7 +14,7 @@ class ChallengeSchedulesTests(unittest.TestCase):
     SOURCE = (
         "EnglishScript 1.30.\n"
         "A box has a size (number).\n"
-        "A box's size is always at least 0.\n"
+        "A box's size is never less than 0.\n"
         "There is a box called B1 whose size is 0.\n"
         "To resize a b (box) to a n (number):\n"
         "  Set b's size to n.\n"

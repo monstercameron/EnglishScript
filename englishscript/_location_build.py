@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import defaultdict
 from contextlib import contextmanager
 from functools import lru_cache, partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,12 +32,12 @@ from ._residency import (
     _freeze_schema,
 )
 from ._expected import _guard
-from ._place_needs import File, Needs, spot_of
-from .compiler import (KEYWORDS, article, base, carry_out, is_list, is_map, is_opt, is_set, item_type, join_words,
+from ._place_needs import File, Needs, spot_of, spots
+from .compiler import (KEYWORDS, Effects, article, base, carry_out, is_list, is_map, is_opt, is_set, item_type, join_words,
                        map_types, may_wait, set_item_type)
 from .lexer import EnglishError, place as where_is, read_source
 from .linter import _table
-from .runtime import Env, Pause, Strands, _Signal, fmt
+from .runtime import Env, Pause, _Signal, fmt
 from .web_targets import BuildArtifact, build_web_app
 
 
@@ -338,6 +339,31 @@ def _without_an_actor_there(lines):
             yield from _without_an_actor_there(line.children)
 
 
+def _way_down(line, wanted):
+    """The sentences from one down to another inside its block, or None."""
+    if line is wanted:
+        return [line]
+    for child in line.children:
+        way = _way_down(child, wanted)
+        if way is not None:
+            return [line, *way]
+    return None
+
+
+def _refuse_an_outage_left_to_another_place(crossings):
+    """A "Try" at the place that asked can't catch what fails at the place that answers."""
+    by_id = {frame.crossing_id: frame for frame in crossings}
+    for frame in crossings:
+        outer = by_id.get(frame.parent_crossing_id)
+        way = _way_down(outer.line, frame.line) if outer is not None else None
+        if way and not any(re.match(r"try\b", line.text.strip(), re.I) for line in way):
+            raise EnglishError(
+                f"The {frame.from_place} can fail to reach the {frame.to_place}, and the \"Try\" around this is carried "
+                f"out by the {outer.from_place}.", frame.line,
+                hint=f'Put this block inside a "Try:" of its own, under "On the {frame.from_place}:", with "If that '
+                     f'fails because of a network outage:" after it.', stage="compile", teach="place_values")
+
+
 def _refuse_an_actor_left_behind(compiler, crossings):
     """Who is acting is known where "Acting as" is carried out. A request can't say it, since anyone could claim it."""
     governed = {spot_of(line): proc.verb for proc, _, _, line, _ in compiler.authority_checks
@@ -354,18 +380,38 @@ def _refuse_an_actor_left_behind(compiler, crossings):
                     stage="compile", teach="authority")
 
 
+def _all_it_sets_going(compiler, frame):
+    """The sentences a request starts and what they change, through verbs, even later ones, and reactions."""
+    lines, changed, read = list(frame.body_lines), list(frame.effects.changes), set()
+    while True:
+        for _, callee in _with_what_they_use(compiler, lines):
+            if callee is not None and id(callee) not in read:
+                read.add(id(callee))
+                changed += getattr(getattr(callee, "effects", None), "changes", ())
+        sentences, heard = Effects(), []
+        sentences.changes = changed
+        changes = compiler.with_reactions(sentences, heard).changes
+        known = {spot_of(line) for line in lines}
+        more = [each.body_of.line for each in heard
+                if getattr(each, "body_of", None) is not None and spot_of(each.body_of.line) not in known]
+        if not more:
+            return lines, changes
+        lines += more
+
+
 def _for_whoever_reaches(compiler, frame):
     """What a request to the other place does that rests on who is asking, as (words, line)."""
     if frame.effects is None:
         return
-    heard = []
-    changes = compiler.with_reactions(frame.effects, heard).changes
-    lines = [*frame.body_lines, *(each.body_of.line for each in heard if getattr(each, "body_of", None) is not None)]
+    lines, changes = _all_it_sets_going(compiler, frame)
     rules = [(verb, rule) for verb, found in compiler.authority_rules.items() for rule in found]
     for line, callee in _with_what_they_use(compiler, lines):
         text = line.text.strip().rstrip(".:")
         if callee is not None:
             continue
+        erased = compiler.erasing_sites.get(spot_of(line))
+        if erased is not None:
+            yield f"forget a {compiler.word_of(erased[0])}'s {erased[1]}", line
         if re.match(r"acting as\b", text, re.I):
             yield f"act as {text.split(None, 2)[2]}", line
         elif re.match(r"(authorize|revoke)\b", text, re.I):
@@ -375,6 +421,10 @@ def _for_whoever_reaches(compiler, frame):
     for key, _, line in changes:
         if line is not None and re.match(r"undo\b", line.text.strip(), re.I):
             continue
+        if (key[0] == "things" and line is not None and re.search(r"(?:^|,)\s*remove\b", line.text.strip(), re.I)
+                and any(_related(compiler, key[1], kind) and compiler.forgettable_fields(kind)
+                        for kind in compiler.kinds)):
+            yield f"remove a {compiler.word_of(key[1])}, and with it what could be forgotten", line
         for verb, rule in rules:
             if _the_rule_asks(compiler, rule, key):
                 yield f'change {_what_changes(compiler, key)}, which decides who may "{verb}"', line or frame.line
@@ -420,6 +470,23 @@ def _what_changes(compiler, key):
     if key[0] == "things":
         return f"which {compiler.word_of(key[1])} there is"
     return "what a rule reads"
+
+
+_SAYS = re.compile(r"(?:^|,\s)(?:say|show|ask(?!\s+the\s+model))\b", re.I)
+
+
+def _said_elsewhere(compiler, crossings):
+    """A note on the sentences that show something at a place that serves requests."""
+    said, carried_to = defaultdict(dict), {}
+    for frame in sorted(crossings, key=lambda each: each.line.indent):
+        carried_to.update(dict.fromkeys(spots(frame.line), frame.to_place))
+    for frame in crossings:
+        if frame.effects is not None:
+            for line, _ in _with_what_they_use(compiler, _all_it_sets_going(compiler, frame)[0]):
+                if carried_to.get(spot_of(line), frame.to_place) == frame.to_place and _SAYS.search(re.sub(r'"[^"]*"', '""', line.text.strip())):
+                    said[frame.to_place][spot_of(line)] = line
+    return [f"what the {place} says or asks is shown where the {place} runs: {_where_lines_are(list(lines.values()))}"
+            for place, lines in sorted(said.items())]
 
 
 def _who_may_reach(compiler, crossings):
@@ -472,9 +539,10 @@ def build_places(source: str, *, folder=None, name=None, peer_urls: dict[str, st
 
     crossings = list(getattr(compiler, "location_crossings", ()))
     _refuse_an_actor_left_behind(compiler, compiler.location_crossings)
+    _refuse_an_outage_left_to_another_place(compiler.location_crossings)
     _refuse_a_limit_left_behind(compiler, [line for file in files_read for group in file.groups for line in group.lines],
                                 crossings)
-    reach_notes = _who_may_reach(compiler, crossings)
+    reach_notes = _who_may_reach(compiler, crossings) + _said_elsewhere(compiler, crossings)
     crossing_at = {spot_of(frame.line): frame for frame in crossings}
 
     _refuse_a_crossing_from_several_places(crossings)
@@ -1028,6 +1096,11 @@ class HttpPlaces:
         return self.cross(world, compiler, frame, idempotency_key, encoded_request, None)
 
 
+def _say_here(text):
+    """What a served place says is shown where it runs."""
+    print(text, flush=True)
+
+
 class PlaceServerState:
     """Live compiled world, disk-backed idempotency ledger, and typed crossing handlers for one place."""
 
@@ -1047,7 +1120,7 @@ class PlaceServerState:
         self.program = compile_source(source_path.read_text(encoding="utf-8"), folder=source_path.parent, name=str(source_path))
         self.compiler = self.program.compiler
         self.peer_transport = HttpPlaces(peers or {}, log_path=log_path, manifest=self.manifest) if peers else None
-        self.world = self.program.run(out=lambda text: None, places=self.peer_transport)
+        self.world = self.program.run(out=_say_here, places=self.peer_transport)
         self.drop_reply_once = set(drop_reply_once)
         self.log_path = Path(log_path) if log_path else None
         self.state_path = Path(state_path).resolve() if state_path else None
@@ -1370,7 +1443,8 @@ class PlaceServerState:
                 )
             _guard(proc)(call_env)
             if may_wait(proc.body):
-                world.strands = Strands(world, simulated=True)
+                self.program.strands(world, simulated=True)
+                world.strands.keeps_going = False
                 world.strands.begin(carry_out(proc.body, call_env))
                 world.strands.drive()
             else:

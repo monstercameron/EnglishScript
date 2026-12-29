@@ -9,7 +9,9 @@ from . import lexer
 from ._command_line import source_at
 from ._diagnosis import revision
 from ._trials import PROBE, STAND_IN, Checkpoint, Recompile, block_end, with_sentence
-from .compiler import BASE_TYPES, KEYWORDS, POSSESSIVES, PRONOUNS, ROLE_WORDS, VERB_LINKS, pluralize
+from .compiler import (
+    BASE_TYPES, KEYWORDS, POSSESSIVES, PRONOUNS, ROLE_WORDS, SENTENCE_STARTS, VERB_LINKS, pluralize,
+)
 
 NEW_NAME = "gadget"
 LITERALS = (("number", "7"), ("text", '"a"'), ("new name", NEW_NAME), ("money", "$1"), ("percent", "10%"))
@@ -32,6 +34,8 @@ TAILS = {
     "to": (" gadget", " {kind}", " (number)", "number)", ")", " gadget (number)", " out the gadget (number)"),
     "add": (" to {holder}'s {property}", " {holder}'s {property}"),
     "subtract": (" from {holder}'s {property}", " {holder}'s {property}"),
+    "transfer": (" 7 from {holder}'s {property} to {holder}'s {property}", " to {holder}'s {property}",
+                 " from {holder}'s {property} to {holder}'s {property}", " {holder}'s {property}"),
 }
 DEFINING = ("a", "an", "to")
 TAILS["an"] = TAILS["a"]
@@ -44,8 +48,13 @@ MONEY_TEMPLATES = (
 COMPARED = {"more", "less", "greater", "fewer", "bigger", "smaller", "higher", "lower", "older", "younger"}
 EXTENSIONS = (" of 7", " of {thing}", "'s {property}", ' of "a"')
 ENDINGS = (" of 7", ' of "a"', " of {thing}", " 7", ' "a"', " {thing}", " of {list}", "'s {property}", " is 7",
-           " is {adjective}")
-OPENING = (lexer._BLOCK_OPENER_SINGLE | {first for first, _ in lexer._BLOCK_OPENER_PAIR}
+           " is {adjective}", " {adjective}", " {property}")
+CHAINED = 6
+CHAIN_DEPTH = 3
+FINISH_STEPS = 4
+VALUES = (NEW_NAME, "{list}", "{variable}", "{property}", "{adjective}", "{thing}", "{kind}", "7", '"a"')
+FOLLOWER = ("Either way:", '  Say "".')
+OPENING =(lexer._BLOCK_OPENER_SINGLE | {first for first, _ in lexer._BLOCK_OPENER_PAIR}
            | {"there", "a", "an", "at", "when", "keep", "either", "consider", "on", "inside", "option", "do",
               "continuously", "look", "each", "adapt", "imagine"})
 STARTS = (lexer._BODY_SENTENCE_SINGLE | OPENING | {first for first, _ in lexer._BODY_SENTENCE_PAIR}
@@ -62,11 +71,11 @@ SKIPS = 30
 TRIALS = 4000
 FORK_FROM = 0.03
 _STRAIGHT = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
+_TEXT = re.compile(r'"(?:[^"]|"")*"')
 _NAMED_AS = re.compile(r"\b(called |^Let the |^Let a |^Let an )[^\W\d_][\w-]*(?: [A-Z][\w-]*)*")
 _QUOTED = re.compile(r'"([A-Za-z]+)"')
 _MISSING = re.compile(r"is missing something: ([a-z]+) ")
-_CERTAIN = re.compile(r"doesn't refer to anything|but that would make it|may be nothing|wants .+, but |"
-                      r"has a property called|no sentence before this one has made it|lasts only until that block ends")
+_CERTAIN = re.compile(r"doesn't refer to anything")
 _PIECE = re.compile(r"\"(?:[^\"]|\"\")*\"|'s\b|[^\W\d_][\w-]*|[$€£]?\d[\d.,]*%?|\S")
 
 
@@ -187,6 +196,8 @@ class _Search:
         self.sentences = {}
         self.more = set()
         self.endings = {}
+        self.heads = {}
+        self.known = {}
         self.first_words, self.next_words = self.follow()
 
     def follow(self):
@@ -236,23 +247,40 @@ class _Search:
                         found.append(body)
         return found + [body for body in BODIES[1:] if body not in found]
 
+    def followed(self, lines, **options):
+        """The trial of `lines`, adding the block or the closing words that the compiler says must follow them."""
+        outcome = self.oracle.trial(lines, **options)
+        if not outcome["ok"] and 'ends with ", if any"' in outcome["message"]:
+            lines = [lines[0][:-1] + ", if any" + lines[0][-1]] + lines[1:]
+            outcome = self.oracle.trial(lines, **options)
+        if not outcome["ok"] and "straight after it" in outcome["message"]:
+            lines = lines + [self.at.indent + row for row in FOLLOWER]
+            outcome = self.oracle.trial(lines, **options)
+        return outcome, lines
+
+    def opening(self, prefix):
+        """The opening words and their comma, after which the compiler reads a sentence of its own."""
+        if prefix not in self.heads:
+            ends = [found.end() for found in re.finditer(",", prefix)]
+            self.heads[prefix] = next((prefix[:end] for end in reversed(ends)
+                                       if self.accepts(prefix[:end] + ' say ""') is not None), "")
+        return self.heads[prefix]
+
     def accepts(self, prefix):
         if prefix in self.sentences:
             return self.sentences[prefix]
         found = None
         opens = self.opens(prefix)
         outcome = None
-        if not opens or self.first_word(prefix) in ("there", "a", "an", "keep", "when", "use", "look"):
-            lines = self.put(prefix, ".")
-            outcome = self.oracle.trial(lines)
+        if not opens or "," in prefix or self.first_word(prefix) in ("there", "a", "an", "keep", "when", "use", "look"):
+            outcome, lines = self.followed(self.put(prefix, "."))
             if outcome["ok"]:
                 found = lines
             elif self.reaches(outcome, prefix):
                 self.more.add(prefix)
         if found is None and not self.at.suffix and (opens or "colon" in outcome["message"]):
             for body in self.bodies(prefix):
-                lines = self.put(prefix, ":", body)
-                outcome = self.oracle.trial(lines)
+                outcome, lines = self.followed(self.put(prefix, ":", body))
                 if outcome["ok"]:
                     found = lines
                     break
@@ -277,7 +305,7 @@ class _Search:
         clock = 0
         for end in ends:
             lines = self.put(spaced + PROBE, end, ('Say "".',) if end == ":" else ())
-            outcome = self.oracle.trial(lines, probe=True)
+            outcome, _ = self.followed(lines, probe=True)
             message = outcome["message"]
             wrong_end = "ends with a colon" in message or "ends with a period" in message
             defining = self.first_word(prefix) in DEFINING and PROBE in message
@@ -290,6 +318,7 @@ class _Search:
             if not wrong_end:
                 named.update(word.lower() for word in _QUOTED.findall(message))
             names.extend(outcome["names"])
+        self.known.update({(entry["name"], entry["what"]): entry for entry in names})
         named.discard(PROBE)
         named.difference_update(prefix.lower().split())
         written = prefix.lower().split()
@@ -397,6 +426,9 @@ class _Search:
         pool = sorted(STARTS) if not prefix else list(VOCABULARY) + [",", "'s", "("]
         found += [(word[:1].upper() + word[1:] if not prefix else word, "word" if word.isalpha() else "mark", {})
                   for word in pool if word not in taken]
+        if prefix.endswith(",") and self.opening(prefix) == prefix:
+            starts = [(word, "word", {}) for word in sorted(SENTENCE_STARTS)]
+            found = starts + [entry for entry in found if entry[0].lower() not in SENTENCE_STARTS]
         if self.at.partial and not self.at.rest:
             opened = prefix.count("(") > prefix.count(")")
             found = [(self.at.partial + mark, "attached", {}) for mark in ATTACHED if mark != ")" or opened] + found
@@ -438,7 +470,8 @@ class _Search:
     def tails(self, prefix, names):
         """The ready-made endings for the kind of sentence `prefix` begins, filled with names in view."""
         holders = self.holders(self.probe(prefix)["names"])[:1]
-        found = [tail for tail in TAILS.get(self.first_word(prefix), ()) if holders or "{holder}" not in tail]
+        kind = self.first_word(prefix[len(self.opening(prefix)):])
+        found = [tail for tail in TAILS.get(kind, ()) if holders or "{holder}" not in tail]
         found = [self.fill(tail.replace("{holder}", "".join(holders)), names) for tail in found]
         return [tail.lstrip() if prefix.endswith("(") else tail for tail in found if tail]
 
@@ -464,6 +497,7 @@ class _Search:
             return lines
         names = self.phrases("x", self.probe(prefix)["names"])
         low = prefix.lower()
+        shape = _TEXT.sub('"a"', prefix)
 
         def follows(text):
             return text and text.lower().startswith(low) and not text[len(low):len(low) + 1].isalnum()
@@ -478,13 +512,21 @@ class _Search:
         templates = MONEY_TEMPLATES + TEMPLATES if money else TEMPLATES
         templates = [template for template in templates if holders or "{holder}" not in template]
         templates = [template.replace("{holder}", "".join(holders)) for template in templates]
-        tried += [text for text in (self.fill(template, names) for template in templates) if follows(text)][:3]
+        filled = [text for text in (self.fill(template, names) for template in templates) if text]
+        head = self.opening(prefix)
+        if head:
+            filled = [self.join(head, text[:1].lower() + text[1:]) for text in filled]
+        tried += [text for text in filled if follows(text)][:3]
+        if shape != prefix:
+            tried += [prefix + text[len(shape):] for text in filled
+                      if text.startswith(shape) and not text[len(shape):len(shape) + 1].isalnum()][:2]
         learned = sorted(self.endings.get(kind, {}), key=self.endings.get(kind, {}).get, reverse=True)
         if prefix in self.more:
             tried += [prefix + ending for ending in learned[:3]]
             endings = ((" $1",) if money else ()) + ENDINGS[:5] if deep else ()
         else:
             endings = EXTENSIONS if kind == "name" else EXTENSIONS[:1]
+        endings = (*endings, " " + NEW_NAME, " {adjective}")
         if prefix:
             tried += [prefix + text for text in (self.fill(ending, names) for ending in endings) if text]
         if low.split()[-1:] and low.split()[-1] in COMPARED:
@@ -520,6 +562,46 @@ class _Search:
         if not alive:
             return self.witness(prefix, kind, False), []
         return self.witness(prefix, kind, False), alive + [prefix]
+
+    def finish(self, prefix, steps=FINISH_STEPS):
+        """A sentence that begins `prefix`, built by writing the word the compiler asks for next, or else a
+        value or a word it looks for there, until it compiles."""
+        node = self.probe(prefix)
+        named = sorted(node["named"])[:2]
+        names = self.phrases("x", list(self.known.values()))
+        values = [self.fill(value, names) for value in VALUES]
+        heard = sorted(node["words"], key=node["words"].get, reverse=True)[:CHAINED]
+        onward = None
+        for text in dict.fromkeys(named + [value for value in values if value] + heard):
+            if self.late():
+                return None
+            longer = self.join(prefix, text)
+            lines = self.accepts(longer)
+            if lines is not None:
+                return lines
+            if onward is None and self.probe(longer)["reaches"]:
+                onward = longer
+        return self.finish(onward, steps - 1) if onward and steps > 1 else None
+
+    def ahead(self, prefix, heard, alive, depth=1):
+        """A sentence of a form the compiler looks several words ahead for, such as "a blank line": until enough
+        of them are written it refuses the first, so follow the words it asks for only after `prefix`. Longer
+        beginnings that the compiler reads, but that need more than a word, are put in `alive`."""
+        node = self.probe(prefix)
+        fresh = sorted((word for word in node["words"] if word not in heard), key=node["words"].get, reverse=True)
+        for word in fresh[:CHAINED]:
+            if self.late():
+                break
+            longer = self.join(prefix, word)
+            lines = self.accepts(longer) or self.witness(longer, "word", False)
+            if lines is None and self.probe(longer)["reaches"]:
+                lines = self.finish(longer)
+                alive.append(longer)
+            if lines is None and depth < CHAIN_DEPTH:
+                lines = self.ahead(longer, heard, alive, depth + 1)
+            if lines is not None:
+                return lines
+        return None
 
     def learn(self, prefix, kind, lines):
         whole = lines[0][len(self.at.indent):-1]
@@ -557,6 +639,7 @@ class _Search:
         roots = self.roots(prefix)
         found, spent, queue = {}, {}, []
         order = 0
+        unread = []
 
         def push(priority, rank, depth, node):
             nonlocal order
@@ -583,46 +666,68 @@ class _Search:
                 else:
                     for node in onward:
                         push(1 if node == joined else 0, rank, 1 if node == joined else 2, node)
+            if rank not in found and (text == NEW_NAME or kind == "word" and text.lower() in self.probe(prefix)["words"]):
+                unread.append((rank, joined))
             if rank not in found:
                 if what in ("thing", "variable", "role", "kind"):
                     push(2, rank, 2, joined + "'s")
                 if what in ("property", "worked-out property", "worked-out value", "plural of a kind", "kind"):
                     push(2, rank, 2, joined + " of")
             spent[rank] = oracle.trials - began
-        while queue and not self.late() and (self.enough is None or len(found) < self.enough):
-            priority, _, rank, depth, node = heapq.heappop(queue)
-            begins = {entry["name"].split()[0].lower() for entry in self.probe(prefix)["names"] if entry["what"] == "verb"}
-            verb = self.first_word(node) in begins
-            cap = 2 * ROOT_TRIALS if verb else LATE_TRIALS if self.endings else ROOT_TRIALS
-            if rank in found or spent.get(rank, 0) >= cap:
-                continue
-            began = oracle.trials
-            kind = roots[rank][1]
-            lines = None
-            if self.probe(node)["reaches"] or node.endswith(("'s", " of")):
-                if depth > 1:
-                    lines = self.witness(node, kind, depth == 2)
-                if lines is None and depth < MAX_DEPTH:
-                    self.accepts(node)
-                    children = self.candidates(node)[:CHILDREN]
-                    owners = [(name + "'s", "name", {}) for name in self.holders(self.probe(node)["names"])[:2]]
-                    children = children[:EAGER] + owners + children[EAGER:]
-                    if node not in self.more:
-                        children = [child for child in children if child[0] in ("of", "'s")]
-                    for text, _, _ in children[:EAGER + len(owners)]:
-                        if self.late():
-                            break
-                        lines = self.accepts(self.join(node, text))
-                        if lines is not None:
-                            break
-                    if lines is None:
-                        named = self.probe(node)["named"]
-                        for index, (text, _, _) in enumerate(children):
-                            ahead = 0 if text.lower() in named else 1 + index // 3
-                            push(priority + ahead + spent.get(rank, 0) // 8, rank, depth + 1, self.join(node, text))
-            if lines is not None:
-                done(rank, self.join(prefix, roots[rank][0]), lines)
-            spent[rank] = spent.get(rank, 0) + oracle.trials - began
+
+        def search_on():
+            while queue and not self.late() and (self.enough is None or len(found) < self.enough):
+                priority, _, rank, depth, node = heapq.heappop(queue)
+                begins = {entry["name"].split()[0].lower() for entry in self.probe(prefix)["names"]
+                          if entry["what"] == "verb"}
+                verb = self.first_word(node) in begins
+                cap = 2 * ROOT_TRIALS if verb else LATE_TRIALS if self.endings else ROOT_TRIALS
+                if rank in found or spent.get(rank, 0) >= cap:
+                    continue
+                began = oracle.trials
+                kind = roots[rank][1]
+                lines = None
+                if self.probe(node)["reaches"] or node.endswith(("'s", " of")):
+                    if depth > 1:
+                        lines = self.witness(node, kind, depth == 2)
+                    if lines is None and depth < MAX_DEPTH:
+                        self.accepts(node)
+                        children = self.candidates(node)[:CHILDREN]
+                        owners = [(name + "'s", "name", {}) for name in self.holders(self.probe(node)["names"])[:2]]
+                        children = children[:EAGER] + owners + children[EAGER:]
+                        if node not in self.more:
+                            children = [child for child in children if child[0] in ("of", "'s")]
+                        for text, _, _ in children[:EAGER + len(owners)]:
+                            if self.late():
+                                break
+                            lines = self.accepts(self.join(node, text))
+                            if lines is not None:
+                                break
+                        if lines is None:
+                            named = self.probe(node)["named"]
+                            for index, (text, _, _) in enumerate(children):
+                                later = 0 if text.lower() in named else 1 + index // 3
+                                push(priority + later + spent.get(rank, 0) // 8, rank, depth + 1,
+                                     self.join(node, text))
+                if lines is not None:
+                    done(rank, self.join(prefix, roots[rank][0]), lines)
+                spent[rank] = spent.get(rank, 0) + oracle.trials - began
+
+        search_on()
+        for further in (False, True):
+            for rank, joined in sorted(unread, key=lambda item: self.probe(item[1])["reaches"]):
+                if self.late() or (self.enough is not None and len(found) >= self.enough):
+                    break
+                if rank in found:
+                    continue
+                alive = []
+                lines = (self.ahead(joined, self.probe(prefix)["words"], alive) if further
+                         else self.finish(joined))
+                if lines is not None:
+                    done(rank, joined, lines)
+                for node in alive:
+                    push(0, rank, 2, node)
+        search_on()
         whole = self.join(prefix, self.at.partial) if self.at.partial else prefix
         end = None if not whole else self.accepts(whole)
         if not found and not forms and end is None and whole:
@@ -638,8 +743,8 @@ def complete(source, line, column=None, *, folder=None, name=None, read=None, se
     """What may be written next at `line` and `column` (both from 1; no column means the end of the line).
 
     `status` is "complete" (the words so far are a sentence the compiler accepts, though more may follow),
-    "incomplete" (more words are needed, and `suggestions` has them), "invalid" (the compiler refuses a word
-    already written) or "unsupported" (nothing can be said either way). A suggestion's word goes in place of
+    "incomplete" (more words are needed, and `suggestions` has them), "invalid" (a pronoun already written has
+    nothing to refer to, which no later word can change) or "unsupported" (it can't be told). A suggestion's word goes in place of
     `replace`. Its `lines` stand in place of the whole line in a program that compiles: `with_sentence`
     puts them there, leaving `skipped_lines` blank. Only that one sentence is checked."""
     at = _Position(source, line, column)
@@ -692,9 +797,11 @@ def _judge(result, search, at):
     if _CERTAIN.search(said):
         return "invalid", said
     heard = f" The compiler says: {said}" if said else ""
-    if result["complete"]:
-        return "unsupported", "I read every word so far, but I know no way to finish a sentence from here." + heard
-    return "unsupported", "I ran out of time before finding a way to finish this sentence." + heard
+    if not result["complete"]:
+        return "unsupported", "I ran out of time before finding a way to finish this sentence." + heard
+    if said:
+        return "unsupported", "I can't tell whether more words would make this a sentence." + heard
+    return "unsupported", "I read every word so far, but I know no way to finish a sentence from here."
 
 
 def check(source, line, column, text, **options):

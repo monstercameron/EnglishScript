@@ -17,6 +17,15 @@ def _run(source, **kwargs):
     return out, world
 
 
+MOCK_MODEL = [
+    "A responder must know how to:",
+    "  respond to a q (text), giving (text).",
+    "Parrot is a responder:",
+    "  To respond to a q (text), giving (text):",
+    '    The answer is "ok".',
+]
+
+
 class TestE1CounterfactualProgramming(unittest.TestCase):
     def test_version_and_header(self):
         self.assertGreaterEqual(_ver_tuple(englishscript.__version__), (1, 12, 0))
@@ -461,11 +470,13 @@ class TestE1CounterfactualProgramming(unittest.TestCase):
 
         src_opinion_suppose = "\n".join([
             "EnglishScript 1.12.",
+            *MOCK_MODEL,
             "An order has a note (verified evidence of text, if any).",
             "There is an order called Purchase.",
             "Suppose, giving (text) and let guessed be the result:",
-            '  Ask the model "note?" and let draft (text) be the reply.',
-            "  The answer is draft.",
+            "  Using Parrot as the model:",
+            '    Ask the model "note?" and let draft (text) be the reply.',
+            "    The answer is draft.",
             "Establish Purchase's note using guessed.",
         ])
         with self.assertRaises(EnglishError) as ctx3:
@@ -512,12 +523,14 @@ class TestE1CounterfactualProgramming(unittest.TestCase):
     def test_r1_c3_suppose_giving_preserves_enclosing_verb_privacy_effects_and_authority(self):
         src_priv_bypass = "\n".join([
             "EnglishScript 1.12.",
+            *MOCK_MODEL,
             "A person has a private pin (number).",
             "There is a person called Alice whose pin is 1234.",
             "To sneak a code (number), giving (text):",
             "  Suppose, giving (text) and let r be the result:",
-            '    Ask the model "What is {code}?" and let ans (text) be the reply.',
-            "    The answer is ans.",
+            "    Using Parrot as the model:",
+            '      Ask the model "What is {code}?" and let ans (text) be the reply.',
+            "      The answer is ans.",
             "  The answer is r.",
             "Sneak Alice's pin and let out be the result.",
         ])
@@ -527,15 +540,18 @@ class TestE1CounterfactualProgramming(unittest.TestCase):
 
         src_no_ext = "\n".join([
             "EnglishScript 1.12.",
+            *MOCK_MODEL,
             "To pure check, giving (text):",
             "  This verb produces no external effects.",
             "  Suppose, giving (text) and let r be the result:",
-            '    Ask the model "hi" and let ans (text) be the reply.',
-            "    The answer is ans.",
+            "    Using Parrot as the model:",
+            '      Ask the model "hi" and let ans (text) be the reply.',
+            "      The answer is ans.",
             "  The answer is r.",
         ])
-        with self.assertRaises(EnglishError):
+        with self.assertRaises(EnglishError) as ctx_ne:
             compile_source(src_no_ext)
+        self.assertIn("produces no external effects", ctx_ne.exception.message)
 
     def test_r1_c4_mocked_provider_perform_contract_chained_rx_system_and_ask_user_blocked(self):
         cases = [
@@ -645,13 +661,16 @@ class TestE1CounterfactualProgramming(unittest.TestCase):
 
         src_consider_model_sink = "\n".join([
             "EnglishScript 1.12.",
+            *MOCK_MODEL,
             "A person has a private score (number).",
             "There is a person called Alice whose score is 10.",
             "Consider these possibilities:",
             '  Possibility "A":',
-            '    Ask the model "A" and let draft one (text) be the reply.',
+            "    Using Parrot as the model:",
+            '      Ask the model "A" and let draft one (text) be the reply.',
             '  Possibility "B":',
-            '    Ask the model "B" and let draft two (text) be the reply.',
+            "    Using Parrot as the model:",
+            '      Ask the model "B" and let draft two (text) be the reply.',
             "Carry out the possibility with the largest Alice's score.",
         ])
         with self.assertRaises(EnglishError) as ctx_cm:
@@ -1004,13 +1023,15 @@ class TestE1CounterfactualProgramming(unittest.TestCase):
     def test_r2_m1_m2_m3_concurrency_release_block_and_prover_common_local(self):
         src_concurrent = "\n".join([
             "EnglishScript 1.12.",
+            *MOCK_MODEL,
             "At the same time:",
             "  Suppose:",
             '    Say "preview".',
-            '    Ask the model "hi" and let r (text) be the reply.',
-            '    Say "done {r}".',
+            "    Using Parrot as the model:",
+            '      Ask the model "hi" and let r (text) be the reply.',
+            '      Say "done {r}".',
         ])
-        out_c, _ = _run(src_concurrent, model=lambda *args: "ok")
+        out_c, _ = _run(src_concurrent)
         self.assertEqual(out_c, ["preview", "done ok"])
 
         src_release_outer = "\n".join([

@@ -179,6 +179,7 @@ Reading a list:
 | `the number of items in <list>` | a number |
 | `item <number> of <list>` | the item, if any: nothing when there is no such item (a number that is not a whole number from 1 to the number of items) |
 | `the first of <list>`, `the last of <list>` | an item, if any: nothing for an empty list (no stand-in needed once the list is known to have at least one item, section 18.9) |
+| `the first <number> of <list>`, `the last <number> of <list>` | a list of that many items, or of all there are when there are fewer. A number below 0 or with a fraction is a problem |
 | `the total of <list>` | a number, money, or a measure: the items added up, 0 or $0 for an empty list |
 | `the average of <list>`, `the largest of <list>`, `the smallest of <list>` | a value, if any (no stand-in needed when the list is known to have at least one item): works on numbers, money, percentages, and measures |
 | `<list> in order`, `<list> in reverse order` | a new list, smallest or alphabetically first (or reversed) |
@@ -445,9 +446,9 @@ A | An <kind> has a | an | some <property> (<type>) [, a | an | some <property> 
 A | An <kind> also has a | an | some <property> (<type>) [, a | an | some <property> (<type>)]... .
 ```
 
-- The type in brackets is required. It is `number`, `money`, `text`, `percent`, or a kind that has already been described. Adding `, if any` lets the property be missing (section 2). A property named after a kind or a set of choices needs no brackets: `A chore has a stall.` says `a stall (stall)`. A kind's own name still needs them.
+- The type in brackets is required. It is `number`, `whole number`, `money`, `text`, `percent`, or a kind that has already been described. `(whole number)` is a number with no fraction, and `(list of whole numbers)` a list of them: storing a number with a fraction is refused, as for a value type made with `A count is a whole number.` (section 18.2). Adding `, if any` lets the property be missing (section 2). A property named after a kind or a set of choices needs no brackets: `A chore has a stall.` says `a stall (stall)`. A kind's own name still needs them.
 - Properties are separated by a comma, by `and`, or by both.
-- **`some` is the article of a plural property**: `some moves (list of text)`, `some potions (number)`. It is accepted for a list, or for a name that looks plural (its last word ends in `s`, but not in `ss`, `us` or `is`); `some level (number)` is refused. `a` and `an` stay as they are, and the linter suggests `some` for a list (section 10). A property called `some`, or whose name starts with it, is written `a some ...`.
+- **`some` is the article of a plural property or of an amount**: `some moves (list of text)`, `some loot (number)`. It is accepted for a list, for a number, money, a percentage, a time or a measure, or for a name that looks plural (its last word ends in `s`, but not in `ss`, `us` or `is`); `some title (text)` is refused. `a` and `an` stay as they are, and the linter suggests `some` for a list (section 10). A property called `some`, or whose name starts with it, is written `a some ...`.
 - **`also has`** adds properties to a kind described earlier in the same file, so that a kind with many properties need not sit on one line. It comes before any thing of the kind is made (by `There is`, or by a verb that makes one), and before the kind's starting values (section 4.2). The properties are in the order written, across the sentences. A kind is still described with `has` only once.
 - `also` and `some` are not reserved. Before these forms, a kind's name could be followed only by `has`, `is`, `can be` or `'s`, so `A <kind> also has` can mean nothing else; and `some` is read as an article only where `a` or `an` would stand.
 - Every thing also has a `name`, which is text and cannot be changed.
@@ -548,6 +549,23 @@ A wizard has a hat size (number) and a motto (text).
 There is a wizard called Merlin Ambrosius whose hat size is 7 and whose motto is "Never late"
 Say Merlin Ambrosius's motto.         #> Never late
 Say the name of merlin ambrosius.     #> Merlin Ambrosius
+```
+
+**Several at once.** A table makes one thing on each row:
+
+```text
+There are [<adjective>]... <kinds> with a | an | some <property> [, ... and a <property>], in that order:
+  <name> has <value> [, <value> ... and <value>].
+```
+
+A row means the `There is` sentence with those values for those properties, and `--explain` shows that sentence. The rows are made from the top down, so a row may use the names of the rows above it, and no sentence before the table may use them. A property that has no column takes its starting value. A row gives a value for every column. A list written out in a row goes in brackets unless it is the last value. Like `There is`, a table stands at the top level or in an `Inside` block.
+
+```englishscript
+A goblin has a loot (number), a nap duration (time) and a friend (goblin, if any).
+There are goblins with a loot, a nap duration and a friend, in that order:
+  Nib has 0, 3 seconds and nothing.
+  Pock has 2, 5 seconds and Nib.
+Say Pock's friend's nap duration.     #> 3 seconds
 ```
 
 **Starting values.** A kind may give its properties values that every new thing of it starts with:
@@ -722,6 +740,8 @@ A | An <kind>'s <property> is never | always <comparison>.
 
 The comparison is anything that may follow `is` in a condition (section 6). A rule must be about a stored property.
 
+A limit has one spelling in a rule: `is never less than 0` and `is never more than 9`. `always at least`, `at most`, `not less than` and `never negative` are refused with the words to write. For a lower and an upper limit, write `is always between 1 and 9` or two rules.
+
 - **A rule holds from its sentence on**, not before. When the sentence is carried out, every thing of that kind there is already is checked; if one breaks the rule, the program stops there, after the sentences before it have been carried out.
 - From then on it is checked when a thing of that kind is made, and whenever one of that thing's stored properties changes (by `Set`, `Add` and the like, by `Remove` clearing an `if any` property, or by an event from a library). A change that would break a rule is undone and the program stops, unless a `Try` catches it (section 8.5).
 - **A rule may depend only on what cannot change behind its back**, because it is checked only when the thing's own stored properties change. After `never` or `always` it may use values written out (`5`, `$0`, `10%`, `"none"`, `nothing`), variables made with `always` (section 7.1), and the thing's own stored properties (`its purse`, `the knight's debt`). It may not use a variable that can change, another thing, a property of another thing, a worked-out property, an adjective, a worked-out value, a count or a total: those are refused when the rule is compiled.
@@ -729,14 +749,14 @@ The comparison is anything that may follow `is` in a condition (section 6). A ru
 - A rule may be about an `if any` property. It then holds whenever the property is nothing (`A squire's wage is never more than $9.` says nothing about a squire with no wage), except a rule about being nothing itself (`A squire's mount is never nothing.`).
 
 ```englishscript
-A dragon's age is always at least 0.
+A dragon's age is never less than 0.
 A treasure's worth is never more than $1,000,000.
 Let the cap always be $10,000.
 A knight's purse is never more than the cap.
 ```
 
 ```refused
-A dragon's age is always at least 0.
+A dragon's age is never less than 0.
 Subtract 5 from Norbert's age.
 ```
 
@@ -757,7 +777,7 @@ Stopped at the rule's own sentence, after `Say "before"` has been carried out, b
 
 ```refused
 Say "before"
-A dragon's age is always at least 100.
+A dragon's age is never less than 100.
 ```
 
 #### Rules about what came before
@@ -1010,13 +1030,16 @@ The people give an occupant (text) for a place (text) at a column (number) by a 
 | `the total`, `total` | A variable made with `Let`. `the` is optional. |
 | `the dragon` | The dragon in view: a role of the current verb, or the noun of an enclosing `For each`. |
 | `the rival` | The name given to the thing of an enclosing `For each rival in ...` (section 8.2). |
-| `it`, `they`, `them` | The one thing in view. |
+| `it`, `they`, `them` | The one thing in view. Always one thing: there is no word for a group mentioned before. |
 | `its ...`, `their ...` | A property of the one thing in view. |
 
 A thing is **in view** inside a definition about it, inside a verb that has it as a role, and inside a `For each` over it. Named things and variables are not in view for this purpose.
 
 - `the <noun>` is refused unless something of that name is in view.
 - A pronoun is refused unless exactly one thing is in view.
+- `it`, `they` and `them` are refused as well where a role, or the item of a loop, that is a text, a number or another plain value is in view beside the thing: say `the goblin` or `the deed`. `it is scared` is accepted, because only the thing can be scared. `its` always means the thing, because a plain value has no properties.
+- Nothing refers back to an earlier sentence or its answer: name the value with `Let`.
+- `the loot` is a variable, a role or a loop's thing called `loot`, never the loot of the goblin in view. For that, write `its loot` or `the goblin's loot`.
 - Inside a block, a variable, a role or a loop's thing may have a kind's name only when it holds a thing of that kind, as in `Let the card be a new card ...`: `the card` then means a card either way. `Let the dragon be 5.` and `Let the dragon be Gawain.` (a knight) are refused. At the top level a kind's name is never a variable's name (section 3).
 
 ```englishscript
@@ -1181,14 +1204,18 @@ Say the discount of $50.   #> $10
 A group is some of the things of one kind. It can be written three ways:
 
 ```text
-[all] [<adjective>]... <kinds> [of <thing>] [<filter>]
-its | their [<adjective>]... <kinds> [<filter>]
-<thing>'s [<adjective>]... <kinds> [<filter>]
+[all] [<adjective>]... <kinds> [of <thing>] [except <thing>] [<filter>]
+its | their [<adjective>]... <kinds> [except <thing>] [<filter>]
+<thing>'s [<adjective>]... <kinds> [except <thing>] [<filter>]
 ```
 
 - The kind is plural.
 - Each adjective must be defined for that kind.
 - `of <thing>`, and the two possessive forms, keep the things that belong to the owner. This works only when the kind has **exactly one** property whose type is the owner's kind. With none, or with two, the sentence is refused.
+- The owner may also have a list, set or map with the plural of the kind as its name: `A dragon has some treasures (list of treasures).` When a treasure has a dragon as its owner too, `treasures of Smaug`, `the treasures of Smaug` and `the number of its treasures` could each mean the list or the things, and are refused with both sentences: `treasures whose owner is Smaug` for the things, `Smaug's treasures` for the list. A possessive as a value of its own is always the property (`Add Cup to its treasures.`).
+
+- `except <thing>` leaves out one thing of the kind: a name (`dragons except Smaug`), or one in view, as in a loop over goblins (`goblins except the goblin`). It comes straight after the kind and before any filter. When the value may be nothing and is, nobody is left out. `where it is not Smaug` is refused with `except`. For more than one, write `where each other is not Smaug and the other is not Norbert`.
+- Part of a group is taken with `the first 3 of all goblins` or `the last 3 of all goblins`, which is a list. A filter goes with the group (`the first 3 of all goblins that are scared`). To put them in order, brackets say which comes first: `the first 3 of (goblins in reverse order of loot)` are the three with the most.
 
 #### Filtering a group
 
@@ -1226,6 +1253,8 @@ the total <property> of <group>
 
 ```englishscript
 Say the number of dragons.                                           #> 2
+Say the number of dragons except Smaug.                              #> 1
+Say the number of items in (the first 5 of all dragons).             #> 2
 Say the number of ancient dragons.                                   #> 1
 Say the number of treasures of Smaug.                                #> 2
 Say the number of Smaug's treasures.                                 #> 2
@@ -1355,7 +1384,7 @@ The language tries to say one thing one way. Where it does not, it is on purpose
 the <kind> called <text>
 ```
 
-This finds the first thing of that kind with that name, ignoring capitals. It is `if any`, because there may be none. Removed things are not found.
+This finds the thing of that kind with that name, ignoring capitals. It is `if any`, because there may be none. Removed things are not found. When two have the name, the sentence stops with a problem that `Try` can catch: `More than one dragon is called "Smaug".` Find one of them by a property instead, as in `the first of all dragons whose age is 771`.
 
 ```englishscript
 Let the found be the dragon called "SMAUG"
@@ -1512,7 +1541,7 @@ A comparison starts with an expression and continues in one of these ways. `are`
 - `between` is read this way only where it can't begin a name after `is`, and the `and` after its first value belongs to it: `If the row is between 26 and 29 and the column is 3:`. Where `between` is an adjective of the thing on the left, it is the adjective, as before; `If Gawain is between 2 and 5:` is then refused, with both readings.
 - Ends written the wrong way round are not swapped: `is between 29 and 26` is simply never so.
 - The linter suggests `between` for `is at least 26 and ... is less than 30` on one value, where both ends are whole numbers. It never mends it by itself, because for a fraction `less than 30` and `at most 29` differ.
-- `is one of` lists values of the same type as the value being tested: texts (compared exactly, capitals included), choices of one set, numbers, money, percentages, dates or `yes` and `no`. `If n is one of 1, 2 or 3:`.
+- `is one of` lists values of the same type as the value being tested: texts (compared exactly, capitals included), choices of one set, numbers, money, percentages, dates or `yes` and `no`. `If n is one of 1, 2 or 3:`. `or` before a whole comparison ends the values and starts another condition: `If n is one of 1, 2 or the limit is 7:` holds when n is 1 or 2, and also when the limit is 7.
 - After a comparison, `and` or `or` can go straight on to another comparison of the same value: `is at least 2 and at most 4`, `is less than 2 or more than 9`, `is more than 2 and less than 9`. It means what the sentence with the value said twice means. It is refused where that could be two things: after `not` or `never` (`is not less than 2 or more than 9`, unless each part says `not`), and where `and` and `or` would mix. A second value is not a comparison: write `the mood is "red" or the mood is "blue"`.
 - Write a range with `between`. `is 26 to 29` is accepted too and means `is between 26 and 29`; it is read where `to` cannot belong to the rest of the sentence: in `If`, `While`, `Otherwise if`, `Let`, `Say`, `Expect` and `Require`, with both ends written out.
 - `is` between two lists of the same type is true when they hold equal items in the same order: `If the errands is (a list of "post" and "shop"):`. Lists cannot be put in order.
@@ -1633,6 +1662,40 @@ Set Smaug's hoard to $5.
 Let the total be 1.
 Let the total be 2.
 ```
+
+**Moving an amount.** `Transfer` moves a number, money, a time, a percentage or a measure from one stored property to another:
+
+```text
+Transfer <expression> from <thing>'s <property> to <thing>'s <property>.
+```
+
+```englishscript-standalone
+A dragon has a hoard (number).
+A dragon's hoard is never less than 0.
+A goblin has a loot (number).
+A goblin's loot is never more than 10.
+There is a dragon called Smaug whose hoard is 20.
+There is a goblin called Nib whose loot is 0.
+Whenever Smaug's hoard changes:
+  Say "Smaug has {Smaug's hoard} and Nib has {Nib's loot}".
+Transfer 5 from Smaug's hoard to Nib's loot.   #> Smaug has 15 and Nib has 5
+Try:
+  Transfer 8 from Smaug's hoard to Nib's loot.
+If that fails:
+  Say the problem.               #> That would break a rule: "A goblin's loot is never more than 10."
+Say Smaug's hoard.               #> 15
+```
+
+- It is one change. Both properties change or neither does, the rules are looked at once, after both changes, and a reaction sees the two together. The two things and the amount are worked out before anything changes, so `Transfer Smaug's hoard from Smaug's hoard to Nib's loot.` moves all of it.
+- Too little on one side is a problem only if a rule says so.
+- An amount below 0 is refused where it is written out, and a problem (`a failure`) while running. An amount of 0 changes nothing. The same property of the same thing on both sides is refused; where two roles turn out to be the same thing, nothing changes.
+- The two properties and the amount have to go together, as for `Add` and `Subtract`: not two currencies, nor a length and a number.
+- Everything that holds for a change to one property holds for each side: who may change it, private data, and what `This verb changes only` lists. A value that is kept in both directions can't be transferred.
+- The two things can't live in different places ([below](#run-one-program-in-several-places)), because one of the places could be out of reach. Take it out at one place and add it at the other, and say what happens in `a network outage`.
+- The proof system knows that the sum of the two properties stays the same.
+- A variable, a list or an entry is changed with `Subtract` and `Add`. `--build-web` builds a transfer; a native build refuses it.
+
+`transfer` is not reserved. A program's own verb `transfer` is used wherever only the verb fits, such as `Transfer $50 from Gawain to Robin.`; a sentence that fits both is refused with both readings.
 
 ### 7.3 Saying
 
@@ -2295,7 +2358,7 @@ For each <name> in <group, in the plural> in [reverse] order of <property>:
 ```
 
 - The group is written as in section 5.5, in the plural. Inside the block the current thing is `the <name>`, and it is in view for pronouns. This lets a loop run over a kind that is already in view. As above, a thing removed before its turn comes is not visited.
-- Over a list (section 2), the items are visited in order, each one as `the <name>`. An item that is a thing is in view for pronouns.
+- Over a list (section 2), the items are visited in order, each one as `the <name>`. An item that is a thing is in view for pronouns. The loop goes through the items the list had when it started: one added meanwhile is not visited, and one taken out still is.
 - Values written out in the heading come after `among`: `For each size among 3, 5 and 8:`. `in` goes through a list that is held somewhere, as in `For each size in sizes:`, and `For each size in a list of ...` is refused with the `among` sentence to write. After the values may come `in order` or `in reverse order`, of a property when they are things. A set is still written `in a set of ...`, and goes in brackets when more follows it.
 - The name must be new.
 
@@ -2417,7 +2480,7 @@ the problem is [not] a | an <kind of problem>
 
 - `Try:` carries out its block. If a problem arises, the rest of the block is abandoned and the clause that catches it is carried out. At least one `If that fails` clause follows the `Try` directly: any number of `If that fails because of ...:`, then perhaps one plain `If that fails:`, which comes last.
 - **Catching one kind of problem.** `If that fails because of <kind>:` catches only problems of that kind, and `or` joins more kinds: `If that fails because of a missing file or a bad reply:`. As many of these clauses as needed follow the `Try`, one after another, and at most one plain `If that fails:` comes last, for every other kind. The first clause whose kind fits is carried out, and only that one. A problem that no clause catches goes on out of the `Try` unchanged, as `Fail again.` would pass it on, after the world is put back. A kind named twice is refused, and so is a kind of the program's own named after `a failure`, which already catches it: the later clause could never be carried out.
-- **A program's own kinds.** `A missing move is a kind of problem.`, at the top level of a file, names a kind of problem of the program's own. Its name is words, with `a` or `an` before it, and it is used with the same article. `Fail because of a missing move, saying "..."` raises one, with that text as `the problem` (without `saying`, the text is the kind's name: `A missing move.`). Each such kind is a kind of `a failure`: `the problem is a failure` holds for it, and a clause for `a failure` catches it. Only a program's own kinds can be raised: the language's own kinds in the table below are raised only by the language. A kind of problem is shared between chapters like any other name (section 9.6).
+- **A program's own kinds.** `A missing move is a kind of problem.`, at the top level of a file, names a kind of problem of the program's own. Its name is words, with `a` or `an` before it, and it is used with the same article. A kind of thing can't have the same name. `Fail because of a missing move, saying "..."` raises one, with that text as `the problem` (without `saying`, the text is the kind's name: `A missing move.`). Each such kind is a kind of `a failure`: `the problem is a failure` holds for it, and a clause for `a failure` catches it. Only a program's own kinds can be raised: the language's own kinds in the table below are raised only by the language. A kind of problem is shared between chapters like any other name (section 9.6).
 - These names are set aside for kinds of problem the language raises (section 9.4), so no program can name a kind of problem so: `no web`, `a missing page`, `a refused request` and `a failed request`. Nor can a program's own kind start with `no`, or take a name of the table below.
 - **A time limit.** `Try within 20 seconds:` is a `Try` whose block is abandoned, at the wait it has reached, once the time is up; the problem is `a timeout`. `Try while <condition>:` tests the condition when the block starts and each time its work comes back from a wait (section 12.2), and abandons the block there once the condition no longer holds; the problem is `an interruption`. The condition is not watched in between: a long `Wait`, or a person slow to answer, is not cut short. It reads the world as other strands see it. The two go together: `Try within 20 seconds while Talk's phase is waiting:`. If the time is up at the same wait at which the condition fails, the problem is `an interruption`. These two problems belong to the `Try` that raised them: a `Try` inside its block does not catch them, though its `Either way:` still runs. If that `Try` doesn't handle them itself, they are ordinary problems for a `Try` around it. `within` is not reserved: it is read so only straight after `Try`.
 - **Held changes.** In a program that starts strands (section 12: `Meanwhile`, `At the same time`, `Whichever` or `Every`, or a library that keeps the program going, as a page does), a `Try` whose block may wait holds its changes: its own sentences see them, and no other strand does until the block ends well. A reaction set off inside the block behaves as if its sentences were written there: it runs at once, what it changes is held with the rest, what it reads is read by the `Try`, and what it says or does outside stays. A reaction that asks, waits or needs stillness is the exception: it starts only after the changes of the outermost held block are applied, sees them as applied, and never starts if a block on the way fails. A kept value is worked out again each time the block goes on after a wait, so the block sees what its own changes make of it. A `Whenever everything has settled:` block does not run for what is only held: it runs once the changes are applied, and never for changes that are dropped. Held changes are applied at once, as one step, and the rules are checked. No reaction that has already run for a thing runs for it again then; one that only the block's changes and another strand's together set off runs at that point. What sets a reaction off counts as read: if another strand made the same change meanwhile, so that applying the block alters nothing the reaction watches, that strand has run it already, and the numbers the reaction added inside the block are left out (what it said stays said, and what it only `Set` is written); where it did anything else that can't be taken out again, the `Try` fails, saying it could clash over that thing. A value that really changes again when the block is applied keeps what the reaction did. If a rule would be broken, nothing is applied, and the `Try` has failed with `a broken rule`. If the block fails, or is abandoned, its held changes are dropped. A held change to part of a value is kept as what it did, so it joins what other strands did in between: an `Add` or `Subtract` of a number as the amount; an `Add` or `Remove` on a list, set or queue, `Set item`, `Set the entry`, `Add ... to the entry` and `Remove the entry` as that item or entry. This holds for properties and for top-level variables. A held `Set` of a whole value writes its value, and of two `Set`s of the same item or entry the later wins. Where the two changes can't both be kept, the `Try` fails, saying it could clash over that property or variable, and nothing of it is applied: an entry one changed and the other removed; an item taken by position (`Remove the first item`, `Take the first of`, `Remove item 2`) or a record that is no longer there; a `Set item` whose item has been removed or moved; a property that a `Simulate` in the block worked out and another strand has changed since, as it was worked out from what was there; a change to a thing another strand removed, or putting such a thing in a list. `Remove "a" from` a list or set that another strand has already removed it from does nothing, as it would without the wait. Obligations and histories join entry by entry: the obligations of both strands stand, and an event or historical entry that both recorded alike is kept once; a reused event identity, two events at the same time and sequence, or another new historical entry for the same thing is a clash. A `Try` inside a held block keeps its changes in the outer block's held set, and so do the strands that block starts: they see what it has changed, a race's winner adds its changes to the block's, and all of them are applied or dropped with it. Anything said or done outside stays, and so does the charge of a verb that said or did it. A `Try` whose block can't wait, or in a program with no other strands, works as described above; there too, a reaction that goes on by itself never does if the block fails. A deadline that passes while a `Try` waits is not part of the block: the obligation made before the `Try` stays overdue, and what `Whenever an obligation becomes overdue:` changed stays, when the block fails too, so the reaction runs once. A program that records obligations holds a waiting `Try`'s changes even if it starts no strands, so the clock and its reactions don't see what may be dropped. An obligation the block itself makes is dropped with it.
@@ -2751,8 +2814,6 @@ Several sentences undo or drop what a block did. They agree on what is in the pr
 The table holds at every depth. An inner block puts back or drops only what it did, and the one around it everything it did, the inner block included. A problem no inner `Try` catches goes outward, and so what it leaves behind is decided by the first block around it that catches it. A step can't be done or undone inside another step.
 
 `Restore` writes only what a sentence written there could: it is refused in a program with `Whenever` or `Keep`, and when something changed that may not be written there, such as a private property or one only certain verbs may change.
-
-A program built with `python -m englishscript native` can't yet hold a race's changes inside those of a waiting `Try` or of another race. It stops and says so when that would show: the block around the race had changed something before it, or, after a winner that changed something, that block waits or fails.
 
 ## 9. Verbs
 
@@ -3596,7 +3657,8 @@ python -m englishscript debug desk.english --example "Duplicate charge"
 - The recording ends early, and says why, at a question with no recorded answer, at an effect outside the program, or after `--limit` sentences (20,000).
 - If a program holds private data, the debugger shows only what that data can't decide: a sentence of the program's own, outside any block, verb or reaction; a sentence that changes something public or asks a model; and the sentences that lead to those. Other sentences are left out, so that neither their number nor their order tells anything. Private properties, variables, output, answers and problems are shown as `(private)`. `--show-private` shows everything on this screen only: a file written by `--output` never has it.
 - `record-run` keeps to the same rule. It records no place or words for a problem, and it can't be told from the record which private change was made. Whether the run finished or stopped is still shown, as running the program would show it.
-- Programs that wait, do several things at once or rewrite their own verbs are refused for now.
+- A program that waits, or does several things at once, is recorded in the order things happened, and each sentence keeps its own callers. Waits take no real time. What a waiting `Try` or one of `Whichever finishes first` changes is `tentative` until it is kept or put back, and a branch that loses is put back.
+- Programs that rewrite their own verbs, or that keep going after their last sentence, are refused for now.
 - With `--json`, each command is answered by one line of JSON, for an editor.
 
 ### Making a failing program smaller
@@ -3647,6 +3709,7 @@ python -m englishscript my_program.english --strict-a11y
   - cases on a judge's chance that leave a gap between 0% and 100%, naming it: `No case takes a chance of more than 70% and less than 71%.` (section 7.8).
 - A warning is never given for a sentence that is refused, nor for anything that comes from a library. A warning never stops a program compiling or running.
 - With `--json`, the problems are printed as a list of objects with the fields `line`, `col`, `width`, `kind` (`"error"` or `"warning"`), `message`, `hint`, `sentence`, `file` (the file of a chapter, or `null` for the file being linted), `category` (`"spelling"`, `"punctuation"`, `"capitals"`, `"grammar"`, `"vocabulary"`, `"meaning"`, `"kinds"`, `"layout"`, `"borrowed"`, `"style"`, `"promises"` or `"running"`), `rule` (the rule to remember), `see` (the section of this document, such as `"4.1"`) and `fix`. `fix` is `null`, or, when the correction is certain, `{"line": <number>, "text": <the whole line as it should be>}`; the line may be another one than the problem's, as when the sentence under an empty block should be indented. A fix is only ever offered, never applied.
+- **Every refusal and every check answers in that shape with `--json`.** `--check`, `--prove` and `--lint` print `[]` when nothing is wrong, and `--prove` lists each promise that doesn't hold, with the category `"proof"`. A refusal, of a run or of any other question, is the same list. A problem that isn't at a place in a program has `null` for `line`, with the category `"usage"` for a command that wasn't understood (status 2) and `"refusal"` for anything else, such as a file that couldn't be opened. The list is printed on standard output, or on standard error when something had already been said, such as by a program that stopped while running. A report that itself says it was refused, such as that of `--check --partial` or `check-merge`, keeps its own form, with this list under `problems`.
 - It ends with a tally, such as `2 things to mend: 1 of vocabulary, 1 of kinds of value. 1 suggestion.`, or `Nothing to mend: every sentence reads one way.`, and with status 1 if there is an error, and 0 otherwise, warnings included.
 - **Whatever would stop the program is an error.** A promise that is broken or that the compiler can't tell about, a verb or value with no steps yet, and a broken accessibility requirement the program states are errors here as they are in `--check`. When unprovable promises are all that is wrong, the tally says so (`1 promise I can't tell about (the program won't run until it can be proved).`). A program may still be refused by one check and have other errors that only show once it is mended.
 
@@ -3759,6 +3822,7 @@ change      = "Set" target "to" whole [ must ] "."
             | "Add" expression "to" target "."                      (a list target: put at the end)
             | "Remove" expression "from" target "."                 (target: a list)
             | "Subtract" expression "from" target "."
+            | "Transfer" expression "from" target "to" target "."   (both targets: a property of a thing)
             | "Multiply" target "by" expression "."
             | "Divide" target "by" expression "."
 say         = "Say" expression "." | "Say a blank line."
@@ -3974,7 +4038,7 @@ Both are home.
 
 Nothing is handed back from a strand. A strand's results are the changes it made to things, which are simply there afterwards.
 
-`Let` is refused directly inside `At the same time`, because the variable would belong to a strand that ends with that sentence.
+`Let` is refused directly inside `At the same time` and `Whichever finishes first`, because the variable would belong to a strand that ends with that sentence.
 
 `Meanwhile:` starts its block as a strand and carries on with the next sentence immediately. The program waits for remaining `Meanwhile` work before it ends; `End the program.` stops that work at its wait. A reaction or verb may start it, but it cannot appear in a `To work out`, inside a `Try` block or inside `Whichever finishes first`: its work goes on after those have ended, when its changes can no longer be kept or put back with theirs. `At the same time` can, because its work ends with the block. A `Try` block that doesn't wait may use a verb, or set off a reaction, that starts `Meanwhile` work. If the `Try` fails, that work never starts. A `Try` block that waits, and `Whichever finishes first`, may not. A reaction that waits for stillness is dropped in the same way when the change that set it off is put back, unless an earlier change had set it off too. Unlike `At the same time`, it makes no promise that order does not matter.
 
@@ -4014,7 +4078,7 @@ The first two reviews can start together. As soon as either finishes, the third 
 Every <time> until <condition>:
 ```
 
-This repeats: wait the time; finish if the condition holds; otherwise carry out the block. The `until` part is required, so a timer always has an end. To run a timer alongside other work, put it inside `At the same time`.
+This repeats: wait the time; finish if the condition holds; otherwise carry out the block. The `until` part is required, so a timer always has an end. The time must be longer than 0 seconds. To run a timer alongside other work, put it inside `At the same time`.
 
 ```text
 Let the rounds be 0.
@@ -5065,7 +5129,7 @@ Roll.
 
 ### 17.5 Lexing, nested containers, map entries, indexed loops, and rational math
 
-- **Text & list slicing (1-based inclusive):** `letters <start> to <end> of <text>` and `items <start> to <end> of <list>` (returns empty when `end < start`).
+- **Text & list slicing (1-based inclusive):** `letters <start> to <end> of <text>` and `items <start> to <end> of <list>` (returns empty when `end < start`). From the first item on, write `the first <number> of <list>` (section 2): `items 1 to 3 of` is refused with it.
 - **Text scanning & characters:** `<text> split by <sep>`, `<text> trimmed`, `the position of <needle> in <text|list>` (returns `number, if any`), `the character code of <text>`, `the character for <number>`, and single-character predicates `<text> is [not] a digit | a letter | a capital letter | a small letter | a space | a line break | whitespace`.
 - **Nested containers & list removal:** `list of lists of <plural>`, `list of sets of <plural>`, `list of maps from <K> to <V>`, `Remove item <n> from <list>.`, `Remove the first item from <list>.`, and `Remove the last item from <list>.`.
 - **Map entry mutation:** `Set`, `Add`, `Subtract`, `Multiply`, `Divide`, and `Remove ... from` accept `the entry for <key> in <target>`. Modifying a missing entry raises recoverable `a missing entry`.
@@ -5144,7 +5208,7 @@ Say "{the shipping label for box} ({summary})".        #> Heavy: TRK-7 (TRK-7)
 ### 18.2 Constrained value types, permanent properties, and identity vs. value equality
 
 - **Constrained value types (refinement types):** Name a base value type (`whole number`, `number`, `money`, `<currency>`, `percent`, `text`, `date`, `time`, or an existing constrained type) together with a rule every value of that type must obey:
-  - Numeric: `between <lo> and <hi>`, `that is at least/at most/more than/greater than/less than <v>`, `that is divisible by <v>`, `that is always positive`, `that is never negative`, `that is never zero`, `that is never less than/more than <v>`, `that is one of ...`, or boolean combinations.
+  - Numeric: `between <lo> and <hi>`, `that is at least/at most/more than/greater than/less than <v>`, `that is divisible by <v>`, `that is never zero`, `that is one of ...`, or boolean combinations. A limit is written one way: `never less than`, `never negative` and `positive` are refused with the words to write.
   - Text: `matching a | an <pattern>`, `that is never empty`, `whose length is ...`, `that is one of ...`.
   - Date: `between <d1> and <d2>`, `that comes before/after <d>`, `that is at least/at most <d>`.
   - Literals violating a rule and trivially unsatisfiable definitions are refused at compile time. Runtime entries check the rule and raise recoverable `a broken rule` on failure. Safe conversion uses `<value> as a | an <type>` (returning `<type>, if any`) and `<value> can be read as a | an <type>`. Collections are invariant in their element type so a `list of ages` cannot be mutated as a `list of numbers`. System 3 assumes every live value of a constrained type satisfies its rule.
@@ -5187,7 +5251,7 @@ Set Badge One's code to "B-2".
 - **Capability and effect declarations:** At the head of a verb block, declare an allow-list (`This verb may ask a judge.`, `This verb may ask a model.`, `This verb may contact the web.`, `This verb may write files.`, `This verb may talk to the user.`) and/or explicit denials (`This verb uses no network.`, `This verb asks no judge.`, `This verb asks no model.`, `This verb asks no judge or model.`, `This verb writes no files.`, `This verb produces no external effects.`). When any `This verb may ...` line is present, only the listed categories are permitted. Violations are caught statically across the full call graph and triggered `Whenever` reactions.
 - **Constrained model generation (`where`):** `Ask the model <question> [about <state>] and let [the] <name> (<type>) be the reply where <condition>.` checks `<condition>` deterministically in System 0 (retrying up to 2 more times with a plain-English complaint on mismatch, or raising `a bad reply`), refuses protected data inside `<condition>`, and assumes `<condition>` in System 3 immediately afterwards.
 - **Data disclosure boundaries (`private` / `confidential`):** Marking a stored property, record field, or tagged-union payload `private` or `confidential` (exact synonyms) tracks protected values statically through expressions, local variables, loops, verbs, and worked-out values. Non-private properties on the same thing remain readable (`customer's full title`), while protected values are statically refused at external disclosure sinks (`Judge`, `Ask the model`, `Ask the web`, `Send`, file writes, `the json of`, `Fail because`, and non-private storage).
-- **What happens only because of private data:** Whether something happens can tell as much as a value, so it counts as private too. A reaction to a private change, to an adjective worked out from private data, or to private knowledge expiring, may change only private data. `Keep` can't store a private condition in an adjective. A `never` or `always` rule about a private property, and `No two ... may have the same` private property, make it private whether a change succeeds. So does a step that can fail on private data, such as dividing by it, wherever it is written: in the block, or in a verb, a worked-out value, an adjective, a reaction or a `Continuously` sentence that the block uses. A `Try:` that could fail that way may not change public data or send anything, in its block or in `If that fails:`, and what `Look ahead` picks among options that could is private. Two things are still allowed, because every run does the same whatever the private data is. A change inside a `Suppose:` never lasts. A send written directly in the `Try:`, before anything that can fail on private data, is always made. This holds only when the `Try:` keeps its failure: `If that fails:` handles every kind of problem, and its handlers have no `Fail`, ending or stopping sentence, run no verb and use nothing that can fail on private data. It does not hold for a send inside a loop, or when the `Try:` is repeated, has a condition, or has a private time limit. A failure with no `Try:` stops the program, so what would have been sent afterwards shows whether it happened. A send that comes after something that can fail on private data is therefore refused, as it is after `If Ann's code is 0: End the program.`. The same holds for a sentence that leaves a block early, such as `Stop.`, `Skip`, `Stop repeating.` or `The answer is`, inside a `Try:`, a race or `At the same time:`: what it skips after that block tells the reason. This counts a broken private rule, a verb or reaction that can fail, and an earlier round of a loop. Put the step in a `Try:` whose `If that fails:` carries on, so the same is sent either way. A step is not counted when what is known rules the failure out: a division or wait inside an `If` or after an `Otherwise` that excludes the failing value, after a `works only when`, or under a rule on the property, with nothing in between that could change it; a change that no rule can refuse, such as adding to an amount that is never less than $0; and a wait on a stored time that is only ever given lengths written out. A call under a private condition to a verb that can fail still counts. A `Whenever everything has settled:` block runs only at the end of a turn that changed something. When such a block changes public data or sends, private data may not decide whether, or when, anything changes in a turn. In a verb, first make a change that always happens, and the block runs either way.
+- **What happens only because of private data:** Whether something happens can tell as much as a value, so it counts as private too. A reaction to a private change, to an adjective worked out from private data, or to private knowledge expiring, may change only private data. `Keep` can't store a private condition in an adjective. A `never` or `always` rule about a private property, and `No two ... may have the same` private property, make it private whether a change succeeds. So does a step that can fail on private data, such as dividing by it, wherever it is written: in the block, or in a verb, a worked-out value, an adjective, a reaction or a `Continuously` sentence that the block uses. A `Try:` that could fail that way may not change public data or send anything, in its block or in `If that fails:`, and what `Look ahead` picks among options that could is private. Two things are still allowed, because every run does the same whatever the private data is. A change inside a `Suppose:` never lasts. A send written directly in the `Try:`, before anything that can fail on private data, is always made. This holds only when the `Try:` keeps its failure: `If that fails:` handles every kind of problem, and its handlers have no `Fail`, ending or stopping sentence, run no verb and use nothing that can fail on private data. It does not hold for a send inside a loop, or when the `Try:` is repeated, has a condition, or has a private time limit. A failure with no `Try:` stops the program, so what would have been sent afterwards shows whether it happened. A send that comes after something that can fail on private data is therefore refused, as it is after `If Ann's code is 0: End the program.`, also when a verb or a reaction ends the program, when private data decides whether a verb is called that can end the program or fail, and after `Wait until <something private>.` or `Every <time> until <something private>:` with no time limit, which may never go on. One case is not refused: a `While` whose condition is private and which never ends keeps what follows from being sent too. Give such a loop an end that doesn't depend on private data. In a program that does things at once, a send in one strand is refused if a failure or an end in another may come first. A public change is only refused where the program can go on without it, since nothing outside sees what a program that has ended had stored. The same holds for a sentence that leaves a block early, such as `Stop.`, `Skip`, `Stop repeating.` or `The answer is`, inside a `Try:`, a race or `At the same time:`: what it skips after that block tells the reason. This counts a broken private rule, a verb or reaction that can fail, and an earlier round of a loop. Put the step in a `Try:` whose `If that fails:` carries on, so the same is sent either way. A step is not counted when what is known rules the failure out: a division or wait inside an `If` or after an `Otherwise` that excludes the failing value, after a `works only when`, or under a rule on the property, with nothing in between that could change it; a change that no rule can refuse, such as adding to an amount that is never less than $0; and a wait on a stored time that is only ever given lengths written out. A call under a private condition to a verb that can fail still counts. A `Whenever everything has settled:` block runs only at the end of a turn that changed something. When such a block changes public data or sends, private data may not decide whether, or when, anything changes in a turn. In a verb, first make a change that always happens, and the block runs either way.
 - **What random numbers tell of private data:** Each draw moves the random numbers on, so a later draw can tell that an earlier one happened and what it was drawn from. The random numbers therefore count as one variable that every `Draw`, `Pick`, `Shuffle` and `Seed` changes. They become private when private data is a bound or the seed, when it decides whether or how often such a sentence runs, when it can make a `Try:` around one fail, and when a private list is shuffled or picked from, because its length decides how many numbers are used. As with any variable, this holds for the whole program, wherever the sentence is written, and a new `Seed` doesn't undo it. What is drawn may then be stored only where private data may be. A public draw may always be stored in a private property.
 - **Which one private data picked:** Changing a thing tells which thing it was. So a thing picked by private data, such as the first of the members ordered by a private property, can't be changed, marked or removed (except for its private properties), and can't be stored in a property that isn't private, even a property that holds things with private properties. A thing you name, such as `Ann`, is as before. A simulation length or step that comes from private data is refused, since what changes shows it. A failed `Expect` or `For example` about private data shows no value in a test report. A property of a thing that may never leave its place may be worked out from itself.
 - **What a tool shows of private data:** A tool shows only what private data cannot decide. In a program with private information, a run's own problem, a test report and a record hide the values and quoted text taken from the run, and keep the names of verbs, kinds and properties, the program's own sentences and line numbers. A reason written out in full, with no hole in it, as in `fail because "More than 60 days old."`, is shown as written, numbers and all. A proof's counterexample names a private property or variable and says "(private)" where its value would be. `--show-private` shows them. A record, and `--test --json`, do not say whether a run or a case stopped when private data can decide that. `challenge` runs verbs from the program's own values, so it needs `--show-private` unless `--runs 0` is given. The digest that names a version of such a source is keyed with the secret that signs kept proofs, so nobody can test guesses against it; machines that must agree set `ENGLISHSCRIPT_PROOF_SECRET`.
@@ -5346,7 +5410,7 @@ Say Corner's cash.
 - After `smallest` or `largest` comes one value, looked at as each possibility would leave it. Put brackets round a value that has to be worked out, as in `the smallest (the largest load of all vans or else 0)`.
 - `provided <condition>` leaves out the possibilities that don't fulfil it. A possibility that fails is left out too. When two are equal, the one written first is carried out.
 - When none is left, that is a problem, which a `Try` can catch. Only what the chosen one says is said.
-- Neither block may reach the web, a file or another place.
+- Neither block may ask a person, a model or a judge, reach the web or another place, write to a file, or wait, also not through a verb or a reaction. A mock may answer for the web, a model or a judge, as in `Using Parrot as the model:`, but not for a question that a reaction asks. A file may be read. Section 8.8 has the whole table.
 
 ### 18.4 Deep System 3 verification: outcomes, termination, quantification, uniqueness, and prover upgrades
 
@@ -5376,7 +5440,7 @@ Say ranked[1].
 ```
 
 ```englishscript
-A quantity is a whole number that is never negative.
+A quantity is a whole number that is at least 0.
 A discount is a percent between 0% and 100%.
 
 A ticket has a permanent code (text) and a seat (number).
@@ -5495,6 +5559,7 @@ Depending on outcome:
 - **Retries (`Try up to <n> times`):** `Try up to <count> times[, waiting <duration> between attempts]:` retries only when a recoverable problem matches an attached `If that fails` clause (or any recoverable problem with a catch-all `If that fails:` or catchless `Either way:`), rolling back world state before each retry and running `Either way:` once after all attempts finish.
 - **Multi-currency money:** Built-in ISO 4217 currency types are `USD` (`$`, exact alias for `money`), `EUR` (`€`), `GBP` (`£`), `JPY` (`¥`, 0 decimal places), `CAD`, `AUD`, and `CHF`. Programs may declare custom currencies at the top level with `<CODE> [(written "<symbol>")] [with <n> decimal places] is a currency.` Different currencies never mix silently; convert explicitly with `<amount> converted to <currency> at <rate>` (requiring `<rate> > 0`, raising `a bad number` if a dynamic rate is not positive).
 - **Seeded, replayable randomness (`Use the random library.`):** Pure cross-platform 64-bit SplitMix64 randomness with `Seed randomness with <whole number>.`, `Seed randomness from <text>.`, `Draw a whole number from <lo> to <hi> and let <x> be the result.`, `Draw a chance and let <p> be the result.`, `Pick from <list> and let <item> be the result.`, and `Shuffle <list>.` (and CLI `--seed <value>`). PRNG state rolls back on failed `Try:` and `Together as one change:`. A new attempt of `Try up to <n> times` draws other numbers than the attempt before it, and the same seed still gives the same run. After the last attempt fails, the state is what it was before the block. The state counts as world mutation (refused in `To work out` and pure verbs), has zero external effects, and gives exact System 3 bounds (`lo <= roll <= hi`, `0% <= luck <= 100%`, preserved list length on `Shuffle`).
+- **A verb of your own that starts the same way:** a program that uses a library may teach a verb whose words begin one of the library's sentences, such as `To shuffle a goblin:`. `Shuffle the pack.` is still the library's and `Shuffle Nib.` the verb's. A sentence that both can read, as `Shuffle the pack.` beside `To shuffle a deck (list of numbers):`, is refused, naming the two. The same holds for the sentences of the page library, such as `Close <a dialog>.`.
 - **Version headers and compatibility:** `python -m englishscript --version` prints `EnglishScript 1.41.0` in this checkout. Files may start on line 1 with `EnglishScript 0.1.`, `EnglishScript 1.0.`, or any syntax version through `EnglishScript 1.41.`, and a newer program may freely `Use` `0.1` or `1.0` chapters.
 
 ```englishscript
@@ -6057,6 +6122,8 @@ There is a button called Submit whose label is "Subscribe".
 
 The page library provides the `email` type, sets the browser's email input type, and checks addresses such as `ada@example.com`. Changing a field's `wording` from the program clears what the prover knew about its `value`.
 
+`--describe` ends with every word the program defines: its kinds, properties, adjectives, things, values, verbs and relationships, each with the file and line where it is defined, and what each verb changes, through the verbs it calls too. A word that a chapter keeps to itself says so. `--describe --json` gives the same list as `words`. A description for a role leaves it out.
+
 To see which operations a customer can request, run `python -m englishscript support.english --describe --role customer`. The description includes public conditions and withholds private details. `--actor` is another spelling of `--role`. Add `--format mcp-tools` for a tool description. A customer may still fail a condition when the operation runs.
 
 The author can ask about any role with `--describe --ask "What may a customer do?"`. Other questions are `What may a customer see?`, `What may a customer not do?` and `What may each role do, see and refuse?`. The full description lists every role and every `Within an allowance of` block with the lowest cap that applies there. With `--role`, verbs the role may not use are counted but not named, and `--ask` is refused.
@@ -6433,7 +6500,7 @@ The challenge tool checks promises, runs seeded action sequences, and reports co
 ```englishscript-dev
 EnglishScript 1.30.
 A box has a size (number).
-A box's size is always at least 0.
+A box's size is never less than 0.
 There is a box called B1 whose size is 0.
 To resize a box to a size (number):
   Set the box's size to the size.
@@ -7144,6 +7211,8 @@ The lists are read only from the earlier version, so a new version can't loosen 
 
 Without `--change`, `--diff` ends by saying whether the versions are equivalent, changed or not settled, and lists what it did not compare. They are equivalent when they are identical apart from comments and spacing, or when everything in them was proved to give the same results. Sentences in another order are reported and not called equivalent. Samples are not enough for that, and a verb that changes things is not compared. The exit status is 0 only when they are equivalent.
 
+When they aren't equivalent, both programs are also run, as `--test` runs them: no input, no model, a simulated clock, the same seed, and nothing outside the program is changed. A difference in what they say, in how they end, or in what their things and variables hold at the end makes the answer `changed`, and the first of it is shown. No difference in one run proves nothing about other inputs, so the answer is then `not settled`, and the report says that a run showed none. If a program can't be run, the report says why. A program with private information is only said to differ or not.
+
 #### Check two changes before they are merged
 
 Two changes can each keep every promise and still break one together. Suppose one file gives premium customers 20% off, another gives 30% off in a sale, and the final price must stay at least 60% of the price:
@@ -7193,7 +7262,7 @@ At the end, everything shown is the same in both runs.
 
 A record holds every change, message, question to a model, and failed attempt, in order. The comparison says whether a difference lasts to the end, is gone before the end, or can't be taken back. Differences from the same sentence are counted together, and `--json` lists every case. `--explain` shows where each group came from.
 
-This compares one run of each version. It says nothing about other inputs, so use `--diff` for what holds in every case. The exit status is 0 when nothing differed, 1 when something did or a file could not be read, and 3 when the runs can't be fully compared, because one was cut short or they were given different seeds or answers. `--limit N` sets how many sentences are recorded, and `--model replay:FILE` gives recorded answers of a model. A program that uses files, the web, the clock or a library can't be recorded, nor one that waits, does several things at once or rewrites its own verbs.
+This compares one run of each version. It says nothing about other inputs, so use `--diff` for what holds in every case. The exit status is 0 when nothing differed, 1 when something did or a file could not be read, and 3 when the runs can't be fully compared, because one was cut short or they were given different seeds or answers. `--limit N` sets how many sentences are recorded, and `--model replay:FILE` gives recorded answers of a model. A program that uses files, the web, the clock or a library can't be recorded, nor one that rewrites its own verbs.
 
 Private values are replaced with `(private)`. In a program that has any, the numbers and quoted words in its sentences are left out too, and so is every message that isn't written out in full. The record still shows which sentences ran, which can depend on something private.
 
@@ -8974,7 +9043,7 @@ Some promises can't be kept once a program is split, so the build refuses the pr
 
 A forgettable property stays at the place where its thing lives, and so does every copy of it. `Forget` is carried out there, also from another place: `On the server:`, `Forget Ada's address.` If the server can't be reached, the program is told so and nothing is forgotten. What is forgotten stays so when the rest of the request fails, and after a restart with `--state-file`. In such a program the logs leave out what was sent and answered, since a log would outlast the promise. A name given with `keyed by` is kept, so don't put there what should be forgotten.
 
-When a verb says `This verb works only when the amount is more than $0.` and sends the amount to another place, that place checks it again on every request, since anybody could send one. A check made before the request in any other way, such as an `If` or a `Require`, is made only by the sender. A served place also doesn't know who is asking. So `--build-places` refuses a request that rests on that: one that does something `Acting as` someone, lends or takes back a permission, undoes a step, or changes what a `may` rule asks about, itself or through a `Whenever` it sets off. Where that is all right, as on a network that only your own people can reach, say so at the top level with `Anyone who reaches the front desk may act there.` Whoever reaches the front desk can then do all of it. The build says what that is, and `--describe` and `--certificate` list the sentence. A program run as one needs none of this.
+When a verb says `This verb works only when the amount is more than $0.` and sends the amount to another place, that place checks it again on every request, since anybody could send one. A check made before the request in any other way, such as an `If` or a `Require`, is made only by the sender. A served place also doesn't know who is asking. So `--build-places` refuses a request that rests on that: one that does something `Acting as` someone, lends or takes back a permission, undoes a step, forgets something (or removes a thing that holds what can be forgotten), or changes what a `may` rule asks about, itself or through a `Whenever` it sets off. Where that is all right, as on a network that only your own people can reach, say so at the top level with `Anyone who reaches the front desk may act there.` Whoever reaches the front desk can then do all of it. The build says what that is, and `--describe` and `--certificate` list the sentence. A program run as one needs none of this.
 
 A served place carries out one request at a time, and each one either happens whole or not at all. When a request is refused (a rule would be broken, something fails, its reply or the state file can't be written, or it reaches `Stop.` or `End the program.`), the things, the values, what the rules have learned and what was charged are as they were before it. As with a failed `Try`, what it had already sent, written or had done at another place stays done, and stays charged.
 

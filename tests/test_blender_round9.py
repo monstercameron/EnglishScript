@@ -653,7 +653,7 @@ A stage begins as fresh.
 A stage may move from fresh to open.
 A stage may move from open to closed.
 A ticket has a stage (stage) and a priority (number) and a rank (number).
-A ticket's priority is always at least 1 and at most 5.
+A ticket's priority is always between 1 and 5.
 Keep each ticket's rank as its priority * 10.
 There is a ticket called T1 whose stage is fresh and whose priority is 2 and whose rank is 0.
 There is a ticket called T2 whose stage is fresh and whose priority is 5 and whose rank is 0.

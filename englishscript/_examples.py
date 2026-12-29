@@ -224,7 +224,7 @@ def _group(c, s, words):
     """The things of a kind, when the part ends with a kind and names no list: "each dragon", "each sleepy dragon",
     with a filter as in any other group."""
     from .compiler import Sentence
-    cut = next((at for at, token in enumerate(words) if at and token.is_word("where", "whose", "that")), None)
+    cut = next((at for at, token in enumerate(words) if at and token.is_word("where", "whose", "that", "except")), None)
     if cut is None and not s.at_end():
         return None
     words, rest = words[:cut], [] if cut is None else [*words[cut:], *s.toks[s.i:-1]]

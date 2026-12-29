@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 
 from ._policy_syntax import check_pc_mutation, pop_pc_protected, push_pc_protected
-from ._private_flow import Attempt
+from ._private_flow import Attempt, alongside, note_step
 from ._supervision import Supervisor, Worker
 from .compiler import Effects, Env, Proc, Scope, SOpaque, _StopVerb, carry_out
 from .lexer import EnglishError
@@ -169,11 +169,13 @@ def strand_body(c, line, lines):
     scope = Scope(c.globals)
     saved = (c.loops, c.verb, c.strand_scope, c.present)
     c.loops, c.verb, c.strand_scope = [], Proc('supervise worker', [], line), scope
+    working = c.verb
     try:
-        with c.timing.apart():
+        with c.timing.apart(), alongside(c):
             return c.block(lines, scope)
     finally:
         c.loops, c.verb, c.strand_scope, c.present = saved
+        note_step(c, 'worker', working)
         c.forget_after_verb()
 
 
