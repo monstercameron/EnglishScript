@@ -106,10 +106,10 @@ class LateWork(unittest.TestCase):
             self.serve(before)
 
     def test_a_reaction_that_waits_for_a_time_is_refused(self):
-        error = self.refused("Whenever Main becomes hot, stopping any earlier run:\n  Wait 1 second.\n"
+        error = self.refused("Whenever Main becomes hot, stopping any earlier run:\n  Wait for 1 second.\n"
                              "  Add 1 to Main's count.")
         self.assertIn("carries nothing out between requests", error.message)
-        self.assertIn('Take "Wait 1 second." out of the reaction', error.hint)
+        self.assertIn('Take "Wait for 1 second." out of the reaction', error.hint)
 
     def test_so_is_one_whose_verb_waits(self):
         error = self.refused("To rest:\n  Doze.\nTo doze:\n  Wait until Main is warm.\n"

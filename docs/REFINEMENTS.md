@@ -538,7 +538,7 @@ Ask the model the instructions and let the line (text) be the reply.
 
 ## 14. Waiting, and doing things at once
 
-**Today.** Section 12 designs time and doing things at once, the English for what other languages call "async": `Wait 2 seconds.`, `Wait until <condition>.`, `At the same time:`, `For each knight at the same time:` and `Every 10 seconds until <condition>:`, with the rules that keep them strict (section 12.7). There is no `await` and no promise to hold: any verb may wait, and the sentences around it don't change. Only `Whenever` is built. A question to a model holds up the whole program until it is answered, and the browser's runner allows `Ask the model` only at the top level of a program (section 7.8).
+**Today.** Section 12 designs time and doing things at once, the English for what other languages call "async": `Wait for 2 seconds.`, `Wait until <condition>.`, `At the same time:`, `For each knight at the same time:` and `Every 10 seconds until <condition>:`, with the rules that keep them strict (section 12.7). There is no `await` and no promise to hold: any verb may wait, and the sentences around it don't change. Only `Whenever` is built. A question to a model holds up the whole program until it is answered, and the browser's runner allows `Ask the model` only at the top level of a program (section 7.8).
 
 So the Pokémon program does none of its waiting in EnglishScript. The 42 lines of `replyTo` in `main.js` do it in JavaScript: they send the companion's question, give up after 20 seconds, drop the answer if the player has left that conversation or started another, fall back to a line written in the game, and hand the reply back as an event. The server runs `companion_model.english` as a program of its own for each question.
 
@@ -597,7 +597,7 @@ Both are followed by `If that fails` clauses, as any `Try` is (change 12), and b
 - All strands run on one thread, taking turns at waits (section 12.9). A listener that can't be interrupted, such as one that makes a plain web request, is run beside it, so the strands go on while it works; when a question is abandoned, its answer, if it comes, is dropped.
 - An abandoned question is not kept as that question's one answer (section 7.8). Asking it again is a new request, never joined to the one that was given up.
 - Tests and replays run on the simulated clock of section 12.9. A recording numbers each request and keeps the time on that clock at which its answer came, or that it timed out, so a replay takes the same steps in the same order and a later asking never receives an earlier, abandoned answer. A recording made before this, without numbers or times, is answered in order with no time passing, as today. Two answers recorded at the same moment go in the order of section 12.7, rule 5: the strand that has waited longest first, then the one written first.
-- Section 12.7, rule 3: nothing can change only when every strand waits on a condition and no `Wait <time>`, `Every` or unanswered question is pending. `Meanwhile` work left waiting on a condition after the last sentence is such a case, unless a library keeps the program going.
+- Section 12.7, rule 3: nothing can change only when every strand waits on a condition and no `Wait for <time>`, `Every` or unanswered question is pending. `Meanwhile` work left waiting on a condition after the last sentence is such a case, unless a library keeps the program going.
 
 **Why it is read one way.**
 
@@ -764,7 +764,7 @@ Whenever Keys is pressed:
   If Keys's key starts with "Arrow" and Journey's mode is walk:
     Let the arrow be Keys's key.
     Meanwhile:
-      Wait 0.125 seconds.
+      Wait for 0.125 seconds.
       Every 0.125 seconds until Keys's held is not the arrow or Journey's mode is not walk:
         Take the action for the arrow.
 ```

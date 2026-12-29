@@ -102,7 +102,7 @@ Measured on 23 December 2026 (Linux on ARM64, Python 3.12.16) by running `tools/
 | Reserved vocabulary | **Confirmed** | 96 words are reserved (`len(englishscript.KEYWORDS) == 96`), frozen and documented in [SYNTAX.md](SYNTAX.md). Newer features (`page`, `web`, `tensors`, etc.) add no reserved words, using contextual forms or library kinds instead. Everyday words like `name`, `number`, `more`, `new` and `list` remain reserved. | Keep the reserved list frozen and reserve new forms by position. |
 | Case insensitivity | **By design** | Names are matched without regard to capitals (`smaug` finds `Smaug`, and a second `SMAUG` is refused). External JSON keys match ignoring case and punctuation, with explicit renaming via `For a <kind>, <property> is written "<key>".`. | Nothing. |
 | Automatic pluralization | **Handled** | Two kinds that share a plural (`bus` and `buse`) are refused at compile time (`probes.py`, `more_probes.py`). Any kind can declare an irregular plural (`A child (plural children) has ...`). Regular plurals follow the stated rule. | Nothing. |
-| Refactoring safety | **Partly** | `python -m englishscript.rename` and the LSP server rename a symbol throughout a file (including a kind's plural and `a`/`an` adjustments) and refuse any rename that introduces a linter problem. It still works one file at a time and does not update other files that use a renamed shared chapter name. | Multi-file rename across chapters in a project. |
+| Refactoring safety | **Partly** | `python -m englishscript rename` and the LSP server rename a symbol throughout a file (including a kind's plural and `a`/`an` adjustments) and refuse any rename that introduces a linter problem. A name that a chapter shares is renamed in the files that use the chapter too, or nothing changes. Files kept further from the chapter than its own folder and the ones beside or above it are not seen. | Rename across a whole project, wherever its files are. |
 
 ### Data
 
@@ -245,7 +245,7 @@ All five priorities set in November 2026 have been addressed:
 4. **Remainders, bounded integers and bit operations.** Remainders, rounding, powers and roots are built; bit operations remain open (section 14 of [SYNTAX.md](SYNTAX.md)).
 5. **Kinds with colliding plurals.** Done.
 
-The open priorities now are: human reader evidence ([READER_STUDY.md](READER_STUDY.md)), editor polish (syntax highlighting, real-editor testing, multi-file rename), indexing `adjective_is_free` / `kind_visible` for large vocabularies, and widening non-English coverage ([LANGUAGES.md](LANGUAGES.md)).
+The open priorities now are: human reader evidence ([READER_STUDY.md](READER_STUDY.md)), editor polish (syntax highlighting, real-editor testing), indexing `adjective_is_free` / `kind_visible` for large vocabularies, and widening non-English coverage ([LANGUAGES.md](LANGUAGES.md)).
 
 ## How to repeat this
 

@@ -17,23 +17,23 @@ There is a goblin called Nib whose loot is 0.
 Meanwhile:
   Try:
     Add 6 to Grub's loot.
-    Wait 2 seconds.
+    Wait for 2 seconds.
     Fail because "watched".
   If that fails:
     Say "gave up".
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Say "Nib sees {Grub's loot}".
   Add 1 to Nib's loot.
 Whichever succeeds first:
   Try:
     Add 100 to Nib's loot.
-    Wait 5 seconds.
+    Wait for 5 seconds.
   If that fails:
     Say "slow".
   Try:
     Add 7 to Grub's loot.
-    Wait 4 seconds.
+    Wait for 4 seconds.
   If that fails:
     Say "quick".
 Say "{Grub's loot} {Nib's loot}".

@@ -132,7 +132,7 @@ There is a dog called Rex whose walks is 0.
 Let the beats be 0.
 Meanwhile:
   Repeat 3 times:
-    Wait 1 second.
+    Wait for 1 second.
     Add 1 to the beats.
 To go:
   On the customer device:
@@ -177,7 +177,7 @@ There is a dog called Rex whose walks is 0.
 Let the beats be 0.
 Meanwhile:
   Repeat 3 times:
-    Wait 1 second.
+    Wait for 1 second.
     Add 1 to the beats.
 To go for a limit (number):
   On the customer device:
@@ -222,7 +222,7 @@ There is a bank called Main whose sum is 0.
 Let the beats be 0.
 Meanwhile:
   Repeat 3 times:
-    Wait 1 second.
+    Wait for 1 second.
     Add 1 to the beats.
 To go for a limit (number):
   On the customer device:
@@ -331,7 +331,7 @@ A dog lives on the server.
 There is a dog called Rex whose walks is 0.
 Meanwhile:
   Repeat 4 times:
-    Wait 1 second.
+    Wait for 1 second.
     Add 100 to Rex's walks.
 To go:
   On the customer device:
@@ -341,13 +341,13 @@ To go:
         Try:
           Add 5 to Rex's walks.
           If Rex's walks is 0:
-            Wait 1 second.
+            Wait for 1 second.
           Fail because "early".
         If that fails:
           Add 10 to Rex's walks.
-        Wait 1.5 seconds.
+        Wait for 1.5 seconds.
         Add 1,000 to Rex's walks.
-      Wait 1 second.
+      Wait for 1 second.
       Fail because "after".
     If that fails because of a network outage:
       Say "offline".
@@ -355,7 +355,7 @@ To go:
       Say the problem.
   Say Rex's walks.
 Go.
-Wait 3 seconds.
+Wait for 3 seconds.
 Say Rex's walks.
 """, """\
 after
@@ -372,7 +372,7 @@ There is a dog called Rex whose walks is 0.
 There is a dog called Fay whose walks is 50.
 Let the beats be 0.
 Meanwhile:
-  Wait 9 seconds.
+  Wait for 9 seconds.
 To go for an amount (number):
   On the customer device:
     Try:
@@ -406,7 +406,7 @@ A dog has a walks (number) and a runs (number).
 A dog lives on the server.
 There is a dog called Rex whose walks is 0 and whose runs is 0.
 Meanwhile:
-  Wait 9 seconds.
+  Wait for 9 seconds.
 To go:
   On the customer device:
     Try:
@@ -440,14 +440,14 @@ Let the seen be 0.
 Whenever a dog's walks changes:
   Add 1 to the seen.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Say "other {Rex's walks} {Rex's twice}".
 To go for a pause (number):
   On the customer device:
     Try:
       On the server:
         Add 1 to Rex's walks.
-      Wait the pause * 1 second.
+      Wait for the pause * 1 second.
       Fail because "after".
     If that fails because of a network outage:
       Say "offline".
@@ -457,7 +457,7 @@ Go for 2.
 Say "{Rex's walks} {Rex's twice}".
 Whichever succeeds first:
   Go for 5.
-  Wait 1 second.
+  Wait for 1 second.
 Say "{Rex's walks} {Rex's twice}".
 """, """\
 other 1 2
@@ -499,7 +499,7 @@ To go by a step size (number):
     Try:
       On the server:
         Add the step size to Rex's walks.
-        Wait 1 second.
+        Wait for 1 second.
         Add the step size to Rex's walks.
         If the step size is 100, fail because "body".
       On the server:
@@ -542,7 +542,7 @@ To go:
 Go.
 Say Rex's walks.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
 Go.
 Say Rex's walks.
 """, """\
@@ -567,7 +567,7 @@ To go:
     If that fails:
       Say the problem.
 Meanwhile:
-  Wait 9 seconds.
+  Wait for 9 seconds.
 Go.
 Say Rex's walks.
 Go.
@@ -585,7 +585,7 @@ There is a dog called Rex.
 Let the beats be 0.
 Meanwhile:
   Repeat 3 times:
-    Wait 1 second.
+    Wait for 1 second.
     Add 1 to the beats.
 To go for a word (text):
   On the customer device:
@@ -645,7 +645,7 @@ A bank lives on the payment service.
 There is a dog called Rex whose toys is a list of "a", "b".
 There is a bank called Main whose sum is 0.
 To meddle:
-  Wait 1 second.
+  Wait for 1 second.
   Add "other" to Rex's toys.
 To work:
   On the server:
@@ -656,7 +656,7 @@ To work:
         On the server:
           Add "there" to Rex's toys.
       Say Rex's toys joined with "-".
-      Wait 2 seconds.
+      Wait for 2 seconds.
       Say Rex's toys joined with "-".
       Fail because "late".
     If that fails because of a network outage:
@@ -681,7 +681,7 @@ A bank lives on the payment service.
 There is a dog called Rex whose toys is a list of "a", "b".
 There is a bank called Main whose sum is 0.
 To meddle:
-  Wait 1 second.
+  Wait for 1 second.
   Add "other" to Rex's toys.
 To work:
   On the server:
@@ -692,7 +692,7 @@ To work:
         On the server:
           Add "there" to Rex's toys.
       Say Rex's toys joined with "-".
-      Wait 2 seconds.
+      Wait for 2 seconds.
       Say Rex's toys joined with "-".
       Say "ok".
     If that fails because of a network outage:
@@ -717,7 +717,7 @@ A bank lives on the payment service.
 There is a dog called Rex whose toys is a list of "a", "b".
 There is a bank called Main whose sum is 0.
 To meddle:
-  Wait 1 second.
+  Wait for 1 second.
   Add "other" to Rex's toys.
 To work:
   On the server:
@@ -728,7 +728,7 @@ To work:
         On the server:
           Set item 1 of Rex's toys to "there".
       Say Rex's toys joined with "-".
-      Wait 2 seconds.
+      Wait for 2 seconds.
       Say Rex's toys joined with "-".
       Fail because "late".
     If that fails because of a network outage:
@@ -753,7 +753,7 @@ A bank lives on the payment service.
 There is a dog called Rex whose toys is a list of "a", "b".
 There is a bank called Main whose sum is 0.
 To meddle:
-  Wait 1 second.
+  Wait for 1 second.
   Add "other" to Rex's toys.
 To work:
   On the server:
@@ -764,7 +764,7 @@ To work:
         On the server:
           Set item 1 of Rex's toys to "there".
       Say Rex's toys joined with "-".
-      Wait 2 seconds.
+      Wait for 2 seconds.
       Say Rex's toys joined with "-".
       Say "ok".
     If that fails because of a network outage:
@@ -789,7 +789,7 @@ A bank lives on the payment service.
 There is a dog called Rex whose toys is a list of "a", "b".
 There is a bank called Main whose sum is 0.
 To meddle:
-  Wait 1 second.
+  Wait for 1 second.
   Add "other" to Rex's toys.
 To work:
   On the server:
@@ -800,7 +800,7 @@ To work:
         On the server:
           Remove the last item from Rex's toys.
       Say Rex's toys joined with "-".
-      Wait 2 seconds.
+      Wait for 2 seconds.
       Say Rex's toys joined with "-".
       Say "ok".
     If that fails because of a network outage:
@@ -823,7 +823,7 @@ A bank lives on the payment service.
 There is a dog called Rex whose toys is a list of "a", "b".
 There is a bank called Main whose sum is 0.
 To meddle:
-  Wait 1 second.
+  Wait for 1 second.
   Add "other" to Rex's toys.
 To work:
   On the server:
@@ -834,7 +834,7 @@ To work:
         On the server:
           Add "there" to Rex's toys.
       Say Rex's toys joined with "-".
-      Wait 2 seconds.
+      Wait for 2 seconds.
       Say Rex's toys joined with "-".
       Fail because "late".
     If that fails because of a network outage:
@@ -859,7 +859,7 @@ A bank lives on the payment service.
 There is a dog called Rex whose toys is a list of "a", "b".
 There is a bank called Main whose sum is 0.
 To meddle:
-  Wait 1 second.
+  Wait for 1 second.
   Add "other" to Rex's toys.
 To work:
   On the server:
@@ -870,7 +870,7 @@ To work:
         On the server:
           Set Rex's toys to a list of "z".
       Say Rex's toys joined with "-".
-      Wait 2 seconds.
+      Wait for 2 seconds.
       Say Rex's toys joined with "-".
       Say "ok".
     If that fails because of a network outage:
@@ -895,7 +895,7 @@ A bank lives on the payment service.
 There is a dog called Rex whose walks is 10.
 There is a bank called Main whose sum is 0.
 To meddle:
-  Wait 1 second.
+  Wait for 1 second.
   Add 100 to Rex's walks.
 To work:
   On the server:
@@ -906,7 +906,7 @@ To work:
         On the server:
           Subtract 1 from Rex's walks.
       Say Rex's walks.
-      Wait 2 seconds.
+      Wait for 2 seconds.
       Say Rex's walks.
       Say "ok".
     If that fails because of a network outage:
@@ -931,7 +931,7 @@ A bank lives on the payment service.
 There is a dog called Rex whose walks is 10.
 There is a bank called Main whose sum is 0.
 To meddle:
-  Wait 1 second.
+  Wait for 1 second.
   Add 100 to Rex's walks.
 To work:
   On the server:
@@ -942,7 +942,7 @@ To work:
         On the server:
           Set Rex's walks to 10.
       Say Rex's walks.
-      Wait 2 seconds.
+      Wait for 2 seconds.
       Say Rex's walks.
       Say "ok".
     If that fails because of a network outage:

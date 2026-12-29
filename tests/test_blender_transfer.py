@@ -125,13 +125,13 @@ class Transfers(unittest.TestCase):
                          ["15 5", "20 0"])
 
     def test_held_changes_and_strands(self):
-        self.assertEqual(said("Meanwhile:\n  Wait 1 second.\n  Transfer 3 from Smaug's hoard to Pock's loot.\n"
-                              "Try:\n  Transfer 5 from Smaug's hoard to Nib's loot.\n  Wait 2 seconds.\n"
+        self.assertEqual(said("Meanwhile:\n  Wait for 1 second.\n  Transfer 3 from Smaug's hoard to Pock's loot.\n"
+                              "Try:\n  Transfer 5 from Smaug's hoard to Nib's loot.\n  Wait for 2 seconds.\n"
                               "If that fails:\n  Say the problem.\nSay \"{Smaug's hoard} {Nib's loot} {Pock's loot}\".\n"),
                          ["12 5 4"])
-        self.assertEqual(said("A goblin's loot is never more than 3.\nMeanwhile:\n  Wait 1 second.\n"
+        self.assertEqual(said("A goblin's loot is never more than 3.\nMeanwhile:\n  Wait for 1 second.\n"
                               "  Add 3 to Smaug's hoard.\nTry:\n  Try:\n    Transfer 5 from Smaug's hoard to Nib's loot.\n"
-                              "  If that fails:\n    Say \"inner\".\n  Wait 2 seconds.\nIf that fails:\n  Say the problem.\n"
+                              "  If that fails:\n    Say \"inner\".\n  Wait for 2 seconds.\nIf that fails:\n  Say the problem.\n"
                               + SHOWN), ["inner", "23 0"])
         self.refused("At the same time:\n  Transfer 2 from Smaug's hoard to Nib's loot.\n  Set Nib's loot to 1.\n",
                      "could clash")

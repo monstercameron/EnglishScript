@@ -61,12 +61,12 @@ class CheckedDivisors(unittest.TestCase):
                 self.refused(source + CHANGE)
 
     def test_a_check_does_not_outlast_a_wait(self):
-        lower = "Meanwhile:\n  Wait 1 second.\n  Set East's load to 0.\n"
-        self.accepted(lower + "Wait 2 seconds.\n" + CHECK + UNDER + CHANGE)
-        for wait in ("Wait 2 seconds.", 'Ask the model "hi" and let y (text) be the reply.', 'Ask "n?" and let y (number) be the reply.'):
+        lower = "Meanwhile:\n  Wait for 1 second.\n  Set East's load to 0.\n"
+        self.accepted(lower + "Wait for 2 seconds.\n" + CHECK + UNDER + CHANGE)
+        for wait in ("Wait for 2 seconds.", 'Ask the model "hi" and let y (text) be the reply.', 'Ask "n?" and let y (number) be the reply.'):
             with self.subTest(wait):
                 self.refused(lower + CHECK + f"  {wait}\n" + UNDER + CHANGE)
-        go = ("To go with an amount (number):\n  This verb works only when the amount is more than 0.\n  Wait 2 seconds.\n"
+        go = ("To go with an amount (number):\n  This verb works only when the amount is more than 0.\n  Wait for 2 seconds.\n"
               "  If guess is 2:\n    Say 8 / the amount.\nGo with 1.\n")
         self.accepted(go + CHANGE)
 

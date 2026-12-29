@@ -85,12 +85,12 @@ An allowance called Lamp Fund has a limit of $5.
 
 To lend the flame to a stall:
   This verb spends $1.
-  Wait 1 second.
+  Wait for 1 second.
   Now the stall is lit.
 
 To fetch oil for a stall:
   This verb spends $3.
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Now the stall is lit.
 
 To relight a stall:

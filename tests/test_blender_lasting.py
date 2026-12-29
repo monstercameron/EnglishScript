@@ -49,38 +49,38 @@ class Cases(unittest.TestCase):
 
 class HowLong(Cases):
     def test_after_the_whole_time(self):
-        self.says(SNORE + 'Now Smaug is asleep.\nWait 4 seconds.\nSay "4".\nWait 2 seconds.\nSay "6".\n',
+        self.says(SNORE + 'Now Smaug is asleep.\nWait for 4 seconds.\nSay "4".\nWait for 2 seconds.\nSay "6".\n',
                   "4", "snore", "6")
 
     def test_not_when_it_ends_sooner(self):
-        self.says(SNORE + 'Now Smaug is asleep.\nWait 4 seconds.\nNow Smaug is not asleep.\nWait 4 seconds.\nSay "8".\n',
+        self.says(SNORE + 'Now Smaug is asleep.\nWait for 4 seconds.\nNow Smaug is not asleep.\nWait for 4 seconds.\nSay "8".\n',
                   "8")
 
     def test_a_break_starts_the_time_again(self):
-        self.says(SNORE + "Now Smaug is asleep.\nWait 4 seconds.\nNow Smaug is not asleep.\nNow Smaug is asleep.\n"
-                  'Wait 4 seconds.\nSay "8".\nWait 2 seconds.\nSay "10".\n', "8", "snore", "10")
+        self.says(SNORE + "Now Smaug is asleep.\nWait for 4 seconds.\nNow Smaug is not asleep.\nNow Smaug is asleep.\n"
+                  'Wait for 4 seconds.\nSay "8".\nWait for 2 seconds.\nSay "10".\n', "8", "snore", "10")
 
     def test_other_changes_do_not(self):
-        self.says(SNORE + "Now Smaug is asleep.\nWait 4 seconds.\nAdd 1 to Smaug's temper.\nNow Smaug is asleep.\n"
-                  'Wait 2 seconds.\nSay "6".\n', "snore", "6")
+        self.says(SNORE + "Now Smaug is asleep.\nWait for 4 seconds.\nAdd 1 to Smaug's temper.\nNow Smaug is asleep.\n"
+                  'Wait for 2 seconds.\nSay "6".\n', "snore", "6")
 
     def test_once_for_each_time_it_comes_to_fit(self):
-        self.says(SNORE + "Now Smaug is asleep.\nWait 20 seconds.\nNow Smaug is not asleep.\nNow Smaug is asleep.\n"
-                  "Wait 6 seconds.\n", "snore", "snore")
+        self.says(SNORE + "Now Smaug is asleep.\nWait for 20 seconds.\nNow Smaug is not asleep.\nNow Smaug is asleep.\n"
+                  "Wait for 6 seconds.\n", "snore", "snore")
 
     def test_the_end_of_the_program_waits_for_it(self):
         self.says(SNORE + 'Now Smaug is asleep.\nSay "end".\n', "end", "snore")
 
     def test_the_time_begins_with_the_sentence_when_it_fits_already(self):
-        self.says("Now Smaug is asleep.\nWait 10 seconds.\n" + SNORE + 'Wait 4 seconds.\nSay "4".\n', "4", "snore")
+        self.says("Now Smaug is asleep.\nWait for 10 seconds.\n" + SNORE + 'Wait for 4 seconds.\nSay "4".\n', "4", "snore")
 
     def test_a_kind_counts_for_each_thing(self):
         self.says("""Whenever a dragon has been asleep for 5 seconds:
   Say "{the dragon} snores".
 Now Smaug is asleep.
-Wait 2 seconds.
+Wait for 2 seconds.
 Now Fafnir is asleep.
-Wait 2 seconds.
+Wait for 2 seconds.
 Now Smaug is not asleep.
 """, "Fafnir snores")
 
@@ -93,16 +93,16 @@ There is a dragon called Glaurung whose temper is 0.
 """, "Glaurung is up")
 
     def test_a_removed_thing(self):
-        self.says(SNORE + 'Now Smaug is asleep.\nWait 1 second.\nRemove Smaug.\nWait 9 seconds.\nSay "gone".\n', "gone")
+        self.says(SNORE + 'Now Smaug is asleep.\nWait for 1 second.\nRemove Smaug.\nWait for 9 seconds.\nSay "gone".\n', "gone")
 
     def test_a_defined_adjective(self):
         self.says("""A dragon is grumpy when its temper is more than 2.
 Whenever a dragon has been grumpy for 3 seconds:
   Say "{the dragon} growls".
 Set Smaug's temper to 3.
-Wait 2 seconds.
+Wait for 2 seconds.
 Set Smaug's temper to 9.
-Wait 2 seconds.
+Wait for 2 seconds.
 Say "4".
 """, "Smaug growls", "4")
 
@@ -113,30 +113,30 @@ There is a valley called Dale whose sky is sunny.
 Whenever Dale's sky has been rainy for 5 seconds:
   Say "flood".
 Set Dale's sky to rainy.
-Wait 3 seconds.
+Wait for 3 seconds.
 Set Dale's sky to sunny.
 Set Dale's sky to rainy.
-Wait 4 seconds.
+Wait for 4 seconds.
 Say "7".
 """, "7", "flood")
 
     def test_a_block_that_has_begun_is_not_stopped(self):
         self.says("""Whenever Smaug has been asleep for 1 second:
   Say "one".
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Say "two".
 Now Smaug is asleep.
-Wait 2 seconds.
+Wait for 2 seconds.
 Now Smaug is not asleep.
 """, "one", "two")
 
     def test_stopping_any_earlier_run(self):
         self.says("""Whenever Smaug has been asleep for 1 second, stopping any earlier run:
   Say "one".
-  Wait 5 seconds.
+  Wait for 5 seconds.
   Say "two".
 Now Smaug is asleep.
-Wait 2 seconds.
+Wait for 2 seconds.
 Now Smaug is not asleep.
 Now Smaug is asleep.
 """, "one", "one", "two")
@@ -145,48 +145,48 @@ Now Smaug is asleep.
 class PutBack(Cases):
     def test_a_time_begun_in_a_failed_try(self):
         self.says(SNORE + 'Try:\n  Now Smaug is asleep.\n  Fail because "no".\nIf that fails:\n  Say "failed".\n'
-                  'Wait 9 seconds.\nSay "9".\n', "failed", "9")
+                  'Wait for 9 seconds.\nSay "9".\n', "failed", "9")
 
     def test_a_break_in_a_failed_try(self):
-        self.says(SNORE + "Now Smaug is asleep.\nWait 3 seconds.\nTry:\n  Now Smaug is not asleep.\n"
-                  '  Fail because "no".\nIf that fails:\n  Say "failed".\nWait 1 second.\nSay "4".\nWait 2 seconds.\n'
+        self.says(SNORE + "Now Smaug is asleep.\nWait for 3 seconds.\nTry:\n  Now Smaug is not asleep.\n"
+                  '  Fail because "no".\nIf that fails:\n  Say "failed".\nWait for 1 second.\nSay "4".\nWait for 2 seconds.\n'
                   'Say "6".\n', "failed", "4", "snore", "6")
 
     def test_a_break_in_a_try_that_waits_and_fails(self):
-        self.says(SNORE + "Now Smaug is asleep.\nWait 3 seconds.\nTry:\n  Now Smaug is not asleep.\n  Wait 1 second.\n"
-                  '  Fail because "no".\nIf that fails:\n  Say "failed".\nWait 2 seconds.\nSay "6".\n',
+        self.says(SNORE + "Now Smaug is asleep.\nWait for 3 seconds.\nTry:\n  Now Smaug is not asleep.\n  Wait for 1 second.\n"
+                  '  Fail because "no".\nIf that fails:\n  Say "failed".\nWait for 2 seconds.\nSay "6".\n',
                   "failed", "snore", "6")
 
     def test_a_try_that_waits_and_succeeds(self):
-        self.says(SNORE + "Try:\n  Now Smaug is asleep.\n  Wait 1 second.\nIf that fails:\n  Say \"failed\".\n"
-                  'Wait 4 seconds.\nSay "5".\nWait 2 seconds.\nSay "7".\n', "5", "snore", "7")
+        self.says(SNORE + "Try:\n  Now Smaug is asleep.\n  Wait for 1 second.\nIf that fails:\n  Say \"failed\".\n"
+                  'Wait for 4 seconds.\nSay "5".\nWait for 2 seconds.\nSay "7".\n', "5", "snore", "7")
 
     def test_an_inner_try_that_fails_in_one_that_waits(self):
         inner = ("Try:\n  Try:\n    {}\n    Fail because \"no\".\n  If that fails:\n    Say \"failed\".\n"
-                 "  Wait 1 second.\nIf that fails:\n  Say \"outer\".\n")
-        self.says(SNORE + inner.format("Now Smaug is asleep.") + "Wait 9 seconds.\n", "failed")
-        self.says(SNORE + "Now Smaug is asleep.\nWait 3 seconds.\n" + inner.format("Now Smaug is not asleep.")
-                  + 'Say "4".\nWait 2 seconds.\nSay "6".\n', "failed", "4", "snore", "6")
+                 "  Wait for 1 second.\nIf that fails:\n  Say \"outer\".\n")
+        self.says(SNORE + inner.format("Now Smaug is asleep.") + "Wait for 9 seconds.\n", "failed")
+        self.says(SNORE + "Now Smaug is asleep.\nWait for 3 seconds.\n" + inner.format("Now Smaug is not asleep.")
+                  + 'Say "4".\nWait for 2 seconds.\nSay "6".\n', "failed", "4", "snore", "6")
 
     def test_what_a_losing_branch_of_a_race_did(self):
         race = """To {} a dragon:
   Now the dragon is {}.
-  Wait 3 seconds.
+  Wait for 3 seconds.
 To blink:
-  Wait 1 second.
+  Wait for 1 second.
 """
         run_it = "Whichever succeeds first:\n  {} Smaug.\n  Blink.\n"
-        self.says(race.format("doze", "asleep") + SNORE + run_it.format("Doze") + 'Wait 9 seconds.\nSay "end".\n', "end")
-        self.says(race.format("rouse", "not asleep") + SNORE + "Now Smaug is asleep.\nWait 3 seconds.\n"
-                  + run_it.format("Rouse") + 'Say "4".\nWait 2 seconds.\nSay "6".\n', "4", "snore", "6")
+        self.says(race.format("doze", "asleep") + SNORE + run_it.format("Doze") + 'Wait for 9 seconds.\nSay "end".\n', "end")
+        self.says(race.format("rouse", "not asleep") + SNORE + "Now Smaug is asleep.\nWait for 3 seconds.\n"
+                  + run_it.format("Rouse") + 'Say "4".\nWait for 2 seconds.\nSay "6".\n', "4", "snore", "6")
 
     def test_what_the_winner_of_a_race_did(self):
         self.says("""To doze a dragon:
   Now the dragon is asleep.
-  Wait 1 second.
+  Wait for 1 second.
 To blink:
-  Wait 3 seconds.
-""" + SNORE + "Whichever succeeds first:\n  Doze Smaug.\n  Blink.\nWait 4 seconds.\nSay \"5\".\nWait 2 seconds.\n",
+  Wait for 3 seconds.
+""" + SNORE + "Whichever succeeds first:\n  Doze Smaug.\n  Blink.\nWait for 4 seconds.\nSay \"5\".\nWait for 2 seconds.\n",
                   "5", "snore")
 
     def test_what_is_only_imagined(self):
@@ -199,11 +199,11 @@ To blink:
   If Fafnir is awake, fail because "too soon".
   Say "done".
 Now Smaug is asleep.
-Wait 2 seconds.
+Wait for 2 seconds.
 Now Fafnir is asleep.
 Now Smaug is not asleep.
 Now Smaug is asleep.
-Wait 2 seconds.
+Wait for 2 seconds.
 Say Smaug's temper.
 Now Smaug is not asleep.
 Now Smaug is asleep.
@@ -221,18 +221,18 @@ class OnlyTheFirstTime(Cases):
                   "Now Smaug is asleep.\nNow Smaug is not asleep.\nNow Smaug is asleep.\n", "yawn", "failed", "yawn")
 
     def test_a_try_that_waits(self):
-        self.says(ONCE + "Meanwhile:\n  Wait 9 seconds.\nTry:\n  Now Smaug is asleep.\n  Wait 1 second.\nIf that fails:\n"
+        self.says(ONCE + "Meanwhile:\n  Wait for 9 seconds.\nTry:\n  Now Smaug is asleep.\n  Wait for 1 second.\nIf that fails:\n"
                   '  Say "failed".\nNow Smaug is not asleep.\nNow Smaug is asleep.\n', "yawn")
 
     def test_a_first_time_in_a_waiting_try_and_outside_it(self):
         both = """Whenever Smaug becomes asleep, only the first time:
   Add 1 to Smaug's temper.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Now Smaug is asleep.
 %sTry:
   Now Smaug is asleep.
-%s  Wait 2 seconds.
+%s  Wait for 2 seconds.
 If that fails:
   Say "clashed".
 Say Smaug's temper.
@@ -253,22 +253,22 @@ Now Fafnir is asleep.
         self.says("""Whenever Smaug has been asleep for 5 seconds, only the first time:
   Say "snore".
 Now Smaug is asleep.
-Wait 2 seconds.
+Wait for 2 seconds.
 Now Smaug is not asleep.
 Now Smaug is asleep.
-Wait 6 seconds.
+Wait for 6 seconds.
 Now Smaug is not asleep.
 Now Smaug is asleep.
-Wait 6 seconds.
+Wait for 6 seconds.
 """, "snore")
 
     def test_with_stillness(self):
         self.says("""Whenever Smaug's temper changes, after 2 seconds of stillness, only the first time:
   Say Smaug's temper.
 Add 1 to Smaug's temper.
-Wait 1 second.
+Wait for 1 second.
 Add 1 to Smaug's temper.
-Wait 5 seconds.
+Wait for 5 seconds.
 Add 1 to Smaug's temper.
 """, "2")
 
@@ -379,7 +379,7 @@ class Proved(Cases):
 Now Smaug is asleep.
 Set Smaug's temper to 1.
 """
-        found, _, _ = prove_source(CAVE + start + "Wait 9 seconds.\nIn every case, Smaug's temper is 1.\n")
+        found, _, _ = prove_source(CAVE + start + "Wait for 9 seconds.\nIn every case, Smaug's temper is 1.\n")
         self.assertNotEqual(found[-1].status, "holds")
 
     def test_a_first_time_reaction_may_or_may_not_run(self):

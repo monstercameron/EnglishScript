@@ -1343,7 +1343,8 @@ def _own_problem(compiler, step):
 
 def _emit_reason(step, env_map, self_var, compiler, line) -> str:
     """What a "Fail because" says."""
-    said = step.message if step.message is not None else prover.detail_of(step).get("said")
+    said = getattr(step, "message", None)
+    said = prover.detail_of(step).get("said") if said is None else said
     if said is None:
         return '""'
     return f"w.fmt({_emit_sym_val(said, env_map, self_var, compiler=compiler, line=line)}, 'text')"
@@ -1503,6 +1504,27 @@ def _is_a_named_thing(node, compiler) -> bool:
     return compiler is not None and isinstance(node.value, str) and base(str(node.type_)) in compiler.kinds
 
 
+def _is_worked_out(node, compiler) -> bool:
+    """Whether this is an adjective or a property that a page's things don't hold, such as one told by a "when"."""
+    if not isinstance(node, (prover.SAdj, prover.SField)) or compiler is None:
+        return False
+    adjective = isinstance(node, prover.SAdj)
+    kind = compiler.kinds.get(base(str(node.kind if adjective else getattr(node.target, "type_", None))))
+    if kind is None:
+        return False
+    if adjective:
+        return node.adj in kind.adjectives and not kind.adjectives[node.adj].stored
+    return node.prop not in kind.fields and (node.prop in kind.props or node.prop in ("name", "value"))
+
+
+def _refuse_what_is_worked_out(node, compiler, line):
+    if _is_worked_out(node, compiler):
+        word = node.adj if isinstance(node, prover.SAdj) else node.prop
+        what = "tell a thing's name" if word == "name" else f'work out "{word}"'
+        _fail_unsupported_web(
+            f"A page built with --build-web can't {what} yet. Use --build-hybrid or --build-app instead.", line)
+
+
 def _emit_sym_val(node, env_map: dict[str, str], self_var: str = "self", *, compiler=None, line=None) -> str:
     if node is None:
         _fail_unsupported_web(
@@ -1528,9 +1550,11 @@ def _emit_sym_val(node, env_map: dict[str, str], self_var: str = "self", *, comp
             return env_map[name]
         return f"w.getVar({json.dumps(slot)})"
     if isinstance(node, prover.SField):
+        _refuse_what_is_worked_out(node, compiler, line)
         target = _emit_target_ref(node.target, env_map, self_var, compiler=compiler, line=line)
         return f"w.getField({target}, {json.dumps(str(node.prop))})"
     if isinstance(node, prover.SAdj):
+        _refuse_what_is_worked_out(node, compiler, line)
         target = _emit_target_ref(node.target, env_map, self_var, compiler=compiler, line=line)
         return f"w.hasMark({target}, {json.dumps(str(node.adj))})"
     if isinstance(node, prover.SNeg):
@@ -1725,7 +1749,15 @@ def _emit_sym_val(node, env_map: dict[str, str], self_var: str = "self", *, comp
         args = ", ".join(_emit_sym_val(a, env_map, self_var, compiler=compiler, line=getattr(node, "line", None) or line) for a in node.args)
         return f"(await {wname}(w{', ' + args if args else ''}))"
     if isinstance(node, prover.SMustSucceed):
-        return _emit_sym_val(node.inner, env_map, self_var, compiler=compiler, line=getattr(node, "line", None) or line)
+        line = getattr(node, "line", None) or line
+        inner = _emit_sym_val(node.inner, env_map, self_var, compiler=compiler, line=line)
+        reason = _emit_reason(node, env_map, self_var, compiler, line)
+        if "await " in reason:
+            _fail_unsupported_web(
+                'What "or else fail because" says here is not supported in --build-web. '
+                'Use --build-hybrid or --build-app instead.', line)
+        return (f'((_v) => {{ if (_v == void 0) throw new EsFailure("failure", {reason}, '
+                f'{json.dumps(_own_problem(compiler, node))}); return _v; }})({inner})')
     if isinstance(node, prover.SRecord):
         pairs = ", ".join(
             f"[{json.dumps(str(k))}, {_emit_sym_val(v, env_map, self_var, compiler=compiler, line=line)}]"
@@ -2013,6 +2045,8 @@ def _compile_each_header(
     known_vars: set[str],
 ) -> tuple[str, str, str | None, bool]:
     line = getattr(step, "line", None)
+    for node in _walk_sym(step.source, {}):
+        _refuse_what_is_worked_out(node, compiler, line)
     if line is None:
         _fail_unsupported_web(
             'This "For each" loop is not supported in --build-web. Use --build-hybrid or --build-app instead.',

@@ -26,7 +26,7 @@ FILED = "Say the number of items in Ledger's entries.\n"
 
 
 def tried(*body):
-    return ("Meanwhile:\n  Wait 2 seconds.\nTry:\n" + "".join("  " + line + "\n" for line in body)
+    return ("Meanwhile:\n  Wait for 2 seconds.\nTry:\n" + "".join("  " + line + "\n" for line in body)
             + 'If that fails:\n  Say "failed".\n')
 
 
@@ -46,38 +46,38 @@ class Refusals(unittest.TestCase):
 
 class ATryThatWaits(Refusals):
     def test_it_remembers_across_a_wait(self):
-        said = ran(ORDER + NEVER + tried("Set First's total to 5.", "Wait 1 second.", "Set First's total to 15.")
+        said = ran(ORDER + NEVER + tried("Set First's total to 5.", "Wait for 1 second.", "Set First's total to 15.")
                    + "Say First's total.\n")
         self.assertEqual(said, ["failed", "20"])
-        said = ran(ORDER + ONCE + tried("Now First is shipped.", "Wait 1 second.", "Now First is not shipped.",
-                                        "Wait 1 second.", "Now First is cancelled.")
+        said = ran(ORDER + ONCE + tried("Now First is shipped.", "Wait for 1 second.", "Now First is not shipped.",
+                                        "Wait for 1 second.", "Now First is cancelled.")
                    + "Say whether First is cancelled.\n")
         self.assertEqual(said, ["failed", "no"])
 
     def test_what_it_applied_is_remembered_afterwards(self):
-        self.refused(ORDER + NEVER + tried("Set First's total to 5.", "Wait 1 second.") + "Set First's total to 15.\n")
-        self.refused(ORDER + ONCE + tried("Now First is shipped.", "Wait 1 second.", "Now First is not shipped.")
+        self.refused(ORDER + NEVER + tried("Set First's total to 5.", "Wait for 1 second.") + "Set First's total to 15.\n")
+        self.refused(ORDER + ONCE + tried("Now First is shipped.", "Wait for 1 second.", "Now First is not shipped.")
                      + "Now First is cancelled.\n")
 
     def test_what_it_dropped_is_forgotten(self):
-        said = ran(ORDER + NEVER + tried("Set First's total to 5.", "Wait 1 second.", 'Fail because "no".')
+        said = ran(ORDER + NEVER + tried("Set First's total to 5.", "Wait for 1 second.", 'Fail because "no".')
                    + "Set First's total to 15.\nSay First's total.\n")
         self.assertEqual(said, ["failed", "15"])
 
     def test_a_race_winner_is_remembered(self):
-        self.refused(ORDER + ONCE + "Meanwhile:\n  Wait 2 seconds.\nWhichever succeeds first:\n  Now First is shipped.\n"
-                     "  Now First is not shipped.\n  Wait 3 seconds.\nNow First is cancelled.\n")
+        self.refused(ORDER + ONCE + "Meanwhile:\n  Wait for 2 seconds.\nWhichever succeeds first:\n  Now First is shipped.\n"
+                     "  Now First is not shipped.\n  Wait for 3 seconds.\nNow First is cancelled.\n")
 
     def test_valid_adds_one_at_a_time_are_kept(self):
-        for block in ("Whichever succeeds first:\n  File both.\n  Wait 3 seconds.\n",
-                      tried("File both.", "Wait 1 second."),
-                      tried("Try:", "  File both.", "  Wait 1 second.", "If that fails:", '  Say "inner".')):
+        for block in ("Whichever succeeds first:\n  File both.\n  Wait for 3 seconds.\n",
+                      tried("File both.", "Wait for 1 second."),
+                      tried("Try:", "  File both.", "  Wait for 1 second.", "If that fails:", '  Say "inner".')):
             with self.subTest(block=block):
                 self.assertEqual(ran(BOOK + block + FILED), ["2"])
 
     def test_an_item_cannot_be_swapped_out_after_a_wait(self):
         said = ran(BOOK + "Add First to Ledger's entries.\n"
-                   + tried("Wait 1 second.", "Set Ledger's entries to a list of Second.") + FILED)
+                   + tried("Wait for 1 second.", "Set Ledger's entries to a list of Second.") + FILED)
         self.assertEqual(said, ["failed", "1"])
 
 

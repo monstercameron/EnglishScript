@@ -80,7 +80,7 @@ class StillRefused(unittest.TestCase):
   Now Smaug is asleep.
 Try:
   Now Smaug is asleep.
-  Wait 1 second.
+  Wait for 1 second.
 If that fails:
   Say "f".
 """))

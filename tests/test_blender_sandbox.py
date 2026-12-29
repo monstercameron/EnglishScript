@@ -180,7 +180,7 @@ class SandboxLimitTests(unittest.TestCase):
         self.assertIn("only 3 deep", output)
 
     def test_waiting_takes_no_real_time(self):
-        status, output = run('Wait 10 hours.\nSay "done".')
+        status, output = run('Wait for 10 hours.\nSay "done".')
         self.assertEqual((status, output), ("ok", "done"))
 
 
@@ -248,7 +248,7 @@ class MountedTests(unittest.TestCase):
 
     def test_nothing_outside_is_read_by_a_timer(self):
         source = ('Use the page library.\nThere is a note called Seen whose wording is "-".\nMeanwhile:\n'
-                  "  Wait 0.01 seconds.\n  Try:\n    Set Seen's wording to the text of the file \"notes.txt\".\n"
+                  "  Wait for 0.01 seconds.\n  Try:\n    Set Seen's wording to the text of the file \"notes.txt\".\n"
                   "  If that fails:\n    Set Seen's wording to the problem.\n")
 
         async def later():

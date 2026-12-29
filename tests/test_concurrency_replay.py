@@ -73,7 +73,7 @@ class BoundedConcurrencyReplayTests(unittest.IsolatedAsyncioTestCase):
         source = (
             'Let documents be a list of "A", "B", "C", and "D".\n'
             'For each document in documents, at most 2 at a time:\n'
-            '  Wait 3 seconds.\n'
+            '  Wait for 3 seconds.\n'
             '  Say document.\n'
         )
         output = []

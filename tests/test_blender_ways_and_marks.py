@@ -222,9 +222,9 @@ WAYS = {
         "the tag's note",
         "Whenever a tag's note changes:\n",
         "Set Red's note to the gist.\n"),
-    'meanwhile': block('', 'the gist', 'Meanwhile:\n', 'Wait 1 second.\n'),
+    'meanwhile': block('', 'the gist', 'Meanwhile:\n', 'Wait for 1 second.\n'),
     'at the same time': block('', 'the gist', 'At the same time:\n'),
-    'waited': value('Wait 1 second.\n', 'the gist'),
+    'waited': value('Wait for 1 second.\n', 'the gist'),
     'new thing': value(
         'A tag has a note (number).\nThere is a tag called Red whose note is the gist.\n',
         "Red's note"),
@@ -356,7 +356,7 @@ WAYS = {
         'the copy',
         'If 1 is 1:\n'),
     'race': value(
-        'Let the copy be 1.\nWhichever succeeds first:\n  Set the copy to the gist.\n  Wait 5 seconds.\n',
+        'Let the copy be 1.\nWhichever succeeds first:\n  Set the copy to the gist.\n  Wait for 5 seconds.\n',
         'the copy'),
     'list change': value(
         'Let the bag be a list of 1.\nSet item 1 of the bag to the gist.\n',

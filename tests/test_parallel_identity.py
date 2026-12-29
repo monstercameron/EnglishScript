@@ -18,7 +18,7 @@ class ParallelIdentityTests(unittest.TestCase):
             "For each box in selection at the same time:\n"
             "  Add 1 to the box's count.\n"
             "  Let planned be the box's count + 10.\n"
-            "  Wait 1 millisecond.\n"
+            "  Wait for 1 millisecond.\n"
             "  Set the box's count to planned.\n"
             'Say "{B\'s count}".\n'
         )
@@ -76,7 +76,7 @@ class TogetherLoopProofTests(unittest.TestCase):
         self.assertEqual(len(proved), 0)
 
     def test_a_changed_value_is_not_remembered(self):
-        for body in ("  Set the box's count to 7.\n", "  Wait 1 second.\n  Set the box's count to 7.\n"):
+        for body in ("  Set the box's count to 7.\n", "  Wait for 1 second.\n  Set the box's count to 7.\n"):
             statuses, _ = self.prove("For each box at the same time:\n" + body, "In every case, B's count is 1.\n")
             self.assertNotIn("holds", statuses)
 

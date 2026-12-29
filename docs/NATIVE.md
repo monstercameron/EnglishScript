@@ -43,6 +43,19 @@ Programs written in Spanish, questions to a model, judges, the page and tensors 
 Native build error: The native build doesn't support asking a model on line 3 yet.
 ```
 
+It also refuses a few shapes of work done at the same time, where the executable would differ from the interpreter:
+
+- a sentence that leaves, such as `Stop.`, `The answer is ...` or `End the program.`, in work done at the same time;
+- an `Either way:` in such work that can be given up;
+- a time limit inside another `Try`, or in a verb, that its own `Try` doesn't handle;
+- a waiting `Try` or a race that sets off a `Whenever`, while other work may set off the same one.
+
+For example:
+
+```
+Native build error: The native build doesn't support "Stop." in a sentence done at the same time as others on line 3 yet.
+```
+
 In a program with private information, the words of a failure leave out values, as they do in the interpreter. Only the plain C11 build does this, so such a program is refused with `--backend llvm` or `lean`, `--workers`, `--emit-object` or `--report-perf`.
 
 ## Checking before a build

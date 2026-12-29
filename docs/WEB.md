@@ -93,7 +93,7 @@ Whenever Submit becomes pressed:
   Say "Ordered {amount}."
 ```
 
-The same reader and refinement used by the program check the current text. An invalid value is `nothing`, so the handler must handle that case. `expecting` needs a statically named field or editor; it cannot type an anonymous or alias-only `.value` access. Browser input type is a convenience hint, not a boundary check, and this project has no remote form server. Validate again on any server that receives the value. See [domain types in fields](PAGE.md#domain-types-in-fields) for the limits.
+The same reader and refinement used by the program check the current text. An invalid value is `nothing`, so the handler must handle that case. `expecting` needs a statically named field or editor; it cannot type an anonymous or alias-only `.value` access. `--build-web` refuses `value` and `valid`; the hybrid and app builds have them. Browser input type is a convenience hint, not a boundary check, and this project has no remote form server. Validate again on any server that receives the value. See [domain types in fields](PAGE.md#domain-types-in-fields) for the limits.
 
 ---
 
@@ -208,6 +208,8 @@ python -m englishscript app.english --build-web dist/ --ai-proxy https://api.exa
 ```
 
 Such a page keeps the program's rules as a run does. When a press breaks one, everything that press changed is put back, the page shows the rule's message, and the next press works as usual. The page can't check a rule about the past (`may never increase`, `Once ...`), `No two ... may have the same ...` or a list of distinct items. If a press could break such a rule, the build is refused and names it. `--build-hybrid` and `--build-app` check every rule.
+
+`--build-web` also refuses, by name, what such a page would not carry out: a `Whenever` that something other than a person sets off, `Whenever everything has settled:`, a `Whenever` or `Keep` about the parts in `Inside each ...:`, a forgettable property, and what is worked out: an adjective told by a `when`, a worked-out property, a thing's name, and a field's `value` and `valid`. Use `--build-hybrid` or `--build-app` for those. A press or typed change that fails shows the problem on the page, on every kind of page.
 
 **Single-HTML WebAssembly app (Pyodide):**
 

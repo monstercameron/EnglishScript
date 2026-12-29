@@ -19,9 +19,9 @@ Keep each kiln's twice as its heat * 2.
 There is a kiln called Kew whose heat is 1 and whose twice is 0.
 Meanwhile:
   Set Kew's heat to 5.
-  Wait 1 second.
+  Wait for 1 second.
   Say Kew's twice.
-Wait 3 seconds.
+Wait for 3 seconds.
 """, """\
 10
 """),
@@ -52,13 +52,13 @@ A kiln has a heat (number) and a twice (number).
 Keep each kiln's twice as its heat * 2.
 There is a kiln called Kew whose heat is 1 and whose twice is 0.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Add 100 to Kew's heat.
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Say "other {Kew's heat} {Kew's twice}".
 Try:
   Add 10 to Kew's heat.
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Say "held {Kew's heat} {Kew's twice}".
   Fail because "x".
 If that fails:
@@ -70,7 +70,7 @@ Try:
   Say "until {Kew's twice}".
 If that fails:
   Say "no".
-Wait 3 seconds.
+Wait for 3 seconds.
 Say Kew's twice.
 """, """\
 held 111 222
@@ -87,7 +87,7 @@ There is a kiln called Kew whose heat is 1 and whose twice is 0.
 To warm for a count (number):
   Repeat the count times:
     Add 1 to Kew's heat.
-    Wait 1 second.
+    Wait for 1 second.
     Say Kew's twice.
 Warm for 2.
 At the same time:
@@ -112,11 +112,11 @@ No two cups may have the same tag.
 There is a cup called A1 whose tag is "a" and whose fill is 0.
 There is a cup called B1 whose tag is "b" and whose fill is 0.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Set B1's tag to "z".
 Try:
   Set A1's tag to "z".
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Say "still".
 If that fails:
   Say "{the problem} {A1's tag} {B1's tag}".
@@ -145,27 +145,27 @@ To bump a given (number):
     Add 1 to total.
 Meanwhile:
   Repeat 4 times:
-    Wait 1 second.
+    Wait for 1 second.
     Add 100 to Top's stock.
     Add 100 to total.
 Try:
   Bump 10.
   Bump 60.
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Bump 20.
   Bump 70.
   Try:
     Bump 30.
-    Wait 1 second.
+    Wait for 1 second.
     Bump 80.
     Fail because "x".
   If that fails:
     Add 2 to Top's stock.
   Say "{Top's stock} {total}".
-  Wait 1 second.
+  Wait for 1 second.
 If that fails:
   Say the problem.
-Wait 3 seconds.
+Wait for 3 seconds.
 Say "{Top's stock} {total}".
 """, """\
 242 212
@@ -184,11 +184,11 @@ Whenever a kiln becomes hot:
   Add 1 to the hots.
   Set the kiln's heat to 20.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Set Kew's heat to 6.
-  Wait 1 second.
+  Wait for 1 second.
   Say "never".
-Wait 3 seconds.
+Wait for 3 seconds.
 Say "never either".
 """
 QUESTION = """\
@@ -209,7 +209,7 @@ A shelf has some books (list of text) and a stock (number).
 There is a shelf called Top whose stock is 0.
 Let dash be "-".
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Add "o" to Top's books.
   Add 1 to Top's stock.
 Try:
@@ -222,7 +222,7 @@ Try:
   If that fails:
     Add "b" to Top's books.
     Add 20 to Top's stock.
-  Wait 2 seconds.
+  Wait for 2 seconds.
 If that fails:
   Say the problem.
 Say "{Top's books joined with dash} {Top's stock}".

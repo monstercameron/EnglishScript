@@ -307,7 +307,7 @@ Touch amount.
 There is an order called First whose amount is 50.
 Do as a step called "slow":
   Set First's amount to 60.
-  Wait 1 second.
+  Wait for 1 second.
 '''
         with self.assertRaises(EnglishError) as ctx:
             compile_source(waiting_src)
@@ -316,7 +316,7 @@ Do as a step called "slow":
         waiting_helper_src = '''An order has an amount (number).
 There is an order called First whose amount is 50.
 To pause briefly:
-  Wait 1 second.
+  Wait for 1 second.
 Do as a step called "slow":
   Pause briefly.
 '''
@@ -480,7 +480,7 @@ Do as a step called "s":
 An order can be approved.
 There is an order called First.
 Whenever an order becomes approved, stopping any earlier run:
-  Wait 1 second.
+  Wait for 1 second.
 Do as a step called "s":
   Now First is approved.
 '''

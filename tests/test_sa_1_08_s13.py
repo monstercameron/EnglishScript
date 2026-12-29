@@ -324,7 +324,7 @@ class TestSA108S13PropertyTesting(unittest.TestCase):
         with_wait = (
             "EnglishScript 1.8.\n"
             "For 10 generated cases with an x (number):\n"
-            "  Wait 1 second.\n"
+            "  Wait for 1 second.\n"
             "  For example, x is x.\n"
         )
         with self.assertRaises(EnglishError) as c7:

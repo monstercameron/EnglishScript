@@ -14,9 +14,9 @@ class TheRefusalNamesTheSentenceToWrite(unittest.TestCase):
 
     def test_a_total_of_a_property_over_a_kind(self):
         self.assertEqual(self.refused("Say the total of the hoard of dragons.").message,
-                         'The total over every dragon is written "the total of the hoard of each dragon".')
+                         'The total over every dragon is written "the total hoard of dragons".')
         said = []
-        compile_source(DRAGONS + "Say the total of the hoard of each dragon.\n").run(out=said.append)
+        compile_source(DRAGONS + "Say the total hoard of dragons.\n").run(out=said.append)
         self.assertEqual(said, ["$5"])
 
     def test_the_only_one_without_if_any(self):

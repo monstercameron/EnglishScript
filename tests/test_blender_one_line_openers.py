@@ -18,14 +18,14 @@ OPENERS = {
     "While count is less than 3": "",
     "Whenever Smaug's age changes": "Set Smaug's age to 3.\n",
     "Every 1 second until count is at least 2": "",
-    "Meanwhile": "Wait 2 seconds.\n",
+    "Meanwhile": "Wait for 2 seconds.\n",
     "Try": None,
     "Try up to 2 times": None,
     "Try within 5 seconds": None,
 }
 
 SENTENCES = ("add 1 to count", "bump", 'shout "a, b" with "c and d"', 'say "count is {count}, and more"',
-             "skip this round", "stop repeating", "wait 1 second", 'fail because "no, not now"',
+             "skip this round", "stop repeating", "wait for 1 second", 'fail because "no, not now"',
              "set count to count plus 1")
 
 NEVER_ENDS = ("While", "Every")

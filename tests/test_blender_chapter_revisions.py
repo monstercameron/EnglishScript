@@ -53,7 +53,7 @@ class ChapterRevisions(unittest.TestCase):
 
     def test_a_trial_and_a_wait(self):
         self.assertEqual(self.said(VERB + LATE, USE + count("early") + "Install late prices for 99% of calls with seed 1.\n"
-                                   + "Wait 1 second.\n" + "Restore count the tokens to the original.\n" + count("cheap")),
+                                   + "Wait for 1 second.\n" + "Restore count the tokens to the original.\n" + count("cheap")),
                          ["24", "24"])
 
     def test_a_program_that_reaches_the_verb_through_another_chapter(self):

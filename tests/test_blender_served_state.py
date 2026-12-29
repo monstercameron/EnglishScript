@@ -243,7 +243,7 @@ class RefusedRequests(Served):
 
     def test_a_refused_request_changes_nothing(self):
         cases = (("a rule", SHIPPED_FIRST, CANCEL, "cancelled before it is shipped"),
-                 ("after a wait", SHIPPED_FIRST, SET + "\n        Wait 1 second.\n        Now First is cancelled.",
+                 ("after a wait", SHIPPED_FIRST, SET + "\n        Wait for 1 second.\n        Now First is cancelled.",
                   "cancelled before it is shipped"),
                  ("a history rule learns nothing", SHIPPED_FIRST + "An order's total may never decrease.\n", CANCEL,
                   "cancelled before it is shipped"),

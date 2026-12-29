@@ -75,8 +75,8 @@ class Reactions(Heist):
 
     def test_71_a_reaction_sees_what_is_undone_later_but_another_strand_does_not(self):
         self.says(COUNT + 'Whenever Smaug becomes awake, say "horn".\n'
-                  "Meanwhile:\n  Wait 1 second.\n  Say \"seen {Smaug's temper}\".\n"
-                  "Try:\n  Set Smaug's temper to 4.\n  Wait 2 seconds.\n  Fail because \"x\".\n"
+                  "Meanwhile:\n  Wait for 1 second.\n  Say \"seen {Smaug's temper}\".\n"
+                  "Try:\n  Set Smaug's temper to 4.\n  Wait for 2 seconds.\n  Fail because \"x\".\n"
                   "If that fails, say \"{Smaug's temper} {the scares}\".\n", "horn", "seen 0", "0 0")
 
     def test_72_a_failing_reaction_undoes_the_sentence_that_set_it_off(self):
@@ -103,7 +103,7 @@ class Supposing(Heist):
                   "  Remove Nib.\n  Remove Pock.\n  Say the number of goblins.\nSay the number of goblins.\n", "3", "1", "2")
 
     def test_81_82_86_no_waiting_no_strands_and_no_writing(self):
-        for body in ("Wait 5 seconds.\n", "Meanwhile:\n    Add 1 to Nib's loot.\n", 'Write "x" to the file "x.txt".\n'):
+        for body in ("Wait for 5 seconds.\n", "Meanwhile:\n    Add 1 to Nib's loot.\n", 'Write "x" to the file "x.txt".\n'):
             with self.subTest(body):
                 self.refuses("Suppose:\n  " + body, 'Inside "Suppose:"')
 

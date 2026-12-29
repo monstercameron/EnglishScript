@@ -139,7 +139,7 @@ To process the refund:
       Fail because "Approve the return before attempting a retry.".
     Let capacity be the refundable amount for item's payment with item's id.
     Let earmarked be the commitments against "" with item's id.
-    If item's amount is at most $0 or item's amount is greater than capacity or item's amount + earmarked is greater than ($0 - balance):
+    If item's amount is at most $0 or item's amount is more than capacity or item's amount + earmarked is more than ($0 - balance):
       Fail because "Return exceeds available overpayment or payment capacity.".
   Let next stage be the outcome of step.
   Let changed be a copy of item whose status is next stage, actor is identity's id, and updated is moment.
@@ -168,7 +168,7 @@ To resolve the dispute:
     If the number of items in (disputes where its id is fresh) is more than 0:
       Fail because "Dispute reference already exists.".
     Let available be the refundable amount for payment id with "".
-    If claim amount is greater than available:
+    If claim amount is more than available:
       Fail because "Payment cannot cover the disputed amount.".
     Let claim be a payment dispute whose id is fresh, stay is stay id, payer is payer,
       payment is payment id, amount is claim amount, status is open, evidence is evidence,

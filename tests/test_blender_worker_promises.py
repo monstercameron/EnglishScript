@@ -43,13 +43,13 @@ class WorkersAndPromises(unittest.TestCase):
         self.refused(GROUP + "    Light Rock.\n", "Light works only when")
 
     def test_a_worker_may_find_what_its_last_attempt_left(self):
-        self.refused(WORKER + '  Halve 0 - the tries.\n  Add 1 to the tries.\n  Wait 1 second.\n  Fail because "x".\n',
+        self.refused(WORKER + '  Halve 0 - the tries.\n  Add 1 to the tries.\n  Wait for 1 second.\n  Fail because "x".\n',
                      "Halve works only when")
 
     def test_a_fact_is_lost_over_a_wait_that_a_worker_uses(self):
         change = WORKER + "  Set the tries to -1.\n"
-        self.assertEqual(run(change + "Halve the tries.\nWait 1 second.\n"), ["0"])
-        self.refused(change + "Wait 1 second.\nHalve the tries.\n", "Halve works only when")
+        self.assertEqual(run(change + "Halve the tries.\nWait for 1 second.\n"), ["0"])
+        self.refused(change + "Wait for 1 second.\nHalve the tries.\n", "Halve works only when")
 
     def test_the_block_for_spent_restarts_is_checked(self):
         spent = WORKER + '  Fail because "x".\n  If the restarts run out:\n'

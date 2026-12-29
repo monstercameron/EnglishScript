@@ -13,17 +13,17 @@ def run(source, **listeners):
 class Waiting(unittest.TestCase):
     def test_wait_and_meanwhile_order(self):
         self.assertEqual(run('''Meanwhile:
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Say "later".
 Say "now".
-Wait 1 second.
+Wait for 1 second.
 Say "one".
 '''), ["now", "one", "later"])
 
     def test_wait_until(self):
         self.assertEqual(run('''Let the ready be no.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Set the ready to yes.
 Wait until the ready is yes.
 Say "ready".
@@ -36,14 +36,14 @@ Say "ready".
 Say "main".
 '''), ["main"])
         self.assertEqual(run('''Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Say "never".
 End the program.
 '''), [])
 
     def test_timeout(self):
         self.assertEqual(run('''Try within 1 second:
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Say "late".
 If that fails because of a timeout:
   Say "timeout".
@@ -54,10 +54,10 @@ Either way:
     def test_interruption(self):
         self.assertEqual(run('''Let the ready be yes.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Set the ready to no.
 Try within 3 seconds while the ready is yes:
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Say "late".
 If that fails because of an interruption:
   Say "interrupted".
@@ -67,10 +67,10 @@ If that fails because of an interruption:
         self.assertEqual(run('''Let the count be 0.
 To take the long way:
   Set the count to 1.
-  Wait 2 seconds.
+  Wait for 2 seconds.
 To take the short way:
   Set the count to 2.
-  Wait 1 second.
+  Wait for 1 second.
 Whichever succeeds first:
   Take the long way.
   Take the short way.
@@ -101,10 +101,10 @@ Say "main".
     def test_at_the_same_time_and_every(self):
         self.assertEqual(run('''Let the total be 0.
 To count one:
-  Wait 1 second.
+  Wait for 1 second.
   Add 1 to the total.
 To count two:
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Add 2 to the total.
 At the same time:
   Count one.
@@ -123,7 +123,7 @@ There is a knight called Robin whose purse is $0.
 There is a dragon called Smaug whose hoard is $100.
 There is a dragon called Norbert whose hoard is $200.
 To dispatch a knight against a dragon:
-  Wait 1 second.
+  Wait for 1 second.
   Add 10% of the dragon's hoard to the knight's purse.
 At the same time:
   Dispatch Gawain against Smaug.
@@ -137,11 +137,11 @@ There is a jar called Big whose coins is 0.
 To save slowly:
   Try:
     Add 1 to Big's coins.
-    Wait 2 seconds.
+    Wait for 2 seconds.
   If that fails:
     Say "failed".
 To save fast:
-  Wait 1 second.
+  Wait for 1 second.
   Add 5 to Big's coins.
 At the same time:
   Save slowly.
@@ -154,7 +154,7 @@ Say Big's coins.
 There is a runner called Slow whose pace is 2 and whose finish is "".
 There is a runner called Fast whose pace is 1 and whose finish is "".
 To finish a runner:
-  Wait 1 second.
+  Wait for 1 second.
   Set the runner's finish to "{the runner}".
 For each runner at the same time:
   Finish the runner.
@@ -177,11 +177,11 @@ Whichever succeeds first:
     def test_held_add_preserves_other_strands_change(self):
         self.assertEqual(run('''Let the count be 0.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Add 10 to the count.
 Try within 5 seconds:
   Add 1 to the count.
-  Wait 2 seconds.
+  Wait for 2 seconds.
 If that fails:
   Say "failed".
 Say the count.

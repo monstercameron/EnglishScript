@@ -9,7 +9,7 @@ TANK = ("Use the dynamics library.\nA tank has a level (approximate length) and 
         "Continuously for each tank:\n  Its level changes at its flow.\n"
         "There is a tank called T whose level is 0 metres and whose flow is 1 metre per second.\n")
 SIMULATE = "Simulate every tank for 5 seconds with a step of 0.1 seconds."
-SHOW = "Wait 3 seconds.\nSay T's level.\n"
+SHOW = "Wait for 3 seconds.\nSay T's level.\n"
 
 
 def run(source):
@@ -19,7 +19,7 @@ def run(source):
 
 
 def meanwhile(other, held):
-    return run(TANK + f"Meanwhile:\n  Wait 0.5 seconds.\n  {other}\nTry:\n  {held}\n  Wait 1 second.\n"
+    return run(TANK + f"Meanwhile:\n  Wait for 0.5 seconds.\n  {other}\nTry:\n  {held}\n  Wait for 1 second.\n"
                "If that fails:\n  Say the problem.\n" + SHOW)
 
 

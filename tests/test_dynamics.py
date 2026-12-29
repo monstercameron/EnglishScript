@@ -37,7 +37,7 @@ Repeat 2 times:
     Set the velocity to the next velocity.
   Add 1 second to the elapsed time.
   Say "{the elapsed time}: {the position} metres".
-  Wait 1 second.
+  Wait for 1 second.
 ''', simulated=True)
         self.assertEqual(output, ["1 second: 1 metres", "2 seconds: 2 metres"])
 

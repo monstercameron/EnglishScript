@@ -10,26 +10,26 @@ There is a jar called Main whose total is $0 and whose cap is $10.
 There is a jar called Log whose total is $0 and whose cap is $10.
 To buy slowly a total (money):
   This verb spends the total.
-  Wait 5 seconds.
+  Wait for 5 seconds.
 To buy badly a total (money):
   This verb spends the total.
-  Wait 1 second.
+  Wait for 1 second.
   Fail because "The card was declined.".
 To fill slowly a total (money):
   This verb spends $10.
   Add the total to Main's total.
-  Wait 2 seconds.
+  Wait for 2 seconds.
 To pay a total (money):
   This verb spends the total.
 To rest:
-  Wait 1 second.
+  Wait for 1 second.
 To rest long:
-  Wait 9 seconds.
+  Wait for 9 seconds.
 To shrink:
-  Wait 1 second.
+  Wait for 1 second.
   Set Main's cap to $5.
 To tally:
-  Wait 1 second.
+  Wait for 1 second.
   Add $2 to Log's total.
 '''
 

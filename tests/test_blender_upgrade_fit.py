@@ -90,7 +90,7 @@ To reserve a seat:
                      '"book" now talks to the user', "in the desk chapter", '"Book the seat."')
 
     def test_imagining_a_verb_that_now_waits(self):
-        self.write("calc_v2", SEATS + "  Wait 1 second.\n")
+        self.write("calc_v2", SEATS + "  Wait for 1 second.\n")
         self.refused(START + REPLACE + "Suppose:\n  Book Front.\n", '"book" now waits', '"Book Front."')
 
     def test_a_verb_that_now_shows_a_private_value(self):
@@ -192,14 +192,14 @@ class ReplacementRunsFullyTests(UpgradeCase):
 To double a n (number), giving (number):
 {}  The answer is n * {}.
 '''
-        self.versions(double.format("  Wait 0.01 seconds.\n", 2), double.format("  Wait 0.02 seconds.\n", 3))
+        self.versions(double.format("  Wait for 0.01 seconds.\n", 2), double.format("  Wait for 0.02 seconds.\n", 3))
         use = "Use the calc chapter.\n" + REPLACE + "Double 2 and let found be the result.\nSay found.\n"
         self.assertEqual(self.run_program(use), ["6"])
         self.write("calc", double.format("", 2))
         self.refused(use, '"double" now waits', '(line 3): "Double 2')
 
     def test_a_verb_no_one_uses_may_start_to_wait(self):
-        self.versions(SEATS, SEATS + "  Wait 0.01 seconds.\n")
+        self.versions(SEATS, SEATS + "  Wait for 0.01 seconds.\n")
         self.assertEqual(self.run_program(START + REPLACE + CHECK), ["no"])
 
 

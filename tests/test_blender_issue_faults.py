@@ -71,7 +71,7 @@ class RetriesAskAgain(unittest.TestCase):
         return [line.strip() for line in said]
 
     def test_each_attempt_gets_the_next_answer_and_the_last_one_is_used_after_it(self):
-        for source in (RETRY, RETRY.replace("    If note", "    Wait 1 second.\n    If note")):
+        for source in (RETRY, RETRY.replace("    If note", "    Wait for 1 second.\n    If note")):
             replies = iter(["1", "2", "7"])
             self.assertEqual(self.run_it(source, lambda *_: next(replies)), ["7", "7"])
             self.assertEqual(list(replies), [])

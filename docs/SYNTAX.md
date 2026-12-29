@@ -1241,7 +1241,7 @@ A filter keeps some of the things. There are three, and they are the same wherev
 - A count of one or more is written `at least one` or `there is a`, not `any`. A promise about a quantifier with a filter is checked while running; the compiler can't prove it yet.
 - Inside a `whose` part of a thing being made (`There is ... whose wage is ...`), a group takes one `whose` only, because a following `and whose` could belong to the group or to the new thing: such a sentence is refused with both readings, and the correction puts the group in brackets.
 - When a group is part of a value (`the number of ...`, `the total ... of ...`), the value at the end of its last filter may not be followed by `+ - * /` without brackets: `the number of knights whose courage is more than 5 + 1` is refused, with `(the number of knights whose courage is more than 5) + 1` and `the number of knights whose courage is more than (5 + 1)`.
-- `or else` after a filter's last value belongs to that value. To stand in for the whole, put it in brackets: `(the average price of all stalls where its price is more than $4) or else $0`.
+- `or else` after a filter's last value belongs to that value. To stand in for the whole, put it in brackets: `(the average price of stalls where its price is more than $4) or else $0`.
 
 Two expressions take a group:
 
@@ -1263,7 +1263,7 @@ Say the number of treasures of Smaug.                                #> 2
 Say the number of Smaug's treasures.                                 #> 2
 Say the number of treasures whose worth is more than $1,000.         #> 1
 Say the number of treasures of Smaug whose worth is at most $500.    #> 1
-Say the total worth of all treasures.                                #> $3,500
+Say the total worth of treasures.                                    #> $3,500
 Say the total age of dragons.                                        #> 772
 Say the number of dragons that are ancient.                          #> 1
 Say the number of dragons that are not ancient.                      #> 1
@@ -1522,7 +1522,7 @@ A comparison starts with an expression and continues in one of these ways. `are`
 |---|---|
 | `is <expression>` | The two are equal. Both sides must have the same type. |
 | `is less than <expression>` | |
-| `is more than <expression>` | `is greater than` is accepted too |
+| `is more than <expression>` | not `is greater than`, which is refused with these words |
 | `is at least <expression>` | |
 | `is at most <expression>` | |
 | `is divisible by <expression>` | Dividing leaves no remainder. Plain numbers only. |
@@ -1545,7 +1545,7 @@ A comparison starts with an expression and continues in one of these ways. `are`
 - Ends written the wrong way round are not swapped: `is between 29 and 26` is simply never so.
 - The linter suggests `between` for `is at least 26 and ... is less than 30` on one value, where both ends are whole numbers. It never mends it by itself, because for a fraction `less than 30` and `at most 29` differ.
 - `is one of` lists values of the same type as the value being tested: texts (compared exactly, capitals included), choices of one set, numbers, money, percentages, dates or `yes` and `no`. `If n is one of 1, 2 or 3:`. `or` before a whole comparison ends the values and starts another condition: `If n is one of 1, 2 or the limit is 7:` holds when n is 1 or 2, and also when the limit is 7.
-- After a comparison, `and` or `or` can go straight on to another comparison of the same value: `is at least 2 and at most 4`, `is less than 2 or more than 9`, `is more than 2 and less than 9`. It means what the sentence with the value said twice means. It is refused where that could be two things: after `not` or `never` (`is not less than 2 or more than 9`, unless each part says `not`), and where `and` and `or` would mix. A second value is not a comparison: write `the mood is "red" or the mood is "blue"`.
+- After a comparison, `and` or `or` can go straight on to another comparison of the same value: `is at least 2 and at most 4`, `is less than 2 or more than 9`, `is more than 2 and less than 9`. It means what the sentence with the value said twice means. It is refused where that could be two things: after `not` or `never` (`is not at least 2 or more than 9`, unless each part says `not`), and where `and` and `or` would mix. A second value is not a comparison: write `the mood is "red" or the mood is "blue"`.
 - Write a range with `between`. `is 26 to 29` is accepted too and means `is between 26 and 29`; it is read where `to` cannot belong to the rest of the sentence: in `If`, `While`, `Otherwise if`, `Let`, `Say`, `Expect` and `Require`, with both ends written out.
 - `is` between two lists of the same type is true when they hold equal items in the same order: `If the errands is (a list of "post" and "shop"):`. Lists cannot be put in order.
 - Comparisons are joined with `and` or with `or`. `and` and `or` stop as soon as the answer is known: after a false part of `and`, or a true part of `or`, the rest is not worked out (so it may rely on what the earlier parts checked, section 2).
@@ -2631,7 +2631,7 @@ Say "Done."
 
 ### 8.6 Undoing a named step
 
-`Do as a step called "...":` carries out its block and remembers exactly what it changed. `Undo "...".` puts those things back, also when other things have changed in between.
+`Do as a step called "...":` carries out its block and remembers exactly what it changed. `Undo "...".` puts those things back, also when other things have changed in between. A step's name can't hold private data, since whether there is a step by a name can be seen.
 
 ```englishscript-standalone
 A seat can be taken.
@@ -3164,6 +3164,8 @@ Whenever a | an <kind> becomes [not] <adjective>:
 Whenever <thing> becomes [not] <adjective>:
 Whenever a | an <kind>'s <property> changes:
 Whenever <thing>'s <property> changes:
+Whenever a | an <kind>'s <property> becomes more than | less than | at least | at most <expression>:
+Whenever <thing>'s <property> becomes more than | less than | at least | at most <expression>:
 Whenever a | an <kind> is <adjective>:
 Whenever <thing> is <adjective>:
 Whenever <trigger> or <trigger>:
@@ -3171,6 +3173,8 @@ Whenever a | an <kind> has been <adjective> for <time>:
 Whenever <thing> has been <adjective> for <time>:
 Whenever <thing> ..., only the first time:
 Whenever a | an <kind> ..., only the first time for each <kind>:
+Whenever ..., after <time> of stillness[, stopping any earlier run]:
+Whenever ..., stopping any earlier run:
 ```
 
 A reaction is a block that is carried out when a thing comes to fit an adjective, or, with `not`, stops fitting it. For momentary library adjectives (such as `pressed`, `entered` or `released` in the page library), `is` may be written in place of `becomes`. Several triggers may share one block with `or`; `the <kind>` and pronouns are in view when every trigger names the same kind.
@@ -3181,6 +3185,7 @@ A reaction is a block that is carried out when a thing comes to fit an adjective
 - Inside the block, the thing is `the <kind>`, and it is in view for pronouns, as in a verb. A thing watched by name may also be called by its name.
 - A thing **becomes** an adjective when a sentence leaves it fitting the adjective and it did not fit before that sentence. It **becomes not** the adjective when the sentence leaves it no longer fitting. The block is carried out at once, after that sentence and before the next one, wherever the sentence is: at the top level, in a verb, in a loop, in a `Try`, or in another reaction.
 - With `changes`, the block is carried out when a sentence leaves the stored property with a different value than before. Setting a property to the value it already has sets nothing off. A property that is worked out can't be watched this way: define an adjective from it instead.
+- With a limit, the block is carried out when a sentence takes the property across it. After `Whenever Gawain's purse becomes less than $4:`, a purse that goes from $9 to $3 sets it off, and from $3 to $2 doesn't.
 - A thing made by the sentence does not "become" anything, even if it fits when it is made. A thing removed by the sentence becomes nothing, and nor does a thing removed by an earlier reaction before its turn comes.
 - **The order is fixed.** When one sentence makes several things become, they are taken in the order they were made. For each one, the reactions that match are carried out in the order they were written. All of them are carried out, even if an earlier reaction has changed the thing back.
 - A reaction may set off further reactions, to a depth of 200. Beyond that the program stops (section 8.5).
@@ -3257,10 +3262,10 @@ Whenever Smaug has been asleep for 5 seconds:
   Say "Smaug snores.".
 
 Now Smaug is asleep.
-Wait 3 seconds.
+Wait for 3 seconds.
 Now Smaug is not asleep.
 Now Smaug is asleep.
-Wait 3 seconds.
+Wait for 3 seconds.
 Say "Six seconds have passed.".
 #> Smaug yawns.
 #> Six seconds have passed.
@@ -3274,6 +3279,8 @@ Say "Six seconds have passed.".
 - A state of a choice property may be watched too: `Whenever Dale's sky has been rainy for 5 seconds:`. For `has not been`, define the opposite adjective. It stands alone, without `or`, and not inside `Inside each ...:`, in a page of a route or with `called`.
 
 **Only the first time.** With `, only the first time` the block is carried out once in the whole run. A reaction to a kind says `, only the first time for each <kind>`, because without that it could mean once for each or once in all. A time that was put back, by a failed `Try` or by `Suppose:`, doesn't count. If a `Try` that waits and other work both bring the first time, the `Try` fails.
+
+`, only the first time` works in a native build and in a page built with `--build-web` too. `has been ... for ...`, `, after <time> of stillness` and `, stopping any earlier run` don't: both refuse them.
 
 When one sentence changes several things, they are taken in the order they were made, and the reactions to each in the order written. A reaction's own changes are reacted to at once:
 
@@ -3821,6 +3828,18 @@ python -m englishscript my_program.english --strict-a11y
 
 ### For tools
 
+These commands answer questions about one place in a program, or change a name in all of it. A `PLACE` is `LINE` or `LINE:COLUMN`, both counted from 1.
+
+| Command | Does |
+|---|---|
+| `python -m englishscript FILE --read-at PLACE` | says how the sentence there was read, phrase by phrase, or where its reading stopped |
+| `python -m englishscript FILE --scope-at PLACE` | says what may be named there, what is known there and what is refused there |
+| `python -m englishscript FILE --continue-at PLACE` | says what may be written next there, each word checked by compiling, and says so when the list is incomplete |
+| `python -m englishscript FILE --repair-name PLACE` | plans another name for the refused name declared there, with every use that is certainly it, and writes nothing; `--new-name NAME` says which name you want |
+| `python -m englishscript FILE --apply-plan PLAN` | makes the changes of a plan saved from `--repair-name --json`, if the file is still the same |
+| `python -m englishscript rename FILE OLD NEW` | prints the program with a name changed wherever it is used, or says why not; `--write` changes the file, and `--only verb` or `--only name` chooses when a word is both |
+| `python -m englishscript language-server` | serves an editor: marks, hover, completion and rename ([EDITORS.md](EDITORS.md)) |
+
 An editor, a language server or a page can use the compiler from Python:
 
 | Call | Gives |
@@ -3846,7 +3865,7 @@ Words in capitals are names from the program's own vocabulary. Quoted words are 
 ```text
 sentence    = definition | action | block-opener
 
-definition  = kind | more | starts | thing | adjective | stored-adj | property | rule | verb | work-out
+definition  = kind | more | starts | thing | things | adjective | stored-adj | property | rule | verb | work-out
             | fact-table | keyed-table | reaction | settled | library | chapter | shares | choices | keep
             | meaning | pattern | problem-kind              (top level only)
 problem-kind = article NAME "is a kind of problem" "."     (read by its end; NAME: not a kind of the language's
@@ -3864,7 +3883,7 @@ part        = ( article | "some" ) NAME "(" ( "number" | "money" | "percent" | "
 meaning     = "For" article CHOICE-SET "," CHOICE "means" TEXT "."             (TEXT: without braces)
             | "For" article KIND "," PROPERTY "is written" TEXT "."            (with web library; TEXT: without braces)
 keep        = "Keep each" KIND "'s" PROPERTY "as" whole "." | "Keep" THING "'s" PROPERTY "as" whole "."
-            | "Keep each" KIND ADJECTIVE "when" condition "."
+            | "Keep each" KIND ADJECTIVE "when" condition "." | "Keep" THING ADJECTIVE "when" condition "."
 choices     = article NAME "is one of" CHOICE { "," CHOICE } [ "," ] "or" CHOICE "."
 kind        = article KIND [ "(" "plural" WORD ")" ] "has" field { sep field } "."
             | article KIND [ "(" "plural" WORD ")" ] "is a kind of" ( KIND | "thing" ) "."
@@ -3874,11 +3893,16 @@ starts      = article KIND "starts with" start { sep start } "."
 start       = ( article | "some" ) PROPERTY "of" ( [ "-" ] NUMBER | [ "-" ] MONEY | [ "-" ] PERCENT | TEXT
             | CHOICE | "nothing" )                       (TEXT: without braces)
 thing       = "There is" article { ADJECTIVE } KIND "called" NAME [ whose { sep whose } ] "."
+things      = "There are" { ADJECTIVE } KINDS "with" column-of { sep column-of } [ "," "in that order" ] ":"
+              (indented rows: NAME "has" whole { sep whole } "."; "in that order" with two columns or more)
+column-of   = ( article | "some" ) PROPERTY
 whose       = "whose" PROPERTY ( "is" | "are" ) whole
 adjective   = article KIND "is" ADJECTIVE { PREPOSITION role } "when" condition "."
 stored-adj  = article KIND "can be" ADJECTIVE "."
 property    = "The" NAME "of" article KIND "is" expression "."
 rule        = article KIND "'s" PROPERTY "is" ( "never" | "always" ) tail "."
+                                                          (a limit: "never less than", "never more than";
+                                                          "always at least" and "always at most" are refused)
 verb        = "To" VERB-WORD { VERB-WORD } [ "the" VERB-WORD { VERB-WORD } ] [ role ] { PREPOSITION role } ":"
 pattern     = article NAME "looks like" piece { sep piece } "."
 piece       = one-piece [ "called the" NAME [ "(" "number" ")" ] ]
@@ -3893,8 +3917,12 @@ CHARACTER   = "letter" | "capital letter" | "small letter" | "digit" | "space" |
 work-out    = "To work out the" NAME "(" type ")" { ( PREPOSITION | "of" ) role }
               ( ":" | "," ( "ask the model" | "judge" | "grade" ) expression "." )   (with ",": no block)
 reaction    = "Whenever" ( trigger { "or" trigger } | ( article KIND | THING ) "has been" ADJECTIVE "for" expression )
-              [ ", only the first time" [ "for each" KIND ] ] ":"
+              [ ", only the first time" [ "for each" KIND ] ] [ ", after" expression "of stillness" ]
+              [ ", stopping any earlier run" ] ":"        (not all together: section 9.5)
 trigger     = ( article KIND | THING ) ( "becomes" [ "not" ] ADJECTIVE | "is" ADJECTIVE )
+                                                          ("is": only what is over at once, such as "pressed")
+            | ( article KIND | THING ) "'s" PROPERTY ( "changes"
+              | "becomes" ( "more than" | "less than" | "at least" | "at most" ) expression )
 settled     = "Whenever everything has settled" ":"
 library     = "Use the" NAME "library" "."
             | "Use the" NAME sep NAME { sep NAME } "libraries" "."
@@ -3909,12 +3937,13 @@ role        = article ( KIND | NAME "(" type ")" )
 article     = "a" | "an"
 sep         = "," | "and" | "," "and"
 type        = base-type [ "," "if any" ]
-base-type   = "number" | "money" | "text" | "percent" | "time" | "yes or no" | KIND | CHOICE-SET | PATTERN
+base-type   = "number" | "whole number" | "money" | "text" | "percent" | "time" | "yes or no" | KIND | CHOICE-SET | PATTERN
             | "list of" PLURAL-TYPE
-PLURAL-TYPE = "numbers" | "percentages" | "money" | "text" | KINDS
+PLURAL-TYPE = "numbers" | "whole numbers" | "percentages" | "money" | "text" | KINDS
 
 action      = let | change | say | use | example | promise | answer | leave
             | now | create | remove | ask | ask-model | ask-web | send-web | judge | write | fail | wait
+            | stop-work | undo
 let         = "Let" [ "the" ] NAME [ "(" type ")" ] [ "always" ] "be" ( whole [ must ] | new-thing ) "."
             | "Let" [ "the" ] NAME [ "(" type ")" ] "be" lines
 whole       = expression | list-written | group                     (a group becomes a list and may be bracketed)
@@ -3942,8 +3971,9 @@ promise     = "In every case" "," condition "."
             | "Each time round" "," condition "."                                    (at the head of a loop)
 change-target = target | "each" KIND "'s" PROPERTY | "the file" TEXT
 answer      = "The answer is" whole "." | "The answer is" lines       (inside To work out)
-wait        = "Wait" expression "." | "Wait until" condition "." | "Wait for" value "to finish."
+wait        = "Wait for" expression "." | "Wait until" condition "." | "Wait for" value "to finish."
 stop-work   = "Stop" value "."                                         (work that goes on under that name)
+undo        = "Undo" value "."                                         (a step done under that name)
 leave       = "Stop." | "Stop repeating." | "Stop at this" NOUN "." | "Skip this" NOUN "." | "Skip this round."
             | "End the program."
 target      = a variable made with Let | a stored property of a thing
@@ -3974,6 +4004,9 @@ block-opener = "Set" target "to" expression "," "except" ":"
             | "Inside" expression ":"
             | "For each" { ADJECTIVE } KIND [ "of" value ] [ filter ] ":"
             | "For each" NAME "in" ( group | expression ) ":"
+            | "For each" NAME "among" expression { "," expression } "and" expression
+              [ "in order" | "in reverse order" ] ":"                  (values written out)
+            | "Do as a step called" value ":"
             | "Repeat" expression "times" ":"
             | "While" condition ":"
             | "Try" [ "within" expression ] [ "while" condition ] ":"
@@ -4017,7 +4050,7 @@ comparison  = ( "is" | "are" ) [ "not" ] tail
             | ( "contains" | "starts with" | "ends with" | "does not contain" | "does not start with"
               | "does not end with" ) article PATTERN
 tail        = "less than" expression | "more than" expression
-            | "greater than" expression | "at least" expression
+            | "at least" expression
             | "at most" expression | "divisible by" expression
             | "between" expression "and" expression
             | "nothing" | article KIND | ADJECTIVE { PREPOSITION value } | "in" value | "one of" case-list | expression
@@ -4049,7 +4082,9 @@ value       = NUMBER [ unit ] | MONEY | PERCENT | TEXT | "(" expression ")" | "n
             | "the" ( "first" | "last" | "total" ) "of" value        (value: a list)
             | "the" ( "length" | "words" | "lines" | "letters" ) "of" value
             | "the next choice after" value | "the choice before" value
-            | "the" ( "first" | "last" ) factor "letters of" value
+            | "the" ( "first" | "last" ) factor [ "letters" ] "of" value     (without "letters": a list or a group)
+            | ( "letters" | "items" ) value "to" value "of" value       (not from 1: that is "the first ... of")
+            | value "except" value                                   (value: a list or a set)
             | "the" ( "text" | "lines" ) "of the file" value
             | "the" NAME "for" expression [ "at" expression ]          (fact-table lookup)
             | "the" NAME "for" value { PREPOSITION value }             (a table with several keys)
@@ -4059,7 +4094,7 @@ value       = NUMBER [ unit ] | MONEY | PERCENT | TEXT | "(" expression ")" | "n
             | "the attempt"                                          (inside Try up to, and in its delay)
 unit        = "millisecond" | "milliseconds" | "second" | "seconds" | "minute" | "minutes"
             | "hour" | "hours" | "day" | "days" | "week" | "weeks"
-group       = [ "all" ] { ADJECTIVE } KINDS [ "of" value ] [ filter ]
+group       = [ "all" ] { ADJECTIVE } KINDS [ "of" value ] [ "except" value ] [ filter ]
             | ( "its" | "their" ) { ADJECTIVE } KINDS [ filter ]
             | value "'s" { ADJECTIVE } KINDS [ filter ]
 filter      = "whose" PROPERTY comparison { "and whose" PROPERTY comparison }
@@ -4103,15 +4138,16 @@ A day lasts 24 hours and a week lasts seven days. These are fixed durations. Use
 ### 12.2 Waiting
 
 ```text
-Wait <time>.
+Wait for <time>.
 Wait until <condition>.
+Wait for <text> to finish.
 ```
 
-`Wait <time>` pauses the work it is part of for that long. `Wait until` pauses until the condition holds; if it already holds, there is no pause. Kept values (section 9.5) are worked out before the condition is first looked at, so a condition that names one is never true of an old value. Other work carries on during either. `Ask`, `Ask the model` and `Judge` also wait for their answers. A `Try within` or `Try while` can abandon work at a wait; see section 8.5.
+`Wait for <time>` pauses the work it is part of for that long. The time is written out or worked out: `Wait for 2 seconds.`, `Wait for the goblin's nap.`, `Wait for the attempt * 1 second.` The last form waits for work with a name; see section 12.3. `Wait until` pauses until the condition holds; if it already holds, there is no pause. Kept values (section 9.5) are worked out before the condition is first looked at, so a condition that names one is never true of an old value. Other work carries on during either. `Ask`, `Ask the model` and `Judge` also wait for their answers. A `Try within` or `Try while` can abandon work at a wait; see section 8.5.
 
 ```text
 Say "The kettle is on."
-Wait 3 minutes.
+Wait for 3 minutes.
 Say "Tea."
 ```
 
@@ -4126,7 +4162,7 @@ Each sentence written directly inside the block is a **strand**: a piece of work
 ```text
 To send a knight against a dragon:
   Say "{the knight} sets out."
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Add 10% of the dragon's hoard to the knight's purse.
   Say "{the knight} returns."
 
@@ -4166,7 +4202,7 @@ Stop <text>.
 - `Wait for "the lullaby" to finish.` waits until that work has ended, and goes on at once if it has ended already. If the work failed, was stopped or was never started, that is a problem that `Try` can catch. So is waiting for work that waits for this sentence in turn, because neither could go on.
 - `Stop "the lullaby".` ends the work at the wait it has reached. Its `Either way:` blocks still run, up to their first wait. If it has ended already, nothing happens. `Stop.` alone still leaves the block or verb it stands in, and work ends itself that way, not by its name.
 - **What stopped work did stays.** Everything it changed, said or sent before it was stopped is left as it is, except the changes of a `Try` that it is still in, which are put back. The sentences that lose a race (`Whichever succeeds first:`) are different: their changes are dropped. A race asks for one result, so nothing may show what the others tried. Named work is work of its own, and others may have seen and used what it did long before it was stopped.
-- A name is a text, and may be worked out, as in `Meanwhile, as "nap of {the goblin}":`. It has one run at a time: starting it again while its work goes on is a problem that `Try` can catch, and the message says to stop it or wait for it first. After it has ended, the name can be used again. A name written out that no work has is refused before the program runs.
+- A name is a text, and may be worked out, as in `Meanwhile, as "nap of {the goblin}":`. It can't hold private data, since whether work goes by a name can be seen. It has one run at a time: starting it again while its work goes on is a problem that `Try` can catch, and the message says to stop it or wait for it first. After it has ended, the name can be used again. A name written out that no work has is refused before the program runs.
 - Named work may stand where `Meanwhile:` may. `Stop "the lullaby".` is refused inside a `Try`, a race or `Suppose:`, because work that has been stopped can't be put back. Work can be waited for only in the place where it goes on (`On the server:`).
 - When work ends can tell something private. So work whose length private data decides can't be waited for, or started again under its name.
 - `native`, `--build-web` and proofs of what a verb leaves behind don't cover named work yet, and say so.
@@ -4177,10 +4213,10 @@ There is a singer called Lark whose verse is 0.
 
 Meanwhile, as "the lullaby":
   Repeat 5 times:
-    Wait 1 second.
+    Wait for 1 second.
     Add 1 to Lark's verse.
 Meanwhile, as "the kettle":
-  Wait 2.5 seconds.
+  Wait for 2.5 seconds.
   Say "The kettle boils."
 
 Wait for "the kettle" to finish.
@@ -4202,7 +4238,7 @@ Each thing gets a strand of its own. The next sentence waits until every strand 
 
 ```text
 For each knight at the same time:
-  Wait the knight's courage * 1 second.
+  Wait for the knight's courage * 1 second.
   Say "{the knight} is ready."
 ```
 
@@ -4277,7 +4313,7 @@ At the same time:
 
 Saying is not a conflict. Lines are said in the order they happen, which rule 5 fixes.
 
-**3. A wait that can never end is an error.** If every strand is at a `Wait until`, and no `Wait <time>`, `Every` or unanswered question is pending, nothing can change. The program stops and lists what each strand was waiting for.
+**3. A wait that can never end is an error.** If every strand is at a `Wait until`, and no `Wait for <time>`, `Every` or unanswered question is pending, nothing can change. The program stops and lists what each strand was waiting for.
 
 **4. Each strand has its own view.** `the <noun>` and pronouns work as they do elsewhere. A variable made inside a strand belongs to it.
 
@@ -4294,7 +4330,7 @@ unit         = "millisecond" | "milliseconds" | "second" | "seconds" | "minute" 
              | "hour" | "hours" | "day" | "days" | "week" | "weeks"
 
 action       = ... | wait | stop-work
-wait         = "Wait" expression "." | "Wait until" condition "." | "Wait for" value "to finish."
+wait         = "Wait for" expression "." | "Wait until" condition "." | "Wait for" value "to finish."
 stop-work    = "Stop" value "."
 
 block-opener = ...
@@ -4307,7 +4343,7 @@ block-opener = ...
 ### 12.9 How it runs
 
 - Strands take turns: one runs at a time, until its next `Wait`.
-- Tests and replays use a simulated clock, so `Wait 2 seconds` takes no real time. Recordings number requests and keep the time of each answer or timeout, so a replay follows the same order and an abandoned answer cannot answer a later request. Older recordings without numbers or times are answered in order without time passing.
+- Tests and replays use a simulated clock, so `Wait for 2 seconds` takes no real time. Recordings number requests and keep the time of each answer or timeout, so a replay follows the same order and an abandoned answer cannot answer a later request. Older recordings without numbers or times are answered in order without time passing.
 - On a Python without the global lock (3.13t, 3.14t), a `For each ... at the same time` that doesn't wait can use several of the computer's cores. The compiler has to show first that the rounds can't affect each other. The output, the problems and the random draws are the same with any number of threads. An ordinary Python runs the same rounds one after another.
 - Each round of such a loop draws its own random numbers, so what one round draws doesn't depend on the others.
 
@@ -4336,8 +4372,8 @@ This section gives a syntax to every gap that used to be listed here. Most of it
 | Leaving early | Built: section 8.4 |
 | Lists | Partly built: section 2, "Lists"; the rest in 13.7 |
 | Naming a loop's thing | Built: section 8.2 |
-| Picking from a group, and ordering | Partly built: `in [reverse] order of` in 13.9 and 18.8, the largest and smallest picks in section 2; `first`, `last` and superlative names still in 13.9 |
-| Asking about a group; averages, largest, smallest | Partly built: `there is`, `every` and the group summaries are built (13.10) |
+| Picking from a group, and ordering | Partly built: `in [reverse] order of` in 13.9 and 18.8, the largest and smallest picks in section 2, `the first of` and `the last of` in section 5.5; superlative names still in 13.9 |
+| Asking about a group; averages, largest, smallest | Built: `there is`, `every` and the group summaries (13.10) |
 | Creating and removing things while running | Built: sections 5.7 and 7.5 |
 | Remainders and mathematical functions | Built: section 5.3 |
 | Text operations, and quotes and braces inside text | Built: sections 2 and 5.6 |
@@ -4396,12 +4432,12 @@ What remains proposed:
 
 ### 13.9 Picking from a group, and ordering
 
-**Partly built.** `<group> in order of <property>` and `<group> in reverse order of <property>` are built as list expressions (for example, `Let ordered be treasures in reverse order of worth.`), and multi-key sorting is in section 18.8. The pick `the <group, in the singular> with the largest | smallest <property>` is built too (section 2, "Lists"). Still proposed: the picks `the first | last <group, in the singular>`, `the first | last <number> <group>`, and superlative definitions (`The richest dragon is the one with the largest hoard.`). A `For each` heading can end with `in order of` too (section 8.2).
+**Partly built.** `<group> in order of <property>` and `<group> in reverse order of <property>` are built as list expressions (for example, `Let ordered be treasures in reverse order of worth.`), and multi-key sorting is in section 18.8. The pick `the <group, in the singular> with the largest | smallest <property>` is built too (section 2, "Lists"). The first or last of a group is taken with `of`, as in `the first of all dragons` and `the last 2 of all dragons` (section 5.5); `the first dragon` and `the last 2 dragons` are refused with that form. Still proposed: superlative definitions (`The richest dragon is the one with the largest hoard.`). A `For each` heading can end with `in order of` too (section 8.2).
 
 ```text
-the first | last <group, in the singular>
 the <group, in the singular> with the largest | smallest <property>
-the first | last <number> <group>
+the first | last of <group>
+the first | last <number> of <group>
 <group> in order of <property>
 <group> in reverse order of <property>
 ```
@@ -4411,7 +4447,7 @@ the first | last <number> <group>
 - `first`, `last`, `largest` and `smallest` are recognised only in these phrases (after `the`, before a group or `of`), as `the first of <list>` already is (section 2), so they stay free for names.
 - `in order of` puts the smallest first, or the alphabetically first for text. Things that tie stay in the order they were created.
 - **When two things tie for largest or smallest, the one created first is picked.**
-- `the first <number> <group>` gives a list, which may be shorter than asked.
+- `the first <number> of <group>` gives a list, which may be shorter than asked.
 - An ordered group may be used in `For each`.
 
 A superlative can be given a name of its own:
@@ -4426,7 +4462,7 @@ After that, `the <word> <group, in the singular>` is a pick.
 The richest dragon is the one with the largest hoard.
 
 Say the richest dragon or else Norbert.          #> Smaug
-Say the first treasure of Smaug or else Cup.     #> Goblet
+Say the first of all treasures of Smaug.         #> Goblet
 Say the dragon with the smallest age.            #> Norbert
 
 For each treasure in reverse order of worth:
@@ -4649,14 +4685,11 @@ base-type    = ... | "moment"
 definition   = ... | superlative
 superlative  = "The" WORD KIND "is the one with the" ( "largest" | "smallest" ) PROPERTY "."
 
-value        = ... | "now" | NUMBER MONTH NUMBER
-             | pick | group-summary | clock-form
-pick         = "the" ( "first" | "last" | SUPERLATIVE ) singular-group
-             | "the" singular-group "with the" ( "largest" | "smallest" ) PROPERTY
-             | "the" ( "first" | "last" ) value group
+value        = ... | "now" | pick | clock-form
+pick         = "the" SUPERLATIVE singular-group
 ```
 
-`group-summary` and `clock-form` are the unbuilt forms in sections 13.10 (`average`/`largest`/`smallest <property> of <group>`) and 13.15 (`moment` arithmetic and fields).
+`clock-form` stands for the unbuilt forms in section 13.15 (`moment` arithmetic and fields). A date is written `the date "2026-11-19"` (section 16.1).
 
 Section 13.20 adds this proposed form. Its words are recognised in context.
 
@@ -5353,7 +5386,7 @@ Say "{the shipping label for box} ({summary})".        #> Heavy: TRK-7 (TRK-7)
 ### 18.2 Constrained value types, permanent properties, and identity vs. value equality
 
 - **Constrained value types (refinement types):** Name a base value type (`whole number`, `number`, `money`, `<currency>`, `percent`, `text`, `date`, `time`, or an existing constrained type) together with a rule every value of that type must obey:
-  - Numeric: `between <lo> and <hi>`, `that is at least/at most/more than/greater than/less than <v>`, `that is divisible by <v>`, `that is never zero`, `that is one of ...`, or boolean combinations. A limit is written one way: `never less than`, `never negative` and `positive` are refused with the words to write.
+  - Numeric: `between <lo> and <hi>`, `that is at least/at most/more than/less than <v>`, `that is divisible by <v>`, `that is never zero`, `that is one of ...`, or boolean combinations. A limit is written one way: `never less than`, `never negative` and `positive` are refused with the words to write.
   - Text: `matching a | an <pattern>`, `that is never empty`, `whose length is ...`, `that is one of ...`.
   - Date: `between <d1> and <d2>`, `that comes before/after <d>`, `that is at least/at most <d>`.
   - Literals violating a rule and trivially unsatisfiable definitions are refused at compile time. Runtime entries check the rule and raise recoverable `a broken rule` on failure. Safe conversion uses `<value> as a | an <type>` (returning `<type>, if any`) and `<value> can be read as a | an <type>`. Collections are invariant in their element type so a `list of ages` cannot be mutated as a `list of numbers`. System 3 assumes every live value of a constrained type satisfies its rule.
@@ -5577,7 +5610,7 @@ Say Corner's cash.
 #> $75
 ```
 
-- After `smallest` or `largest` comes one value, looked at as each possibility would leave it. Put brackets round a value that has to be worked out, as in `the smallest (the largest load of all vans or else 0)`.
+- After `smallest` or `largest` comes one value, looked at as each possibility would leave it. Put brackets round a value that has to be worked out, as in `the smallest (the largest load of vans or else 0)`.
 - `provided <condition>` leaves out the possibilities that don't fulfil it. A possibility that fails is left out too. When two are equal, the one written first is carried out.
 - When none is left, that is a problem, which a `Try` can catch. Only what the chosen one says is said.
 - Neither block may ask a person, a model or a judge, reach the web or another place, write to a file, or wait, also not through a verb or a reaction. A mock may answer for the web, a model or a judge, as in `Using Parrot as the model:`, but not for a question that a reaction asks. A file may be read. Section 8.8 has the whole table.
@@ -5726,7 +5759,7 @@ Depending on outcome:
 
 ### 18.6 Retries, multi-currency money, seeded randomness, and version 1.0.0 headers
 
-- **Retries (`Try up to <n> times`):** `Try up to <count> times[, waiting <duration> between attempts]:` retries only when a recoverable problem matches an attached `If that fails` clause (or any recoverable problem with a catch-all `If that fails:` or catchless `Either way:`), rolling back world state before each retry and running `Either way:` once after all attempts finish. A problem that the clause catching it marks `, without trying again` ends the attempts at once. Only the first clause that catches a problem decides, and at least one clause must leave room for another attempt. What a failed attempt said, sent or wrote outside stays, so the next one may say or send it again. `the attempt` is the number of the attempt, from 1, in the block and in the delay. The delay is worked out anew before each wait, so it can grow: `waiting the attempt * 1 second between attempts`. A delay below zero is refused where that shows before the program runs, and is otherwise a problem at the wait.
+- **Retries (`Try up to <n> times`):** `Try up to <count> times[, waiting <duration> between attempts]:` retries only when a recoverable problem matches an attached `If that fails` clause (or any recoverable problem with a catch-all `If that fails:` or catchless `Either way:`), rolling back world state before each retry and running `Either way:` once after all attempts finish. A problem that the clause catching it marks `, without trying again` ends the attempts at once. Only the first clause that catches a problem decides, and at least one clause must leave room for another attempt. What a failed attempt said, sent or wrote outside stays, so the next one may say or send it again. Each new attempt asks the model or the judge again, and draws other random numbers than the attempt before it. `the attempt` is the number of the attempt, from 1, in the block and in the delay. The delay is worked out anew before each wait, so it can grow: `waiting the attempt * 1 second between attempts`. A delay below zero is refused where that shows before the program runs, and is otherwise a problem at the wait.
 - **Multi-currency money:** Built-in ISO 4217 currency types are `USD` (`$`, exact alias for `money`), `EUR` (`€`), `GBP` (`£`), `JPY` (`¥`, 0 decimal places), `CAD`, `AUD`, and `CHF`. Programs may declare custom currencies at the top level with `<CODE> [(written "<symbol>")] [with <n> decimal places] is a currency.` Different currencies never mix silently; convert explicitly with `<amount> converted to <currency> at <rate>` (requiring `<rate> > 0`, raising `a bad number` if a dynamic rate is not positive).
 - **Seeded, replayable randomness (`Use the random library.`):** Pure cross-platform 64-bit SplitMix64 randomness with `Seed randomness with <whole number>.`, `Seed randomness from <text>.`, `Draw a whole number from <lo> to <hi> and let <x> be the result.`, `Draw a chance and let <p> be the result.`, `Pick from <list> and let <item> be the result.`, and `Shuffle <list>.` (and CLI `--seed <value>`). PRNG state rolls back on failed `Try:` and `Together as one change:`. A new attempt of `Try up to <n> times` draws other numbers than the attempt before it, and the same seed still gives the same run. After the last attempt fails, the state is what it was before the block. The state counts as world mutation (refused in `To work out` and pure verbs), has zero external effects, and gives exact System 3 bounds (`lo <= roll <= hi`, `0% <= luck <= 100%`, preserved list length on `Shuffle`).
 - **A verb of your own that starts the same way:** a program that uses a library may teach a verb whose words begin one of the library's sentences, such as `To shuffle a goblin:`. `Shuffle the pack.` is still the library's and `Shuffle Nib.` the verb's. A sentence that both can read, as `Shuffle the pack.` beside `To shuffle a deck (list of numbers):`, is refused, naming the two. The same holds for the sentences of the page library, such as `Close <a dialog>.`.
@@ -6017,7 +6050,7 @@ A question is asked in the words it was written with: `Who has the say over a lo
 
 `Require` states what must be true before an action proceeds. If the requirement fails, the action stops with a readable reason. `Expect` checks a condition when the program runs. A failed expectation stops the program, even inside a `Try:`. `Example "<name>":` defines a named scenario. Each scenario starts from a fresh world and uses the same program definitions. `program.test_examples()` reports whether each expectation held. These examples check selected cases. They do not prove a rule for every possible input.
 
-`On return:` checks an action's exit state, including an early `Stop.`. Expectations can compare values with the state at entry, such as requiring a value to be unchanged or increased by an amount. `Finish with:` applies a short list of updates together. Each update uses the values from the start of the block. `Expect` and `Leave` check the resulting state. The block cannot contain nested control flow or another early exit.
+`On return:` checks an action's exit state, including an early `Stop.` or `The answer is ...`, also in a sentence after a comma. In a verb that gives a value, `the result` in the block is what the verb answers. It stands above every sentence that leaves the verb. Expectations can compare values with the state at entry, such as requiring a value to be unchanged or increased by an amount. `Finish with:` applies a short list of updates together. Each update uses the values from the start of the block. `Expect` and `Leave` check the resulting state. The block cannot contain nested control flow or another early exit.
 
 ```english
 Use structured English.
@@ -7711,7 +7744,7 @@ For each parcel:
 
 Install bikes first only when, replaying the last 1,000 calls:
   Let the late count be the number of parcels whose status is "delayed".
-  Let the spend be the total cost of all parcels.
+  Let the spend be the total cost of parcels.
   No promise is broken.
   The late count is less than the old late count.
   The spend is at most the old spend.
@@ -7810,7 +7843,7 @@ Install the best revision of schedule only when, replaying the last 100 calls:
   Each delivery's slot may differ.
   Each delivery's fee may differ.
   Let the late count be the number of deliveries whose slot is more than 2.
-  Let the spend be the total fee of all deliveries.
+  Let the spend be the total fee of deliveries.
   No promise is broken.
   The late count is at most the old late count.
   Prefer:
@@ -8082,7 +8115,7 @@ There is a party called Alice whose title is "Alice".
 Whenever an obligation becomes overdue:
   Say "Check the delivery.".
 Record that Store owes Alice a delivery within 2 seconds and let commitment be the obligation.
-Wait 5 seconds.
+Wait for 5 seconds.
 Say commitment's status.
 ```
 
@@ -8252,7 +8285,7 @@ Let debt be known no from "credit report" for 1 day.
 Whenever debt is no longer current:
   Say "Refresh the report".
 Say the current value of debt.
-Wait 1 day.
+Wait for 1 day.
 ```
 
 The program first says `no`, then `Refresh the report`. At the exact expiry time the value is stale. `The current value of` unwraps only a current `known` value; it fails recoverably for `unknown`, `disputed`, or stale values instead of treating them as false. The `Whenever <name> is no longer current:` reaction is top-level and runs when a timed known value expires. Replacing the value reschedules expiry for the new fact. Expiry and source metadata do not prove the source's accuracy or refresh the information automatically. A property can state how long its knowledge stays current, for values that give no time of their own, and a reaction can watch that property on every thing of a kind:
@@ -8262,7 +8295,7 @@ A customer has a debt status (known yes or no), considered current for 30 days.
 There is a customer called Ann whose debt status is known no from "credit report".
 Whenever a customer's debt status is no longer current:
   Say "Request an updated report for {the customer's name}.".
-Wait 31 days.
+Wait for 31 days.
 ```
 
  The public tests are `tests/test_knowledge.py`.
@@ -8403,9 +8436,9 @@ At the top level, `Supervise worker "<name>"` runs an independent worker body. T
 ```englishscript-dev
 Supervise worker "feed" with up to 1 restart in 10 seconds, waiting 1 second between attempts:
   Say "attempt".
-  Wait 1 second.
-  Wait -1 seconds.
-Wait 5 seconds.
+  Wait for 1 second.
+  Wait for -1 seconds.
+Wait for 5 seconds.
 Say "done".
 ```
 
@@ -8419,15 +8452,15 @@ Declare each worker by name and put any dependencies in its header. The selected
 Supervise workers with up to 1 restart in 10 seconds, waiting 1 second between attempts, restarting the failed worker and every worker depending on it:
   Worker "feed":
     Say "feed".
-    Wait 1 second.
-    Wait -1 seconds.
+    Wait for 1 second.
+    Wait for -1 seconds.
   Worker "router" depending on "feed":
     Say "router".
-    Wait 5 seconds.
+    Wait for 5 seconds.
   Worker "audit":
     Say "audit".
-    Wait 5 seconds.
-Wait 4 seconds.
+    Wait for 5 seconds.
+Wait for 4 seconds.
 Say "done".
 ```
 
@@ -8440,14 +8473,14 @@ Let the alert (text) be "calm".
 Supervise workers with up to 3 restarts in 1 minute, waiting 2 seconds between attempts, restarting only the failed worker:
   Worker "lab feed":
     Say "polling".
-    Wait -1 seconds.
+    Wait for -1 seconds.
   Worker "pager" depending on "lab feed":
     Every 5 seconds until the alert is "over":
       Say "page".
   If the restarts run out:
     Pause worker "pager".
     Set the alert to "critical".
-Wait 30 seconds.
+Wait for 30 seconds.
 Set the alert to "over".
 Resume worker "pager".
 ```
@@ -8549,7 +8582,7 @@ To calibrate a dial:
 Calibrate Gauge.
 ```
 
-An edit to a field the patch expects to change can cause a recoverable conflict. `If that fails because of a patch conflict:` handles it. An unrelated edit survives a reversal. At the top level a patch can also cover public variables, marks, and things that were made or removed. `Apply patch to held.` and `Reverse patch on held.` change a held snapshot and leave the world alone. `the differences from <snapshot> to <snapshot>` compares two of them. The source operations here change public stored fields under the same writer rules as an ordinary assignment, including rules inherited from a parent kind. A restore is a change like any other to a history rule: one that would raise a total that may never increase, cancel an order that was shipped, or take an item out of an append-only list is refused, and the world stays as it was. A restore also never rewinds what such a rule has already seen. Whole-world comparisons and summaries are unavailable if they could reveal protected data. A program with forgettable fields cannot capture a snapshot. A program with a `Whenever` or a `Keep` anywhere in it cannot restore the world, or make or apply a patch, because what they did would be left behind. See [the proof example](PROOFS.md#what-does-reversing-a-patch-prove) for the conditions under which a reversal can be checked before running.
+An edit to a field the patch expects to change can cause a recoverable conflict. `If that fails because of a patch conflict:` handles it. An unrelated edit survives a reversal. At the top level a patch can also cover public variables, marks, and things that were made or removed. `Apply patch to held.` and `Reverse patch on held.` change a held snapshot and leave the world alone. `the differences from <snapshot> to <snapshot>` compares two of them. The source operations here change public stored fields under the same writer rules as an ordinary assignment, including rules inherited from a parent kind. A restore is a change like any other to a history rule: one that would raise a total that may never increase, cancel an order that was shipped, or take an item out of an append-only list is refused, and the world stays as it was. A restore also never rewinds what such a rule has already seen. Whole-world comparisons and summaries are unavailable if they could reveal protected data. Putting the world back changes what anyone can read, so private data may not choose which snapshot or patch a variable holds: none is kept under a private check, or picked by a private value. A program with forgettable fields cannot capture a snapshot. A program with a `Whenever` or a `Keep` anywhere in it cannot restore the world, or make or apply a patch, because what they did would be left behind. See [the proof example](PROOFS.md#what-does-reversing-a-patch-prove) for the conditions under which a reversal can be checked before running.
 
 #### Correct a past fact and keep what was believed
 

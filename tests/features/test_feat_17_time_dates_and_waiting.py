@@ -217,9 +217,9 @@ class TimeDatesAndWaitingTests(unittest.TestCase):
     def test_wait_time_runs_instantly_on_simulated_clock(self):
         source = (
             'Say "start".\n'
-            "Wait 2 hours.\n"
-            "Wait 30 minutes.\n"
-            "Wait 500 milliseconds.\n"
+            "Wait for 2 hours.\n"
+            "Wait for 30 minutes.\n"
+            "Wait for 500 milliseconds.\n"
             'Say "end".\n'
         )
         started = time.perf_counter()
@@ -232,7 +232,7 @@ class TimeDatesAndWaitingTests(unittest.TestCase):
         source = (
             "Let ready be yes.\n"
             "Meanwhile:\n"
-            "  Wait 1 second.\n"
+            "  Wait for 1 second.\n"
             '  Say "later".\n'
             "Wait until ready is yes.\n"
             'Say "immediate".\n'
@@ -243,9 +243,9 @@ class TimeDatesAndWaitingTests(unittest.TestCase):
         source = (
             "Let gate be 0.\n"
             "Meanwhile:\n"
-            "  Wait 2 seconds.\n"
+            "  Wait for 2 seconds.\n"
             "  Set gate to 1.\n"
-            "  Wait 2 seconds.\n"
+            "  Wait for 2 seconds.\n"
             "  Set gate to 2.\n"
             "Wait until gate is 2.\n"
             'Say "reached:{gate}".\n'
@@ -280,7 +280,7 @@ class TimeDatesAndWaitingTests(unittest.TestCase):
             "Let value be 10.\n"
             "Try within 1 second:\n"
             "  Set value to 99.\n"
-            "  Wait 3 seconds.\n"
+            "  Wait for 3 seconds.\n"
             '  Say "never".\n'
             "If that fails because of a timeout:\n"
             '  Say "timed-out:{value}".\n'
@@ -290,7 +290,7 @@ class TimeDatesAndWaitingTests(unittest.TestCase):
         succeeded = (
             "Let value be 10.\n"
             "Try within 5 seconds:\n"
-            "  Wait 1 second.\n"
+            "  Wait for 1 second.\n"
             "  Set value to 42.\n"
             "If that fails because of a timeout:\n"
             '  Say "timed-out".\n'
@@ -302,10 +302,10 @@ class TimeDatesAndWaitingTests(unittest.TestCase):
         interrupted = (
             "Let active be yes.\n"
             "Meanwhile:\n"
-            "  Wait 1 second.\n"
+            "  Wait for 1 second.\n"
             "  Set active to no.\n"
             "Try while active is yes:\n"
-            "  Wait 4 seconds.\n"
+            "  Wait for 4 seconds.\n"
             '  Say "late".\n'
             "If that fails because of an interruption:\n"
             '  Say "interrupted".\n'
@@ -315,7 +315,7 @@ class TimeDatesAndWaitingTests(unittest.TestCase):
         already_false = (
             "Let active be no.\n"
             "Try while active is yes:\n"
-            "  Wait 1 second.\n"
+            "  Wait for 1 second.\n"
             '  Say "late".\n'
             "If that fails because of an interruption:\n"
             '  Say "stopped-at-once".\n'
@@ -326,10 +326,10 @@ class TimeDatesAndWaitingTests(unittest.TestCase):
         source = (
             "Let active be yes.\n"
             "Meanwhile:\n"
-            "  Wait 1 second.\n"
+            "  Wait for 1 second.\n"
             "  Set active to no.\n"
             "Try within 2 seconds while active is yes:\n"
-            "  Wait 5 seconds.\n"
+            "  Wait for 5 seconds.\n"
             '  Say "late".\n'
             "If that fails because of an interruption:\n"
             '  Say "interruption-wins".\n'
@@ -339,21 +339,21 @@ class TimeDatesAndWaitingTests(unittest.TestCase):
         self.assertEqual(run_output(source, testing=True), ["interruption-wins"])
 
     def test_wait_negative_time_refused_or_runtime_error(self):
-        source = "Wait -1 seconds.\n"
+        source = "Wait for -1 seconds.\n"
         with self.assertRaises(EnglishError) as caught:
             compile_source(source).run(lambda *_: None, testing=True)
         assert_error_is_clean(self, caught.exception, "negative wait")
 
         dynamic_neg = (
             "Let span be 1 second - 3 seconds.\n"
-            "Wait span.\n"
+            "Wait for span.\n"
         )
         assert_runtime_error(self, dynamic_neg, testing=True)
 
     def test_wait_inside_to_work_out_refused(self):
         source = (
             "To work out the delayed (number):\n"
-            "  Wait 1 second.\n"
+            "  Wait for 1 second.\n"
             "  The answer is 1.\n"
             "Say the delayed.\n"
         )
@@ -364,14 +364,14 @@ class TimeDatesAndWaitingTests(unittest.TestCase):
             "Let n be 0.\n"
             "Together as one change:\n"
             "  Add 1 to n.\n"
-            "  Wait 1 second.\n"
+            "  Wait for 1 second.\n"
         )
         assert_refused(self, source)
 
         transitive = (
             "Let n be 0.\n"
             "To pause briefly:\n"
-            "  Wait 1 second.\n"
+            "  Wait for 1 second.\n"
             "Together as one change:\n"
             "  Add 1 to n.\n"
             "  Pause briefly.\n"

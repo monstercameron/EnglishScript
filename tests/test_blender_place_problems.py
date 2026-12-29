@@ -69,8 +69,8 @@ MET_AT_WORK = {
     "  Set the clerk's desk to 4.": "a removed thing",
     'Ask the model "Hi?" and let word (text) be the reply.': "no model",
     'Set Bob\'s note to the text of the file "nowhere.txt".': "a missing file",
-    "Try within 1 second:\n  Wait 3 seconds.\nEither way:\n  Add 1 to Bob's desk.": "a timeout",
-    "Try while Bob's desk is 9:\n  Wait 1 second.\nEither way:\n  Add 1 to Bob's desk.": "an interruption",
+    "Try within 1 second:\n  Wait for 3 seconds.\nEither way:\n  Add 1 to Bob's desk.": "a timeout",
+    "Try while Bob's desk is 9:\n  Wait for 1 second.\nEither way:\n  Add 1 to Bob's desk.": "an interruption",
     "Find a v1 (whole number between 1 and 10), a v2 (whole number between 1 and 10) and "
     "a v3 (whole number between 1 and 10) within 1 step where:\n"
     "  v1 + v2 + v3 is 20.\n  v1, v2 and v3 are all different.\n  v1 * 2 + v2 * 3 + v3 * 5 is 71.\nIf none exists:\n  Add 1 to Bob's desk.": "a search limit",
@@ -138,7 +138,7 @@ class Problems(unittest.TestCase):
                 self.assertEqual([clerk.fields["desk"] for clerk in state.world.things["clerk"]], [2, 5])
 
     def test_a_try_does_not_count_its_own_change_as_an_interruption(self):
-        step = "\n        ".join(("Try while Bob's desk is 2:", "  Add 1 to Bob's desk.", "  Wait 1 second.",
+        step = "\n        ".join(("Try while Bob's desk is 2:", "  Add 1 to Bob's desk.", "  Wait for 1 second.",
                                   "  Add 1 to Bob's desk.", "Either way:", "  Add 1 to Bob's desk."))
         source = DESK.replace("STEP", step).replace("KIND", "an interruption")
         self.assertEqual(whole(source), ["1"])

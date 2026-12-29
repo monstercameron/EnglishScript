@@ -7,9 +7,63 @@
 - **#138 Reader study.** Send <https://monstercameron.github.io/EnglishScript/study/> to at least two readers in each role, score their files with `python tools/reader_study.py report FOLDER` and publish the totals in `docs/READER_STUDY.md`. Models have answered it; people haven't.
 - **A release.** The last recorded release is 1.13.0. Everything since then is under "Unreleased" in `CHANGELOG.md`. Choosing a number and cutting a release has not been done.
 
+The faults and gaps below were open on December 28, 2026.
+
+### Waiting, races and built programs
+
+- A native build refuses a waiting `Try` or race whose reaction another strand could set off a second time. The interpreter runs it. The C runtime would need the interpreter's fix.
+- `--compare-revisions` refuses a verb that changes something a `Whenever` or `Keep` follows.
+- A program with an `Install` refuses `may never depend on` and `Changing only`.
+- A program that runs in several places refuses `Install ... only when, replaying ...`, with a message about programs that wait.
+- With one crossing between places, `--prove` answers CAN'T TELL for every `never` and `always` rule, also for things no crossing touches.
+- Copying one forgettable property to another inside a `Whenever` makes every crossing that sets it off "reveal private data". The same copy written in the crossing is accepted.
+- `Lay off Sue.` then `Move Sue.` under `If that fails because of a removed thing:` runs whole, but the build for several places refuses it.
+
+### Pages
+
+- `--build-web` doesn't build random choices, verbs passed to verbs, quantified checks or work with a name. It refuses them and points to `--build-hybrid` or `--build-app`.
+- `--build-web` refuses `Whenever everything has settled:`, a `Whenever` that only the program's own changes set off, and a `Whenever` or `Keep` about the parts in `Inside each ...:`.
+- `--build-web` refuses a rule it can't check yet (rules about the past, `No two`, lists whose items must differ) when a press could break it, and making or removing a thing that has parts.
+- Several `--build-web` refusals say only "I can't follow this value yet." with the line, not which words.
+- On a built page, removing the first item of an empty list fails without naming the list as a run does.
+- A program that reads a file beside it, such as `apps/maintenance/desk.english`, is packed by `--build-app` without the file and says so only when it runs.
+
+### Editor and command-line help
+
+- `--continue-at` offers nothing for `Try, pinch `, for an empty indented line in `Do as a step`, or for `If that `.
+- `--continue-at` on `Wait 2 ` suggests `day.`, and on `If Smaug is ` suggests `If Smaug is an thing:`.
+- `--continue-at` gives some odd first suggestions, and many positions take 15 seconds or more and still say the list may be short.
+- `--trace` indents each branch of `Whichever finishes first:` under the one before, as if it were called by it.
+- `Program.test()` leaves out `Example "...":` blocks without saying so, while `--test` runs them.
+- `--challenge` stops on a program that waits at the top level, such as the goblin heist, and gives the wrong reason.
+- A `may never depend on` refusal quotes the rule about private values when nothing in the program is private.
+- A program compiled from a folder reached through a link, such as the temporary folder on a Mac, can list a chapter by a long roundabout path.
+
+### Sentences that answer wrongly or are refused
+
+- `Say -2.5 rounded down.` says `-2`: the minus is applied after the rounding.
+- A value to find can't be called `pick`; the message talks about pure System 0 rules.
+
+### Reported on December 28 and not re-run at the end of the day
+
+- A `historical` change takes only dates written in digits after `effective on` and `recorded on`, not a name that holds a date.
+- In a revision, `Add a extra (time, if any) starting as 2 seconds.` leaves the existing things with nothing.
+
+- A reaction to a kept value's change can be refused when it reads that value, and a kept value that `Adjust` has just updated can be refused as out of date.
+- Counting things before a model's reply decides which exist is refused, and an opinion stored on one named thing can mark another of a wider kind.
+- A true promise about a kept property can be reported as false.
+- `serve --state-file` drops things made while serving at the next start.
+- Under `may never depend on`, `Undo the step ...` and `Install` are refused with an internal word.
+- A verb whose only failure is a private rule can't be called under a private check, though the same sentences written out can.
+- A list of things with a private property can't always be passed to a verb that stores its count, even when nothing private decided it.
+- A chapter's own unshared property named `total sum` stops the program from working out a `total sum`.
+- `Say whether (Alice's note is nothing).` on a forgettable property is refused as an unclosed bracket.
+- Some messages show internal names, name no line, or hide the real fault behind "I can't tell what kind of thing".
+- `Depending on x and y, covering every case:` gets much slower as the rows grow (400 rows took 42 seconds).
+
 ## Before every merge
 
-- After a change to the page library, run `python -m englishscript update apps/red-syntax`, then `python -m englishscript test apps/red-syntax` (404 examples).
+- After a change to the page library, run `python -m englishscript update apps/red-syntax`, then `python -m englishscript test apps/red-syntax` (1,220 examples).
 - After a change to rules, lifecycles or the campaign's chapters, run `python -m unittest discover -s apps/red-syntax`. It takes about a minute and a half and is not part of the main suite.
 - When the sources and documents have settled, run `python tools/build_site.py` and then `python -m unittest discover -s tests`.
 - When a library gains an external operation, check that calling it through a verb of the program keeps the same limits.

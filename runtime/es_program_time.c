@@ -1487,7 +1487,7 @@ void es_time_run(void (*program)(void)) {
 
 void es_time_wait(esv seconds) {
     if (es_compare(seconds, es_int(0)) < 0) {
-        esv parts[] = {es_words("I can't wait "), es_show(seconds, 'T'), es_words(".")};
+        esv parts[] = {es_words("I can't wait for "), es_show(seconds, 'T'), es_words(".")};
         es_fail(es_join(parts, 3), es_nothing(), ES_T_TIME, true);
     }
     double len = esv_to_double(seconds);

@@ -64,7 +64,7 @@ class GoblinHeist(unittest.TestCase):
         self.assertEqual(text, SAID.replace("in Pock's pocket", "in Nib's pocket"))
 
     def test_a_late_bat_leaves_no_trace_of_the_failed_attempts(self):
-        text = said(changed(("  Wait 2 seconds.\n", "  Wait 20 seconds.\n")))
+        text = said(changed(("  Wait for 2 seconds.\n", "  Wait for 20 seconds.\n")))
         self.assertEqual(text.count("Grub reaches into the chest."), 5)
         self.assertIn("Grub gives up: Smaug is watching.\nGrub has 0.\n", text)
         self.assertEqual(self.coins(text), (5, 15))

@@ -178,7 +178,7 @@ class ImplicitFlowTests(unittest.TestCase):
     def test_a_reaction_to_private_knowledge_expiring_runs_under_a_private_condition(self):
         customer = ('A customer has a private debt status (known yes or no), considered current for 30 days.\n'
                     'There is a customer called Ann whose debt status is unknown.\n')
-        react = '  Set x to "yes".\nWait 31 days.\n' + ASK
+        react = '  Set x to "yes".\nWait for 31 days.\n' + ASK
         self.refused(customer + X + "Whenever a customer's debt status is no longer current:\n" + react, "private check")
         self.refused(customer + X + "Let debt be Ann's debt status.\nWhenever debt is no longer current:\n" + react,
                      "private check")
@@ -326,9 +326,9 @@ class ImplicitFlowTests(unittest.TestCase):
                 (ruled, divide, 1, 4),
                 (bank, "Add $1 to Ann's balance.\n", 0, 5),
                 (bank, "If Ann's balance is at least $2:\n  Subtract $2 from Ann's balance.\n", 0, 5),
-                (stay, "Wait Ann's stay.\n", 0, 7),
+                (stay, "Wait for Ann's stay.\n", 0, 7),
                 (stay, "Set Ann's stay to Ann's stay - 1 second.\n"
-                       "If Ann's stay is at least 0 seconds:\n  Wait Ann's stay.\n", 0, 7)):
+                       "If Ann's stay is at least 0 seconds:\n  Wait for Ann's stay.\n", 0, 7)):
             with self.subTest(body, head=head):
                 seen = []
                 for value in (one, other):
@@ -347,8 +347,8 @@ class ImplicitFlowTests(unittest.TestCase):
             self.refused(head + body + ask, "nothing catches that")
         for head, body in ((bank, "Subtract $2 from Ann's balance.\n"),
                            (bank, "If Ann's balance is at least $1:\n  Subtract $2 from Ann's balance.\n"),
-                           (stay, "Set Ann's stay to Ann's stay - 5 seconds.\nWait Ann's stay.\n"),
-                           (stay, "Wait Ann's stay - 5 seconds.\n")):
+                           (stay, "Set Ann's stay to Ann's stay - 5 seconds.\nWait for Ann's stay.\n"),
+                           (stay, "Wait for Ann's stay - 5 seconds.\n")):
             self.refused(head.format(5) + body + ask, "nothing catches that")
 
     def test_a_thing_that_private_data_picked_is_not_changed_or_stored_in_public(self):

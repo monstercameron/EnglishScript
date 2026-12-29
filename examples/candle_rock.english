@@ -41,12 +41,12 @@ If Candle Rock's aceite is less than 3:
 Let the matches be 0.
 Supervise worker "lamp" with up to 2 restarts in 1 minute, waiting 1 second between attempts:
   Add 1 to the matches.
-  Wait 1 second.
+  Wait for 1 second.
   Say "Ines climbs the stair with match {the matches}.".
   If the matches is 1, fail because "the wick is wet".
   If Candle Rock's aceite is at least 3:
     Encender Candle Rock.
-Wait 5 seconds.
+Wait for 5 seconds.
 
 # What the log knows about red skies. Three evenings are too few to say anything.
 
@@ -66,13 +66,13 @@ Otherwise:
 Let the early fare be $0.
 Meanwhile:
   Say "Nell has 2 bags, and is told {the fare for 2}.".
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Say "Nell steps aboard, and still pays {the fare for 2}.".
   Set the early fare to the fare for 2.
-Wait 1 second.
+Wait for 1 second.
 Replace the fares chapter with "late_fares.english".
 Say "Eight o'clock. Sam has 1 bag, and is told {the fare for 1}.".
-Wait 2 seconds.
+Wait for 2 seconds.
 
 Clear Last Boat.
 Do as a step called "tonight's order":

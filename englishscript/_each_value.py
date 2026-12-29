@@ -41,14 +41,14 @@ def pick_ahead(s):
 
 def _source(compiler, s):
     from .compiler import is_list, is_set
-    from .prover import SThingGroup
+    from .prover import SThingGroup, detailed
 
     source = compiler.group_as_list(s)
     if source is None:
         source = compiler.primary(s)
         compiler.need(s, source)
     elif source.sym is None:
-        source.sym = SThingGroup(source.type)
+        source.sym = detailed(SThingGroup(source.type), chosen=not source.whole_kind)
     if not (is_list(source.type) or is_set(source.type)):
         s.fail_span(f"{source.text[:1].upper() + source.text[1:]} is {compiler.describe(source.type)}, "
                     "not a group of things, a list or a set.", source.span, teach="list")

@@ -47,7 +47,7 @@ For each guest in the guests:
 For each order:
   Decide the note for the order and let the message be the result.
   Say "{the order's buyer}: {the message}"
-Say the total total of all orders divided by 2.
+Say the total total of orders divided by 2.
 """, ".")
 
 KIND_FLOOR = 80

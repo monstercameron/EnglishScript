@@ -1,6 +1,6 @@
 ## The short answer
 
-The EnglishScript compiler is ordinary Python, about 187,000 lines of it, and it needs nothing else installed. A browser cannot run Python. It can run WebAssembly, and the Python interpreter itself has been compiled to WebAssembly by a project called [Pyodide](https://pyodide.org). So an interactive page downloads a Python interpreter, hands it the compiler's files, and calls it.
+The EnglishScript compiler is ordinary Python, about 223,000 lines of it, and it needs nothing else installed. A browser cannot run Python. It can run WebAssembly, and the Python interpreter itself has been compiled to WebAssembly by a project called [Pyodide](https://pyodide.org). So an interactive page downloads a Python interpreter, hands it the compiler's files, and calls it.
 
 One thing is easy to get wrong, so it is worth saying plainly. **Nothing here translates Python into WebAssembly.** The interpreter, which is written in C, is what was compiled. It then reads the compiler's Python files exactly as they are in the repository, byte for byte, and runs them the way Python on your own computer would.
 
@@ -11,7 +11,7 @@ The same is true one level up. **In the browser, your EnglishScript program is n
 | Layer | What it is | Role |
 | --- | --- | --- |
 | 1. **Your sentences** | What you write (`"A dragon has an age (number)."`) | Plain EnglishScript source |
-| 2. **The EnglishScript compiler** | Python source and bytecode (6.4 MB zipped) | Reads each sentence, checks it, and runs or proves it |
+| 2. **The EnglishScript compiler** | Python source and bytecode (7.1 MB zipped) | Reads each sentence, checks it, and runs or proves it |
 | 3. **The Python interpreter (Pyodide)** | WebAssembly (10.1 MB) | CPython, written in C, compiled once by its makers |
 | 4. **The browser's WebAssembly engine** | Part of every modern browser | Runs the interpreter at near the speed of the machine |
 | 5. **The page** | Finished HTML and CSS, with a script where the page has controls | Shows the text at once, and loads Python only where it is needed |
@@ -70,7 +70,7 @@ In the browser and in the default command-line run, there is no bytecode of Engl
 
 On the command line, EnglishScript also compiles to native machine code:
 
-- **Executables.** `python -m englishscript native` turns a whole program into C and compiles one executable with Clang or Zig. It gives the same output and the same problems as the interpreter. A sentence it can't translate is refused by line number: questions to models, judges, web pages, files and the web are among them. Two narrower ways go through LLVM, for programs that only calculate, and through Lean, which leaves out rule checks that Lean proves unnecessary. See [Building an executable](native.html).
+- **Executables.** `python -m englishscript native` turns a whole program into C and compiles one executable with Clang or Zig. It gives the same output and the same problems as the interpreter. A sentence it can't translate is refused by line number: questions to models, judges, web pages, files and the web are among them, as is named background work. It also refuses a waiting `Try` or a race that would set off a `Whenever` which other work may set off too, because the executable would run it twice. Two narrower ways go through LLVM, for programs that only calculate, and through Lean, which leaves out rule checks that Lean proves unnecessary. See [Building an executable](native.html).
 - **Parts of a program as machine code.** With optional extras installed, rewritable verbs with loops, network training and long simulations are compiled while the program runs, and training can use a graphics card. `For each ... at the same time:` can use several cores, in an executable and on a Python without the global lock, when the result provably stays the same. `--report-perf` says how each loop runs.
 
 Here is a native C build run on the command line:
@@ -115,7 +115,7 @@ These sizes were measured in December 2026. The interpreter is Pyodide 0.26.4, a
 | The Python interpreter, as WebAssembly | 10.1 MB |
 | Python's standard library | 2.3 MB |
 | The script that starts the interpreter | 1.2 MB |
-| The EnglishScript compiler | 6.4 MB zipped, 18.4 MB unpacked |
+| The EnglishScript compiler | 7.1 MB zipped, 20.4 MB unpacked |
 | The chapters and documents of this site | 1.9 MB |
 
 - **The first run is slow to start.** The interpreter and the compiler are several megabytes each, which is why the pages that only hold text load neither. The browser keeps a copy, so later visits start much sooner.

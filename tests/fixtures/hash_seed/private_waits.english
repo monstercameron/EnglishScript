@@ -4,11 +4,11 @@ Let late be no.
 Let n be 0.
 Let m be 0.
 To note a mark (number) with a delay (time):
-  Wait the delay.
+  Wait for the delay.
   Set n to the mark.
   Set m to the mark.
 Try within 1 second:
-  Wait Ann's stay.
+  Wait for Ann's stay.
   Note 1 with Ann's stay.
 If that fails:
   Set late to yes.

@@ -14,13 +14,13 @@ To refill:
 To trickle:
   Add $2 to Side's total.
 To rest:
-  Wait 1 second.
+  Wait for 1 second.
 To rest long:
-  Wait 9 seconds.
+  Wait for 9 seconds.
 To pay a total (money):
   This verb spends the total.
 To fill late:
-  Wait 1 second.
+  Wait for 1 second.
   Add $3 to Main's total.
 '''
 
@@ -153,7 +153,7 @@ Try:
 If that fails:
   Say "charged".
 '''
-        lower = WORLD + "To lower the cap:\n  Wait 1 second.\n  Set Main's cap to $5.\n"
+        lower = WORLD + "To lower the cap:\n  Wait for 1 second.\n  Set Main's cap to $5.\n"
         self.assertEqual(ran(body, lower), ["broken", "$0 $5", "whole"])
 
     def test_what_a_reaction_changes_is_kept_or_dropped_with_the_work(self):

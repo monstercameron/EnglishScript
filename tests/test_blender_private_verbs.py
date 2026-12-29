@@ -78,7 +78,7 @@ class AVerbThatShowsItRanMayNot(unittest.TestCase):
     def test_it_can_fail_or_waits(self):
         why = "can fail, end the program or wait"
         self.refused(verb("Set the patient's flag to 4 divided by Front's count."), why)
-        self.refused(verb("Set the patient's flag to 1.\nWait 1 second."), why)
+        self.refused(verb("Set the patient's flag to 1.\nWait for 1 second."), why)
 
     def test_it_is_kept_for_undoing_or_needs_permission(self):
         why = "is recorded for undoing or needs permission"

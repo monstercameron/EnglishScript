@@ -396,7 +396,8 @@ RULE_LIMITS = ((("always", "at", "least"), "never less than"), (("always", "at",
                (("never", "negative"), "never less than 0"), (("not", "negative"), "never less than 0"),
                (("always", "positive"), "always more than 0"))
 ORDERED = {"<": operator.lt, ">": operator.gt, "<=": operator.le, ">=": operator.ge}
-HAS_COMPARED = {**{words: " ".join(words) for words, _ in COMPARATORS}, ("over",): "more than",
+HAS_COMPARED = {**{words: " ".join(words) for words, _ in COMPARATORS}, ("greater", "than"): "more than",
+                ("over",): "more than",
                 ("above",): "more than", ("under",): "less than", ("below",): "less than", ("between",): "between",
                 (">",): "more than", ("<",): "less than", (">=",): "at least", ("<=",): "at most", ("=",): ""}
 CASE_TYPES = ("text", "number", "money", "percent")  # what a case may test, besides a set of choices
@@ -2520,7 +2521,7 @@ class Expr(_marks.MarkedValue):
                  "key", "declared", "check", "nt", "nf", "equal", "choices", "bound", "matched", "sym",
                  "protected", "protected_from", "role_deps", "global_deps", "source_deps", "call_deps",
                  "imagined_before_block", "verb_targets", "verb_opaque", "verb_binding",
-                 "integrity", "integrity_from", "field_deps", "user_confirmed", "nonempty", "selected",
+                 "integrity", "integrity_from", "field_deps", "user_confirmed", "nonempty", "selected", "whole_kind",
                  "reason_expr", "provenance_origins", "marks", "method_origin", "method_origin_slot", "origin_parts", "counts",
                  "one_at_a_time", "length_sym", "of_a_group", "chosen", "shown", "gap", "row", "there")
 
@@ -2557,6 +2558,7 @@ class Expr(_marks.MarkedValue):
         self.verb_binding = None
         self.one_at_a_time = None
         self.of_a_group = False
+        self.whole_kind = False
         self.chosen = None
         self.shown = NONE
         self.length_sym = None
@@ -5143,6 +5145,30 @@ class Compiler:
             return True
         return any(pname in roles for roles in (callee.lasting_roles, callee.stored_roles, callee.kept_roles,
                                                 callee.disclosed_roles))
+
+    def holds_picture(self, type_):
+        return base(type_) in (snapshot_syntax.SNAPSHOT, snapshot_syntax.PATCH) and base(type_) not in self.kinds
+
+    def check_picture_choice(self, s, value, target_desc, span=None):
+        """A snapshot or a patch counts as private for what the world in it may hold, but putting the world back
+        changes what anyone can read. So private data may not choose which one a variable holds."""
+        if self.is_value_protected(value):
+            s.fail_span(f"You cannot choose what {target_desc} holds by private data ({value.protected_from}): "
+                        f"putting the world back from it would reveal that data.", span or value.span,
+                        hint="Let public data decide which snapshot or patch is kept.", teach="privacy")
+        self.record_store_role_deps(target_desc, s.line, value.role_deps)
+        if value.global_deps or value.call_deps:
+            self.privacy_global_sinks.append(("store", s.line, span or value.span, target_desc,
+                                              value.global_deps, value.call_deps))
+
+    def check_public_name(self, s, value, what):
+        """A name that work or a step is later found by: whether something is found under it can be seen."""
+        if value.protected:
+            s.fail_span(f"The name of {what} can't hold private data.", value.span, teach="privacy")
+        self.record_store_role_deps(f"the name of {what}", s.line, value.role_deps)
+        if value.global_deps or value.call_deps:
+            self.privacy_global_sinks.append(("store", s.line, value.span, f"the name of {what}",
+                                              value.global_deps, value.call_deps))
 
     def check_store_privacy(self, s, expr, is_private, target_type, target_desc, span=None, allow_forgettable=False):
         if expr is not None and not allow_forgettable:
@@ -7901,8 +7927,9 @@ class Compiler:
             said = re.match(r"(total|average) of (?:the )?(.+?) of (?:the |all )?(\w+)", s.line.text[tok.col:], re.I)
             kind = said and next((K for K in self.kinds.values() if said[3].lower() in (K.word, K.plural)), None)
             if kind and said[2].lower() in kind.fields:
-                s.fail(f'The {said[1].lower()} over every {kind.word} is written "the {said[1].lower()} of the '
-                       f'{said[2].lower()} of each {kind.word}".', tok, teach="unknown_variable")
+                short = f"{said[1].lower()} {said[2].lower()} of {kind.plural}"
+                s.fail(f'The {said[1].lower()} over every {kind.word} is written "the {short}".', tok,
+                       teach="unknown_variable", fix=swap(s.line, tok.col, tok.col + said.end(), short))
             name = []
             for word in s.toks[s.i:]:
                 if word.kind != "WORD" or word.low in KEYWORDS:
@@ -9509,6 +9536,8 @@ class Compiler:
         expr = Expr(LIST + coll.kind, lambda env: tuple(cf(env)))
         self.propagate_privacy(expr, coll)
         expr.chosen, expr.shown = coll.chosen, coll.shown
+        group = coll.group
+        expr.whole_kind = group is not None and not (group["adjectives"] or group["filters"] or group["link"])
         return expr
 
     def adjectives_ahead(self, s):
@@ -13791,9 +13820,23 @@ class Compiler:
     def comparator_ahead(self, s, offset=0):
         return any(all(s.peek(offset + k).is_word(word) for k, word in enumerate(words)) for words, _ in COMPARATORS)
 
+    def older(self, s, message, start, end, written, teach="comparison"):
+        """A form another one replaced: refuse it, and write the other in its place."""
+        s.fail_span(message, (start, end), teach=teach, fix=swap(s.line, start, end, written))
+
     def comparator(self, s):
         for words, op in COMPARATORS:
             if s.at_words(*words):
+                first, last = s.peek(), s.peek(1)
+                before = s.toks[s.i - 1] if s.i else None
+                denied = op in ("<", ">") and before is not None and before.is_word("not")
+                if denied or words[0] == "greater":
+                    start = before.col if denied else first.col
+                    right = ("at least" if op == "<" else "at most") if denied else "more than"
+                    if not denied and s.peek(2).is_word("or") and s.peek(3).is_word("equal") and s.peek(4).is_word("to"):
+                        right, last = "at least", s.peek(4)
+                    self.older(s, f'"{s.line.text[start:last.end]}" is written "{right}" in EnglishScript.', start,
+                               last.end, right)
                 s.next()
                 s.next()
                 return op
@@ -17588,7 +17631,7 @@ class Compiler:
             return other
         if s.line.terminator == ":" and (first.low in ("after", "within")
                                          or first.low == "in" and s.peek(1).kind == "NUMBER"):
-            meant = ('"Wait 1 second." and then what follows it' if first.low != "within" else
+            meant = ('"Wait for 1 second." and then what follows it' if first.low != "within" else
                      '"Try within 1 second:"')
             return (f'No sentence begins with "{first.text}".', f"Write {meant}.", "sentence_form", None)
         advice = self.must_be_advice(s) or self.assignment_advice(s, first) or _transfer_syntax.moving(self, s)
@@ -26358,6 +26401,8 @@ class Compiler:
         binding.user_confirmed = value.user_confirmed
         if value.provenance_origins:
             binding.provenance_origins = tuple(value.provenance_origins)
+        if self.holds_picture(declared):
+            self.check_picture_choice(s, value, f'"{name}"')
         policy_syntax.mark_binding_from_pc(self, binding)
         policy_syntax.mark_binding_integrity_from_pc(self, binding)
         if self.scope is self.globals:
@@ -27156,8 +27201,11 @@ class Compiler:
                     self.record_atomic_mutation(is_global=True)
         elif target.target[0] == "var":
             self.page_privacy.record_alias(("var", target.target[1]), new, conditional=bool(self.in_cond))
-            if target.target[1] in self.globals.names:
-                b_g = self.scope.find(target.target[1])
+            b_g = self.scope.find(target.target[1])
+            if b_g is not None and self.holds_picture(b_g.type):
+                policy_syntax.check_pc_mutation(self, s, False, f'"{target.target[1]}"', span=target.span)
+                self.check_picture_choice(s, new, f'"{target.target[1]}"')
+            elif target.target[1] in self.globals.names:
                 is_priv_g = b_g is not None and (b_g.protected or self.type_contains_protected(b_g.type))
                 policy_syntax.check_pc_mutation(self, s, is_priv_g, f'"{target.target[1]}"', span=target.span)
             b = self.scope.find(target.target[1])
@@ -27827,9 +27875,12 @@ class Compiler:
         value = self.expr(s)
         self.need(s, value)
         if self.base_prim(value.type) != "time":
+            if after == "Wait for":
+                _other_words.not_a_time_to_wait(self, s, value)
             s.fail_span(f'After "{after}" comes a length of time, such as 3 seconds, but {value.text} is '
                         f"{self.describe(value.type)}.", value.span,
-                        hint=f"To get a time from a number, multiply: {value.text} * 1 second.", teach="time")
+                        hint=f"To get a time from a number, multiply: {value.text} * 1 second."
+                        if self.base_prim(value.type) == "number" else None, teach="time")
         if not (value.literal and value.fn(None) >= 0) and not (
                 self.is_value_protected(value) and private_flow.wait_is_safe(self, value)):
             stored = isinstance(value.sym, SField)
@@ -27863,7 +27914,7 @@ class Compiler:
         self.flow.reaches_real_state(marks, line, "decides a real wait", named)
 
     def wait(self, s):
-        """Wait <time>.   Wait until <condition>."""
+        """Wait for <time>.   Wait until <condition>."""
         s.next()
         self.strand_form(s, "Wait")
         self.clock_varies = True
@@ -27887,9 +27938,7 @@ class Compiler:
             waiting = _named_work.wait_for(self, s)
             wait_detail = {"time_form": "named work"}
         else:
-            if s.at_word("for"):
-                s.fail('The time comes straight after "Wait", as in "Wait 1 second.".', s.peek(), teach="sentence_form")
-            sec_expr = self.time_expr(s, "Wait")
+            sec_expr = _other_words.time_to_wait(self, s)
             seconds = sec_expr.fn
             self.end(s)
             self.real_wait(line, sec_expr)
@@ -27898,7 +27947,7 @@ class Compiler:
             async def waiting(env):
                 length = await awaited(seconds, env)
                 if length < 0:
-                    raise EnglishError(f"I can't wait {fmt(length, 'time')}.", stage="run", recoverable=True,
+                    raise EnglishError(f"I can't wait for {fmt(length, 'time')}.", stage="run", recoverable=True,
                                        teach="time")
                 strands = env.world.strands
                 await Pause(("time", strands.now() + length))

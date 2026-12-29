@@ -109,14 +109,14 @@ READS = {
     "given back": "To work out the picked (list of pets):\n  The answer is I.\nSet Front's count to the number of items in the picked.",
     "worked out": "To work out the size (number):\n  The answer is the number of items in I.\nSet Front's count to the size.",
     "role": "To tally a roll (list of pets):\n  Set Front's count to the number of items in the roll.\nTally I.",
-    "strand": "Meanwhile:\n  Set Front's count to the number of items in I.\nWait 2 seconds.",
+    "strand": "Meanwhile:\n  Set Front's count to the number of items in I.\nWait for 2 seconds.",
     "worker": 'Supervise worker "w" with up to 1 restart in 10 seconds, waiting 1 second between attempts:\n'
-              "  Set Front's count to the number of items in I.\nWait 2 seconds.",
+              "  Set Front's count to the number of items in I.\nWait for 2 seconds.",
     "kept": "Keep Front's count as the number of items in I.",
     "undecided": "It is undecided how to work out the size (number) of a lobby:\n"
                  "  By one, use the number of items in I.\n  By two, use the number of items in I.\n"
                  "Until decided, if they disagree:\n  Say \"differ\".\nSet Front's count to the size of Front.",
-    "after wait": "Meanwhile:\n  Wait 2 seconds.\nWait 1 second.\nSet Front's count to the number of items in I.",
+    "after wait": "Meanwhile:\n  Wait for 2 seconds.\nWait for 1 second.\nSet Front's count to the number of items in I.",
 }
 ROW_READS = {
     "rows": "Set Front's count to the number of items in R.",
@@ -124,7 +124,7 @@ ROW_READS = {
     "nested loop": "For each inner in R:\n  For each p in inner:\n    Add p's age to Front's count.",
     "nested count": "For each inner in R:\n  Add the number of items in inner to Front's count.",
     "first row": "Let inner be the first of R.\nIf inner is not nothing:\n  Set Front's count to the number of items in inner.",
-    "rows after wait": "Meanwhile:\n  Wait 2 seconds.\nWait 1 second.\nSet Front's count to the number of items in R.",
+    "rows after wait": "Meanwhile:\n  Wait for 2 seconds.\nWait for 1 second.\nSet Front's count to the number of items in R.",
 }
 OPTIONAL = {
     "changes": {"set": "Set X to Tom.", "remove": "Set X to nothing."},

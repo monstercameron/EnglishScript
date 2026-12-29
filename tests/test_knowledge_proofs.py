@@ -61,7 +61,7 @@ In every case, debt is stale.
         self.assertEqual(self.proof_for(source, 'In every case, debt is stale.').status, 'holds')
 
         source = '''Let debt be known no from "credit report" for 1 day.
-Wait 1 day.
+Wait for 1 day.
 In every case, debt is current.
 '''
         results, _, _ = prove_source(source)

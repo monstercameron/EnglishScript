@@ -11,7 +11,7 @@ BESIDE = """\
 Let ticks be 0.
 Meanwhile:
   Repeat 3 times:
-    Wait 1 second.
+    Wait for 1 second.
     Add 1 to ticks.
 """
 PROGRAMS = {
@@ -225,7 +225,7 @@ To go for a word (text):
           Fail because "x".
         If that fails:
           Add "ok" to Pine's goods.
-      Wait 1 second.
+      Wait for 1 second.
       On the server:
         Set the note to "{Pine's size} {the number of crates that are full} {the total price of all crates that are full}".
         Remove "x" from Oak's goods.
@@ -343,28 +343,28 @@ Whenever a dog becomes tired:
 Add Rex to Alpha's members.
 Add Fido to Alpha's members.
 Add Bo to Alpha's members.
-Wait 1 second.
+Wait for 1 second.
 Say Alpha's load.
 Try:
   Now Rex is tired.
-  Wait 1 second.
+  Wait for 1 second.
   Say "{Alpha's load} {the number of dogs that are not tired}".
   Try:
     Now Fido is tired.
-    Wait 1 second.
+    Wait for 1 second.
     Say Alpha's load.
     Remove Bo.
-    Wait 1 second.
+    Wait for 1 second.
     Fail because "in".
   If that fails:
     Say "{Alpha's load} {the number of items in Alpha's members} {the number of dogs}".
-  Wait 1 second.
+  Wait for 1 second.
   Remove Bo.
-  Wait 1 second.
+  Wait for 1 second.
   Say "{the number of items in Alpha's members} {the number of dogs}".
 If that fails:
   Say the problem.
-Wait 1 second.
+Wait for 1 second.
 Say "{Alpha's load} {the number of items in Alpha's members} {the number of dogs that are not tired}".
 """, """\
 60
@@ -422,7 +422,7 @@ Keep each shelf's size as the number of items in its books.
 To shelve a word (text) with a pause (time):
   Try:
     Add the word to Top's books.
-    Wait the pause.
+    Wait for the pause.
     If Top's size is more than 3:
       Fail because "full".
   If that fails:
@@ -434,7 +434,7 @@ Meanwhile:
 Meanwhile:
   Shelve "c" with 3 seconds.
 Add "d" to Top's books.
-Wait 4 seconds.
+Wait for 4 seconds.
 Say "{Top's books joined with dash} {Top's size}".
 Shelve "e" with 1 second.
 Say "{Top's books joined with dash} {Top's size}".
@@ -451,24 +451,24 @@ Keep each tank high when its twice is at least 10.
 Whenever a tank becomes high:
   Set the tank's mark to "{the tank's mark}!".
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Add 1 to T's level.
 Try:
   Add 2 to T's level.
   Add 3 to T's level.
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Say "{T's level} {T's twice} {T's mark}".
   Fail because "no".
 If that fails:
   Say "{the problem} {T's level} {T's twice} {T's mark}".
-Wait 1 second.
+Wait for 1 second.
 Say "{T's level} {T's twice} {T's mark}".
 Try:
   Add 4 to T's level.
-  Wait 1 second.
+  Wait for 1 second.
 If that fails:
   Say "never".
-Wait 1 second.
+Wait for 1 second.
 Say "{T's level} {T's twice} {T's mark}".
 """, """\
 6 12 !
@@ -485,18 +485,18 @@ Do as a step called "one":
   Add "a" to Top's books.
   Add 5 to Top's stock.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Add 1 to Low's stock.
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Add 1 to Top's stock.
 Try:
   Undo "one".
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Say "{Top's stock} {Low's stock} {the number of items in Top's books}".
   Fail because "back".
 If that fails:
   Say "{Top's stock} {Low's stock} {Top's books joined with dash}".
-Wait 2 seconds.
+Wait for 2 seconds.
 Try:
   Undo "one".
 If that fails:
@@ -518,7 +518,7 @@ To bump a given (number) with a gap (time):
     Try up to 2 times:
       On the server:
         Add the given to Log's count.
-      Wait the gap.
+      Wait for the gap.
       On the server:
         Add 1 to Alt's count.
     If that fails because of a network outage:
@@ -527,7 +527,7 @@ Whichever succeeds first:
   Bump 2 with 5 seconds.
   Bump 1 with 1 second.
 Say "{Log's count} {Alt's count} {the number of tallies that are big}".
-Wait 6 seconds.
+Wait for 6 seconds.
 Say "{Log's count} {Alt's count} {the number of tallies that are not big}".
 """, """\
 3 1 1
@@ -551,43 +551,43 @@ Do as a step called "four":
 Do as a step called "five":
   Add "b" to Top's books.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Add 1 to Top's stock.
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Set Top's tag to "z".
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Now Top is not open.
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Add 1 to sold.
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Add "c" to Top's books.
 Try:
   Undo "one".
-  Wait 2 seconds.
+  Wait for 2 seconds.
 If that fails:
   Say the problem.
 Show.
 Try:
   Undo "two".
-  Wait 2 seconds.
+  Wait for 2 seconds.
 If that fails:
   Say the problem.
 Show.
 Try:
   Undo "three".
-  Wait 2 seconds.
+  Wait for 2 seconds.
 If that fails:
   Say the problem.
 Show.
 Try:
   Undo "four".
-  Wait 2 seconds.
+  Wait for 2 seconds.
 If that fails:
   Say the problem.
 Show.
 Try:
   Undo "five".
-  Wait 2 seconds.
+  Wait for 2 seconds.
 If that fails:
   Say the problem.
 Show.
@@ -609,7 +609,7 @@ There is a shelf called Top whose stock is 0.
 Do as a step called "one":
   Add 5 to Top's stock.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Add 1 to Top's stock.
 Try:
   Try:
@@ -617,7 +617,7 @@ Try:
     Fail because "in".
   If that fails:
     Add 10 to Top's stock.
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Say Top's stock.
 If that fails:
   Say the problem.
@@ -632,16 +632,16 @@ There is a shelf called Top whose stock is 0 and whose room is 1.
 Do as a step called "one":
   Add 5 to Top's stock.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Add 1 to Top's room.
 Try:
   Try:
     Undo "one".
-    Wait 2 seconds.
+    Wait for 2 seconds.
   If that fails:
     Say "never".
   Add 3 to Top's stock.
-  Wait 1 second.
+  Wait for 1 second.
 If that fails:
   Say the problem.
 Say "{Top's stock} {Top's room}".
@@ -654,18 +654,18 @@ A shop has a sum (number) and a moves (number).
 There is a shelf called Top whose stock is 0.
 There is a shelf called Low whose stock is 0.
 There is a shop called Main whose sum is 0 and whose moves is 0.
-Keep each shop's sum as the total stock of all shelfs.
+Keep each shop's sum as the total stock of shelfs.
 Do as a step called "one":
   Add 5 to Top's stock.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Add 1 to Low's stock.
 Try:
   Undo "one".
-  Wait 2 seconds.
+  Wait for 2 seconds.
 If that fails:
   Say the problem.
-Wait 1 second.
+Wait for 1 second.
 Say "{Top's stock} {Main's sum} {Main's moves}".
 """, """\
 0 1 0
@@ -675,7 +675,7 @@ A shelf has some books (list of text) and a stock (number).
 There is a shelf called Top whose stock is 0.
 Let dash be "-".
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Add "o" to Top's books.
   Add 1 to Top's stock.
 Try:
@@ -688,7 +688,7 @@ Try:
   If that fails:
     Add "b" to Top's books.
     Add 20 to Top's stock.
-  Wait 2 seconds.
+  Wait for 2 seconds.
 If that fails:
   Say the problem.
 Say "{Top's books joined with dash} {Top's stock}".
@@ -700,7 +700,7 @@ A shelf has some books (set of text), a map1 (map from text to number) and a row
 There is a shelf called Top.
 Let spare be an empty list of numbers.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Add "o" to Top's books.
   Set the entry for "o" in Top's map1 to 1.
   Add 1 to Top's row.
@@ -721,7 +721,7 @@ Try:
     Add 9 to Top's row.
     Add 9 to spare.
     Say "{the number of items in Top's row}".
-  Wait 2 seconds.
+  Wait for 2 seconds.
 If that fails:
   Say the problem.
 Say "{the number of items in Top's books} {the number of entries in Top's map1} {the total of Top's row} {the total of spare}".
@@ -734,7 +734,7 @@ A shelf has some books (list of text) and a stock (number).
 There is a shelf called Top whose stock is 0.
 Let dash be "-".
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Add "o" to Top's books.
 Try:
   Try:
@@ -746,7 +746,7 @@ Try:
     Add "y" to Top's books.
   Together as one change:
     Add "z" to Top's books.
-  Wait 2 seconds.
+  Wait for 2 seconds.
 If that fails:
   Say the problem.
 Say "{Top's books joined with dash} {Top's stock}".
@@ -772,27 +772,27 @@ To bump a given (number):
     Add 1 to total.
 Meanwhile:
   Repeat 4 times:
-    Wait 1 second.
+    Wait for 1 second.
     Add 100 to Top's stock.
     Add 100 to total.
 Try:
   Bump 10.
   Bump 60.
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Bump 20.
   Bump 70.
   Try:
     Bump 30.
-    Wait 1 second.
+    Wait for 1 second.
     Bump 80.
     Fail because "x".
   If that fails:
     Add 2 to Top's stock.
   Say "{Top's stock} {total}".
-  Wait 1 second.
+  Wait for 1 second.
 If that fails:
   Say the problem.
-Wait 3 seconds.
+Wait for 3 seconds.
 Say "{Top's stock} {total}".
 """, """\
 242 212
@@ -813,7 +813,7 @@ class Mixed(unittest.TestCase):
         self.check(lambda source: re.sub(r"(?m)^ *@(wait|strand)\n", "", source))
 
     def test_each_program_with_waits_and_a_strand_beside_it(self):
-        self.check(lambda source: re.sub(r"(?m)^( *)@wait\n", r"\1Wait 1 second.\n", source).replace("@strand\n", BESIDE))
+        self.check(lambda source: re.sub(r"(?m)^( *)@wait\n", r"\1Wait for 1 second.\n", source).replace("@strand\n", BESIDE))
 
 
 if __name__ == "__main__":

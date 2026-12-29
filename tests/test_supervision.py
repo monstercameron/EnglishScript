@@ -194,9 +194,9 @@ class PublicSupervisionSyntaxTests(unittest.TestCase):
 
         source = '''Supervise worker "feed" with up to 1 restart in 10 seconds, waiting 1 second between attempts:
   Say "attempt".
-  Wait 1 second.
-  Wait -1 seconds.
-Wait 5 seconds.
+  Wait for 1 second.
+  Wait for -1 seconds.
+Wait for 5 seconds.
 Say "done".
 '''
         output = []
@@ -211,9 +211,9 @@ Say "done".
         from englishscript import compile_source
 
         source = '''Supervise worker "feed" with up to 1 restart in 10 seconds, waiting 1 second between attempts:
-  Wait 1 second.
+  Wait for 1 second.
   Say "ready".
-Wait 2 seconds.
+Wait for 2 seconds.
 '''
         output = []
         world = compile_source(source).run(out=output.append, simulated=True)

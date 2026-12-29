@@ -212,7 +212,7 @@ There is a dragon called Smaug whose size is 9.
 There is a dragon called Norbert whose size is 1.
 Example "Growth" for each dragon:
   Add 1 to the dragon's size.
-  Expect the total size of all dragons to be 11.
+  Expect the total size of dragons to be 11.
   Report the dragon's size.
 Example "Big" for each big dragon:
   Expect the dragon's size to be 9.

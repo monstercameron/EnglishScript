@@ -151,9 +151,9 @@ If n is more than 1:
                            STATUS, 'If Alice suits Home:\n  Set Home\'s status to "x".\n'),
             "a table key": (rows, STATUS.replace("status", "amount"),
                             "Set Home's amount to the fees for Alice's nickname's charge or else $0.\n"),
-            "how long a wait is": ("", STATUS, "Wait the length of Alice's nickname * 1 second.\n"
+            "how long a wait is": ("", STATUS, "Wait for the length of Alice's nickname * 1 second.\n"
                                                 'Set Home\'s status to "x".\n'),
-            "a wait under a condition": ("", STATUS, 'If Alice\'s nickname is "Al":\n  Wait 1 second.\n'
+            "a wait under a condition": ("", STATUS, 'If Alice\'s nickname is "Al":\n  Wait for 1 second.\n'
                                                       'Set Home\'s status to "x".\n'),
         }
         for route, (more, rule, body) in cases.items():
@@ -181,7 +181,7 @@ Set Home's amount to the fees for "Al"'s charge or else $0.
 For each applicant in order of spend:
   Set Home's amount to the applicant's spend.
 Keep Home's amount as $1 * the length of Home's status.
-Wait 1 second.
+Wait for 1 second.
 Set Home's status to "done".
 ''')
 

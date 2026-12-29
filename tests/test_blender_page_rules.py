@@ -128,6 +128,16 @@ class RulesOnAPage(unittest.TestCase):
                                              "  Set Board's wording to \"kept\".")
                     self.assertEqual((things["Smaug"], things["Fafnir"], things["Nib"], things["Board"]), (5, 5, 7, "kept"))
 
+    def test_a_value_that_must_be_there(self):
+        take = "Add 1 to Fafnir's hoard.\nLet pal be {}'s mate or else fail because {}.\nAdd 2 to Fafnir's hoard."
+        self.assertEqual(5, self.agrees("no mate", take.format("Nib", '"no mate"'))["Fafnir"])
+        self.assertEqual(8, self.agrees("", "Set Nib's mate to Smaug.\n" + take.format("Nib", '"no mate"'))["Fafnir"])
+        for why in ('"no mate"', "of a missing move", 'of a missing move, saying "gone"'):
+            tried = "Try:\n  " + take.format("Nib", why).replace("\n", "\n  ")
+            for caught in ("", " because of a missing move") if "missing" in why else ("",):
+                with self.subTest(why, caught=caught):
+                    self.assertEqual("kept", self.agrees("", f"{tried}\nIf that fails{caught}:\n  Set Board's wording to \"kept\".")["Board"])
+
     def test_each_kind_of_rule(self):
         broken = 'That would break a rule: "{}"'
         for rule, steps in (("A wyrm's hoard is never more than 9.", "Set Fafnir's hoard to 10."),

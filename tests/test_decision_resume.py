@@ -156,7 +156,7 @@ Wait for the decision on the request id.
     def test_unrecorded_reads_and_scheduling_are_refused_before_any_output(self):
         for action in ('Say today.', 'Say the text of the file "saves/report.txt".',
                        'Judge "Ready?" about "report" and let confidence (percent) be the chance.',
-                       'Wait 1 second.'):
+                       'Wait for 1 second.'):
             with self.subTest(action=action):
                 self.entry.write_text('Use the decisions library.\nSay "Starting".\n' + action + '\n',
                                       encoding="utf-8")

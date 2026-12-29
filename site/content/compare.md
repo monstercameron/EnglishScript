@@ -21,7 +21,7 @@ To pay an amount (money) from a giver (account) to a taker (account):
 Pay $300 from Ada to Bo.
 Say "{the number of rich accounts} rich."
 Say "Ada has {Ada's balance} and Bo has {Bo's balance}."
-For example, the total balance of all accounts is $1,240.
+For example, the total balance of accounts is $1,240.
 
 Try:
   Pay $500 from Bo to Ada.

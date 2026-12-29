@@ -94,7 +94,7 @@ class PersonReplies(unittest.TestCase):
         self.holds(source)
 
     def test_two_things_done_at_once_may_not_both_ask(self):
-        source = GREET + ("To chat:\n  Meanwhile:\n    Wait 1 second.\n    Greet.\n  Wait 2 seconds.\n  Greet.\n")
+        source = GREET + ("To chat:\n  Meanwhile:\n    Wait for 1 second.\n    Greet.\n  Wait for 2 seconds.\n  Greet.\n")
         self.assert_fault(example(source, says('"Ada"', '"Ben"') + "Chat."), "both asked the person")
 
     def test_a_person_replies_only_with_text_or_nothing(self):

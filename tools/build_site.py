@@ -39,6 +39,8 @@ PYODIDE_CACHE_TAG = "cpython-312"
 EXAMPLES = [
     ("helloworld", "Hello, world", "One sentence."),
     ("fizzbuzz", "FizzBuzz", "Loops, branches and “is divisible by”."),
+    ("goblin_heist", "The goblin heist",
+     "A plan tried in thought, a greedy one put back whole, a race for a ruby, retries beside a lullaby, and one step taken back."),
     ("dragons", "Dragons, treasure and tax", "Kinds, adjectives, worked-out properties, verbs and rules."),
     ("invoices", "Late fees", "The same structures in a business setting."),
     ("tournament", "A tournament", "Values that may be missing, worked-out values, and leaving early."),

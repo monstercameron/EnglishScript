@@ -22,7 +22,7 @@ To close a round (number) for a caller (text):
   On the telephone:
     Try:
       On the house:
-        Let the top be the largest amount of all bids or else $0.
+        Let the top be the largest amount of bids or else $0.
         Release the top as public because "the hammer has fallen".
         Set the price to the top * the round.
     If that fails because of a network outage:

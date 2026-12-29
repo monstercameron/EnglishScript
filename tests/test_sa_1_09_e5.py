@@ -607,7 +607,7 @@ class TestSA109E5EvidenceIntegrity(unittest.TestCase):
             "There is a customer called Alice whose score is 1.\n"
             'Ask the model "Score" and let g (number) be the reply.\n'
             "Set Alice's score to g.\n"
-            "Establish Alice's verified score using the total score of all customers.\n"
+            "Establish Alice's verified score using the total score of customers.\n"
         )
         with self.assertRaises(EnglishError) as ctx:
             compile_source(src_c5_total)

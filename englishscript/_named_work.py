@@ -36,8 +36,7 @@ def name_of(c, s):
     if token.kind != "STRING":
         s.fail('The name of the work goes in quotes, as in "Meanwhile, as "the lullaby":".', token, teach="sentence_form")
     value = c.expr(s)
-    if value.protected:
-        s.fail_span("The name of work can't hold private data.", value.span, teach="privacy")
+    c.check_public_name(s, value, "work")
     return value, value.fn(None) if value.literal else None
 
 

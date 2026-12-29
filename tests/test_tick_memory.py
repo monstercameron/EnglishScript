@@ -33,14 +33,14 @@ class TickMemoryTests(unittest.TestCase):
         source = ('Let count be 0.\n'
                   'Every 1 second until count is 1:\n'
                   '  Add 1 to count.\n'
-                  '  Wait 2 seconds.\n'
+                  '  Wait for 2 seconds.\n'
                   '  Say the value of count at the start of this tick.\n')
         self.assertEqual(self.output(source), ['0'])
 
     def test_simultaneous_clocks_keep_separate_snapshots(self):
         source = ('Let alpha be 0.\nLet beta be 0.\nLet total be 0.\n'
                   'Meanwhile:\n  Every 1 second until alpha is 1:\n'
-                  '    Add 1 to alpha.\n    Add 1 to total.\n    Wait 2 seconds.\n'
+                  '    Add 1 to alpha.\n    Add 1 to total.\n    Wait for 2 seconds.\n'
                   '    Say the value of total at the start of this tick.\n'
                   'Every 2 seconds until beta is 1:\n'
                   '  Add 1 to beta.\n  Add 1 to total.\n'
@@ -50,7 +50,7 @@ class TickMemoryTests(unittest.TestCase):
     def test_cancelled_tick_rolls_back(self):
         source = ('Let count be 0.\nTry within 2 seconds:\n'
                   '  Every 1 second until count is 1:\n'
-                  '    Add 1 to count.\n    Wait 5 seconds.\n'
+                  '    Add 1 to count.\n    Wait for 5 seconds.\n'
                   '    Say the value of count at the start of this tick.\n'
                   'If that fails because of a timeout:\n  Say "cancelled".\nSay count.\n')
         self.assertEqual(self.output(source), ['cancelled', '0'])
@@ -85,7 +85,7 @@ class TickMemoryTests(unittest.TestCase):
     def test_interleaved_ticks_observe_separate_start_values(self):
         source = ('Let alpha be 0.\nLet beta be 0.\nLet total be 0.\n'
                   'Meanwhile:\n  Every 1 second until alpha is 1:\n'
-                  '    Add 1 to alpha.\n    Add 1 to total.\n    Wait 2 seconds.\n'
+                  '    Add 1 to alpha.\n    Add 1 to total.\n    Wait for 2 seconds.\n'
                   '    Say total.\n    Say the value of total at the start of this tick.\n'
                   'Every 2 seconds until beta is 1:\n'
                   '  Add 1 to beta.\n  Add 1 to total.\n'

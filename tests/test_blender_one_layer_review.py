@@ -155,8 +155,8 @@ class OlderFormsBesideTheNewOnes(unittest.TestCase):
     def test_refusals_name_the_form(self):
         for body, words in (
                 ('Example "a":\n  For example, One\'s score to be 1.\n', 'written "is"'),
-                ('Wait for 1 second.\n', 'Wait 1 second.'),
-                ('After 1 second:\n  Say "x".\n', 'Wait 1 second.'),
+                ('Wait 1 second.\n', 'Wait for 1 second.'),
+                ('After 1 second:\n  Say "x".\n', 'Wait for 1 second.'),
                 ('Within 1 second:\n  Say "x".\n', 'Try within 1 second:'),
                 ('When One is lit:\n  Say "x".\n', 'begins with "Whenever"'),
                 ('Once One is lit:\n  Say "x".\n', 'begins with "Whenever"'),

@@ -45,7 +45,7 @@ class ImaginedFailures(unittest.TestCase):
         self.refused(PROBE + "Try:\n  Say East's load.\nIf that fails:\n  Probe East.\n" + CHANGE)
 
     def test_a_failed_strand_stops_the_others(self):
-        fill = "To fill a dock:\n  Wait 1 second.\n  Set the dock's load to 5.\n"
+        fill = "To fill a dock:\n  Wait for 1 second.\n  Set the dock's load to 5.\n"
         for strands in ("  Probe East.\n  Fill East.\n", "  Fill East.\n  Probe East.\n"):
             self.refused(PROBE + fill + "At the same time:\n" + strands)
         self.refused(PROBE + fill + "For each dock at the same time:\n  Fill the dock.\n  Probe the dock.\n")

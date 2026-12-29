@@ -20,7 +20,7 @@ TARGET = "calculate discount"
 KEYS = {"reviewer": b"r" * 32}
 RULE_SOURCE = "The answer is 10% of the purchase."
 RULE_PROPOSAL = RuleProposal(RULE_SOURCE, FieldCondition("purchase", "greater_than", 0))
-TEACHER_WITH_DRIFT = """If the purchase is greater than $100:
+TEACHER_WITH_DRIFT = """If the purchase is more than $100:
   The answer is 5% of the purchase.
 Otherwise:
   The answer is 10% of the purchase."""

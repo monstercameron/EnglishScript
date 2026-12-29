@@ -110,7 +110,7 @@ class Blockers(TargetCase):
         self.assertEqual((first["file"], first["line"]), ("labels.english", 2))
         self.assertEqual([(used["file"], used["line"], used["sentence"]) for used in first["used_from"]],
                          [("chapter.english", 1, "Use the labels chapter.")])
-        self.assertEqual((later["file"], later["sentence"]), ("chapter.english", "Wait 1 second."))
+        self.assertEqual((later["file"], later["sentence"]), ("chapter.english", "Wait for 1 second."))
         self.assertTrue(found["more_blockers_possible"])
 
     def test_two_separate_model_questions_are_found_natively(self):

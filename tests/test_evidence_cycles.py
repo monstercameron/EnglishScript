@@ -123,7 +123,7 @@ Whenever a note's body changes:
         source = self.TWO_REACTIONS + '''Whenever a transaction's suspicion changes:
   Now the transaction is flagged.
 Set T's evidence statement to "Send your password.".
-Wait 1 second.
+Wait for 1 second.
 If T is flagged:
   Say "flagged".
 '''

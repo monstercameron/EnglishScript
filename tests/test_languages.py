@@ -487,7 +487,7 @@ class MultilingualFrontEndTests(unittest.TestCase):
 Use the helpers chapter of the guild book.
 A knight has a courage (number) and a purse (money).
 A knight can be brave.
-A knight is seasoned when the knight's courage is greater than 5.
+A knight is seasoned when the knight's courage is more than 5.
 There is a knight called Ana whose courage is 8 and whose purse is $20.00.
 Whenever a knight becomes brave:
   Say "{the knight} brave".

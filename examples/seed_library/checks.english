@@ -11,7 +11,7 @@ Now Dust is musty.
 # Weighing.
 
 Example "Dry seed is weighed without the musty jars":
-  Expect the total stock of all jars that are not musty to be 1090 grams.
+  Expect the total stock of jars that are not musty to be 1090 grams.
   Expect the number of jars that are not musty to be 3.
 
 Example "A packet says its weight":

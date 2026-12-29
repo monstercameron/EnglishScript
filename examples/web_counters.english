@@ -36,7 +36,7 @@ Build the counter for "Plums".
 To show a counter:
   For each note whose panel is the counter:
     Set the note's wording to "{the counter's count}".
-  Set Sum's wording to "{the total count of all counters} counted in all.".
+  Set Sum's wording to "{the total count of counters} counted in all.".
 
 
 # Every counter's buttons belong to its panel.

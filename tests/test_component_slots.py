@@ -142,7 +142,7 @@ Inside each modal box:
 There is a modal box called First.
 Inside First:
   Inside body:
-    Wait 1 second.
+    Wait for 1 second.
     There is a paragraph called Message whose wording is "x".
 '''
         with self.assertRaisesRegex(EnglishError, 'directly inside its component'):

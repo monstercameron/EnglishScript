@@ -762,6 +762,8 @@ class CProgram(Asking, Choices, Libraries, Text, Time, Undoing, Units, Reactions
         kind = item_type(sym.type_)
         if kind not in self.kind_ids:
             refuse("this group", line)
+        if detail_of(sym).get("chosen"):
+            refuse('"for each" over only some of a kind, inside a value', line)
         return self.temporary(f"es_group_list({self.kind_ids[kind]})")
 
     def value_SRecord(self, sym, line):

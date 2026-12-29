@@ -26,9 +26,9 @@ To record a given (number):
     If that fails because of a network outage:
       Say "lost {the given}".
 """
-LATER = "Meanwhile:\n  Wait 5 seconds.\n  Set the turn to 5.\n"
-BACK = LATER + "  Wait 4 seconds.\n  Set the turn to 1.\n"
-TURN = ["Wait 2 seconds.", "Record the turn.", "Wait 2 seconds."]
+LATER = "Meanwhile:\n  Wait for 5 seconds.\n  Set the turn to 5.\n"
+BACK = LATER + "  Wait for 4 seconds.\n  Set the turn to 1.\n"
+TURN = ["Wait for 2 seconds.", "Record the turn.", "Wait for 2 seconds."]
 CASES = {
     "the same request": (["Record 1."], "", "Say \"failed\".", None, ["failed", "1"]),
     "two alike": (["Record 1.", "Record 1."], "", "Say \"failed\".", None, ["failed", "2"]),

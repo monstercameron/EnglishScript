@@ -20,9 +20,9 @@ def race(head, held, other, show, both_held=False):
     """`held` is done in a "Try" that waits from 0 to 1 second; `other` is done at 0.5 seconds, either on
     its own or in a second "Try" that waits until 1.5 seconds."""
     if both_held:
-        other = f"Try:\n{block(other, 2)}  Wait 1 second.\nIf that fails:\n  Say the problem."
-    return run(head + "Meanwhile:\n  Wait 0.5 seconds.\n" + block(other, 2) + "Try:\n" + block(held, 2)
-               + "  Wait 1 second.\nIf that fails:\n  Say the problem.\nWait 3 seconds.\n" + show)
+        other = f"Try:\n{block(other, 2)}  Wait for 1 second.\nIf that fails:\n  Say the problem."
+    return run(head + "Meanwhile:\n  Wait for 0.5 seconds.\n" + block(other, 2) + "Try:\n" + block(held, 2)
+               + "  Wait for 1 second.\nIf that fails:\n  Say the problem.\nWait for 3 seconds.\n" + show)
 
 
 def over(text, x):
@@ -180,7 +180,7 @@ class Ledgers(unittest.TestCase):
     COUNT = 'Say how many visit occurrences match guest "Alex".\n'
 
     def test_both_obligations_fall_due(self):
-        show = 'Wait 90 seconds.\nSay the number of obligations whose status is "overdue".\n'
+        show = 'Wait for 90 seconds.\nSay the number of obligations whose status is "overdue".\n'
         self.assertEqual(race(self.PARTIES, self.OWE, self.OWE, show), ["2"])
 
     def test_two_events_are_both_recorded(self):
@@ -213,17 +213,17 @@ class AcrossPlaces(unittest.TestCase):
             '      Say "offline".\nTo show:\n  On the customer device:\n    Try:\n      On the server:\n'
             "        For each word in First's notes:\n          Say the word.\n"
             '    If that fails because of a network outage:\n      Say "offline".\nJot "a".\n')
-    OTHER = 'Meanwhile:\n  Wait 0.5 seconds.\n  Jot "o".\n'
-    END = 'If that fails:\n  Say the problem.\nWait 30 seconds.\nShow.\n'
+    OTHER = 'Meanwhile:\n  Wait for 0.5 seconds.\n  Jot "o".\n'
+    END = 'If that fails:\n  Say the problem.\nWait for 30 seconds.\nShow.\n'
 
     def said(self, body):
         return run(self.HEAD + self.OTHER + "Try:\n" + block(body, 2) + self.END)
 
     def test_each_edit_is_made_once(self):
-        self.assertEqual(self.said('Jot "b".\nJot "c".\nWait 1 second.\nJot "d".'), ["a", "b", "c", "o", "d"])
+        self.assertEqual(self.said('Jot "b".\nJot "c".\nWait for 1 second.\nJot "d".'), ["a", "b", "c", "o", "d"])
 
     def test_what_a_crossing_did_stays_when_the_try_fails(self):
-        self.assertEqual(self.said('Jot "b".\nWait 1 second.\nJot "c".\nFail because "no".'),
+        self.assertEqual(self.said('Jot "b".\nWait for 1 second.\nJot "c".\nFail because "no".'),
                          ["no", "a", "b", "o", "c"])
 
 

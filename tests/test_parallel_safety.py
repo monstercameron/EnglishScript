@@ -22,7 +22,7 @@ class TestParallelSafety(unittest.TestCase):
             "Let selection be a list of B and B.\n"
             "For each box in selection at the same time:\n"
             "  Add 1 to the box's count.\n"
-            "  Wait 1 millisecond.\n"
+            "  Wait for 1 millisecond.\n"
             "  Set the box's count to the box's count + 10.\n"
             'Say "{B\'s count}".\n'
         )
@@ -64,7 +64,7 @@ class TestParallelSafety(unittest.TestCase):
         source = (
             "Let delays be a list of 2 and 1.\n"
             "For each delay at pos in delays at the same time:\n"
-            "  Wait the delay * 1 millisecond.\n"
+            "  Wait for the delay * 1 millisecond.\n"
             '  Say "{pos}:{delay}".\n'
             'Say "joined".\n'
         )

@@ -135,10 +135,10 @@ To announce a seat:
         passing = SEAT + RUN + '''To pass a task (verb taking (seat)) on a seat:
   Run the task on the seat.
 To stall a seat:
-  Wait 1 second.
+  Wait for 1 second.
 To linger with a task (verb taking (seat)) on a seat:
   Perform the task with the seat.
-  Wait 1 second.
+  Wait for 1 second.
 '''
         imagined = "Suppose:\n  {} on Front.\n  " + CHECK + CHECK
         for call in ("Run (the verb book)", "Pass (the verb book)"):
@@ -173,7 +173,7 @@ To pong a n (number):
         for verb, source in (("Fill", fill), ("Ping", ping)):
             with self.subTest(verb=verb):
                 self.assertEqual(run(SEAT + source.format("Now Front is taken.") + step.format(verb)), ["no"])
-                self.refused(SEAT + source.format("Wait 1 second.") + step.format(verb), "waits while running")
+                self.refused(SEAT + source.format("Wait for 1 second.") + step.format(verb), "waits while running")
         self.refused(SEAT + fill.format('Ask "Name?" and let q (number) be the reply.') + step.format("Fill"),
                      "cannot wait or pause")
         self.refused(SEAT + fill.format("End the program.") + step.format("Fill"), "ends the program")

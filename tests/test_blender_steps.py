@@ -33,7 +33,7 @@ Say whether (T's level is at most 0.1 metres).
             source = TANK + f'''To run:
   Try:
     {work}
-    Wait 1 second.
+    Wait for 1 second.
     Fail because "no".
   If that fails:
     Say the problem.
@@ -146,7 +146,7 @@ Whenever an obligation becomes overdue:
 Record that Store owes Alice a delivery within 2 seconds and let commitment be the obligation.
 Do as a step called "s":
   Discharge commitment.
-Wait 5 seconds.
+Wait for 5 seconds.
 Undo "s".
 Say commitment's status.
 Say n.

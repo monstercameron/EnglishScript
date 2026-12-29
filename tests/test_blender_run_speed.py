@@ -85,10 +85,10 @@ Subtract 2 from Rex's size.
     def test_strands_go_on_in_the_order_they_come_due(self):
         self.assertEqual(said('''At the same time:
   Repeat 3 times:
-    Wait 2 seconds.
+    Wait for 2 seconds.
     Say "two".
   Repeat 2 times:
-    Wait 3 seconds.
+    Wait for 3 seconds.
     Say "three".
 ''', simulated=True), ["two", "three", "two", "three", "two"])
 

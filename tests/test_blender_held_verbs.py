@@ -13,7 +13,7 @@ To book a seat:
 To shout a seat:
   Say "shout".
 To rest a seat:
-  Wait 0.01 seconds.
+  Wait for 0.01 seconds.
 To double a n (number), giving (number):
   The answer is n * 2.
 To triple a n (number), giving (number):
@@ -141,7 +141,7 @@ If m is not nothing:
 
 class WaitingVerbTests(HeldVerbCase):
     SLOW = '''To pause:
-  Wait 1 second.
+  Wait for 1 second.
   Say "paused".
 To hand on a job (verb taking nothing):
   If 1 is 1:
@@ -165,7 +165,7 @@ Say Chime's tone.
                 self.assertEqual(run(self.SLOW + use + 'Say "end".\n'), ["paused", "end"])
 
     def test_it_gives_its_answer(self):
-        self.assertEqual(run("To slow a n (number), giving (number):\n  Wait 1 second.\n  The answer is n * 2.\n"
+        self.assertEqual(run("To slow a n (number), giving (number):\n  Wait for 1 second.\n  The answer is n * 2.\n"
                              "Perform the verb slow with 3 and let r be the result.\nSay r.\n"), ["6"])
 
     def test_other_strands_carry_on(self):
@@ -336,7 +336,7 @@ To fill:
 To query:
   Ask the model "Echo 7" and let heard (number) be the reply.
 To pause:
-  Wait 1 second.
+  Wait for 1 second.
 To hand on a job (verb taking nothing):
   Perform the job.
 Look 1 step ahead, giving the act (text, if any) and the score (number, if any):

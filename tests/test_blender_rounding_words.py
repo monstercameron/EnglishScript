@@ -84,7 +84,7 @@ class RoundingWords(unittest.TestCase):
             ("Fill the tank to 12 / 5, rounded down.", "rounded down"),
             ("If n is 12 / 5, rounded down:\n  Say 1.", "rounded down"),
             ("Repeat 12 / 5, rounded down times:\n  Say 1.", "rounded down"),
-            ("Wait 12 / 5, rounded down seconds.", "rounded down"),
+            ("Wait for 12 / 5, rounded down seconds.", "rounded down"),
         ):
             with self.subTest(sentence):
                 self.assertIn(f'Write "{words}" with no comma, right after what it rounds.',

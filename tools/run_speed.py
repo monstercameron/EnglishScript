@@ -180,10 +180,10 @@ Let the first be 0.
 Let the second be 0.
 At the same time:
   Repeat 10,000 times:
-    Wait 1 millisecond.
+    Wait for 1 millisecond.
     Add 1 to the first.
   Repeat 10,000 times:
-    Wait 2 milliseconds.
+    Wait for 2 milliseconds.
     Add 1 to the second.
 Set the total to the first + the second.
 Say the total.
@@ -198,7 +198,7 @@ To move:
   Repeat 1,000 times:
     Try:
       Subtract $1 from Ada's balance.
-      Wait 1 second.
+      Wait for 1 second.
       Add $1 to Bo's balance.
       Fail because "no".
     If that fails:
@@ -206,7 +206,7 @@ To move:
 At the same time:
   Move.
   Repeat 1,000 times:
-    Wait 1 second.
+    Wait for 1 second.
     Add $1 to Ada's balance.
 Say "{Ada's balance}, {Bo's balance}".
 ''',

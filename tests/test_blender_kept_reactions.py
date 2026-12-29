@@ -37,7 +37,7 @@ REFUSED = (
     ("another reaction changed a source", TINT,
      "  Add 1 to the lamp's glow.\n" + TINT + '  Say "{the lamp\'s tint}".\n'),
     ("an adjective's reaction changed a source",
-     "A lamp is dazzling when its twice is greater than 4.\nWhenever a lamp becomes dazzling:\n",
+     "A lamp is dazzling when its twice is more than 4.\nWhenever a lamp becomes dazzling:\n",
      "  Add 1 to the lamp's glow.\n" + TINT + '  Say "{the lamp\'s twice}".\n'),
     ("a verb in another reaction changed a source",
      "To bump a lamp:\n  Add 1 to the lamp's glow.\nWhenever a lamp's twice changes:\n",

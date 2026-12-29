@@ -142,12 +142,12 @@ class Paired(unittest.TestCase):
     def test_running_out_of_cases_is_not_a_success(self):
         source = CUSTOMER + f"To quote a customer, giving (number):\n  {RULE}\n  Let sum be 0.\n" \
             "  Repeat 3 times:\n    Add the customer's total to sum.\n" \
-            "  If the number of letters in the customer's nickname is more than 9000:\n    Add 1 to sum.\n" \
+            "  If the length of the customer's nickname is more than 9000:\n    Add 1 to sum.\n" \
             "  The answer is sum.\n"
         self.status(source, "unknown", "150 pairs", "loops")
 
     def test_ending_the_program_on_the_changed_value_is_not_a_success(self):
-        long = "If the number of letters in the customer's nickname is more than 9000:\n    End the program."
+        long = "If the length of the customer's nickname is more than 9000:\n    End the program."
         inline = CUSTOMER + f"To quote a customer, giving (number):\n  {RULE}\n  {long}\n" \
             "  The answer is the customer's total.\n"
         self.status(inline, "unknown")
@@ -256,7 +256,7 @@ class Paired(unittest.TestCase):
     def test_a_search_stops_at_a_count_of_sentences(self):
         source = CUSTOMER + f"To quote a customer, giving (number):\n  {RULE}\n  Let sum be 0.\n" \
             "  Repeat 900 times:\n    Add 1 to sum.\n" \
-            "  If the number of letters in the customer's nickname is more than 9000:\n    Add 1 to sum.\n" \
+            "  If the length of the customer's nickname is more than 9000:\n    Add 1 to sum.\n" \
             "  The answer is sum.\n"
         first, _, _ = self.one(source)
         again, _, _ = self.one(source)

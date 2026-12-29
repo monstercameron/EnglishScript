@@ -53,7 +53,7 @@ Within an allowance of $0.50:
   Charge one dollar.
 Within an allowance of $0.50:
   Set the desk's level to 5.
-Wait 2 seconds.
+Wait for 2 seconds.
 ''')
         self.assertNotIn("charged", output)
         self.assertIn("only $0.50 remains", output[0])

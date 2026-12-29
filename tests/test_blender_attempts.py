@@ -40,7 +40,7 @@ class TheAttempt(Told):
                 TICKS + "Try up to 3 times, waiting 1 second * 2 raised to the power of (the attempt - 1) between attempts:\n"
                 "  Say the attempt.\n" + FAILS + end, "1 / 2 / tick / tick / 3 / over"),
             "changed by other work": (
-                "Meanwhile:\n  Wait 0.5 seconds.\n  Set Nib's nap to 1 second.\n" + TICKS
+                "Meanwhile:\n  Wait for 0.5 seconds.\n  Set Nib's nap to 1 second.\n" + TICKS
                 + "Try up to 3 times, waiting Nib's nap between attempts:\n  Say the attempt.\n" + FAILS + end,
                 "1 / tick / tick / 2 / tick / 3 / over"),
             "never negative": (

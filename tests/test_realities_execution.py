@@ -271,7 +271,7 @@ If chosen action is not nothing:
         lines.extend([
             "Let choices be the actions appropriate in every reality in cases:",
             '  "Low only":',
-            "    If the reading of Probe is greater than 10:",
+            "    If the reading of Probe is more than 10:",
             '      Fail because "too high".',
             '  "Log reading":',
             "    Add 1 to the reading of Probe.",

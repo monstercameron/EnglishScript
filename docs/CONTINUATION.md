@@ -4,33 +4,36 @@ As of December 28, 2026.
 
 ## Where things stand
 
-- The `blender-fixes` branch holds fixes that are not in `main` yet. See [Combining features](#combining-features).
-- The last recorded release is 1.13.0. What came after it is listed under "Unreleased" in [`CHANGELOG.md`](../CHANGELOG.md). `python -m englishscript --version` prints 1.41.0, the newest syntax header that the compiler accepts. It is not a release number.
+- The `blender-fixes` branch was merged into `main` on December 28. It adds the fixes and features listed under "Unreleased" in [`CHANGELOG.md`](../CHANGELOG.md).
+- The last recorded release is 1.13.0. `python -m englishscript --version` prints 1.41.0, the newest syntax header that the compiler accepts. It is not a release number.
+- [`SYNTAX.md`](SYNTAX.md) is the reference for the language. The design documents in this folder are records of their day.
 - The December 12 review began with 118 open issues. 117 are closed. [The review](../TODO.md#feature-review-for-december-12-2026) says for each one what works, what its limits are, and which test shows it.
-- One issue is open: [#138](https://github.com/monstercameron/EnglishScript/issues/138), the [reader study](READER_STUDY.md). It needs answers from people.
+- One issue of that review is open: [#138](https://github.com/monstercameron/EnglishScript/issues/138), the [reader study](READER_STUDY.md). It needs answers from people.
+- The faults and gaps known at the merge are listed in [TODO.md](../TODO.md#open).
 
 ## Combining features
 
-Since December 27, programs have been written to mix features in unusual ways, and what broke has been fixed in rounds.
+From December 27, programs were written to mix features in unusual ways, and what broke was fixed in rounds. The tests are in `tests/test_blender_*.py`. Most faults were one of these:
 
-Rounds 1 and 2 fixed 30 faults. Their 158 tests, in `tests/test_blender_*.py`, passed on December 28.
+- A rule, a privacy limit or a permission that one path kept and another lost: a passed verb, a reaction, a waiting `Try`, a race, undo, a built page or a program split across places.
+- The interpreter, a native build and a built page giving different results for the same program.
 
-Round 3 found 20 more, numbered 31 to 50. Each is now refused or runs correctly, with a test. Half came from two causes, which were fixed at the root:
+Two causes were fixed at the root. Whether a value is imagined or someone's opinion travels with the value (`englishscript/_marks.py`), so a feature that forgets about it refuses the program. A verb charges its allowance whenever it runs, including through `Perform` and `Whenever`.
 
-- **Marks.** Whether a value is imagined was copied by hand from step to step. It now travels with the value (`englishscript/_marks.py`), so a feature that forgets about it refuses the program. Opinions and private values are to move to the same system.
-- **Charges.** Spending was checked only for direct calls. A verb now charges its allowance whenever it runs, including through `Perform` and `Whenever`.
+## How to go on
 
-Round 4 found 19 more, numbered 51 to 69. Work on them, and on round 5, is in progress on this branch.
-
-The whole suite was run on December 28, on a tree slightly older than commit `d67bff8`. Of 626 modules, 17 failed. Eight fail on `main` too on the Mac that ran them, because of Windows-only linker flags and missing optional packages. (The message of `d67bff8` says seven.) Eight more were fixed since, were unfinished work, or came from the test setup. The last needs the site to be rebuilt with `tools/build_site.py`. Thirteen slow modules were skipped: eleven for the campaign, which passed on `d67bff8` afterwards, and `test_site` and `test_support_desk`, which are still to be run.
+1. Run the whole suite, which takes much longer than it did on December 23. There are over 900 test modules. On a Mac, some native tests fail because they pass Windows linker flags or need optional packages.
+2. Rebuild the site with `python tools/build_site.py`, then run `tests/test_site.py`.
+3. Take the next item from [TODO.md](../TODO.md#open). Reproduce it, write the failing test, then fix it.
+4. To look for new faults, write programs that combine features, and compare the interpreter, `native` and a built page. `tests/mixing.py` puts one feature inside another and can print the program of a pair and what it does; the pairs still failing are in the `OPEN` list of `tests/test_mixing.py`.
 
 ## Checks
 
-| What | Command | Result |
+| What | Command | Last recorded result |
 |---|---|---|
-| The whole suite | `python -m unittest discover -s tests` | Every test passed on December 23, 2026 (about 4 minutes) |
-| Campaign and layout | `python -m unittest discover -s apps/red-syntax` | 11 tests passed on December 23, 2026 (about 100 seconds) |
-| Examples written in the campaign's chapters | `python -m englishscript test apps/red-syntax` | 404 held |
+| The whole suite | `python -m unittest discover -s tests` | On December 28 every test module was run on the last code before the merge, about half of them on a copy from a few minutes earlier. Eight fail on this Mac, and they fail on the old `main` too: seven need other C tools or a processor instruction, one an optional package |
+| Campaign and layout | `python -m unittest discover -s apps/red-syntax` | On December 28 on a Mac, 10 of 11 passed. The relocation test fails there because the temporary folder is a link; it passed with `TMPDIR` set to the real folder |
+| Examples written in the campaign's chapters | `python -m englishscript test apps/red-syntax` | 1,220 held on December 28, 2026 |
 
 The campaign checks replay all three starters through 4,354 recorded inputs and compare the milestones and trainer flags with the original recordings.
 

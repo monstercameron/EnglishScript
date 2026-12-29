@@ -145,7 +145,7 @@ Grow.
         self.refused('''To grow:
   Set M's size to 5.
   If M's size is 1:
-    Wait 1 second.
+    Wait for 1 second.
   Say M's rank.
 Grow.
 ''')
@@ -206,7 +206,7 @@ Start.
     def test_after_a_wait(self):
         said = ran(CARDS + '''To grow:
   Set M's size to 5.
-  Wait 1 second.
+  Wait for 1 second.
   Say M's rank.
 Grow.
 ''')
@@ -214,7 +214,7 @@ Grow.
 
     def test_waiting_until_it_is_so(self):
         said = ran(CARDS + '''Meanwhile:
-  Wait 9 seconds.
+  Wait for 9 seconds.
 To grow:
   Set M's size to 5.
   Wait until M's rank is 10.

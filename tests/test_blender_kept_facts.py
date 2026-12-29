@@ -50,7 +50,7 @@ class WhatACallLeavesAlone(unittest.TestCase):
         self.forgotten(verbs, "Dig 2.\n")
 
     def test_a_verb_that_waits(self):
-        self.forgotten("To rest:\n  Wait 1 second.\n", "Rest.\n")
+        self.forgotten("To rest:\n  Wait for 1 second.\n", "Rest.\n")
 
     def test_a_reaction_written_later(self):
         verbs = ("A box has a size (number).\nThere is a box called B whose size is 1.\n"

@@ -61,7 +61,7 @@ Either way:
   Say "Cierre Intente".
 
 For each product:
-  If the product's stock is greater than 0:
+  If the product's stock is more than 0:
     Say "{the product}: {the product's price} ({the product's stock})".
   Otherwise:
     Say "{the product}: agotado".

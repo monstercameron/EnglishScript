@@ -60,11 +60,11 @@ class TimeProgramTests(unittest.TestCase):
     def test_wait_real_clock_and_negative_wait(self):
         real_src = '''To first:
   Say "A1".
-  Wait 80 milliseconds.
+  Wait for 80 milliseconds.
   Say "A2".
 To second:
   Say "B1".
-  Wait 20 milliseconds.
+  Wait for 20 milliseconds.
   Say "B2".
 At the same time:
   First.
@@ -72,15 +72,15 @@ At the same time:
 Say "done".
 '''
         self._assert_same(real_src, simulated=False)
-        self._assert_same("Wait -1 seconds.\n", simulated=True)
-        self._assert_same("Let span be 1 second - 3 seconds.\nWait span.\n", simulated=True)
+        self._assert_same("Wait for -1 seconds.\n", simulated=True)
+        self._assert_same("Let span be 1 second - 3 seconds.\nWait for span.\n", simulated=True)
 
     def test_meanwhile_end_program_and_wait_until(self):
         self._assert_same('''Let gate be 0.
 Meanwhile:
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Set gate to 1.
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Set gate to 2.
 Wait until gate is 2.
 Say "reached:{gate}".
@@ -91,7 +91,7 @@ Say "reached:{gate}".
 Say "main".
 ''')
         self._assert_same('''Meanwhile:
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Say "should-not-print".
 Say "stopping".
 End the program.
@@ -113,7 +113,7 @@ Meanwhile:
   Every 1 second until alpha is 1:
     Add 1 to alpha.
     Add 1 to total.
-    Wait 2 seconds.
+    Wait for 2 seconds.
     Say total.
     Say the value of total at the start of this tick.
 Every 2 seconds until beta is 1:
@@ -137,12 +137,12 @@ Every 1 second until count is 1:
 To slow path:
   Set winner to 1.
   Say "slow-start".
-  Wait 4 seconds.
+  Wait for 4 seconds.
   Say "slow-end".
 To fast path:
   Set winner to 2.
   Say "fast-start".
-  Wait 1 second.
+  Wait for 1 second.
   Say "fast-end".
 Whichever succeeds first:
   Slow path.
@@ -163,11 +163,11 @@ Say chosen.
 ''')
         self._assert_same('''Let outcome be 0.
 To crash early:
-  Wait 1 second.
+  Wait for 1 second.
   Set outcome to 99.
   Fail because "first failed".
 To succeed later:
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Set outcome to 7.
 Whichever succeeds first:
   Crash early.
@@ -175,10 +175,10 @@ Whichever succeeds first:
 Say outcome.
 ''')
         self._assert_same('''To break first:
-  Wait 1 second.
+  Wait for 1 second.
   Fail because "first problem".
 To break second:
-  Wait 3 seconds.
+  Wait for 3 seconds.
   Fail because "second problem".
 Try:
   Whichever succeeds first:
@@ -191,11 +191,11 @@ If that fails:
     def test_try_within_try_while_and_held_changes(self):
         self._assert_same('''Let shared value be 10.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Say "observer:{shared value}".
 Try within 2 seconds:
   Set shared value to 999.
-  Wait 5 seconds.
+  Wait for 5 seconds.
 If that fails because of a timeout:
   Say "after-timeout:{shared value}".
 ''')
@@ -204,11 +204,11 @@ There is a jar called Big whose coins is 0.
 To save slowly:
   Try:
     Add 1 to Big's coins.
-    Wait 2 seconds.
+    Wait for 2 seconds.
   If that fails:
     Say "failed".
 To save fast:
-  Wait 1 second.
+  Wait for 1 second.
   Add 5 to Big's coins.
 At the same time:
   Save slowly.
@@ -217,17 +217,17 @@ Say Big's coins.
 ''')
         self._assert_same('''Let the ready be yes.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Set the ready to no.
 Try within 3 seconds while the ready is yes:
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Say "late".
 If that fails because of an interruption:
   Say "interrupted".
 ''')
         self._assert_same('''Let active be no.
 Try while active is yes:
-  Wait 1 second.
+  Wait for 1 second.
   Say "late".
 If that fails because of an interruption:
   Say "stopped-at-once".
@@ -240,13 +240,13 @@ Let selection be a list of B and B.
 For each box in selection at the same time:
   Add 1 to the box's count.
   Let planned be the box's count + 10.
-  Wait 1 millisecond.
+  Wait for 1 millisecond.
   Set the box's count to planned.
 Say "{B's count}".
 ''')
         self._assert_same('''Let documents be a list of "A", "B", "C", and "D".
 For each document in documents, at most 2 at a time:
-  Wait 3 seconds.
+  Wait for 3 seconds.
   Say document.
 ''')
         self._assert_same('''A runner has a delay (number) and a medal (text).
@@ -254,7 +254,7 @@ There is a runner called Tortoise whose delay is 3 and whose medal is "".
 There is a runner called Hare whose delay is 1 and whose medal is "".
 There is a runner called Fox whose delay is 2 and whose medal is "".
 For each runner at the same time:
-  Wait the runner's delay * 1 second.
+  Wait for the runner's delay * 1 second.
   Say "finished:{the runner}".
   Set the runner's medal to "done-{the runner}".
 Say "{Tortoise's medal}|{Hare's medal}|{Fox's medal}".
@@ -266,22 +266,22 @@ Say "{Tortoise's medal}|{Hare's medal}|{Fox's medal}".
             self.skipTest("clang is not installed")
         src = '''Let shared be 10.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Say "obs:{shared}".
 Try within 2 seconds:
   Set shared to 77.
-  Wait 4 seconds.
+  Wait for 4 seconds.
 If that fails because of a timeout:
   Say "to:{shared}".
 Let docs be a list of "A", "B", "C", and "D".
 For each d in docs, at most 2 at a time:
-  Wait 1 second.
+  Wait for 1 second.
   Say d.
 To slow:
-  Wait 5 seconds.
+  Wait for 5 seconds.
   Say "slow".
 To fast:
-  Wait 1 second.
+  Wait for 1 second.
   Say "fast".
 Whichever succeeds first:
   Slow.
@@ -316,7 +316,7 @@ Say "end:{shared}".
     @unittest.skipUnless(importlib.util.find_spec("ziglang") is not None, "ziglang is not installed")
     def test_cross_compiles_for_linux_and_windows(self):
         src = '''To work:
-  Wait 1 second.
+  Wait for 1 second.
   Say "ok".
 At the same time:
   Work.

@@ -269,7 +269,7 @@ Let the parcel be a new package whose tracking code is "PX-1".
 Let the customer be a new participant whose role is "customer".
 To record the claim:
   According to the customer, the parcel is delivered.
-  Wait 1 second.
+  Wait for 1 second.
 Try:
   Record the claim.
   Fail because "rollback".

@@ -88,8 +88,8 @@ class WhatIsSaid(Checked):
                        folder=folder)
 
     def test_strands_count_in_the_order_they_speak(self):
-        source = ('To chat:\n  Meanwhile:\n    Wait 2 seconds.\n    Say "second".\n  Wait 1 second.\n'
-                  '  Say "first".\n  Wait 2 seconds.\n  Say "third".\n')
+        source = ('To chat:\n  Meanwhile:\n    Wait for 2 seconds.\n    Say "second".\n  Wait for 1 second.\n'
+                  '  Say "first".\n  Wait for 2 seconds.\n  Say "third".\n')
         self.holds(example(source, 'Chat.\nExpect what is said to be "first{new line}second{new line}third".'))
 
     def test_it_stands_only_in_a_check_of_an_example(self):

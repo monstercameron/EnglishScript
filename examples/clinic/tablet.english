@@ -28,7 +28,7 @@ To report sick for a reason (text):
                 Give Tuesday to Tove.
               Possibility "Maren takes it":
                 Give Tuesday to Maren.
-            Carry out the possibility with the smallest (the largest nights of all nurses or else 0).
+            Carry out the possibility with the smallest (the largest nights of nurses or else 0).
         Set the news to "Tuesday belongs to {the name of Tuesday's nurse}".
     If that fails because of a network outage:
       Set the news to "the front desk doesn't answer".

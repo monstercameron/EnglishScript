@@ -286,7 +286,7 @@ There is a note called Status whose wording is "idle".
 Let runs be 0.
 
 Whenever Query is changed, after 40 milliseconds of stillness, stopping any earlier run:
-    Wait 20 milliseconds.
+    Wait for 20 milliseconds.
     Add 1 to runs.
     Set Status's wording to "done {Query's wording} (#{runs})".
 """
@@ -646,7 +646,7 @@ Whenever RowOne is pressed:
 Use the page library.
 There is a button called Boom whose label is "Boom".
 Whenever Boom is pressed, stopping any earlier run:
-    Wait 10 milliseconds.
+    Wait for 10 milliseconds.
     Fail because "kaboom".
 """
 
@@ -668,7 +668,7 @@ Use the page library.
 There is a field called Q whose hint is "Q".
 Let finished be 0.
 Whenever Q is changed, after 20 milliseconds of stillness:
-    Wait 40 milliseconds.
+    Wait for 40 milliseconds.
     Add 1 to finished.
 """
 
@@ -690,7 +690,7 @@ There is a button called First whose label is "First".
 There is a button called Second whose label is "Second".
 Let done be 0.
 Whenever First is pressed or Second is pressed, stopping any earlier run:
-    Wait 40 milliseconds.
+    Wait for 40 milliseconds.
     Add 1 to done.
 """
 

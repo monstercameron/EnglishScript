@@ -36,7 +36,7 @@ If that fails, say "Too greedy: {the problem}".
 Let the ruby be "under a claw".
 
 To sneak up as a goblin:
-  Wait the goblin's nap * 1 second.
+  Wait for the goblin's nap * 1 second.
   Set the ruby to "in {the goblin's name}'s pocket".
 
 Whichever succeeds first:
@@ -50,7 +50,7 @@ Say "The ruby is {the ruby}.".
 
 Repeat 3 times, pinch 1 for Pock.
 Meanwhile:
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Say "A bat hums a lullaby.".
   Set Smaug's temper to 0.
 Try up to 5 times, waiting 1 second between attempts:

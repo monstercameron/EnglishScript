@@ -112,9 +112,9 @@ around("recovery", 'Try:\n  Fail because "on purpose".\nIf that fails:')
 around("step", 'Do as a step called "colour step":')
 around("one change", "Together as one change:")
 around("at the same time", "At the same time:\n  If 2 is more than 1:", depth=2)
-around("race", "Whichever succeeds first:\n  If 2 is more than 1:", after="  Wait 1000 seconds.", depth=2)
+around("race", "Whichever succeeds first:\n  If 2 is more than 1:", after="  Wait for 1000 seconds.", depth=2)
 around("every", "Let colour rounds be 0.\nEvery 1 second until colour rounds is 1:\n  Add 1 to colour rounds.")
-around("wait", "Wait 1 second.\nIf 2 is more than 1:")
+around("wait", "Wait for 1 second.\nIf 2 is more than 1:")
 around("for each", "For each coloureach in colour ones:", top="Let colour ones be a list of 1.")
 around("repeat", "Repeat 1 time:")
 around("while", "Let colour left be 1.\nWhile colour left is more than 0:\n  Subtract 1 from colour left.")
@@ -174,7 +174,7 @@ def look_ahead(piece, colour):
 
 valued("variable", "colour value", steps="Let colour value be VALUE.")
 valued("arithmetic", "(VALUE * 2 - 7)")
-valued("text", "the number of letters in colour word",
+valued("text", "the length of colour word",
        steps='Let colour word be "abcdefg".\nIf VALUE is not 7:\n  Fail because "wrong value".')
 valued("worked-out value", "(the colour figure for VALUE)",
        top="To work out the colour figure (number) for a sum (number):\n  The answer is the sum.")
@@ -263,13 +263,13 @@ OUTLOOK = FORECAST.replace("NAME", "outlook").replace("AMOUNT", "VALUE")
 valued("forecast", "(colour return / $1)",
        steps=OUTLOOK + "Adapt colour outlook forecast's expected contribution to reality using (the smaller of colour "
                        "outlook forecast's expected contribution and $100) and let colour return be the result.")
-valued("comparison", "(colour length - the number of letters in \"colour outlook forecast\" + 7)",
+valued("comparison", "(colour length - the length of \"colour outlook forecast\" + 7)",
        steps=OUTLOOK + FORECAST.replace("NAME", "rest").replace("AMOUNT", "6") + """
 Compare colour outlook forecast and colour rest forecast over 30 days:
   Prefer the greatest expected contribution.
   When tied, prefer the lower cost today.
   Call the recommendation the colour advice.
-Let colour letters be the number of letters in (the choice of the colour advice or else "none").
+Let colour letters be the length of (the choice of the colour advice or else "none").
 Adapt colour letters to reality using (the smaller of colour letters and 100) and let colour length be the result.""")
 valued("forecasting verb", "colour planned",
        top="To colourplan a sum (number), giving (number):\n"
@@ -493,7 +493,7 @@ There is a white vault called White Safe whose code is SECRET and whose tally is
 There is a tray called White Tray whose amount is 0."""
 SECRETS = {
     "private change": "If White Safe's code is more than 5:\n  Set White Safe's tally to 9.",
-    "wait": "If White Safe's code is more than 5:\n  Wait 1 second.",
+    "wait": "If White Safe's code is more than 5:\n  Wait for 1 second.",
     "failure": "Set White Safe's tally to 1 / (White Safe's code - 7).",
     "caught failure": "Try:\n  Set White Safe's tally to 1 / (White Safe's code - 7).\nIf that fails:\n"
                       "  Set White Safe's tally to 2.",

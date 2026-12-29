@@ -47,13 +47,13 @@ def indented(lines, by="  "):
 
 
 def tried(body):
-    return ("Meanwhile:\n  Wait 9 seconds.\nTry:\n" + indented(body) + '  Wait 1 second.\n  Fail because "no".\n'
+    return ("Meanwhile:\n  Wait for 9 seconds.\nTry:\n" + indented(body) + '  Wait for 1 second.\n  Fail because "no".\n'
             'If that fails:\n  Say the problem.\n')
 
 
 def raced(body):
-    return ("To change things:\n" + indented(body or ['Say "".']) + "  Wait 5 seconds.\n"
-            "Whichever succeeds first:\n  Change things.\n  Wait 1 second.\n")
+    return ("To change things:\n" + indented(body or ['Say "".']) + "  Wait for 5 seconds.\n"
+            "Whichever succeeds first:\n  Change things.\n  Wait for 1 second.\n")
 
 
 def supposed(body):

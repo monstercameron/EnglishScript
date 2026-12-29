@@ -13,7 +13,7 @@ GRAB = '''Do as a step called "the grab":
 SNEAK = '''To sneak away {order}:
   Do as a step called "{order}":
     Transfer 4 from Smaug's hoard to {goblin}'s loot.
-  Wait {seconds} seconds.
+  Wait for {seconds} seconds.
   Undo "{order}".
   Transfer 1 from Smaug's hoard to {goblin}'s loot.
 '''
@@ -33,7 +33,7 @@ class StepMixes(unittest.TestCase):
             told(source)
 
     def race(self, first, second, after=""):
-        return (f"{GRAB}To repent:\n  Undo \"the grab\".\n  Wait {first} seconds.\nTo dig:\n  Wait {second} seconds.\n"
+        return (f"{GRAB}To repent:\n  Undo \"the grab\".\n  Wait for {first} seconds.\nTo dig:\n  Wait for {second} seconds.\n"
                 f"  Transfer 1 from Smaug's hoard to Pock's loot.\nWhichever succeeds first:\n  Repent.\n  Dig.\n{after}")
 
     def test_undo_of_transfers(self):
@@ -47,8 +47,8 @@ class StepMixes(unittest.TestCase):
 
     def test_a_strand_that_undoes_and_loses(self):
         self.says([tally(5, 1, 14)], self.race(5, 1))
-        self.says([tally(0, 0, 20)], GRAB + 'To repent:\n  Undo "the grab".\n  Wait 5 seconds.\nWhichever succeeds first:\n'
-                  '  Repent.\n  Wait 1 second.\nUndo "the grab".\n')
+        self.says([tally(0, 0, 20)], GRAB + 'To repent:\n  Undo "the grab".\n  Wait for 5 seconds.\nWhichever succeeds first:\n'
+                  '  Repent.\n  Wait for 1 second.\nUndo "the grab".\n')
 
     def test_a_strand_that_undoes_and_wins(self):
         self.says(["Already undone.", NOTHING_HAPPENED],
@@ -66,16 +66,16 @@ class StepMixes(unittest.TestCase):
   Do as a step called "hiring":
     Let recruit be a new goblin whose loot is 0 and whose nap is 1.
     Transfer 1 from Smaug's hoard to recruit's loot.
-  Wait 5 seconds.
+  Wait for 5 seconds.
 Whichever succeeds first:
   Hire slowly.
-  Wait 1 second.
+  Wait for 1 second.
 Say "{the number of goblins}, {Smaug's hoard}".
 '''), ["3, 20"])
 
     def test_a_race_inside_a_step(self):
         self.refused("A reversible step cannot wait", CALM + 'Do as a step called "the race":\n  Whichever succeeds first:\n'
-                     "    Wait 1 second.\n    Wait 2 seconds.\n")
+                     "    Wait for 1 second.\n    Wait for 2 seconds.\n")
 
     def test_a_row_that_breaks_a_rule_stops_there(self):
         rule = "A goblin's loot is never more than 3.\n"

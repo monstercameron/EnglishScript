@@ -33,7 +33,7 @@ class ProofMessages(unittest.TestCase):
         self.assertEqual(found.line.text.strip(), "Share B's load.")
 
     def test_a_break_that_needs_a_timed_try_to_finish_is_not_claimed(self):
-        [found] = results(PURSES + 'Try within 2 seconds:\n  Set Blue\'s tag to "q".\n  Wait 5 seconds.\n'
+        [found] = results(PURSES + 'Try within 2 seconds:\n  Set Blue\'s tag to "q".\n  Wait for 5 seconds.\n'
                                    'If that fails:\n  Say "late".\nSet Red\'s tag to "q".\n')
         self.assertEqual(found.status, "unknown")
         self.assertIn("I can't tell", found.message)

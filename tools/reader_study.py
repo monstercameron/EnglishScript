@@ -40,6 +40,9 @@ PINNED = {
     "docs/red/battle.english": "c6f2acaeb09c9c0d2870e1ce713274d83d7a2fd8624b4ef990e1b19d06c3a312",
     "docs/red/foundation.english": "3d2753d6835fba3e840ccd4460b7c770a46394345b59e9ceedf3701ca1a8e91f",
 }
+RESPELLED = (("apps/bouncer/formatting.english", "letters 1 to 61 of", "the first 61 letters of"),
+             ("apps/bouncer/formatting.english", "letters 1 to 1 of", "letter 1 of"))
+"""Spellings the compiler has retired since, in files no reader is shown."""
 DESK, POLICY, BOUNCER, BATTLE = (
     "apps/maintenance/desk.english", "apps/bouncer/policy.english",
     "apps/bouncer/bouncer.english", "docs/red/battle.english")
@@ -149,6 +152,9 @@ def pinned_folder():
         raise RuntimeError(f"The pinned revision {REVISION} isn't in this clone.")
     with tempfile.TemporaryDirectory() as tmp, tarfile.open(fileobj=io.BytesIO(archive.stdout)) as bundle:
         bundle.extractall(tmp, filter="data")
+        for relative, old, new in RESPELLED:
+            path = Path(tmp) / relative
+            path.write_text(path.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
         yield Path(tmp)
 
 

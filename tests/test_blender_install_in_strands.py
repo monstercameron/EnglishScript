@@ -8,7 +8,7 @@ from englishscript import compile_source
 
 STRAND = "Let spare be 0.\nMeanwhile:\n  Add 1 to spare.\n"
 RACE = "Let spare be 0.\nWhichever succeeds first:\n  Set spare to 1.\n  Set spare to 2.\n"
-WAIT = "Wait 1 second.\n"
+WAIT = "Wait for 1 second.\n"
 RATE = """To rate a price (number), giving (number):
   This verb may be rewritten.
   This verb works only when the price is at least 0.
@@ -48,13 +48,13 @@ class InstallInStrands(unittest.TestCase):
                   + "Restore rate to the original.\n" + WAIT + rated("last"), ["24", "36", "36", "24"])
 
     def test_another_strand_keeps_what_it_used_and_a_new_one_takes_what_is_installed(self):
-        self.assertEqual(said(RATE + "Meanwhile:\n" + rated("first", "  ") + "  Wait 2 seconds.\n" + rated("second", "  ")
-                              + "Wait 1 second.\n" + rated("mine") + "Install late.\n" + rated("changed")
-                              + "Meanwhile:\n" + rated("newcomer", "  ") + "Wait 3 seconds.\n" + rated("mine still")),
+        self.assertEqual(said(RATE + "Meanwhile:\n" + rated("first", "  ") + "  Wait for 2 seconds.\n" + rated("second", "  ")
+                              + "Wait for 1 second.\n" + rated("mine") + "Install late.\n" + rated("changed")
+                              + "Meanwhile:\n" + rated("newcomer", "  ") + "Wait for 3 seconds.\n" + rated("mine still")),
                          ["24", "24", "36", "36", "24", "36"])
 
     def test_a_race_and_strands_side_by_side_take_the_installed_revision(self):
-        work = ("Let best be 0.\nTo try a price (number) within a pause (time):\n  This verb works only when the price is at least 0.\n  Wait the pause.\n"
+        work = ("Let best be 0.\nTo try a price (number) within a pause (time):\n  This verb works only when the price is at least 0.\n  Wait for the pause.\n"
                 "  Rate the price and let found be the result.\n  Set best to found.\n")
         race = "Whichever succeeds first:\n  Try 12 within 1 second.\n  Try 1 within 2 seconds.\nSay best.\n"
         work, race = work.replace("To try", "To weigh"), race.replace("Try", "Weigh")

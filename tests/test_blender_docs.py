@@ -367,7 +367,7 @@ Let the notes be the text of the file "notes.txt".
 """,
     "the waiting": """Use the page library.
 There is a field called Query.
-Wait 120 milliseconds.
+Wait for 120 milliseconds.
 Whenever Query is changed, after 250 milliseconds of stillness, stopping any earlier run:
   Say "searching".
 Let the rounds be 0.
@@ -715,8 +715,8 @@ class DocumentedFactTests(unittest.TestCase):
             self.assertIn(words, page("docs/PAGE.md"))
         listed = subprocess.run([sys.executable, "-c", "import build_site; print(len(build_site.EXAMPLES))"], cwd=ROOT / "tools",
                                 env={**os.environ, "PYTHONPATH": str(ROOT)}, capture_output=True, text=True, check=True)
-        self.assertEqual(listed.stdout.strip(), "32")
-        self.assertIn("thirty-two examples", page("README.md"))
+        self.assertEqual(listed.stdout.strip(), "33")
+        self.assertIn("thirty-three examples", page("README.md"))
 
     def test_the_looks_of_the_web_guide_reach_the_style_sheet(self):
         with tempfile.TemporaryDirectory() as folder:

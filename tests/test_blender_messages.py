@@ -73,7 +73,7 @@ Say whether (Alice's note is nothing).
     def test_forgettable_and_expiring_mean_the_same_without_the_header(self):
         declared = 'A code has a forgettable digest (text, if any), expiring after 5 seconds.\n'
         made = 'There is a code called C whose digest is "x".\n'
-        world = compile_source(declared + made + "Wait 6 seconds.\n").run(out=lambda _: None, simulated=True)
+        world = compile_source(declared + made + "Wait for 6 seconds.\n").run(out=lambda _: None, simulated=True)
         self.assertIsNone(world.things["code"][0].fields["digest"])
         with self.assertRaisesRegex(EnglishError, "Forgettable data cannot be shown"):
             compile_source(declared + made + "Say C's digest.\n")

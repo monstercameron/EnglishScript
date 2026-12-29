@@ -116,22 +116,24 @@ To ask for the next word, write the chosen suggestion's `insert` in place of its
 
 A status is about one sentence. It never says the whole program is right: run `--lint` or compile for that.
 
+On a sentence that is already finished, with its period or colon, the status is `complete`, the explanation begins `This sentence is complete`, and the suggestions are what could be added before that mark.
+
 What it handles well: `Let`, `Set`, `Add`, `Subtract`, `Say`, `If` and the other statements, uses of the program's own verbs, and names of several words. What it does not:
 
-- **New definitions.** For `To ...` and `A ... has ...` it offers the next word of the plainer forms. It does not know every way a definition can be written.
+- **New definitions.** For `To ...`, `A ... has ...` and `A ... is ... when ...` it offers the next word of the plainer forms. It does not know every way a definition can be written.
 - **Programs written in Spanish, controlled English or math symbols** are not measured.
-- **It can miss words.** A missing suggestion does not mean the word is wrong.
-- **It takes time.** Each suggestion costs compiles. In a small program a first answer takes from a fraction of a second to a few seconds. In a large one it can take half a minute.
+- **It can miss words.** A missing suggestion does not mean the word is wrong. For example, in `examples/goblin_heist.english` it can find nothing after `Try, pinch `, on an empty line inside `Do as a step ...:`, or after `If that `.
+- **It takes time.** Each suggestion costs compiles. In a small program a first answer takes from a fraction of a second to a few seconds. In a large one it can take half a minute or more. When the list is cut short it says `This list may be short` (`"complete": false` with `--json`).
 
 A program that proposes words of its own, such as a model, can ask `englishscript._completion.check(source, line, column, text)` whether a sentence with `text` written at that place can still be finished.
 
 ## Starting it
 
 ```bash
-python -m englishscript.server
+python -m englishscript language-server
 ```
 
-It reads messages on standard input and answers on standard output, and writes nothing else there. Anything it has to say about itself goes to standard error. Run by hand, it will simply wait: it is meant to be started by an editor.
+`python -m englishscript.server`, which the configurations below use, does the same. It reads messages on standard input and answers on standard output, and writes nothing else there. Anything it has to say about itself goes to standard error. Run by hand, it will simply wait: it is meant to be started by an editor.
 
 Python must be able to find the `englishscript` package. Either install it from the repository (`pip install -e .`), start the server from the repository's folder, or set `PYTHONPATH` to that folder. The configurations below set `PYTHONPATH`; change `/path/to/EnglishScript` to where the repository is.
 
@@ -188,13 +190,15 @@ VS Code does not start a language server from its settings. It needs a small ext
 ## The rename tool
 
 ```bash
-python -m englishscript.rename examples/dragons.english "dragon" "wyrm"
-python -m englishscript.rename examples/dragons.english "dragon" "wyrm" --write
+python -m englishscript rename examples/dragons.english "dragon" "wyrm"
+python -m englishscript rename examples/dragons.english "dragon" "wyrm" --write
 ```
+
+`python -m englishscript.rename` still works.
 
 The first prints the program with the name changed. With `--write` it rewrites the file instead. The editor's rename command does the same through the server.
 
-A name that a chapter shares is renamed in the chapter and in every file that uses it: the files in the chapter's folder, the folder above, and the folders beside it. Without `--write`, the changed lines of each file are listed and nothing is written. Each file is linted with the new chapter. If one would have a new problem, or already has something of its own under the old or the new name, nothing is changed anywhere. A file kept somewhere else is not seen. Run the command on the file that defines the name.
+A name that a chapter shares is renamed in the chapter and in every file that uses it: the files in the chapter's folder, and those in the folder above or beside it that use it "of the ... book", naming the chapter's folder. Without `--write`, the changed lines of each file are listed and nothing is written. Each file is linted with the new chapter. If one would have a new problem, or already has something of its own under the old or the new name, nothing is changed anywhere. A file kept somewhere else is not seen. Run the command on the file that defines the name.
 
 What it changes:
 

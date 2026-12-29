@@ -244,7 +244,7 @@ class TestBug07NeverFailsExpressions(unittest.TestCase):
             "To read debt, giving (yes or no):\n"
             "  This verb never fails.\n"
             "  The answer is the current value of debt.\n"
-            "Wait 1 second.\n"
+            "Wait for 1 second.\n"
             "Read debt and let v be the result.\n"
             "Say v.\n"
         )

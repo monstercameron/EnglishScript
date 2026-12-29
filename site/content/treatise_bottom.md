@@ -29,7 +29,7 @@ Every example in [the grammar](reference.html) is run by the test suite, and so 
 - **You still have to learn which sentences are accepted.** This is the old weakness of English-like languages, and it is not gone. The error messages are the defence against it, and whether they are enough is an open question that only people who did not write the compiler can answer.
 - **Arithmetic reads worse in words.** For this reason sums are written in symbols, as English writing has done for centuries.
 - **It is slow.** Each sentence becomes a Python closure and numbers are exact fractions. That suits bookkeeping, interactive pages and teaching, and it does not suit heavy computation. For that, a program can be [built into an executable](native.html), and some loops can run as machine code.
-- **Some of it covers only part of the language.** An executable can't ask a model or a judge, show a page, or read files and the web; the builder refuses such a program and names the line. A program can be [written in Spanish](languages.html), but only with the sentences that have been translated so far, and it can't be made into an executable yet.
+- **Some of it covers only part of the language.** An executable can't ask a model or a judge, show a page, read files and the web, or run named background work; the builder refuses such a program and names the line. A program can be [written in Spanish](languages.html), but only with the sentences that have been translated so far, and it can't be made into an executable yet.
 - **Strictness is sometimes tedious.** In a nested loop the compiler makes you write “the treasure's worth” where a person would have understood “its worth”.
 
 ---

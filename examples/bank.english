@@ -50,7 +50,7 @@ For each account:
     Say "{the account} has {the account's balance}."
 
 Say "Thriving: {the number of thriving accounts} of {the number of accounts}."
-Say "The bank holds {the total balance of all accounts}."
+Say "The bank holds {the total balance of accounts}."
 
 # $940 at 5% for ten years, to the cent.
 For example, Ada's balance is between $1,531.16 and $1,531.17.

@@ -221,7 +221,7 @@ Whenever a button becomes pressed:
         self.assertEqual((world.ended, world.globals.vars["seen"]), (True, 1))
 
         lamp = "A lamp has a level (number).\nLet desk be a new lamp whose level is 0.\nLet the seen be 0.\n"
-        after = "Set desk's level to 1.\nWait 3 seconds.\nSet the seen to 7.\n"
+        after = "Set desk's level to 1.\nWait for 3 seconds.\nSet the seen to 7.\n"
         for waiting in (
             "Whenever a lamp's level changes, after 1 second of stillness:\n" + ask + after,
             "Whenever a lamp's level changes, stopping any earlier run:\n" + ask + after,
@@ -235,18 +235,18 @@ Whenever a button becomes pressed:
         world = compile_source("A lamp has a level (number).\nLet desk be a new lamp whose level is 0.\n"
                                "Let the seen be 0.\n" + ASK + "Whenever a lamp's level changes, after 1 second of "
                                "stillness:\n    Set the seen to 5.\n    " + QUESTION + '        Say "x".\n'
-                               "Set desk's level to 1.\nWait 3 seconds.\n").run(out=said.append, simulated=True)
+                               "Set desk's level to 1.\nWait for 3 seconds.\n").run(out=said.append, simulated=True)
         self.assertEqual((said, world.globals.vars["seen"]), (["Ask a person."], 0))
 
     def test_a_delayed_reaction_can_end_the_program(self):
         world = compile_source("A lamp has a level (number).\nLet desk be a new lamp whose level is 0.\n"
                                "Whenever a lamp's level changes, after 1 second of stillness:\n    End the program.\n"
-                               "Set desk's level to 1.\nWait 3 seconds.\nSet desk's level to 9.\n").run(simulated=True)
+                               "Set desk's level to 1.\nWait for 3 seconds.\nSet desk's level to 9.\n").run(simulated=True)
         self.assertEqual((world.ended, world.things["lamp"][0].fields["level"]), (True, 1))
 
     def test_a_reaction_that_waits_may_not_ask(self):
         self.refused("A lamp has a level (number).\nLet desk be a new lamp whose level is 0.\n" + ASK
-                     + "To dawdle:\n    Wait 1 second.\nWhenever a lamp's level changes:\n    Dawdle.\n    " + QUESTION
+                     + "To dawdle:\n    Wait for 1 second.\nWhenever a lamp's level changes:\n    Dawdle.\n    " + QUESTION
                      + '        Say "x".\n', "waits and could meet an open question")
 
     def test_a_change_a_reaction_may_undo_is_not_taken_as_proved(self):

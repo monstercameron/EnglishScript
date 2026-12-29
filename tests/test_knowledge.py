@@ -44,7 +44,7 @@ If debt is known yes:
   Say "wrong known yes".
 If As far as we know, debt is no:
   Say "assumed no".
-Wait 1 day.
+Wait for 1 day.
 If debt is stale:
   Say "stale".
 If debt is current:
@@ -123,7 +123,7 @@ Say the current value of reading plus 2.
         compile_source(arithmetic).run(out=output.append, testing=True)
         self.assertEqual(output, ["6"])
         stale = '''Let debt be known no from "credit report" for 1 day.
-Wait 1 day.
+Wait for 1 day.
 Say the current value of debt.
 '''
         with self.assertRaises(EnglishError) as caught:
@@ -138,9 +138,9 @@ Say the current value of debt.
 Whenever debt is no longer current:
   Say "expired".
 Set debt to known yes from "second report" for 2 days.
-Wait 1 day.
+Wait for 1 day.
 Say "day one".
-Wait 1 day.
+Wait for 1 day.
 '''
         output = []
         world = compile_source(source).run(out=output.append, testing=True)

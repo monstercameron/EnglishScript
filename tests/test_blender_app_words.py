@@ -69,7 +69,7 @@ class Words(unittest.TestCase):
         self.assertIn('<div id="es-said" role="log"></div>', app(source))
 
     def test_so_is_a_program_that_waits(self):
-        source = 'Say "sneak".\nWait 0.01 seconds.\nSay "<b>grab</b>".\n'
+        source = 'Say "sneak".\nWait for 0.01 seconds.\nSay "<b>grab</b>".\n'
         self.assertEqual(shown(source), [["sneak", "<b>grab</b>"], ""])
 
     def test_a_problem_is_told_after_the_words_before_it(self):

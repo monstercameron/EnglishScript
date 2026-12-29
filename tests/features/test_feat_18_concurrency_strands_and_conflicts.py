@@ -13,15 +13,15 @@ class ConcurrencyStrandsAndConflictsTests(unittest.TestCase):
         source = (
             "To run first:\n"
             '  Say "A-start".\n'
-            "  Wait 3 seconds.\n"
+            "  Wait for 3 seconds.\n"
             '  Say "A-end".\n'
             "To run second:\n"
             '  Say "B-start".\n'
-            "  Wait 1 second.\n"
+            "  Wait for 1 second.\n"
             '  Say "B-end".\n'
             "To run third:\n"
             '  Say "C-start".\n'
-            "  Wait 1 second.\n"
+            "  Wait for 1 second.\n"
             '  Say "C-end".\n'
             "At the same time:\n"
             "  Run first.\n"
@@ -48,7 +48,7 @@ class ConcurrencyStrandsAndConflictsTests(unittest.TestCase):
             "There is a courier called East whose score is 0.\n"
             "There is a courier called West whose score is 0.\n"
             "To deliver for a courier with a delay (time) by a gain (number):\n"
-            "  Wait the delay.\n"
+            "  Wait for the delay.\n"
             "  Set the courier's score to the gain.\n"
             "At the same time:\n"
             "  Deliver for East with 2 seconds by 10.\n"
@@ -64,7 +64,7 @@ class ConcurrencyStrandsAndConflictsTests(unittest.TestCase):
             'There is a runner called Hare whose delay is 1 and whose medal is "".\n'
             'There is a runner called Fox whose delay is 2 and whose medal is "".\n'
             "For each runner at the same time:\n"
-            "  Wait the runner's delay * 1 second.\n"
+            "  Wait for the runner's delay * 1 second.\n"
             '  Say "finished:{the runner}".\n'
             '  Set the runner\'s medal to "done-{the runner}".\n'
             'Say "{Tortoise\'s medal}|{Hare\'s medal}|{Fox\'s medal}".\n'
@@ -83,7 +83,7 @@ class ConcurrencyStrandsAndConflictsTests(unittest.TestCase):
         source = (
             "Let delays be a list of 3, 1 and 2.\n"
             "For each d at pos in delays at the same time:\n"
-            "  Wait d * 1 second.\n"
+            "  Wait for d * 1 second.\n"
             '  Say "{pos}:{d}".\n'
             'Say "joined".\n'
         )
@@ -95,7 +95,7 @@ class ConcurrencyStrandsAndConflictsTests(unittest.TestCase):
     def test_meanwhile_waits_before_exit_and_end_the_program_stops_it(self):
         waits_for_bg = (
             "Meanwhile:\n"
-            "  Wait 2 seconds.\n"
+            "  Wait for 2 seconds.\n"
             '  Say "bg-done".\n'
             'Say "main-done".\n'
         )
@@ -103,7 +103,7 @@ class ConcurrencyStrandsAndConflictsTests(unittest.TestCase):
 
         stopped_by_end = (
             "Meanwhile:\n"
-            "  Wait 2 seconds.\n"
+            "  Wait for 2 seconds.\n"
             '  Say "should-not-print".\n'
             'Say "stopping".\n'
             "End the program.\n"
@@ -137,12 +137,12 @@ class ConcurrencyStrandsAndConflictsTests(unittest.TestCase):
             "To slow path:\n"
             "  Set winner to 1.\n"
             '  Say "slow-start".\n'
-            "  Wait 4 seconds.\n"
+            "  Wait for 4 seconds.\n"
             '  Say "slow-end".\n'
             "To fast path:\n"
             "  Set winner to 2.\n"
             '  Say "fast-start".\n'
-            "  Wait 1 second.\n"
+            "  Wait for 1 second.\n"
             '  Say "fast-end".\n'
             "Whichever succeeds first:\n"
             "  Slow path.\n"
@@ -158,11 +158,11 @@ class ConcurrencyStrandsAndConflictsTests(unittest.TestCase):
         source = (
             "Let outcome be 0.\n"
             "To crash early:\n"
-            "  Wait 1 second.\n"
+            "  Wait for 1 second.\n"
             "  Set outcome to 99.\n"
             '  Fail because "first failed".\n'
             "To succeed later:\n"
-            "  Wait 2 seconds.\n"
+            "  Wait for 2 seconds.\n"
             "  Set outcome to 7.\n"
             "Whichever succeeds first:\n"
             "  Crash early.\n"
@@ -174,10 +174,10 @@ class ConcurrencyStrandsAndConflictsTests(unittest.TestCase):
     def test_whichever_finishes_first_all_fail_raises_last_problem(self):
         source = (
             "To break first:\n"
-            "  Wait 1 second.\n"
+            "  Wait for 1 second.\n"
             '  Fail because "first problem".\n'
             "To break second:\n"
-            "  Wait 3 seconds.\n"
+            "  Wait for 3 seconds.\n"
             '  Fail because "second problem".\n'
             "Try:\n"
             "  Whichever succeeds first:\n"
@@ -208,11 +208,11 @@ class ConcurrencyStrandsAndConflictsTests(unittest.TestCase):
         source = (
             "Let shared value be 10.\n"
             "Meanwhile:\n"
-            "  Wait 1 second.\n"
+            "  Wait for 1 second.\n"
             '  Say "observer:{shared value}".\n'
             "Try within 2 seconds:\n"
             "  Set shared value to 999.\n"
-            "  Wait 5 seconds.\n"
+            "  Wait for 5 seconds.\n"
             "If that fails because of a timeout:\n"
             '  Say "after-timeout:{shared value}".\n'
         )
@@ -225,11 +225,11 @@ class ConcurrencyStrandsAndConflictsTests(unittest.TestCase):
         source = (
             "Let count be 0.\n"
             "Meanwhile:\n"
-            "  Wait 1 second.\n"
+            "  Wait for 1 second.\n"
             "  Add 10 to count.\n"
             "Try within 5 seconds:\n"
             "  Add 3 to count.\n"
-            "  Wait 2 seconds.\n"
+            "  Wait for 2 seconds.\n"
             "If that fails:\n"
             '  Say "failed".\n'
             "Say count.\n"

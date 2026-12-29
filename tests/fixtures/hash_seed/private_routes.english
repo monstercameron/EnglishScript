@@ -4,12 +4,12 @@ Let late be no.
 Let ticks be 0.
 Let tally be 0.
 To note a mark (number) with a delay (time):
-  Wait the delay.
+  Wait for the delay.
   Add the mark to the tally.
   Add 1 to ticks.
 Try within 1 second:
   Note 1 with Ann's stay.
-  Wait Ann's stay.
+  Wait for Ann's stay.
 If that fails:
   Set late to yes.
   Add Ann's dose to ticks.

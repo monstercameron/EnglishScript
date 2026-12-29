@@ -22,8 +22,8 @@ If that fails:
   Say "none".
 """
 NO_OPINION = "No model's opinion alone may establish a crate's weight.\n"
-TICKING = "Meanwhile:\n  Repeat 3 times:\n    Wait 1 second.\n    Add 1 to Amber's count.\n"
-COUNTED = "Wait 5 seconds.\nSay Amber's count.\nSay Amber's weight.\n"
+TICKING = "Meanwhile:\n  Repeat 3 times:\n    Wait for 1 second.\n    Add 1 to Amber's count.\n"
+COUNTED = "Wait for 5 seconds.\nSay Amber's count.\nSay Amber's weight.\n"
 
 
 def whether(steps):
@@ -175,17 +175,17 @@ class HandedVerbs(UntilEffects):
 
 class OtherWork(UntilEffects):
     def test_a_wait_before_the_question(self):
-        rest = "To rest a crate:\n  Wait 2 seconds.\n  Check the crate.\nRest Amber.\n"
+        rest = "To rest a crate:\n  Wait for 2 seconds.\n  Check the crate.\nRest Amber.\n"
         self.refused(whether(WEIGH) + ASK + TICKING + rest + COUNTED, "told apart")
         self.runs(whether(WEIGH) + ASK + rest + "Say Amber's weight.\n", "5", "1")
-        self.runs(whether(WEIGH) + ASK + TICKING + "To rest a crate:\n  Check the crate.\n  Wait 2 seconds.\n"
+        self.runs(whether(WEIGH) + ASK + TICKING + "To rest a crate:\n  Check the crate.\n  Wait for 2 seconds.\n"
                   "Rest Amber.\n" + COUNTED, "3 5", "3 1")
-        self.runs(whether(WEIGH) + ASK + TICKING + "Wait 2 seconds.\nCheck Amber.\n" + COUNTED, "3 5", "3 1")
+        self.runs(whether(WEIGH) + ASK + TICKING + "Wait for 2 seconds.\nCheck Amber.\n" + COUNTED, "3 5", "3 1")
 
     def test_work_that_goes_on_by_itself(self):
-        self.refused(whether(WEIGH) + ASK + "Meanwhile:\n  Check Amber.\nWait 1 second.\n", "no sentence to put back")
-        self.runs(whether(WEIGH) + ASK + "Meanwhile:\n  Wait 1 second.\n  Try:\n    Check Amber.\n"
-                  '  If that fails because of an open question:\n    Say "later".\nWait 2 seconds.\n', "", "later")
+        self.refused(whether(WEIGH) + ASK + "Meanwhile:\n  Check Amber.\nWait for 1 second.\n", "no sentence to put back")
+        self.runs(whether(WEIGH) + ASK + "Meanwhile:\n  Wait for 1 second.\n  Try:\n    Check Amber.\n"
+                  '  If that fails because of an open question:\n    Say "later".\nWait for 2 seconds.\n', "", "later")
 
 
 class ChangePromises(UntilEffects):

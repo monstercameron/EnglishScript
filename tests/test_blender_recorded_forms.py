@@ -234,25 +234,25 @@ def meanwhile(*steps):
 
 
 FAILS = "Say 1 / Crate's size."
-LATER = "Wait 1 second."
+LATER = "Wait for 1 second."
 
 
 class Meanwhile(RecordedForms):
     """Work that goes on by itself and the rest of the program: either stops when the other fails or ends it."""
 
     def setUp(self):
-        self.go = CUP + "To go:\n  Meanwhile:\n    Wait 1 second.\n    {}\n"
+        self.go = CUP + "To go:\n  Meanwhile:\n    Wait for 1 second.\n    {}\n"
 
     def test_what_it_changes(self):
         level = "Set Tin's level to Crate's size."
         self.assertEqual(self.runs(CUP + meanwhile(LATER, level) + AMOUNT)[-1], "7")
-        self.assertEqual(self.runs(CUP + meanwhile(LATER, AMOUNT.strip()) + level + "\nWait 2 seconds.\n")[-1], "7")
+        self.assertEqual(self.runs(CUP + meanwhile(LATER, AMOUNT.strip()) + level + "\nWait for 2 seconds.\n")[-1], "7")
         self.reaches(meanwhile(LATER, "Set Oak's amount to Crate's size."))
-        self.reaches(CUP + meanwhile(LATER, level) + "Wait 2 seconds.\nSet Oak's amount to Tin's level.\n")
+        self.reaches(CUP + meanwhile(LATER, level) + "Wait for 2 seconds.\nSet Oak's amount to Tin's level.\n")
 
     def test_when_it_stops_the_program(self):
-        self.reaches(meanwhile(LATER, FAILS) + "Wait 2 seconds.\n" + AMOUNT)
-        self.reaches(meanwhile(LATER, "If Crate's size is 2:", "  End the program.") + "Wait 2 seconds.\n" + AMOUNT)
+        self.reaches(meanwhile(LATER, FAILS) + "Wait for 2 seconds.\n" + AMOUNT)
+        self.reaches(meanwhile(LATER, "If Crate's size is 2:", "  End the program.") + "Wait for 2 seconds.\n" + AMOUNT)
         self.reaches(meanwhile(LATER, FAILS) + meanwhile(LATER, AMOUNT.strip()))
         self.assertIn("7", self.runs(meanwhile(LATER, FAILS) + AMOUNT))
 
@@ -261,7 +261,7 @@ class Meanwhile(RecordedForms):
         self.reaches(sets + FAILS + "\n")
         self.reaches(sets + "If Crate's size is 2:\n  End the program.\n")
         self.reaches(sets + "Wait until Crate's size is 3.\nFail because \"x\".\n")
-        self.assertEqual(self.runs(sets + "Wait until Crate's size is 3.\nWait 2 seconds.\n")[-1], "7")
+        self.assertEqual(self.runs(sets + "Wait until Crate's size is 3.\nWait for 2 seconds.\n")[-1], "7")
 
     def test_why_it_starts_and_what_stops_it_from_inside(self):
         self.reaches("If Crate's size is 3:\n  Meanwhile:\n    Set Oak's amount to 7.\n")
@@ -274,11 +274,11 @@ class Meanwhile(RecordedForms):
     def test_one_that_a_verb_starts(self):
         fails, tried = self.go.format(FAILS), "Try:\n  Go.\nIf that fails:\n  Say 2.\n"
         for call in ("Go.\n", tried):
-            self.reaches(fails + call + "Wait 3 seconds.\n" + AMOUNT)
+            self.reaches(fails + call + "Wait for 3 seconds.\n" + AMOUNT)
         self.assertIn("7", self.runs(fails + "Go.\n" + AMOUNT))
         self.reaches(self.go.format(AMOUNT.strip()) + tried.replace("Go.\n", f"Go.\n  {FAILS}\n"))
         self.assertEqual(self.runs(self.go.format(AMOUNT.strip()) + tried.replace("Go.", FAILS)
-                                   + "Go.\nWait 2 seconds.\n")[-1], "7")
+                                   + "Go.\nWait for 2 seconds.\n")[-1], "7")
 
 
 CUP = "A cup has a level (number).\nThere is a cup called Tin whose level is 4.\n"
@@ -486,7 +486,7 @@ class KnownValues(RecordedForms):
         self.assertEqual(self.runs(self.KNOWN.format(7) + "Set Crate's size to the current value of f.\n" + AMOUNT)[-1], "7")
 
     def test_one_that_reaches_the_size(self):
-        wait = "Wait Crate's size * 1 second.\n"
+        wait = "Wait for Crate's size * 1 second.\n"
         for source in (self.KNOWN.format("Crate's size") + self.USE, self.KNOWN.format(7) + wait + self.USE,
                        wait + self.KNOWN.format(7) + self.USE):
             with self.subTest(source):

@@ -411,7 +411,7 @@ Clear the look of Go.
 Use the page library.
 There is a note called Status whose wording is "before".
 Meanwhile:
-  Wait 0.01 seconds.
+  Wait for 0.01 seconds.
   Set Status's wording to "after".
 '''
         program = compile_source(source)
@@ -598,7 +598,7 @@ Title the page "Timed App".
 There is a note called Clock whose wording is "0".
 Meanwhile:
   While Clock's wording is "0":
-    Wait 1 second.
+    Wait for 1 second.
 ''')
         self.assertIn("<title>Timed App</title>", timed_html)
         self.assertIn("await _es_program.run_async", timed_html)

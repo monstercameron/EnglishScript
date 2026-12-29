@@ -24,7 +24,7 @@ def refusal(source):
 class ComparisonTests(unittest.TestCase):
     def test_a_rule_takes_a_comparison_without_never_or_always(self):
         for rule, value, holds in (
-            ("is more than 1", 2, True), ("is greater than 1", 1, False), ("is less than 9", 9, False),
+            ("is more than 1", 2, True), ("is more than 1", 1, False), ("is less than 9", 9, False),
             ("is between 1 and 9", 5, True), ("is between 1 and 9", 10, False),
         ):
             with self.subTest(rule=rule, value=value):
@@ -35,7 +35,7 @@ class ComparisonTests(unittest.TestCase):
                     self.assertIn("age", refusal(source))
 
     def test_a_case_takes_the_comparisons_a_condition_takes(self):
-        for row, expected in (("greater than 2", "y"), ("not more than 2", "n"), ("not less than 3", "y")):
+        for row, expected in (("more than 2", "y"), ("at most 2", "n"), ("at least 3", "y")):
             with self.subTest(row):
                 source = f'Let n be 3.\nDepending on n:\n  For {row}:\n    Say "y".\n  Otherwise:\n    Say "n".\n'
                 self.assertEqual(said(source), [expected])

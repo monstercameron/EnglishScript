@@ -840,7 +840,7 @@ A hospital supervisor supervises:
   worker lab feed running poll lab results.
   worker pager bridge running deliver pages, depending on lab feed.
   If lab feed fails up to 3 times within 1 minute:
-    Wait 2 seconds.
+    Wait for 2 seconds.
     Restart lab feed.
   If lab feed fails more than 3 times within 1 minute:
     Pause pager bridge.
@@ -870,7 +870,7 @@ And a clean declarative shorthand for Erlang's classic three strategies:
    **Brutal honesty:** Erlang's "let it crash" works because Erlang processes share **no mutable memory**—restarting a process wipes corrupted state completely. In EnglishScript, workers mutate shared `World.things`! If `lab feed` wrote corrupted data into `World` *two turns ago* and crashes *now*, restarting `lab feed` alone will NOT clean up the poisoned `World` state!
    - **Fix:** Give each supervised worker **private component state** (using EnglishScript's existing `Inside each` / component scoping, `SYNTAX.md` §16.4!) that is **reset to starting values on restart**, and statically restrict workers from mutating shared global state except inside `Together as one change:` atomic commits!
 2. **Zombie `Meanwhile:` sub-strands:** If a worker spawns an unowned `Meanwhile:` strand and then the supervisor restarts the worker, the old `Meanwhile:` strand leaks. **Fix:** Inherit `owner_id` from the parent `Strand` into every child `Meanwhile:` / `At the same time:` / `Every` strand so `abandon_owned({worker_id})` kills the entire subtree deterministically (just like Erlang's process links!).
-3. **Side-effect storms during restarts:** Restarting a worker that calls `Ask the model` or `Send ... to <url>` 10 times a second can burn API quota. **Fix:** Require an explicit backoff (`Wait <duration>.`) or rate cap (`at most N times within <duration>`) in every `Restart` policy (linter/compiler check!).
+3. **Side-effect storms during restarts:** Restarting a worker that calls `Ask the model` or `Send ... to <url>` 10 times a second can burn API quota. **Fix:** Require an explicit backoff (`Wait for <duration>.`) or rate cap (`at most N times within <duration>`) in every `Restart` policy (linter/compiler check!).
 
 #### Smallest High-Value Slice (20% Effort → 80% Value)
 **Single-level `Supervisor` block over `Strands`** with: named workers, acyclic `depending on`, sliding-window failure counts on `strands.now()`, `Restart`/`Pause`/`Resume`, transitive `owner_id` cancellation of child strands, and private per-worker resettable state. Skip distributed multi-node Erlang clustering entirely (out of scope for Pyodide/single-process EnglishScript).
@@ -1293,7 +1293,7 @@ To force cancel a shift with a pass (consuming override token) for a reason (tex
 A ward guardian supervises:
   worker dispatch loop running monitor open shifts.
   If dispatch loop fails up to 3 times within 5 minutes:
-    Wait 10 seconds.
+    Wait for 10 seconds.
     Restart dispatch loop.
   If dispatch loop fails more than 3 times within 5 minutes:
     Pause dispatch loop.
@@ -1594,7 +1594,7 @@ And a clean default-assumption query:
 
 #### Failure Modes, Grammar Clashes & Soundness Traps
 1. **Conflating `if any` with `known <T>`:** Having BOTH `(number, if any)` and `(known number)` could confuse beginners if their roles blur. **Fix:** Document one crystal-clear rule: `if any` means *"this property may legitimately not exist"* (e.g., `Tom has no mount`), whereas `known <T>` means *"this fact exists in the world, and our knowledge of it may be known, unknown, expired, or disputed."*
-2. **Stale read between `If x is current:` and using `x` across a `Wait`:** If a strand checks `If report is current:`, then runs `Wait 40 days.`, `report` expired during the `Wait`! **Fix:** Reuse `SYNTAX.md` §2's exact invalidation rule: any `Wait` invalidates `is current` narrowing!
+2. **Stale read between `If x is current:` and using `x` across a `Wait`:** If a strand checks `If report is current:`, then runs `Wait for 40 days.`, `report` expired during the `Wait`! **Fix:** Reuse `SYNTAX.md` §2's exact invalidation rule: any `Wait` invalidates `is current` narrowing!
 3. **Grammar safety:** `As far as we know, <condition>` only appears in condition position; `known <type>` appears strictly inside type brackets `(...)`.
 
 #### Smallest High-Value Slice (20% Effort → 80% Value)
@@ -3158,7 +3158,7 @@ Building Target 2 cleanly requires solving **five subtle semantic fidelity chall
 3. **`Try:` & `Together as one change:` Rollback in JS:**
    - Maintain a lightweight undo log (recording `(thing, prop, oldVal)` on writes inside active `Try:` / `Together as one change:` blocks) instead of full-world deep cloning—rolling back in $O(\text{writes})$!
 4. **Cooperative `Strands` → Native JS `async` + `AbortController`:**
-   - Single-threaded cooperative `Strands` maps naturally onto JS's single-threaded event loop: `Wait <time>` → cancellable `setTimeout`, `Ask the web` → `fetch()` wired to `AbortController`, `, stopping any earlier run` → `prevController.abort()`, and `At the same time:` → `Promise.all` (already statically race-free by `check_conflicts()`!).
+   - Single-threaded cooperative `Strands` maps naturally onto JS's single-threaded event loop: `Wait for <time>` → cancellable `setTimeout`, `Ask the web` → `fetch()` wired to `AbortController`, `, stopping any earlier run` → `prevController.abort()`, and `At the same time:` → `Promise.all` (already statically race-free by `check_conflicts()`!).
 5. **System 1 (`Judge`) & System 2 (`Ask the model`) in Browser Apps:**
    - Browser clients must NEVER embed raw `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `TYPESAFE_API_KEY`! Target 2 compiles `Judge` and `Ask the model` to typed `fetch()` calls against a **configurable backend proxy endpoint** (or Koka scoped handler `Using the proxy "/api/ai" as the judge and model:`), keeping credentials server-side while preserving exact `ModelRequest` validation and `Transcript` replay!
 
@@ -3498,7 +3498,7 @@ To approve a purchase request (purchase) by a manager (employee):
 
 #### Compiler, Runtime & System 3 Mechanics
 - **Durable Event-Sourced Execution on `Strands` (`runtime.py:811`) + `Transcript` (`models.py:287`):**
-  EnglishScript ALREADY has cooperative yield points (`Pause`) and deterministic replay (`Transcript`)! A durable host runtime persists `(workflow_id, ast_sha256, event_log)` to SQLite/Postgres at each `Wait for <human>` / `Ask` / `Wait <time>` boundary; on process restart (3 days later!), it replays the deterministic log up to the suspended `Pause` and delivers the authenticated human response!
+  EnglishScript ALREADY has cooperative yield points (`Pause`) and deterministic replay (`Transcript`)! A durable host runtime persists `(workflow_id, ast_sha256, event_log)` to SQLite/Postgres at each `Wait for <human>` / `Ask` / `Wait for <time>` boundary; on process restart (3 days later!), it replays the deterministic log up to the suspended `Pause` and delivers the authenticated human response!
 - **Channel-Agnostic Projection:** The same typed `Request approval` protocol renders automatically as a web form (`page.py`), CLI prompt (`Person`), or signed email/Slack action link—always enforcing **Pillar II `E9` Authenticated Authority** (only a verified response from `the manager` resumes the wait!).
 - **The In-Flight Code-Upgrade Hazard (CRITICAL TRAP!):** If you deploy a new version of `approve a purchase` while 40 workflows are sleeping in a 3-day wait, replaying v1's event log against v2's modified control flow corrupts state! **Fix:** Pin every live workflow instance to its **Pillar I `S7` AST content hash** (running old instances to completion on their pinned bytecode or migrating explicitly via `F7`)!
 

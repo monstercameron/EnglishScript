@@ -73,7 +73,7 @@ class NearlyRight(unittest.TestCase):
     def test_after_something_has_lasted(self):
         error = self.refused(KINDS + THINGS + 'After Smaug has been awake for 5 seconds:\n  Say "x".\n')
         self.assertEqual(error.hint, 'Write "Whenever Smaug has been awake for 5 seconds:".')
-        self.assertIn("Wait 1 second", self.refused(KINDS + THINGS + 'After 5 seconds:\n  Say "x".\n').hint)
+        self.assertIn("Wait for 1 second", self.refused(KINDS + THINGS + 'After 5 seconds:\n  Say "x".\n').hint)
 
     def test_keep_in_a_block(self):
         error = self.refused(KINDS + THINGS + "While Smaug is awake:\n  Keep Smaug's hoard as 3.\n")

@@ -27,7 +27,7 @@ TEMPLATES = (
     'Ask "a" and let the gadget (number) be the reply', "Remove {thing}", 'Fail because "a"', "Try",
     'Write 7 to the file "a"', 'Set the {variable} to "a"', "Expect 7 to be 7", "Expect that to fail",
     'Expect that to fail because "a"', 'Expect what is said to be "a"', 'Expect what is said to contain "a"',
-    'Do as a step called "a"', "Wait 7 seconds", "Try up to 7 times", "If that fails", "Meanwhile", "Suppose",
+    'Do as a step called "a"', "Wait for 7 seconds", "Try up to 7 times", "If that fails", "Meanwhile", "Suppose",
     "Whichever succeeds first", "If that fails, say 7", "Whenever {thing} becomes {adjective}, say 7",
     "Try up to 7 times, waiting 7 seconds between attempts",
 )

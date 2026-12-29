@@ -58,7 +58,7 @@ Dispatch Sofa from North.
 
 INSTALL = '''Install bikes first only when, replaying the last {count} calls:
   Let the late count be the number of parcels whose status is "delayed".
-  Let the spend be the total cost of all parcels.
+  Let the spend be the total cost of parcels.
   No promise is broken.
   The late count is less than the old late count.
   The spend is at most the old spend.
@@ -120,7 +120,7 @@ Remove Book.
 Dispatch Sofa from North.
 '''
         install = '''Install bikes first only when, replaying the last {count} calls:
-  Let the spend be the total cost of all parcels.
+  Let the spend be the total cost of parcels.
   Let the vans left be North's vans.
   Let the bikes left be North's bikes.
   Let the parcels be the number of parcels.
@@ -309,7 +309,7 @@ class RefusalTests(unittest.TestCase):
             self.refused(program(install=f"Let {taken} be 1.\n" + install), "already")
 
     def test_a_program_that_waits_cannot_replay(self):
-        self.refused(program(body=SENT + "Wait 1 second.\n"), "waits or does things at once")
+        self.refused(program(body=SENT + "Wait for 1 second.\n"), "waits or does things at once")
 
     def test_calls_inside_another_rewritable_verb_cannot_be_replayed_apart(self):
         caller = SENT + '''To batch a parcel (parcel) from a depot (depot):

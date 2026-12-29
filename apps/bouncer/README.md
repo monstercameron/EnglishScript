@@ -1,6 +1,6 @@
 # Personal Focus & Notification Bouncer
 
-A local 4-system EnglishScript 0.1.0 application that protects your focus time using:
+A local 4-system EnglishScript application that protects your focus time using:
 
 - **System 0 (Exact Rules):** Immutable `message` & `brief` value records, `verdict` payload tagged unions, `desk` kinds with `starts with` / `also has` / `never` rules, typed `set`s & `map`s, calendar `date` math, qualified chapter aliasing (`Use the formatting chapter as Display.`), lexing & rational math (`letters ... to ... of`, `split by`, `trimmed`, `is a digit`, `is a capital letter`, `numerator`, `denominator`, `greatest common divisor`), catchless `Try:`/`Either way:` audit trails, and JSON serialization.
 - **System 1 (TypeSafe Jev):** Batched `Judge` probabilities for urgency, spam/phishing risk, and channel classification (`emergency`, `personal`, `logistics`, `promo`, `spam`).
@@ -26,11 +26,13 @@ See **[WRITEUP.md](WRITEUP.md)** for the full architecture write-up, proof break
 # 2. See System 3 catch a broken weighted-score policy with exact counterexamples
 .\apps\bouncer\Run.ps1 -Mode BrokenProof
 
-# 3. Run the 5-message CLI demo live with TypeSafe Jev + OpenAI (reads keys safely from Desktop\shared\api keys.md)
+# 3. Run the 5-message CLI demo live with TypeSafe Jev + OpenAI
 .\apps\bouncer\Run.ps1 -Mode Live
 
 # 4. Launch the interactive local web UI at http://127.0.0.1:8771
 .\apps\bouncer\Run.ps1 -Mode Serve
 ```
 
-API keys are loaded strictly into server/process memory from `C:\Users\mreca\Desktop\shared\api keys.md` (or `TYPESAFE_API_KEY` / `OPENAI_API_KEY`) and are never printed, committed, or sent to the browser.
+API keys come from `TYPESAFE_API_KEY` and `OPENAI_API_KEY`, or from a keys file that you name with `-CredentialsFile PATH`. They are kept in the server's memory and are never printed, committed or sent to the browser.
+
+On other systems, check the proofs with `python -m englishscript apps/bouncer/bouncer.english --prove`, and see the refused policy with `python -m englishscript apps/bouncer/broken_policy.english --prove`.

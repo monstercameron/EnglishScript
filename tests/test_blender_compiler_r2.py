@@ -17,12 +17,12 @@ class Bug15MeanwhileSharedStrandsTests(unittest.TestCase):
         source = '''Let committed be 0.
 Let tentative be 0.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Say "during try: tentative={tentative}".
   Set committed to 100.
 Try:
   Set tentative to 42.
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Fail because "boom".
 If that fails:
   Say "rolled back".
@@ -39,12 +39,12 @@ Say "after: committed={committed}, tentative={tentative}".
         source = '''Let committed be 0.
 Let tentative be 0.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Say "during try: tentative={tentative}".
   Set committed to 100.
 Try:
   Set tentative to 42.
-  Wait 2 seconds.
+  Wait for 2 seconds.
 If that fails:
   Say "failed".
 Say "after: committed={committed}, tentative={tentative}".
@@ -69,9 +69,9 @@ To compensate for bumping:
 To slow branch:
   Do as a step called "slow":
     Bump.
-  Wait 5 seconds.
+  Wait for 5 seconds.
 To fast branch:
-  Wait 1 second.
+  Wait for 1 second.
   Set y to 5.
 Whichever succeeds first:
   Slow branch.
@@ -91,10 +91,10 @@ To compensate for bumping:
   Say "COMPENSATED LOSER".
   Set x to -1.
 To first branch:
-  Wait 1 second.
+  Wait for 1 second.
   Set winner to 1.
 To second branch:
-  Wait 1 second.
+  Wait for 1 second.
   Do as a step called "late":
     Bump.
 Whichever succeeds first:
@@ -121,9 +121,9 @@ To compensate for bumping:
 To fast branch:
   Do as a step called "fast":
     Bump.
-  Wait 1 second.
+  Wait for 1 second.
 To slow branch:
-  Wait 5 seconds.
+  Wait for 5 seconds.
   Set y to 5.
 Whichever succeeds first:
   Fast branch.
@@ -148,9 +148,9 @@ To compensate for charging:
 To slow branch:
   Do as a step called "slow":
     Charge.
-  Wait 5 seconds.
+  Wait for 5 seconds.
 To fast branch:
-  Wait 1 second.
+  Wait for 1 second.
   Set y to 5.
 Whichever succeeds first:
   Slow branch.

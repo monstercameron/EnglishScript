@@ -28,7 +28,7 @@ def tried(change):
 
 WAYS = {
     "try": tried,
-    "waiting try": lambda change: "Meanwhile:\n  Let idle be 0.\n" + tried(change + "\nWait 1 second."),
+    "waiting try": lambda change: "Meanwhile:\n  Let idle be 0.\n" + tried(change + "\nWait for 1 second."),
     "attempts": lambda change: "Try up to 2 times:\n" + indent(change + '\nFail because "no".')
     + "If that fails:\n  Say the problem.\n",
     "together": lambda change: "Try:\n  Together as one change:\n" + indent(indent(change + '\nFail because "no".'))
@@ -36,13 +36,13 @@ WAYS = {
     "suppose": lambda change: "Suppose:\n" + indent(change),
     "undo": lambda change: 'Do as a step called "s":\n' + indent(change) + 'Undo "s".\n',
     "restore": lambda change: f"Let saved be a snapshot of the world.\n{change}\nRestore the world to saved.\n",
-    "lost race": lambda change: "Whichever succeeds first:\n  Disturb.\n  Wait 1 second.\nWait 9 seconds.\n",
+    "lost race": lambda change: "Whichever succeeds first:\n  Disturb.\n  Wait for 1 second.\nWait for 9 seconds.\n",
 }
 
 
 def run(way, change, show="", head=HEAD):
     if way == "lost race":
-        head += "To disturb:\n" + indent(change + "\nWait 5 seconds.")
+        head += "To disturb:\n" + indent(change + "\nWait for 5 seconds.")
     out = []
     before = os.getcwd()
     with tempfile.TemporaryDirectory() as folder:

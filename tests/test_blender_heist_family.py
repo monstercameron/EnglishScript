@@ -27,7 +27,7 @@ UNDO = 'Try, undo "the grab".\nIf that fails, say "Too late: {the problem}".\n'
 HAUL = '''To haul some coins (number) for a goblin:
   Subtract the coins from Smaug's hoard.
   Say "{the goblin} is halfway.".
-  Wait the goblin's nap * 1 second.
+  Wait for the goblin's nap * 1 second.
   Add the coins to the goblin's loot.
   Say "{the goblin} is out.".
 
@@ -64,7 +64,7 @@ def told(source, folder=None, **listeners):
 
 class Races(unittest.TestCase):
     def test_211_what_the_losers_did_before_waiting_is_gone(self):
-        race = RACE.replace("  Wait the", "  Pinch 2 for the goblin.\n  Wait the")
+        race = RACE.replace("  Wait for the", "  Pinch 2 for the goblin.\n  Wait for the")
         self.assertEqual(told(CAST + race + COUNT), [
             "The ruby is in Pock's pocket.", "Nib 0, Pock 2, Grub 0, Smaug 18, temper 1, scares 0."])
 
@@ -177,7 +177,7 @@ class Timing(unittest.TestCase):
                 "4 seconds": [reach] * 4 + [bat, reach, "Grub has 6."],
                 "4.5 seconds": [reach] * 5 + ["Grub gives up: Smaug is watching.", "Grub has 0.", bat]}.items():
             with self.subTest(wait):
-                self.assertEqual(told(CAST + CHEST.replace("Wait 2 seconds", f"Wait {wait}")), story)
+                self.assertEqual(told(CAST + CHEST.replace("Wait for 2 seconds", f"Wait for {wait}")), story)
 
     def test_219_every_waking_counts_once(self):
         self.assertEqual(told(CAST + '''Repeat 3 times:
@@ -359,7 +359,7 @@ Restore the world to the quiet night.
     def test_pock_owes_nib_a_ruby(self):
         self.assertEqual(told(CAST + """Whenever an obligation becomes overdue, say "Pock never paid.".
 Record that Pock owes Nib a ruby within 2 seconds and let the promise be the obligation.
-Wait 3 seconds.
+Wait for 3 seconds.
 Say the promise's status.
 """), ["Pock never paid.", "overdue"])
 
@@ -383,7 +383,7 @@ class TwoMoreThings(unittest.TestCase):
                 self.assertEqual(told(cast(BOSS) + ORDERS + coup + ask), ["yes", "no"])
 
     def test_silver_comes_back_with_a_failed_try_and_from_the_losers(self):
-        tempt = "To tempt a goblin:\n  Bribe the goblin.\n  Wait the goblin's nap * 1 second.\n"
+        tempt = "To tempt a goblin:\n  Bribe the goblin.\n  Wait for the goblin's nap * 1 second.\n"
         failed = """  Try:
     Bribe Nib.
     Pinch 21 for Nib.
@@ -420,7 +420,7 @@ If that fails because of a broken rule, say "Too many.".
 
     def test_the_first_goblin_with_a_good_omen_wins(self):
         self.assertEqual(told(CAST + """To listen as a goblin:
-  Wait the goblin's nap * 1 second.
+  Wait for the goblin's nap * 1 second.
   Ask the model "Is it safe for {the goblin's name}?" and let the hunch (yes or no) be the reply.
   If the hunch is no, fail because "not safe".
   Pinch 2 for the goblin.

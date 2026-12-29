@@ -343,6 +343,7 @@ def compile_step(c, s):
     c.end(s)
     if not c.fits(name_expr.type, "text"):
         s.fail(f'A step name must be text, not {c.describe(name_expr.type)}.', teach="types")
+    c.check_public_name(s, name_expr, "a step")
     literal_name = None
     if isinstance(name_expr.sym, SConst) and isinstance(name_expr.sym.value, str):
         literal_name = name_expr.sym.value
@@ -1224,6 +1225,7 @@ def compile_undo(c, s):
                            ) from None
     if not c.fits(name_expr.type, "text"):
         s.fail(f'A step name must be text, not {c.describe(name_expr.type)}.', teach="types")
+    c.check_public_name(s, name_expr, "a step")
     _policy_syntax.check_pc_mutation(c, s, False, "what the step did", span=name_expr.span)
     lit = name_expr.sym.value if isinstance(name_expr.sym, SConst) and isinstance(name_expr.sym.value, str) else None
     for block in c.counterfactual_stack:

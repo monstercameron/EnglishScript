@@ -28,7 +28,7 @@ class CritiqueSyntaxTests(unittest.TestCase):
             compile_source(source)
 
     def test_a_wait_takes_the_time_a_goblin_holds(self):
-        self.assertEqual(said(LAIR + "Wait Nib's nap duration.\nSay Nib's nap duration.\n"), ["3 seconds"])
+        self.assertEqual(said(LAIR + "Wait for Nib's nap duration.\nSay Nib's nap duration.\n"), ["3 seconds"])
 
     def test_a_closing_quote_ends_a_sentence(self):
         self.assertEqual(said('Say "Hello."\n'), ["Hello."])

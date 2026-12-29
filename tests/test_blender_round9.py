@@ -74,14 +74,14 @@ There is an order called Second whose code is "B2" and whose total is $30.
 Let the tries be 0.
 Let the notes be an empty list of text.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Add "seen {First's code} {First's total}" to the notes.
 Try:
   Add 1 to the tries.
   Set First's code to "C3".
   Subtract $5 from First's total.
   Now First is paid.
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Now First is shipped.
   Let the extra be a new order whose code is "A1" and whose total is $1.
   Set Second's code to "C3".
@@ -226,13 +226,13 @@ For each tank:
   Drain the tank.
 Say "{North's band} {South's band} {the alarms}".
 Meanwhile:
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Drain North.
 Wait until North is low.
 Say "{North's level} {North's band} {the alarms}".
 Try:
   Drain South.
-  Wait 1 second.
+  Wait for 1 second.
   Say "{South's level} {South's band}".
   Drain South.
 If that fails:
@@ -300,12 +300,12 @@ Whenever a purse's sum changes:
   Add 1 to the steps.
 To pay quickly:
   Subtract $3 from Red's sum.
-  Wait 1 second.
+  Wait for 1 second.
   Add $3 to Blue's sum.
 To pay slowly:
   Set Red's tag to "z".
   Set Red's sum to $0.
-  Wait 3 seconds.
+  Wait for 3 seconds.
   Now Red is open.
 Whichever succeeds first:
   Pay slowly.
@@ -315,7 +315,7 @@ Set Blue's tag to "z".
 Try within 2 seconds:
   Set Blue's sum to $1.
   Set Blue's tag to "q".
-  Wait 5 seconds.
+  Wait for 5 seconds.
 If that fails because of a timeout:
   Say "Late: {Blue's sum} {Blue's tag}".
 Set Red's tag to "q".
@@ -517,11 +517,11 @@ Say "{the ticks} {Desk's glow} {Hall's glow}".
 Say the changes joined with " ".
 Try:
   Set Desk's glow to 10.
-  Wait 1 second.
-  Say "{Desk's tint} {the number of changes}".
+  Wait for 1 second.
+  Say "{Desk's tint} {the number of items in changes}".
   Fail because "blown".
 If that fails:
-  Say "{the problem} {Desk's tint} {Desk's glow} {the number of changes}".
+  Say "{the problem} {Desk's tint} {Desk's glow} {the number of items in changes}".
 Say whether Hall is not lit.
 """, """\
 4 5 8
@@ -632,7 +632,7 @@ Within an allowance of $50:
     Pay $15 for "tie" from Lee.
     Pay $16 for "bag" from Lee.
   If that fails:
-    Say "Over: {Lee's wallet} {the number of bills}".
+    Say "Over: {Lee's wallet} {the number of items in bills}".
   Pay $30 for "coat" from Lee.
 Say "{Lee's wallet} {Corner's till}".
 Say Lee's kept joined with ", ".
@@ -737,7 +737,7 @@ Whenever a room's mode changes:
   Add "{the room} mode" to the log.
 To warm a room for a count (number):
   Repeat the count times:
-    Wait 1 second.
+    Wait for 1 second.
     Add 2 to the room's heat.
 To watch a room with a next room (room):
   Wait until the room is hot.
@@ -768,11 +768,11 @@ To claim a locker for a person (text):
   Set the locker's owner to the person.
   Now the locker is used.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Claim LC for "Zed".
 Try:
   Claim LA for "Ann".
-  Wait 2 seconds.
+  Wait for 2 seconds.
   Claim LB for "Zed".
 If that fails because of a broken rule:
   Say "{LA's owner} {LB's owner} {LC's owner}".
@@ -1092,12 +1092,12 @@ Whenever a line's tries changes:
   Set the line's state to "try {the line's tries}".
 To dial a line for a pause (number):
   Add 1 to the line's tries.
-  Wait the pause * 1 second.
+  Wait for the pause * 1 second.
   Now the line is up.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Add "{L1's tries} {L1's state}" to the peeks.
-  Wait 3 seconds.
+  Wait for 3 seconds.
   Add "{L1's tries} {L1's state}" to the peeks.
 Let the left be 5.
 While L1 is not up and the left is more than 0:
@@ -1106,7 +1106,7 @@ While L1 is not up and the left is more than 0:
   If that fails:
     Subtract 2 from the left.
   Say "{L1's tries} {L1's state} {the left}".
-Wait 1 second.
+Wait for 1 second.
 Say the peeks joined with ", ".
 """, """\
 0 idle 3
@@ -1320,10 +1320,10 @@ To race a runner:
     Set the runner's pace to quick.
   Run 2 as the runner.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Race Bea.
 Race Ama.
-Wait 2 seconds.
+Wait for 2 seconds.
 Say "{Ama's total} {Bea's total}".
 Say the number of runners that are tired and whose pace is slow.
 Say the cheers joined with ", ".
@@ -1378,24 +1378,24 @@ There is a cell called A1 whose value is 1 and whose mark is "p".
 There is a cell called B1 whose value is 2 and whose mark is "q".
 Let the notes be an empty list of text.
 Meanwhile:
-  Wait 10 seconds.
+  Wait for 10 seconds.
   Add "tick" to the notes.
 Try:
   Set A1's value to 5.
   Try:
     Set B1's mark to "r".
-    Wait 1 second.
+    Wait for 1 second.
     Set A1's mark to "r".
   If that fails because of a broken rule:
     Add "inner {A1's value} {B1's mark}" to the notes.
-  Wait 1 second.
+  Wait for 1 second.
   Set A1's mark to "r".
   Do as a step called "lock":
     Now A1 is locked.
     Set B1's value to 9.
   Undo "lock".
   Let C1 be a new cell whose value is 3 and whose mark is "s".
-  Wait 1 second.
+  Wait for 1 second.
   Say "{the number of cells} {whether A1 is locked} {B1's value}".
   Set C1's mark to "r".
 If that fails:
@@ -1404,7 +1404,7 @@ Say the number of cells.
 Say the notes joined with "; ".
 Let D1 be a new cell whose value is 4 and whose mark is "r".
 Say the total value of cells that are not locked.
-Wait 10 seconds.
+Wait for 10 seconds.
 Say the last of the notes or else "none".
 """, """\
 3 no 2
@@ -1562,7 +1562,7 @@ To admit an entry pass:
     Now the entry pass is used.
   Set the entry pass's tag to "done {the asked}".
 Meanwhile:
-  Wait 5 seconds.
+  Wait for 5 seconds.
   Say "later {the asked}".
 Admit E2.
 Say "{E2's tag} {the asked}".
@@ -1571,7 +1571,7 @@ Say "{E1's tag} {the asked} {whether E1 is parked}".
 Try:
   Set E1's visits left to 6.
   Admit E1.
-  Wait 1 second.
+  Wait for 1 second.
   Fail because "shut".
 If that fails:
   Say "{the problem} {E1's tag} {the asked} {E1's visits left}".
@@ -1654,9 +1654,9 @@ If that fails because of a timeout:
   Add "still {Kew's heat}" to the log.
 Whichever succeeds first:
   Wait until Kew's heat is 7.
-  Wait 10 seconds.
+  Wait for 10 seconds.
 Add "then {Kew's heat} {whether Kew is ready}" to the log.
-Wait 5 seconds.
+Wait for 5 seconds.
 Add "last {Kew's heat}" to the log.
 Say the log joined with ", ".
 """, """\
@@ -1792,7 +1792,7 @@ Whenever a tap becomes open:
 To drip a tap for a count (number):
   Now the tap is open.
   Repeat the count times:
-    Wait the tap's flow * 1 second.
+    Wait for the tap's flow * 1 second.
     Add 1 to the tap's drops.
   Now the tap is not open.
 Meanwhile:
@@ -1802,7 +1802,7 @@ Add "{T1's drops} {T2's drops} {the number of taps that are open}" to the log.
 Try:
   Set T1's flow to 9.
   Now T1 is open.
-  Wait 3 seconds.
+  Wait for 3 seconds.
   Set T2's flow to 9.
 If that fails:
   Add "clash {T1's flow} {T2's drops} {the opened}" to the log.
@@ -1904,13 +1904,13 @@ Let the used be an empty map from text to length.
 Let the beats be 0.
 Meanwhile:
   Repeat 5 times:
-    Wait 1 second.
+    Wait for 1 second.
     Add 1 to the beats.
 To splice a cable by a piece (length):
   Subtract the piece from the cable's run.
   Add 1 to the cable's joints.
   Set the entry for "piece" in the used to the piece.
-  Wait 1.25 seconds.
+  Wait for 1.25 seconds.
   If the cable's joints is at least 3 and at most 4, now the cable is live.
 Try:
   Splice C1 by 0.5 kilometres.
@@ -2042,7 +2042,7 @@ Whenever a cart becomes home:
   Add 1 to the laps.
 To haul a cart for a time taken (number):
   Repeat 3 times:
-    Wait the time taken * 1 second.
+    Wait for the time taken * 1 second.
     Add 1 to the cart's goods.
   Now the cart is home.
 Whichever succeeds first:
@@ -2056,7 +2056,7 @@ If that fails:
   Say "late {K2's goods} {K2's stamp}".
 At the same time:
   Haul K2 for 1.
-  Wait 10 seconds.
+  Wait for 10 seconds.
 Say "{K2's goods} {the laps}".
 Try:
   Set K1's stamp to "z".

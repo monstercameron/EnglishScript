@@ -35,7 +35,7 @@ class ContinuedComparisonTests(unittest.TestCase):
             ("more than 3 and less than 9", "more than 3 and Rex's age is less than 9"),
             ("less than 2 or more than 9", "less than 2 or Rex's age is more than 9"),
             ("at least 2 and is at most 2", "at least 2 and Rex's age is at most 2"),
-            ("not less than 4 and not more than 9", "not less than 4 and Rex's age is not more than 9"),
+            ("at least 4 and at most 9", "at least 4 and Rex's age is at most 9"),
             ("at least 2 and at most 4 and more than 1", "at least 2 and Rex's age is at most 4 and Rex's age is more than 1"),
         ):
             for age in (1, 2, 3, 4, 9, 10):
@@ -65,7 +65,7 @@ class ContinuedComparisonTests(unittest.TestCase):
 
     def test_what_can_be_read_two_ways_is_refused(self):
         for source, message in (
-            ('If Rex\'s age is not less than 2 or more than 9, say "y".\n', 'whether "not" also covers'),
+            ('If Rex\'s age is not at least 2 or more than 9, say "y".\n', 'whether "not" also covers'),
             ('If not Rex\'s age is at least 2 and at most 4, say "y".\n', '"not" in front of'),
             ('A dog\'s age is never less than 2 or more than 10.\n', '"never" in front of'),
             ('If Rex\'s mood is "" or Rex\'s age is at least 2 and at most 4, say "y".\n', 'mixes "and" with "or"'),

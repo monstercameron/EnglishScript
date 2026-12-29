@@ -120,7 +120,7 @@ If 5 is 5 and 5 are 5 and 5 is not 6 and 5 = 5:
   Say "eq".
 If 3 < 5 and 5 > 3 and 5 <= 5 and 5 >= 5:
   Say "sym".
-If 3 is less than 5 and 5 is more than 3 and 5 is greater than 3:
+If 3 is less than 5 and 5 is more than 3:
   Say "words".
 If 5 is at least 5 and 5 is at most 5:
   Say "bounds".

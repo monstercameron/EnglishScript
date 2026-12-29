@@ -45,7 +45,7 @@ class Renaming(unittest.TestCase):
 
 class Recording(unittest.TestCase):
     def test_a_recording_made_on_a_simulated_clock(self):
-        source = ('Wait 0.5 seconds.\nAsk the model "Which?" and let word (text) be the reply.\nWait 1 second.\n'
+        source = ('Wait for 0.5 seconds.\nAsk the model "Which?" and let word (text) be the reply.\nWait for 1 second.\n'
                   'Ask the model "And then?" and let word two (text) be the reply.\nSay "{word}, {word two}".\n')
         with TemporaryDirectory() as folder:
             path = Path(folder, "answers.jsonl")

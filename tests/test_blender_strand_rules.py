@@ -13,16 +13,16 @@ A box has a size (number) and a weight (number).
 There is a box called Crate whose size is 3 and whose weight is 1.
 A tray's amount may never depend on a box's size.
 """
-QUICK = "To quick:\n  Wait 2 seconds.\n  Set Oak's amount to 5.\n"
+QUICK = "To quick:\n  Wait for 2 seconds.\n  Set Oak's amount to 5.\n"
 SLOW = {
-    "waits for it": "  Wait Crate's size * 1 second.\n",
-    "waits because of it": "  If Crate's size is 3:\n    Wait 5 seconds.\n",
-    "waits for it in a Try": "  Try:\n    Wait Crate's size * 1 second.\n  If that fails:\n    Say 1.\n",
+    "waits for it": "  Wait for Crate's size * 1 second.\n",
+    "waits because of it": "  If Crate's size is 3:\n    Wait for 5 seconds.\n",
+    "waits for it in a Try": "  Try:\n    Wait for Crate's size * 1 second.\n  If that fails:\n    Say 1.\n",
     "fails because of it": "  If Crate's size is 3:\n    Fail because \"no\".\n",
     "does what waits for it": "  Slower.\n",
     "comes round until it": "  Every 1 second until Crate's size is 4:\n    Set Crate's weight to 2.\n",
 }
-SLOWER = "To slower:\n  Wait Crate's size * 1 second.\n"
+SLOWER = "To slower:\n  Wait for Crate's size * 1 second.\n"
 RACE = "Whichever succeeds first:\n  Quick.\n  Slow.\n"
 TOGETHER = "Try:\n  At the same time:\n    Quick.\n    Slow.\nIf that fails:\n  Say 1.\n"
 
@@ -44,8 +44,8 @@ class StrandRuleTests(unittest.TestCase):
             "At the same time:\n  Set Oak's amount to 5.\n  Set Crate's weight to Crate's size.\n",
             "At the same time:\n  Set Oak's amount to 5.\n  Say Crate's size.\n",
             "Whichever succeeds first:\n  Set Oak's amount to 5.\n  Set Oak's amount to 6.\nSay Crate's size.\n",
-            "Set Oak's amount to 5.\nWhichever succeeds first:\n  Wait Crate's size * 1 second.\n  Say 1.\n",
-            QUICK + "To slow:\n  Wait 3 seconds.\n" + RACE,
+            "Set Oak's amount to 5.\nWhichever succeeds first:\n  Wait for Crate's size * 1 second.\n  Say 1.\n",
+            QUICK + "To slow:\n  Wait for 3 seconds.\n" + RACE,
             "For each cup at the same time:\n  Set the cup's level to Crate's size.\nSet Oak's amount to 5.\n",
             "For each cup at the same time:\n  If the cup's level is 1:\n    Skip this cup.\n  Set the cup's level to 3.\n"
             "Set Oak's amount to 5.\n",
@@ -58,9 +58,9 @@ class StrandRuleTests(unittest.TestCase):
     def test_a_strand_that_uses_it(self):
         for body in (
             "At the same time:\n  Set Oak's amount to Crate's size.\n  Say 1.\n",
-            "Whichever succeeds first:\n  Set Oak's amount to Crate's size.\n  Wait 9 seconds.\n",
+            "Whichever succeeds first:\n  Set Oak's amount to Crate's size.\n  Wait for 9 seconds.\n",
             "For each tray at the same time:\n  Set the tray's amount to Crate's size.\n",
-            "For each tray at the same time:\n  Wait Crate's size * 1 second.\n  Set the tray's amount to 2.\n",
+            "For each tray at the same time:\n  Wait for Crate's size * 1 second.\n  Set the tray's amount to 2.\n",
             "Every 1 second until Oak's amount is more than 0:\n  Set Oak's amount to Crate's size.\n",
             "Every 1 second until Crate's size is 3:\n  Set Oak's amount to 2.\n",
         ):
@@ -86,10 +86,10 @@ class StrandRuleTests(unittest.TestCase):
 
     def test_a_block_inside_a_strand(self):
         self.refused("Whichever succeeds first:\n  Set Oak's amount to 4.\n  At the same time:\n"
-                     "    Wait Crate's size * 1 second.\n    Say 1.\n")
+                     "    Wait for Crate's size * 1 second.\n    Say 1.\n")
 
     def test_what_comes_after_a_wait_for_it(self):
-        self.refused("At the same time:\n  Wait Crate's size * 1 second.\n  Say 1.\nSet Oak's amount to 2.\n")
+        self.refused("At the same time:\n  Wait for Crate's size * 1 second.\n  Say 1.\nSet Oak's amount to 2.\n")
 
     def test_a_try_undoes_what_a_verb_did_in_it(self):
         fill = "To fill:\n  Set Oak's amount to 5.\n"
@@ -97,7 +97,7 @@ class StrandRuleTests(unittest.TestCase):
         for last in ("If Crate's size is 3:\n    Fail because \"no\".", "Say 1 / (Crate's size - 3)."):
             with self.subTest(last):
                 self.refused(fill + "Try:\n  Fill.\n  " + last + "\n" + after)
-        slow = "To slow:\n  Wait {} * 1 second.\n" + fill + "Try within 2 seconds:\n  Fill.\n  Slow.\n" + after
+        slow = "To slow:\n  Wait for {} * 1 second.\n" + fill + "Try within 2 seconds:\n  Fill.\n  Slow.\n" + after
         self.refused(slow.format("Crate's size"))
         self.assertEqual(self.said(slow.format("Tin's level")), "5")
         self.assertEqual(self.said(fill + "Try:\n  Fill.\n  Say Crate's size.\n" + after), "5")
@@ -107,7 +107,7 @@ class StrandRuleTests(unittest.TestCase):
         self.assertEqual(self.said(body.format("", "Say 1.")), "5")
         self.refused(body.format("", "Set Crate's weight to 1 / (Crate's size - 2)."))
         self.refused(body.format(" because of a missing entry", "Say 1."))
-        self.refused(body.replace("Say 1 / (Crate's size - 3)", "Wait Crate's size * 1 second").format("", "Say 1."))
+        self.refused(body.replace("Say 1 / (Crate's size - 3)", "Wait for Crate's size * 1 second").format("", "Say 1."))
 
     def test_an_answer_that_depends_only_on_what_is_listed(self):
         body = ("To fill a tray by a sum (number):\n  The tray's amount depends only on the sum.\n"
@@ -116,7 +116,7 @@ class StrandRuleTests(unittest.TestCase):
         head = HEAD.replace(rule, "")
         compile_source(head + body.format("Set Tin's level to 2."))
         with self.assertRaises(EnglishError) as caught:
-            compile_source(head + body.format("Wait Crate's size * 1 second."))
+            compile_source(head + body.format("Wait for Crate's size * 1 second."))
         self.assertIn("also depends on the box's size", caught.exception.message)
 
 

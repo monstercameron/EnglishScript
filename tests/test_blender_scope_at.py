@@ -121,7 +121,7 @@ class Restrictions(unittest.TestCase):
         self.assertEqual(kinds, {"imagined": 5, "imagined effects": 5})
         self.assertEqual(binding(found, "balance")["writes"], "changes an imagined copy only")
         self.assertFalse(self.refused(7, "  Set the balance to $3."))
-        self.assertTrue(self.refused(7, "  Wait 3 seconds."))
+        self.assertTrue(self.refused(7, "  Wait for 3 seconds."))
         self.assertTrue(binding(scope_at(MODES, 8), "ideal")["hypothetical"])
 
     def test_a_proposal(self):

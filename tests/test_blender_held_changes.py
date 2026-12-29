@@ -21,7 +21,7 @@ To compensate for bumping:
 Try within 1 second:
   Do as a step called "slow":
     Bump.
-  Wait 5 seconds.
+  Wait for 5 seconds.
 If that fails:
   Say "timed out".
 Try:
@@ -70,7 +70,7 @@ To compensate for bumping:
 Try within 5 seconds:
   Do as a step called "fast":
     Bump.
-  Wait 1 second.
+  Wait for 1 second.
 If that fails:
   Say "timed out".
 Say "before={x}".
@@ -93,7 +93,7 @@ To compensate for charging:
 Try within 1 second:
   Do as a step called "slow":
     Charge.
-  Wait 5 seconds.
+  Wait for 5 seconds.
 If that fails:
   Say "timed out".
 Undo "slow".
@@ -113,12 +113,12 @@ To compensate for bumping:
   Say "COMPENSATED".
   Set x to -1.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Set keep going to no.
 Try while keep going is yes:
   Do as a step called "guarded":
     Bump.
-  Wait 5 seconds.
+  Wait for 5 seconds.
 If that fails:
   Say "stopped".
 Try:
@@ -149,11 +149,11 @@ Try within 10 seconds:
   Try:
     Do as a step called "inner":
       Raise beta.
-    Wait 1 second.
+    Wait for 1 second.
     Fail because "inner fail".
   If that fails:
     Say "inner failed".
-  Wait 1 second.
+  Wait for 1 second.
 If that fails:
   Say "outer failed".
 Try:
@@ -178,8 +178,8 @@ To compensate for bumping to a n (number):
 To run attempt with a n (number) for a pause (number):
   Do as a step called "work":
     Bump to n.
-  If pause is greater than 2:
-    Wait 5 seconds.
+  If pause is more than 2:
+    Wait for 5 seconds.
 Try within 1 second:
   Run attempt with 99 for 5.
 If that fails:
@@ -225,7 +225,7 @@ To compensate for storing gold:
 Try within 1 second:
   Do as a step called "cache-step":
     Store gold.
-  Wait 5 seconds.
+  Wait for 5 seconds.
 If that fails:
   Say "timed out".
 Look up "gold" in Discount Rates and let cached be the result.
@@ -242,7 +242,7 @@ If that fails:
         source = '''A confirmed cache called Discount Rates maps text to percent.
 Try within 1 second:
   Save confirmed 15% for "gold" in Discount Rates.
-  Wait 5 seconds.
+  Wait for 5 seconds.
 If that fails:
   Say "timed out".
 Look up "gold" in Discount Rates and let cached be the result.
@@ -256,7 +256,7 @@ Say "cached={cached or else 0%}".
         source = '''A confirmed cache called Discount Rates maps text to percent.
 Try within 5 seconds:
   Save confirmed 15% for "gold" in Discount Rates.
-  Wait 1 second.
+  Wait for 1 second.
 If that fails:
   Say "timed out".
 Look up "gold" in Discount Rates and let cached be the result.
@@ -270,7 +270,7 @@ Say "cached={cached or else 0%}".
 Save confirmed 10% for "gold" in Discount Rates.
 Try within 1 second:
   Save confirmed 25% for "gold" in Discount Rates.
-  Wait 5 seconds.
+  Wait for 5 seconds.
 If that fails:
   Say "timed out".
 Look up "gold" in Discount Rates and let cached be the result.
@@ -283,11 +283,11 @@ Say "cached={cached or else 0%}".
         source = '''A confirmed cache called Discount Rates maps text to percent.
 Let keep going (yes or no) be yes.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Set keep going to no.
 Try while keep going is yes:
   Save confirmed 15% for "gold" in Discount Rates.
-  Wait 5 seconds.
+  Wait for 5 seconds.
 If that fails:
   Say "stopped".
 Look up "gold" in Discount Rates and let cached be the result.
@@ -300,10 +300,10 @@ Say "cached={cached or else 0%}".
         source = '''A confirmed cache called Discount Rates maps text to percent.
 To save gold:
   Save confirmed 15% for "gold" in Discount Rates.
-  Wait 5 seconds.
+  Wait for 5 seconds.
 To save silver:
   Save confirmed 20% for "silver" in Discount Rates.
-  Wait 1 second.
+  Wait for 1 second.
 Whichever succeeds first:
   Save gold.
   Save silver.
@@ -317,13 +317,13 @@ Say "gold={gold rate or else 0%} silver={silver rate or else 0%}".
     def test_bug20_concurrent_strand_does_not_see_held_cache_write_and_both_commit(self):
         source = '''A confirmed cache called Discount Rates maps text to percent.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Look up "gold" in Discount Rates and let seen be the result.
   Say "during={seen or else 0%}".
   Save confirmed 20% for "silver" in Discount Rates.
 Try within 5 seconds:
   Save confirmed 15% for "gold" in Discount Rates.
-  Wait 2 seconds.
+  Wait for 2 seconds.
 If that fails:
   Say "timed out".
 Look up "gold" in Discount Rates and let gold rate be the result.
@@ -336,11 +336,11 @@ Say "gold={gold rate or else 0%} silver={silver rate or else 0%}".
     def test_bug20_concurrent_overwrite_survives_timeout_rollback(self):
         source = '''A confirmed cache called Discount Rates maps text to percent.
 Meanwhile:
-  Wait 1 second.
+  Wait for 1 second.
   Save confirmed 20% for "gold" in Discount Rates.
 Try within 2 seconds:
   Save confirmed 15% for "gold" in Discount Rates.
-  Wait 5 seconds.
+  Wait for 5 seconds.
 If that fails:
   Say "timed out".
 Look up "gold" in Discount Rates and let gold rate be the result.
@@ -355,11 +355,11 @@ Try within 10 seconds:
   Save confirmed 10% for "gold" in Discount Rates.
   Try:
     Save confirmed 25% for "silver" in Discount Rates.
-    Wait 1 second.
+    Wait for 1 second.
     Fail because "inner fail".
   If that fails:
     Say "inner failed".
-  Wait 1 second.
+  Wait for 1 second.
 If that fails:
   Say "outer failed".
 Look up "gold" in Discount Rates and let gold rate be the result.

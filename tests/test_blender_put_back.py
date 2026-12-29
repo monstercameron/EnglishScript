@@ -235,8 +235,8 @@ def tried(change):
 
 WRAPPED = {
     "try": tried,
-    "waiting try": lambda change: ("Meanwhile:\n  Wait 9 seconds.\nTry:\n"
-                                   + indented(change + 'Wait 1 second.\nFail because "no".') + FAILED),
+    "waiting try": lambda change: ("Meanwhile:\n  Wait for 9 seconds.\nTry:\n"
+                                   + indented(change + 'Wait for 1 second.\nFail because "no".') + FAILED),
     "together": lambda change: "Try:\n  Together as one change:\n" + indented(change + 'Fail because "no".', "    ")
     + FAILED,
     "undo": lambda change: 'Do as a step called "outer":\n' + indented(change) + 'Undo "outer".\n',
@@ -354,10 +354,10 @@ def outcome(each, rest):
 
 def compared(each):
     """For each way of waiting, the program that waits and the one that should end the same."""
-    change, end = body(each), "Wait 20 seconds.\n" + each["probe"]
-    idle = "Meanwhile:\n  Wait 9 seconds.\n"
-    other = "Meanwhile:\n  Wait 0.5 seconds.\n" + indented(change)
-    wait, fail = "Wait 1 second.\n", 'Fail because "no".\n'
+    change, end = body(each), "Wait for 20 seconds.\n" + each["probe"]
+    idle = "Meanwhile:\n  Wait for 9 seconds.\n"
+    other = "Meanwhile:\n  Wait for 0.5 seconds.\n" + indented(change)
+    wait, fail = "Wait for 1 second.\n", 'Fail because "no".\n'
 
     def block(*lines):
         return "Try:\n" + indented("".join(lines)) + "If that fails:\n  Say the problem.\n" + end

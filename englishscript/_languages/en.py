@@ -116,7 +116,7 @@ _OPERATOR_SYMBOLS = {"+": "+", "-": "-", "*": "*", "/": "/"}
 _EN_COMPARATORS = {
     "==": "is",
     "!=": "is not",
-    ">": "is greater than",
+    ">": "is more than",
     "<": "is less than",
     ">=": "is at least",
     "<=": "is at most",

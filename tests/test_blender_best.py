@@ -46,7 +46,7 @@ def block(extra=(), free=("slot", "fee"), deadline="The late count is at most th
           prefer=("The smallest late count.", "The smallest spend.")):
     lines = [f"Each delivery's {name} may differ." for name in free]
     lines += ['Let the late count be the number of deliveries whose slot is more than 2.',
-              "Let the spend be the total fee of all deliveries.", "No promise is broken.", deadline, *extra]
+              "Let the spend be the total fee of deliveries.", "No promise is broken.", deadline, *extra]
     return "\n".join(["  " + line for line in lines if line] + ["  Prefer:"] + ["    " + line for line in prefer])
 
 

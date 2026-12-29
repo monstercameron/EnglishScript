@@ -2,7 +2,7 @@
 
 import re
 
-from .lexer import swap
+from .lexer import EnglishError, swap
 
 OPENERS = {
     '"At the same time:"': (
@@ -145,13 +145,55 @@ def after_a_try(line):
 
 def wait_form(s):
     """Refuse other ways to say how long, or for what, to wait."""
-    if s.at_words("up", "to") or s.at_words("at", "most"):
+    ahead = 1 if s.at_word("for") else 0
+    if s.peek(ahead).kind == "END":
+        s.fail("This doesn't say how long to wait, or for what.", s.peek(),
+               hint='For example: "Wait for 3 seconds." or "Wait until Smaug is awake."', teach="wait_form")
+    if any(s.peek(ahead).is_word(first) and s.peek(ahead + 1).is_word(second) for first, second in (("up", "to"), ("at", "most"))):
         s.fail('"Wait" has no limit of its own.', s.peek(),
                hint='Put the wait in a block with a time limit:\n    Try within 5 seconds:\n      Wait until ...\n'
                     "    If that fails because of a timeout:\n      ...", teach="try")
-    if s.at_word("for") and s.peek(1).kind == "WORD" and any(token.is_word("to") for token in s.toks[s.i + 1:]):
-        s.fail('"Wait for ... to ..." isn\'t a sentence. A wait for something says what is true when it is over.', s.peek(),
-               hint='For example: "Wait until Smaug is awake."', teach="time")
+
+
+def time_to_wait(c, s):
+    """The length of time in "Wait for <time>."."""
+    start = s.peek()
+    with_for = s.eat_word("for")
+    try:
+        value = c.time_expr(s, "Wait for")
+    except EnglishError:
+        _wait_for_something(s, start)
+        raise
+    if s.at_word("to"):
+        _wait_for_something(s, start)
+    if not with_for:
+        s.fail('A wait says "for" before the time.', start, hint=f'Write "Wait for {value.text}."',
+               teach="wait_form", fix=swap(s.line, start.col, start.col, "for "))
+    return value
+
+
+def _wait_for_something(s, start):
+    """Refuse "Wait for Smaug to wake up."."""
+    if start.is_word("for") and any(token.is_word("to") and not before.is_word("rounded", "raised")
+                                    for before, token in zip(s.toks, s.toks[1:])):
+        named = s.toks[-2 if s.toks[-1].kind == "END" else -1].is_word("finish", "end", "stop")
+        s.fail('"Wait for ... to ..." isn\'t a sentence. A wait for something says what is true when it is over.', start,
+               hint='For work with a name, put the name in quotes: "Wait for "the lullaby" to finish."' if named else
+               'For example: "Wait until Smaug is awake."', teach="time")
+
+
+def not_a_time_to_wait(c, s, value):
+    """Refuse "Wait for 3." and "Wait for Nib."."""
+    if value.literal and c.base_prim(value.type) == "number":
+        unit = "second" if value.fn(None) == 1 else "seconds"
+        s.fail_span(f'"Wait for {value.text}." doesn\'t say {value.text} of what.', value.span,
+                    hint=f'Write the unit too: "Wait for {value.text} {unit}."', teach="time")
+    kind = c.kinds.get(value.type.removesuffix("?")) if isinstance(value.type, str) else None
+    if kind is not None:
+        state = f"{value.text} is {next(iter(kind.adjectives))}" if kind.adjectives else "Smaug is awake"
+        s.fail_span(f"{value.text[:1].upper()}{value.text[1:]} is {c.describe(value.type)}, not a length of time.", value.span,
+                    hint=f'To wait until something is true, write it out, as in "Wait until {state}." '
+                         'To wait for a while, say how long: "Wait for 3 seconds."', teach="time")
 
 
 def wait_for_work(s):

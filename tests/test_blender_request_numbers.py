@@ -24,7 +24,7 @@ To record a given (number) with a gap (time):
         Add the given to Log's count.
         Set the copy to the given.
       Say "{the given} got {the copy}".
-      Wait the gap.
+      Wait for the gap.
       Fail because "again".
     If that fails because of a network outage:
       Say "lost".

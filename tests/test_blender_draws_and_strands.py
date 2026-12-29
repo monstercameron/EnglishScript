@@ -64,7 +64,7 @@ class DrawsTellOfPrivateData(unittest.TestCase):
             "seed through a role": "To begin with a start (number):\n  Seed randomness with the start.\n"
                                    "Begin with Ada's pin.\n" + LATER,
             "failure": "Try:\n" + waste + "  " + raised + CAUGHT + LATER,
-            "waiting failure": "Try:\n" + waste + "  Wait 1 second.\n  " + raised + CAUGHT + LATER,
+            "waiting failure": "Try:\n" + waste + "  Wait for 1 second.\n  " + raised + CAUGHT + LATER,
             "attempts": "Try up to 3 times:\n  " + raised + CAUGHT + LATER,
             "failure of a verb": "To roll:\n" + waste + "Try:\n  Roll.\n  " + raised + CAUGHT + LATER,
             "length shuffled": "Add 1 to Ada's hand.\nShuffle Ada's hand.\n" + LATER,
@@ -80,7 +80,7 @@ class DrawsTellOfPrivateData(unittest.TestCase):
                     '    If that fails because of a network outage:\n      Say "offline".\nGo.\n')
         worker = 'Supervise worker "w" with up to 2 restarts in 10 seconds, waiting 1 second between attempts:\n{}'
         private = "If Ada's pin is more than 5:\n  " + DRAW.format("waste")
-        failing = DRAW.format("waste") + "Wait 1 second.\nLet share be 1 / (Ada's pin - 3).\n"
+        failing = DRAW.format("waste") + "Wait for 1 second.\nLet share be 1 / (Ada's pin - 3).\n"
         for name, around, indent, body, refused in (
                 ("crossing", crossing, " " * 8, private, True), ("worker", worker, "  ", private, True),
                 ("worker that fails", worker, "  ", failing, True),
@@ -131,7 +131,7 @@ class StrandsThatAsk(unittest.TestCase):
         for kind, form, replies in (("judge", JUDGED, [0.1, 0.9]), ("model", model, ["10%", "90%"])):
             with self.subTest(kind):
                 out = self.heard("Meanwhile:\n  " + form.format("early") + "  Say early.\n" + form.format("first")
-                                 + "Wait 0.1 seconds.\n" + form.format("last") + 'Say "{first} {last}".\n', replies, kind)
+                                 + "Wait for 0.1 seconds.\n" + form.format("last") + 'Say "{first} {last}".\n', replies, kind)
                 self.assertEqual(sorted(out), ["10%", "10% 10%"])
 
     def test_a_kept_reply_that_no_longer_meets_its_condition_is_asked_for_again(self):
@@ -143,7 +143,7 @@ class StrandsThatAsk(unittest.TestCase):
         asking = 'Ask the model "{}" and let {} (text) be the reply.\n'
         report = run_all(compile_source(
             "To tell left:\n  " + asking.format("left", "one") + "  Say one.\nTo tell other:\n  "
-            + asking.format("other", "two") + '  Say two.\nTo rest:\n  Wait 1 second.\nExample "e":\n  The model replies:\n'
+            + asking.format("other", "two") + '  Say two.\nTo rest:\n  Wait for 1 second.\nExample "e":\n  The model replies:\n'
             + "".join(f'    "{reply}".\n' for reply in replies) + body.replace("ASK", asking.format("later", "three").strip())))
         return [one.fact for run in report.runs for one in run.outcomes if not one.held]
 
@@ -155,7 +155,7 @@ class StrandsThatAsk(unittest.TestCase):
 
     def test_replies_are_refused_when_no_order_is_settled(self):
         for body in ("  At the same time:\n    Tell left.\n    Tell other.\n",
-                     "  Meanwhile:\n    Tell left.\n  Wait 2 seconds.\n  ASK\n"):
+                     "  Meanwhile:\n    Tell left.\n  Wait for 2 seconds.\n  ASK\n"):
             with self.subTest(body):
                 self.assertIn("Two things done at once", self.example(body, "ab")[0])
 

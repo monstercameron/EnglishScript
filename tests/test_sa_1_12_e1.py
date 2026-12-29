@@ -282,7 +282,7 @@ class TestE1CounterfactualProgramming(unittest.TestCase):
             "\n".join([
                 "EnglishScript 1.12.",
                 "Suppose:",
-                "  Wait 1 second.",
+                "  Wait for 1 second.",
             ]),
             "\n".join([
                 "EnglishScript 1.12.",

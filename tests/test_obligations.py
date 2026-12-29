@@ -99,9 +99,9 @@ Whenever an obligation becomes overdue:
   Say "Overdue {the obligation's kind}: {the obligation's debtor} owes {the obligation's creditor}.".
 Now First is paid.
 Now Second is paid.
-Wait 1 day.
+Wait for 1 day.
 Now First is delivered.
-Wait 6 days.
+Wait for 6 days.
 '''
         output = []
         world = compile_source(source).run(out=output.append, simulated=True)

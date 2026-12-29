@@ -66,7 +66,7 @@ Both front ends share one typed tree, so any valid program in this subset transl
 - **Kind with properties**: `A knight has a courage (number) and a purse (money).` / `Un caballero tiene un valor (número) y un bolso (dinero).`
 - **Immutable record**: `A box is a record with a label (text) and a price (money).` / `Una caja es un registro con una etiqueta (texto) y un precio (dinero).`
 - **Stored adjective**: `A knight can be brave.` / `Un caballero puede ser valiente.`
-- **Worked-out adjective**: `A knight is seasoned when its courage is greater than 5.` / `Un caballero es veterano cuando su valor es mayor que 5.`
+- **Worked-out adjective**: `A knight is seasoned when its courage is more than 5.` / `Un caballero es veterano cuando su valor es mayor que 5.`
 - **Changing a stored adjective**: `Now Ana is brave.` / `Ahora Ana es valiente.`, `Now Ana is not brave.` / `Ahora Ana no es valiente.`
 - **Testing an adjective**: `Ana is brave`, `Ana is not brave` / `Ana es valiente`, `Ana no es valiente`
 - **Counting and looping with adjectives**:

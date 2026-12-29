@@ -16,7 +16,7 @@ FAILS = """To go:
   Try:
     Set the copy to 5.
     Add 2 to the row.
-    Wait 1 second.
+    Wait for 1 second.
     Add 3 to the copy.
     Fail because "x".
   If that fails:
@@ -29,11 +29,11 @@ NESTED = """To go:
     Set the copy to 1.
     Try:
       Set the copy to 2.
-      Wait 1 second.
+      Wait for 1 second.
       Fail because "x".
     If that fails:
       Say "inner {the copy}".
-    Wait 1 second.
+    Wait for 1 second.
     Fail because "y".
   If that fails:
     Say "outer {the copy}".
@@ -42,7 +42,7 @@ KEPT = """To go:
   Let the copy be 0.
   Try:
     Set the copy to 5.
-    Wait 1 second.
+    Wait for 1 second.
   If that fails:
     Say "failed".
   Say "after {the copy}".
@@ -54,7 +54,7 @@ STRANDS = """To go:
     At the same time:
       Set the copy to 5.
       Set the other to 6.
-    Wait 1 second.
+    Wait for 1 second.
     Fail because "x".
   If that fails:
     Say "{the copy} {the other}".
@@ -67,7 +67,7 @@ To go:
   Try:
     Set the copy to 5.
     Set Bag's coin count to 3.
-    Wait 1 second.
+    Wait for 1 second.
     Subtract 4 from Bag's coin count.
   If that fails:
     Say "{the copy} {Bag's coin count}".
@@ -81,8 +81,8 @@ CASES = {
 }
 OTHERS = {
     "alone": "",
-    "beside another strand": "Meanwhile:\n  Wait 9 seconds.\n",
-    "after two at once": "At the same time:\n  Wait 1 second.\n  Wait 2 seconds.\n",
+    "beside another strand": "Meanwhile:\n  Wait for 9 seconds.\n",
+    "after two at once": "At the same time:\n  Wait for 1 second.\n  Wait for 2 seconds.\n",
 }
 
 

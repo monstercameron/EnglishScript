@@ -23,9 +23,9 @@ def block(lines, indent):
 
 
 def meanwhile(effect, held=LIGHT, other=LIGHT, wait=True, watched="Whenever a dial becomes lit:", head=HEAD):
-    return run(head + watched + "\n" + block(effect, 2) + "Meanwhile:\n  Wait 0.5 seconds.\n" + block(other, 2)
-               + "Try:\n" + block(held, 2) + ("  Wait 1 second.\n" if wait else "")
-               + "If that fails:\n  Say the problem.\nWait 3 seconds.\nSay glows.\n")
+    return run(head + watched + "\n" + block(effect, 2) + "Meanwhile:\n  Wait for 0.5 seconds.\n" + block(other, 2)
+               + "Try:\n" + block(held, 2) + ("  Wait for 1 second.\n" if wait else "")
+               + "If that fails:\n  Say the problem.\nWait for 3 seconds.\nSay glows.\n")
 
 
 class MadeByBoth(unittest.TestCase):
@@ -50,7 +50,7 @@ class MadeByBoth(unittest.TestCase):
         self.assertEqual(meanwhile("Add 1 to glows.", other=LIGHT + "\nNow Gauge is not lit."), ["2"])
 
     def test_two_waiting_blocks(self):
-        other = "Try:\n  " + LIGHT + "\n  Wait 1 second.\nIf that fails:\n  Say the problem."
+        other = "Try:\n  " + LIGHT + "\n  Wait for 1 second.\nIf that fails:\n  Say the problem."
         self.assertEqual(meanwhile("Add 1 to glows.", other=other), ["1"])
 
     def test_what_it_said_stays_said(self):
@@ -64,9 +64,9 @@ class MadeByBoth(unittest.TestCase):
 
 LIT = "Whenever a dial becomes lit:\n  Add 1 to glows.\n"
 CHANGED = "Whenever a dial's reading changes:\n  Add 1 to glows.\n"
-BESIDE = "Meanwhile:\n  Wait 0.5 seconds.\n  {}\n"
-WAITING = "Try:\n  {}\n  Wait 1 second.\nIf that fails:\n  Say the problem.\n"
-AFTER = "Wait 3 seconds.\nSay glows.\n"
+BESIDE = "Meanwhile:\n  Wait for 0.5 seconds.\n  {}\n"
+WAITING = "Try:\n  {}\n  Wait for 1 second.\nIf that fails:\n  Say the problem.\n"
+AFTER = "Wait for 3 seconds.\nSay glows.\n"
 KINDLE = "To kindle:\n" + block(WAITING.format(LIGHT), 2)
 
 
@@ -79,9 +79,9 @@ class TheBuiltProgram(unittest.TestCase):
             "both set the mark": LIT + BESIDE.format(LIGHT) + WAITING.format(LIGHT) + AFTER,
             "one adds and one sets": CHANGED + BESIDE.format("Set Gauge's reading to 6.")
                 + WAITING.format("Add 5 to Gauge's reading.") + AFTER,
-            "one verb in two strands": LIT + KINDLE + "Meanwhile:\n  Wait 0.5 seconds.\n  Kindle.\nKindle.\n" + AFTER,
-            "a race": LIT + BESIDE.format(LIGHT) + "To kindle:\n  " + LIGHT + "\n  Wait 2 seconds.\nTo idle:\n"
-                "  Wait 9 seconds.\nWhichever succeeds first:\n  Kindle.\n  Idle.\n" + AFTER,
+            "one verb in two strands": LIT + KINDLE + "Meanwhile:\n  Wait for 0.5 seconds.\n  Kindle.\nKindle.\n" + AFTER,
+            "a race": LIT + BESIDE.format(LIGHT) + "To kindle:\n  " + LIGHT + "\n  Wait for 2 seconds.\nTo idle:\n"
+                "  Wait for 9 seconds.\nWhichever succeeds first:\n  Kindle.\n  Idle.\n" + AFTER,
         }
         for name, body in cases.items():
             with self.subTest(name):
@@ -99,7 +99,7 @@ class TheBuiltProgram(unittest.TestCase):
                 + WAITING.format(LIGHT) + AFTER,
             "one verb called once": LIT + KINDLE + BESIDE.format('Say "tick".') + "Kindle.\n" + AFTER,
             "lit again only after the block": LIT + BESIDE.format('Say "tick".') + WAITING.format(LIGHT)
-                + "At the same time:\n  " + LIGHT + "\n  Wait 1 second.\n" + AFTER,
+                + "At the same time:\n  " + LIGHT + "\n  Wait for 1 second.\n" + AFTER,
         }
         for name, body in cases.items():
             with self.subTest(name):
@@ -111,7 +111,7 @@ class ReportedAfterAFailedBlock(unittest.TestCase):
         head = 'Let total be 0.\nDo as a step called "count":\n  Add 1 to total.\n'
         report = ('Try:\n  Let listed be the reversed changes of the step called "count".\n  Say "listed".\nIf that fails:\n'
                   "  Say the problem.\nSay total.\n")
-        for wait in ("", "  Wait 1 second.\n"):
+        for wait in ("", "  Wait for 1 second.\n"):
             with self.subTest(wait=wait):
                 held = ('Try:\n  Undo "count".\n' + wait + '  Fail because "no".\nIf that fails:\n'
                         "  Say the problem.\n")

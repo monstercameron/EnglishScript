@@ -8,7 +8,7 @@ CARDS = '''A card has a size (number) and a rank (number).
 There is a card called M whose size is 1 and whose rank is 2.
 Keep each card's rank as its size * 2.
 Meanwhile:
-  Wait 5 seconds.
+  Wait for 5 seconds.
   Say "late".
   Subtract 4 from M's size.
 '''
@@ -30,7 +30,7 @@ PLACES = {
 
 def program(place, steps):
     if place == "race":
-        return CARDS + "To run:\n" + steps + "To idle:\n  Wait 20 seconds.\nWhichever succeeds first:\n  Run.\n  Idle.\n"
+        return CARDS + "To run:\n" + steps + "To idle:\n  Wait for 20 seconds.\nWhichever succeeds first:\n  Run.\n  Idle.\n"
     return CARDS + PLACES[place].format(steps)
 
 

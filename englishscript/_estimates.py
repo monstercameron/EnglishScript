@@ -253,7 +253,7 @@ def _lowered(compiler, header):
     if listed:
         earlier = listed["earlier"]
         rows += [
-            (1, f"Set tallied changes to \"new records: {{the number of {listed['arrivals']}}}, more cases counted: "
+            (1, f"Set tallied changes to \"new records: {{the number of items in {listed['arrivals']}}}, more cases counted: "
                 f"{{tallied cases - {earlier}'s cases}}; the earlier review still comes out the same\".", since),
             (1, f"If tallied prior cases is not {earlier}'s cases or tallied prior matches is not {earlier}'s matched "
                 f"or tallied prior amount is not {earlier}'s amount:", since),

@@ -1,6 +1,6 @@
 EnglishScript pairs strict, single-meaning English with the day-to-day ergonomics of Go and JavaScript: typed maps and sets, tagged unions with flow narrowing, calendar dates, sorting and projection, catchless cleanup blocks, JSON serialization, qualified module aliases, encapsulated UI components, declarative keyed lists, and live Pyodide `async`/`await` with debouncing and browser fetch.
 
-Every numbered example below runs live in your browser with the real compiler — press **Run** or **Open in playground** on any card, or launch the standalone single-HTML web apps:
+The numbered examples below run live in your browser with the real compiler, and the newest of them, [the goblin heist](playground.html#goblin_heist), is in the playground too — press **Run** or **Open in playground** on any card, or launch the standalone single-HTML web apps:
 
 - **[Open the support desk](support.html)** — a customer service desk for a shop. Complaints come in, are sorted, given to somebody, worked on and closed. The desk suggests the next step for every case. Press any step in its history to read the English sentence that did it. Exact rules decide the money, and those rules are proved. On the Rules page you can change a refund rule and see what would happen. The desk promises an answer in time and shows how many of these promises it keeps. The Workflow page makes the team's workflow shorter, one proved change at a time, until a busy day keeps them too. On the Fool it page the AI believes every lie, and you see how little money that gets. The judge's and model's answers are recorded, so nothing is sent anywhere.
 - **[Open Live Async, Fetch & Components App](async_demo.html)** — live debounced search with automatic cancellation, browser `fetch` via Pyodide, background clock ticks, dates, tagged unions, and keyed components in one standalone HTML file.
@@ -197,13 +197,13 @@ Load **Reusable components & keyed lists** in [the playground](playground.html) 
 
 ## 7. Live Pyodide Async, Debouncing and Browser Fetch
 
-Single-HTML apps run on Pyodide's live browser event loop (`run_async`). Handlers support `after <N> milliseconds of stillness` debouncing, `stopping any earlier run` automatic task cancellation, `Wait <N> milliseconds.`, background `Meanwhile:` / `Every <N> milliseconds` loops, and non-blocking `Ask the web for ...` calls backed by `pyodide.http.pyfetch`:
+Single-HTML apps run on Pyodide's live browser event loop (`run_async`). Handlers support `after <N> milliseconds of stillness` debouncing, `stopping any earlier run` automatic task cancellation, `Wait for <N> milliseconds.`, background `Meanwhile:` / `Every <N> milliseconds` loops, and non-blocking `Ask the web for ...` calls backed by `pyodide.http.pyfetch`:
 
 ```englishscript
 Whenever Query is changed, after 250 milliseconds of stillness, stopping any earlier run:
   Set current state to loading.
   Show the current state.
-  Wait 120 milliseconds.
+  Wait for 120 milliseconds.
   Let term be Query's wording.
   Set current state to ready whose count is runs and whose summary is "matched {term}".
   Show the current state.
@@ -432,4 +432,214 @@ Total weight: 8.
 ```
 
 On your own computer, `python -m englishscript native FILE -o OUT` [builds an executable](native.html), and `python -m englishscript FILE --decision NAME` prints a page that explains one verb: its steps, its limits, what it checks and what it changes.
+
+## 10. The goblin heist
+
+Three goblins, one sleeping dragon and a plan, in one program. It tries a plan only in thought, puts a greedy plan back whole, lets whoever wakes first take the ruby, keeps trying the chest while a lullaby plays in the background, and takes one step back by name. It waits for real, so it takes a few seconds.
+
+```englishscript-run
+A dragon has a hoard (number) and a temper (number).
+A dragon is awake when its temper is at least 3.
+A dragon's hoard is never less than 0.
+A goblin has a loot (number) and a nap (number).
+
+There is a dragon called Smaug whose hoard is 20 and whose temper is 0.
+There is a goblin called Nib whose loot is 0 and whose nap is 3.
+There is a goblin called Pock whose loot is 0 and whose nap is 1.
+There is a goblin called Grub whose loot is 0 and whose nap is 2.
+
+Let the scares be 0.
+Whenever Smaug becomes awake, add 1 to the scares.
+
+To pinch some coins (number) for a goblin:
+  Subtract the coins from Smaug's hoard.
+  Add the coins to the goblin's loot.
+  Add 1 to Smaug's temper.
+
+Suppose:
+  Pinch 20 for Nib.
+  Say "Nib imagines {Nib's loot} coins.".
+Say "Nib really has {Nib's loot}.".
+
+Try, pinch 21 for Grub.
+If that fails, say "Too greedy: {the problem}".
+
+Let the ruby be "under a claw".
+
+To sneak up as a goblin:
+  Wait for the goblin's nap * 1 second.
+  Set the ruby to "in {the goblin's name}'s pocket".
+
+Whichever succeeds first:
+  Sneak up as Nib.
+  Sneak up as Pock.
+  Sneak up as Grub.
+Say "The ruby is {the ruby}.".
+
+Repeat 3 times, pinch 1 for Pock.
+Meanwhile:
+  Wait for 2 seconds.
+  Say "A bat hums a lullaby.".
+  Set Smaug's temper to 0.
+Try up to 5 times, waiting 1 second between attempts:
+  Say "Grub reaches into the chest.".
+  Add 6 to Grub's loot.
+  Subtract 6 from Smaug's hoard.
+  If Smaug is awake, fail because "Smaug is watching".
+If that fails, say "Grub gives up: {the problem}.".
+Say "Grub has {Grub's loot}.".
+
+Do as a step called "the grab":
+  Pinch 9 for Grub.
+Say "Grub has {Grub's loot} and a bad feeling.".
+Undo "the grab".
+For each goblin among Nib and Pock, pinch 1 for the goblin.
+
+For each goblin, say "{the goblin}: {the goblin's loot}".
+Say "The three carry {the total loot of goblins}. Smaug counts {Smaug's hoard} and rolls over. Scares: {the scares}.".
+```
+
+```output
+Nib imagines 20 coins.
+Nib really has 0.
+Too greedy: That would break a rule: "A dragon's hoard is never less than 0."
+The ruby is in Pock's pocket.
+Grub reaches into the chest.
+Grub reaches into the chest.
+A bat hums a lullaby.
+Grub reaches into the chest.
+Grub has 6.
+Grub has 15 and a bad feeling.
+Nib: 1
+Pock: 4
+Grub: 6
+The three carry 11. Smaug counts 9 and rolls over. Scares: 1.
+```
+
+On your own computer the program can also be asked about its own run, or stepped through sentence by sentence:
+
+```text
+python -m englishscript examples/goblin_heist.english --ask "Why did Smaug become awake?"
+python -m englishscript debug examples/goblin_heist.english
+```
+
+## 11. Moving, undoing, trying again and working in the background
+
+`Transfer` moves an amount from one property to another as one change. Both rules are looked at after both sides have changed.
+
+```englishscript-run
+A dragon has a hoard (number).
+A goblin has a loot (number).
+A goblin's loot is never more than 10.
+There is a dragon called Smaug whose hoard is 20.
+There is a goblin called Nib whose loot is 0.
+
+Transfer 5 from Smaug's hoard to Nib's loot.
+Try:
+  Transfer 8 from Smaug's hoard to Nib's loot.
+If that fails:
+  Say the problem.
+Say "Smaug {Smaug's hoard}, Nib {Nib's loot}.".
+```
+
+```output
+That would break a rule: "A goblin's loot is never more than 10."
+Smaug 15, Nib 5.
+```
+
+A step with a name can be taken back with `Undo`, also after other things have changed. Inside `Suppose:`, the same sentence shows what would change.
+
+```englishscript-run
+A goblin has a loot (number).
+There is a goblin called Nib whose loot is 0.
+
+Do as a step called "theft":
+  Add 10 to Nib's loot.
+Suppose:
+  Undo "theft".
+  Say "It would be {Nib's loot}.".
+Say "It is {Nib's loot}.".
+Undo "theft".
+Say "Now it is {Nib's loot}.".
+```
+
+```output
+It would be 0.
+It is 10.
+Now it is 0.
+```
+
+`Try up to` starts each attempt clean, and `the attempt` says which one it is.
+
+```englishscript-run
+Try up to 3 times, waiting the attempt * 1 second between attempts:
+  Say "Attempt {the attempt}.".
+  If the attempt is less than 3, fail because "the door is stuck".
+If that fails:
+  Say "Gave up: {the problem}.".
+Say "Through.".
+```
+
+```output
+Attempt 1.
+Attempt 2.
+Attempt 3.
+Through.
+```
+
+Work that goes on by itself can have a name, to be waited for or stopped. What stopped work did stays.
+
+```englishscript-run
+A singer has a verse (number).
+There is a singer called Lark whose verse is 0.
+
+Meanwhile, as "the lullaby":
+  Repeat 5 times:
+    Wait for 1 second.
+    Add 1 to Lark's verse.
+Meanwhile, as "the kettle":
+  Wait for 2.5 seconds.
+  Say "The kettle boils."
+
+Wait for "the kettle" to finish.
+Stop "the lullaby".
+Say "Lark got to verse {Lark's verse}."
+```
+
+```output
+The kettle boils.
+Lark got to verse 2.
+```
+
+## 12. What may not get out, and what is only imagined
+
+A private value can be used but not shown. The compiler refuses this before anything runs.
+
+```englishscript-refused
+A patient has a private fever (number).
+There is a patient called Ada whose fever is 39.
+Say "{Ada's fever}".
+```
+
+A value from `Imagine` may be looked at and compared, and may not be stored in the real world.
+
+```englishscript-refused
+A goblin has a loot (number).
+There is a goblin called Nib whose loot is 0.
+Imagine lucky (number):
+  The answer is 100.
+Set Nib's loot to lucky.
+```
+
+An answer from a model is only a proposal until it passes checks written in plain sentences. Here the model is asked again, up to twice, and then the program sets the value itself. In [the playground](playground.html) you answer as the model.
+
+```englishscript
+Propose until accepted, at most 2 times:
+  Ask the model "Propose a monthly schedule." about "the loan" and let plan (text) be the reply.
+Accept when:
+  plan is "complete".
+Otherwise:
+  Set plan to "officer-reviewed".
+Say "{plan}".
+```
 

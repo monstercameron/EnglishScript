@@ -42,7 +42,7 @@ Say "ok".
 
     def test_it_is_still_one_where_what_is_claimed_decides_the_clock(self):
         for body in ('''If Ann's nickname is "Al":
-  Wait 2 days.
+  Wait for 2 days.
 Set Gift's holder to "{today}".
 ''', '''Using the fixed date Ann's nickname as the clock:
   Set Gift's holder to "{today}".

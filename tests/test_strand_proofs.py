@@ -10,11 +10,11 @@ To pour an amount (number) from a pot:
   This verb works only when the amount is at least 0 and the pot's level is at least the amount.
   This verb changes only the pot's level.
   By the end, the pot's level is the pot's level as it was - the amount.
-  Wait 1 second.
+  Wait for 1 second.
   Subtract the amount from the pot's level.
 Let ticks be 0.
 '''
-PROMPT = POTS.replace("  Wait 1 second.\n", "")
+PROMPT = POTS.replace("  Wait for 1 second.\n", "")
 TOGETHER = '''At the same time:
   Pour 2 from Blue.
   Pour 9 from Red.
@@ -60,8 +60,8 @@ class StrandProofs(unittest.TestCase):
         for other in ("Meanwhile:\n  Set Red's level to 1.\n",
                       "A bell has a tone (number).\nThere is a bell called Ding whose tone is 1.\n"
                       "Whenever a bell's tone changes, after 1 second of stillness:\n  Set Red's level to 1.\n"):
-            self.assertIn("Pour works only when", self.refusal(PROMPT + other + "Wait 1 second.\nPour 9 from Red.\n"))
-            self.assertEqual(self.said(PROMPT + other + "Wait 1 second.\nIf Red's level is at least 1:\n"
+            self.assertIn("Pour works only when", self.refusal(PROMPT + other + "Wait for 1 second.\nPour 9 from Red.\n"))
+            self.assertEqual(self.said(PROMPT + other + "Wait for 1 second.\nIf Red's level is at least 1:\n"
                                        "  Pour 1 from Red.\nSay Red's level.\n"), ["0"] if "Mean" in other else ["8"])
 
     def test_the_work_that_goes_on_alongside_is_checked_too(self):
@@ -81,7 +81,7 @@ Say Blue's level.
         self.assertIn("doesn't hold", self.refusal(source.replace("at most 3", "at most 2")))
 
     def test_a_wait_can_fail(self):
-        source = "To rest for a pause (time):\n  This verb never fails.\n  Wait the pause.\nRest for 1 second.\n"
+        source = "To rest for a pause (time):\n  This verb never fails.\n  Wait for the pause.\nRest for 1 second.\n"
         self.assertIn("may be negative", self.refusal(source))
 
     def test_what_the_others_did_is_unknown_after_a_strand_fails(self):

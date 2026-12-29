@@ -43,7 +43,7 @@ def wrapped(form, body, tag):
     if form == "kept try":
         return "Try:\n" + indent(body) + HANDLED, ""
     if form == "waiting try":
-        return "Try:\n" + indent(body + "Wait 1 second.\n" + fail) + HANDLED, ""
+        return "Try:\n" + indent(body + "Wait for 1 second.\n" + fail) + HANDLED, ""
     if form == "together":
         return "Try:\n  Together as one change:\n" + indent(body + fail, 4) + HANDLED, ""
     if form == "attempts":
@@ -54,9 +54,9 @@ def wrapped(form, body, tag):
         return f'Do as a step called "{tag}":\n' + indent(body) + f'Undo "{tag}".\n', ""
     if form == "step":
         return f'Do as a step called "{tag}":\n' + indent(body), ""
-    verb = f"To run the {tag} part:\n" + indent(body + ("Wait 50 seconds.\n" if form == "lost" else ""))
+    verb = f"To run the {tag} part:\n" + indent(body + ("Wait for 50 seconds.\n" if form == "lost" else ""))
     seconds = 90 if form == "won" else 30 if tag == "outer" else 20
-    return f"Whichever succeeds first:\n  Run the {tag} part.\n  Wait {seconds} seconds.\n", verb
+    return f"Whichever succeeds first:\n  Run the {tag} part.\n  Wait for {seconds} seconds.\n", verb
 
 
 def allowed(outer, inner):
@@ -75,7 +75,7 @@ def program(outer, inner):
     inside, first_verb = wrapped(inner, SECOND + deep, "inner")
     outside, second_verb = wrapped(outer, FIRST + mid + inside + mid, "outer")
     return (HEAD + first_verb + second_verb + "Meanwhile:\n  Let idle be 0.\n" + SHOW + outside + SHOW
-            + "Wait 100 seconds.\nSay Gauge's level.\n")
+            + "Wait for 100 seconds.\nSay Gauge's level.\n")
 
 
 def expected(outer, inner):
@@ -114,11 +114,11 @@ def run(source):
 PRIVATE_LOSER = """A safe has a private code (text).
 There is a safe called Box whose code is "0".
 To run the slow part:
-  Wait 50 seconds.
+  Wait for 50 seconds.
   Say "slow".
 Whichever succeeds first:
   Run the slow part.
-  Wait 20 seconds.
+  Wait for 20 seconds.
 Say "done".
 """
 
@@ -176,7 +176,7 @@ To bump the count:
 LAST_IN_TRY = RACE + """Try:
   Whichever succeeds first:
     Bump the count.
-    Wait 90 seconds.
+    Wait for 90 seconds.
 If that fails:
   Say the problem.
 Say count.
@@ -184,7 +184,7 @@ Say count.
 RACE_THEN = RACE + """Try:
   Whichever succeeds first:
     Bump the count.
-    Wait 90 seconds.
+    Wait for 90 seconds.
   {}
 If that fails:
   Say the problem.
@@ -197,23 +197,23 @@ To run the slow part:
     Add 1 to count.
     Try:
       Add 1 to total.
-      Wait 10 seconds.
+      Wait for 10 seconds.
     If that fails:
       Add 7 to total.
   If that fails:
     Add 7 to total.
 To run the fast part:
-  Wait 1 second.
+  Wait for 1 second.
   Add 100 to count.
 Meanwhile:
-  Wait 0.5 seconds.
+  Wait for 0.5 seconds.
   Add 5 to total.
 """
 GIVEN_UP = """Whichever succeeds first:
   Run the slow part.
   Run the fast part.
 Say "{count} {total}".
-Wait 60 seconds.
+Wait for 60 seconds.
 Say "{count} {total}".
 """
 GIVEN_UP_IN_A_TRY = """Try:
@@ -221,7 +221,7 @@ GIVEN_UP_IN_A_TRY = """Try:
   Whichever succeeds first:
     Run the slow part.
     Run the fast part.
-  Wait 1 second.
+  Wait for 1 second.
 If that fails:
   Say the problem.
 Say "{count} {total}".
@@ -229,12 +229,12 @@ Say "{count} {total}".
 HELD_RACES = {
     "the last thing in a Try": LAST_IN_TRY,
     "a Try that then fails": RACE_THEN.format('Fail because "no".'),
-    "a Try that then waits": RACE_THEN.format("Wait 1 second."),
+    "a Try that then waits": RACE_THEN.format("Wait for 1 second."),
     "a Try that waits": RACE + """Try:
   Add 1 to count.
   Whichever succeeds first:
     Bump the count.
-    Wait 90 seconds.
+    Wait for 90 seconds.
   Fail because "no".
 If that fails:
   Say the problem.
@@ -244,10 +244,10 @@ Say count.
   Add 1 to count.
   Whichever succeeds first:
     Bump the count.
-    Wait 90 seconds.
+    Wait for 90 seconds.
 Whichever succeeds first:
   Run the outer part.
-  Wait 200 seconds.
+  Wait for 200 seconds.
 Say count.
 """,
 }

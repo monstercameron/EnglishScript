@@ -20,7 +20,7 @@ class Late(unittest.TestCase):
     def run_it(self, defined, how, body, after):
         out = []
         compile_source(f"{CAVE}{defined}Whenever Smaug becomes awake, {how}:\n{body}"
-                       f"Set Smaug's temper to 4.\nWait 5 seconds.\n{after}").run(out=out.append, testing=True)
+                       f"Set Smaug's temper to 4.\nWait for 5 seconds.\n{after}").run(out=out.append, testing=True)
         return [str(line).rstrip("\n") for line in out]
 
 
@@ -35,12 +35,12 @@ class PutBack(Late):
                                  ["horn", SAID + "no horn", "0 0 1 4"])
 
     def test_what_it_changed_before_a_wait_stays(self):
-        self.assertEqual(self.run_it("", "stopping any earlier run", "  Add 5 to Nib's loot.\n  Wait 1 second.\n"
+        self.assertEqual(self.run_it("", "stopping any earlier run", "  Add 5 to Nib's loot.\n  Wait for 1 second.\n"
                                      "  Add 7 to Nib's loot.\n  Subtract 21 from Smaug's hoard.\n", "Say Nib's loot.\n")[-1], "5")
 
     def test_what_it_set_off_is_put_back_or_never_starts(self):
         said = self.run_it("Whenever a goblin's loot changes, add 1 to the seen.\n", "stopping any earlier run",
-                           "  Add 5 to Nib's loot.\n  Meanwhile:\n    Wait 1 second.\n    Say \"never\".\n  Fail because \"x\".\n",
+                           "  Add 5 to Nib's loot.\n  Meanwhile:\n    Wait for 1 second.\n    Say \"never\".\n  Fail because \"x\".\n",
                            "Say the seen.\n")
         self.assertEqual(said, [SAID + "x", "0"])
 
@@ -69,11 +69,11 @@ class Private(Late):
     def test_a_public_change_tells_of_a_private_failure_before_or_after_it(self):
         self.refused(self.SEEN + self.FAILS)
         self.refused(self.FAILS + self.SEEN)
-        self.refused(self.FAILS + "  Wait 1 second.\n" + self.SEEN)
-        self.refused(self.SEEN + "  If the seen is 2, wait 1 second.\n" + self.FAILS)
+        self.refused(self.FAILS + "  Wait for 1 second.\n" + self.SEEN)
+        self.refused(self.SEEN + "  If the seen is 2, wait for 1 second.\n" + self.FAILS)
 
     def test_a_change_before_a_sure_wait_does_not_tell(self):
-        self.runs(self.SEEN + "  Wait 1 second.\n" + self.FAILS, "1")
+        self.runs(self.SEEN + "  Wait for 1 second.\n" + self.FAILS, "1")
 
     def test_a_failure_that_is_handled_or_ruled_out_does_not_tell(self):
         self.runs(self.SEEN + "  If Nib's stash is not 0, set Nib's stash to 5 / Nib's stash.\n", "1")

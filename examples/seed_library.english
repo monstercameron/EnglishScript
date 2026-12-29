@@ -10,7 +10,7 @@ Now Kale is musty.
 
 Let the shelf be (the name of each jar in all jars that are not musty) joined with ", ".
 Say "On the shelf: {the shelf}.".
-Say "Dry seed: {(the total stock of all jars that are not musty) shown in grams}.".
+Say "Dry seed: {(the total stock of jars that are not musty) shown in grams}.".
 
 # Each loan is a step of its own. The leeks have to wait: the two ways of judging them give different answers.
 

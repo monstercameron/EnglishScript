@@ -61,7 +61,7 @@ To work out the conflict (text) for a visit (stay) at a departure (number) by a 
     If the commitment of incoming at clock minute is no:
       Skip this incoming.
     Let arrival time be incoming's arrival * 1440 + 900.
-    If release time is greater than arrival time:
+    If release time is more than arrival time:
       The answer is "Cleaning, inspection and the 15 minute buffer do not fit before the next arrival.".
   Let cleaner available be the room coverage for cleaner from departure to cleaning finish with roster.
   Let inspector available be the room coverage for inspector from cleaning finish to inspect finish with roster.
@@ -70,11 +70,11 @@ To work out the conflict (text) for a visit (stay) at a departure (number) by a 
   If inspector available is no:
     The answer is "An independent qualified inspector is not available for the full inspection.".
   For each job in (jobs where each job's status is scheduled):
-    If job's owner is cleaner and job's start is less than cleaning finish and job's finish is greater than departure:
+    If job's owner is cleaner and job's start is less than cleaning finish and job's finish is more than departure:
       The answer is "The cleaner has another assignment during cleaning.".
-    If job's owner is inspector and job's start is less than inspect finish and job's finish is greater than cleaning finish:
+    If job's owner is inspector and job's start is less than inspect finish and job's finish is more than cleaning finish:
       The answer is "The inspector has another assignment during inspection.".
-    If job's room is visit's room and job's start is less than inspect finish and job's finish is greater than departure:
+    If job's room is visit's room and job's start is less than inspect finish and job's finish is more than departure:
       The answer is "The room has another assignment during the proposed work.".
   The answer is "".
 

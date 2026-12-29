@@ -276,7 +276,7 @@ Whenever Submit becomes pressed:
   Say "Ordered {amount}."
 ```
 
-`Quantity is valid` is worked out from its latest wording. `Quantity's value` reads it again and returns a value of type `(quantity, if any)`. If the text cannot be read or fails the refinement, the result is `nothing`; a button handler must still handle that case, for example with `or else fail`. The property is read-only. Set `wording` to change what the person typed.
+`Quantity is valid` is worked out from its latest wording. `Quantity's value` reads it again and returns a value of type `(quantity, if any)`. If the text cannot be read or fails the refinement, the result is `nothing`; a button handler must still handle that case, for example with `or else fail`. The property is read-only. Set `wording` to change what the person typed. A page built with `--build-web` refuses both; build with `--build-hybrid` or `--build-app`.
 
 The typed accessor needs `expecting` on a statically named field or editor declaration. An anonymous field or one reached only through an alias does not give the compiler enough information to type `.value`; use `wording` there. A page subtype that already declares its own `value` property cannot also use `expecting`, because the two meanings would conflict. Only readable value types are accepted. Browser input types are hints, not validation: the EnglishScript runtime reparses the text and applies the refinement before a handler receives a value. This checkout has no remote form server. Recheck values at a server boundary before storing or using them there.
 

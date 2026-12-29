@@ -195,9 +195,9 @@ There is a code called token whose digest is "secret".
         source = '''Use structured English.
 A code has a forgettable digest (text, if any), expiring after 5 minutes.
 There is a code called token whose digest is "first".
-Wait 4 minutes.
+Wait for 4 minutes.
 Set token's digest to "second".
-Wait 1 minute.
+Wait for 1 minute.
 '''
         world = compile_source(source).run(testing=True, out=lambda _: None)
         self.assertIsNone(world.named['token'].fields['digest'])
@@ -207,13 +207,13 @@ Wait 1 minute.
         source = '''Use structured English.
 A code has a forgettable digest (text, if any), expiring after 5 minutes.
 There is a code called token whose digest is "original".
-Wait 4 minutes.
+Wait for 4 minutes.
 Try:
   Set token's digest to "tentative".
   Fail because "rollback".
 If that fails:
   Say "rolled back".
-Wait 1 minute.
+Wait for 1 minute.
 '''
         observed = []
         class ObservedWorld(World):
@@ -232,13 +232,13 @@ Wait 1 minute.
         source = '''Use structured English.
 A code has a forgettable digest (text, if any), expiring after 5 minutes.
 There is a code called token whose digest is "original".
-Wait 4 minutes.
+Wait for 4 minutes.
 Try:
   Set token's digest to "tentative".
   Fail because "rollback".
 If that fails:
   Say "rolled back".
-Wait 1 minute.
+Wait for 1 minute.
 '''
         observed = []
         def on_world(world):

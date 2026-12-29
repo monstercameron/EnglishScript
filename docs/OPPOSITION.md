@@ -247,7 +247,7 @@ The same question about the same thing gets one answer in a run. Spending can be
 **What to borrow.**
 
 - From Attempto: show the reading that was taken, always. `--explain` and the playground's Explain button do this on demand; showing it live beside each sentence as it is written is still undone.
-- From PENG: offer only what may come next. The language server's completion is the start of it.
+- From PENG: offer only what may come next. The language server's completion and `--continue-at`, which checks each suggestion by compiling a sentence that begins with it, are the start of it.
 - From Inform 7: worked examples by the hundred, and a book that teaches.
 - From Jac: a stand-in model for tests, built in. From DSPy: answers kept, so a program runs the same twice. EnglishScript's recorded and replayed answers do both.
 - From Jev: an answer's doubt as a value, and three bands written as ordinary sentences. `Judge` and `Recognize` already expose likelihood, chance and abstention for ordinary `Depending on` bands, as in `examples/triage.english`.

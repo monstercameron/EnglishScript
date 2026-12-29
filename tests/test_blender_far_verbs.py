@@ -64,12 +64,12 @@ ONE_PLACE = {
         + device("Employ the verb record.", FAIL) + "Go.\n", ["failed"], 4, [DEVICE]),
     "a verb in a reaction": (
         RECORD + "Whenever a lamp's glow changes:\n" + tried(["Record 1."])
-        + "To go:\n  On the customer device:\n    Add 1 to Desk's glow.\nGo.\nWait 1 second.\n", [], 1, [DEVICE]),
+        + "To go:\n  On the customer device:\n    Add 1 to Desk's glow.\nGo.\nWait for 1 second.\n", [], 1, [DEVICE]),
 }
 WHOLE = {
     "in a reaction": (
         "Whenever a lamp's glow changes:\n" + tried(["On the server:", "  Add 1 to Log's count."])
-        + "To go:\n  On the customer device:\n    Add 1 to Desk's glow.\nGo.\nWait 1 second.\n", [], 1, [DEVICE]),
+        + "To go:\n  On the customer device:\n    Add 1 to Desk's glow.\nGo.\nWait for 1 second.\n", [], 1, [DEVICE]),
     "outside every place too": (
         RECORD + device("Record 1.", FAIL) + "Go.\nRecord 5.\n", ["failed"], 6, [DEVICE]),
     "from two places": (
